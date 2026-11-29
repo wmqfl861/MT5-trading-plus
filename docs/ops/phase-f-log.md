@@ -1808,3 +1808,49 @@ GBPUSD、USDJPY、USDCHF、AUDUSD）；锚点规则的可执行部分逐字没�
   进程**（不是生产角色，不在部署里），它最后一行的时刻就是清理有没有到达、什么时候到达；同时生产四角色、
   supervisor、终端的存活按手册核对。一次关闭同时得到对照和演练。11-17 的死因也多一条线索：如果探针在那一关死了
   而生产四角色活着，说明清理只清会话直接启动的进程。这一条是主会话的提议，请审核线看。
+
+## 2026-11-29（周日）· 维护窗（手册 §6.8 第 3 步）：停观察运行——做到第 4 项，等用户确认其他 magic
+
+时刻一律系统时钟 UTC。前提：T215 已做、记录已写（上两条）；候选 `ed0f1f3` 已在生产根目录的部署树上、预检通过。
+生产上 `host.py`、`sup-wrapper.ps1`、`sup-launcher.vbs` 的 sha256 和留档 README 的表逐个相同（动手之前核的）。
+
+### 1. 旧任务：先导出，再停用（04:26–04:28 UTC）
+
+- 导出：28 个非微软任务的 XML 存进 `<生产根>\archive\tasks-<日期>\`（不入库）。
+- `\MT5Quant\live_supervisor2`：04:27 UTC 停用（最后一次运行 04:27:27 UTC，结果码 0）。
+- `\emergency-restart-1123`、`\deploy-consolidated-20261117`（根目录下的一次性载体任务，动作是工作区里的
+  `deploy-consolidated.ps1`）：导出之后当场注销。
+- 手册的表里没有、动作指着 agent 工作区的三个任务，照"表里没有而动作指着工作区的任务照同样办"处理：
+  `\papersoak-restart`（工作区父目录下的 `start-papersoak-r19.ps1`，仍处于启用，一次性触发早已过去）和
+  `\r3-run6-once`（工作区里 11-07 的研究脚本，仍处于启用）停用；`\MT5Quant-supervisor`（工作区里的
+  `supervisor-wrapper.cmd`）本来就是停用。三个都留到第 8 步第 4 项注销。
+- 核对仍是停用：`\MT5Quant\live_supervisor`、`live_daily_report`、`demo_weekly_check`、`refresh_bars`、
+  `refresh_ticks`、`snapshot_specs`、`watch_swap`。别的工作的任务没有碰。
+- 主会话的一处失误：停用那一步的输出经过了一个写坏了的过滤条件，过滤程序报错、管道中断，脚本在停完
+  `\papersoak-restart` 之后没有走到 `\r3-run6-once`。事后逐个读任务状态发现，单独补做并复核了两个任务的状态。
+
+### 2. killSwitch（04:29:22 UTC）
+
+`<工作区>\data\live\killSwitch` 建好。风控下一轮写自己的停机：因为 supervisor 的 halt 已经在场，它照设计写了
+`halt-risk-veto.json`（原因 `kill_switch`，04:29:55 UTC）。supervisor 的 `halt.json`（`component_lost`，11-25）原样保留。
+
+### 3. 全平指令（04:29:33 UTC）
+
+用观察运行的部署树（`cd6fc4a`）里的 `mt5live.commands.write_flatten` 写的，原因 `moveout-20261129`，只写文件、
+不碰终端；编号 `eda7b709…`。两个 magic 的运行器各自确认后，风控在 04:29:35 UTC 归档
+（`commands\archive\flatten-eda7b709-….json`，ack 随归档删除）。两个 magic 本来就零持仓，这一步没有成交。
+
+### 4. 核对
+
+- 对账进程 04:29:51 UTC 起每轮"对账一致（0 个持仓）"——它数的是整个账户的持仓。902501 的外部出场暂停
+  （11-26 用户手工平仓留下的）在 killSwitch 和全平之后不再报差异。
+- 04:27 UTC 之后 `alerts.log` 没有新告警；supervisor 任务停用之后 `supervisor-state.json` 的 `last_checked` 停在
+  04:27:18 UTC。
+- 四个角色仍在运行（风控 8208/12664、对账 11568/16968、运行器 902610 13720/19208、运行器 902501 18684/17068），
+  处于 halt，不会开仓；两个终端没有动。
+
+### 5. 等用户
+
+手册第 3 步第 5 项：其他 magic 的遗留仓位或挂单，请用户在终端界面里处理并确认全账户零持仓、零挂单。持仓为零已由
+对账进程证实；**挂单对账进程不查**，要用户看终端的"交易"标签确认。确认之后再做第 6 项（`--inspect`）和第 7 项
+（`--stop`）。
