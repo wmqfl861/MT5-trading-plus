@@ -1948,3 +1948,16 @@ GBPUSD、USDJPY、USDCHF、AUDUSD）；锚点规则的可执行部分逐字没�
   （施工计划 §8），正式窗口里出现就判窗口失败（D105）；风控和对账进程断线 15 分钟会退出（T141）。
 - 结论：**VPN 一直开着是可以的，关不关由用户定。** 处置改为：PaperSoak 期间每个交易日查一次终端日志；真出现
   15 分钟以上的断线，再分辨是不是 VPN（那时关掉它对照）。
+
+### 12. PaperSoak 的准备和载体任务（11:18–11:52 UTC）
+
+- 数据目录 `<生产根>\data-paper\` 建好，里面的 `specs\latest.json` 和 Demo 那份的 sha256 相同。不连终端的预检
+  （`-Mode PaperSoak -PrecheckOnly -MinFreeGB 40`）退出码 0，"检查完成，不启动任何进程"。
+- 包装脚本 `<生产根>\start-paper.ps1`（不入库）：调候选部署树里的 `demo_run.ps1 -Mode PaperSoak`，参数全是生产根目录
+  里的绝对路径，输出写到 `data-paper\demo\` 下，退出码原样交回；语法检查通过，里面没有工作区的路径。
+- 11:51:41 UTC 登记一次性任务 `\MT5Quant\paper-carrier`：动作是 `wscript.exe //B //Nologo` 调部署树里的
+  `hidden_task.vbs`，再调 `start-paper.ps1`；主体 `Interactive`、`Highest`；时间触发设在 **22:40:40 UTC**（开市前约
+  20 分钟，由任务计划程序自己启动）；"不启动新实例"；单次运行上限 1 小时；错过了就尽快补跑。参数里没有工作区的
+  路径。启动之后的核对（四棵树的父进程链、导出并注销载体任务、演练 C 不需要 supervisor 的那部分）另记。
+- 选在开市前启动的理由：提前几个小时起，只是在休市里空等；空等期间如果终端像今天那样断线 15 分钟以上，
+  PaperSoak 的风控和对账会按 T141 退出，按规则就得停下查根因、重来。
