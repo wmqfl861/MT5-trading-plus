@@ -1,0 +1,1741 @@
+T225 父提交红测存档（D118）
+============================
+日期：2026-11-30
+被测代码：main 351f4ab43fc8b37f71c2f8c9aba84b4b6e379916——在系统临时目录里单独检出的一个游离工作树（用完即删），HEAD 就是它；
+scripts/demo_run.ps1、config/risk.toml、config/risk-demo.toml 的工作副本经 git hash-object 核对与 351f4ab 的 blob 相同
+（691f8493、dc717292、1beb3b65）；git status --short 只有换入的两个测试文件，别的什么都没有：
+  M tests/fake_roles/_t224_fake_gateway.py
+  M tests/test_demo_run_ps1.py
+换入的是本分支最终版的原样拷贝（sha256，按工作副本的字节计）：
+  656aae66155a5d5aafc2ff6acde892dad539ef6e5a45574d5f7fe9d911da4444  tests/test_demo_run_ps1.py
+  02b79b98f1e69ff8dda75ff32efb1608cc03305f2c5a1f57fc300f450ebf52a7  tests/fake_roles/_t224_fake_gateway.py
+换入的理由：tests/test_demo_run_ps1.py 是新测试所在；tests/fake_roles/_t224_fake_gateway.py 是 T224 的假网关，T225 往里加了
+账户台账（持仓明细、活动挂单明细、查不了的查询）和交易请求记录，启动脚本的账户验空才能离线跑。tests/fake_roles/sitecustomize.py
+没有改（它认保险丝源码里的两行，T225 没有动这两行）。
+环境：Windows，Python 3.12.10，Windows PowerShell 5.1，git 2.56.0.windows.2，环境变量 PYTHONUTF8=1，解释器是主工作区的 .venv
+（本机路径略去）；一次只跑一个 pytest 进程，每次只给一个文件名；-B 不写字节码，-p no:cacheprovider 不写缓存。
+
+被测的是父提交的代码（除上面两个测试文件外，检出里没有任何改动）。命令（在父提交检出的根目录）：
+
+  <venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider -k t225
+
+结果：23 failed, 3 passed, 54 deselected in 252.44s (0:04:12)，退出码 1。新测试 26 条，23 条在父提交上失败、3 条对照在父提交上通过
+（对照本来就该改前改后都绿）。按派工单第 D 项逐条：
+
+  D1 test_t225_fresh_demo_start_refuses_a_hedged_pair_of_the_configured_magic——本配置的 magic 一多一空各 0.01 手：
+     父提交上照常起了四个假角色（登记、运行窗、PID 历史都在），失败于"零角色"。
+  D2 …refuses_a_pending_order_or_another_magics_position[pending-order] / [other-magic]——本配置 magic 的一张挂单、
+     别的 magic 的一张持仓：父提交上同样起了四个假角色。
+  D3 …refuses_residual_control_files[halt.json] / [halt-risk-veto.json] / [killSwitch] / [pause-902601.json] / [pause.json] /
+     [commands/flatten.json] / [commands/flatten.ack-902601]——七种残留控制文件各自都在：父提交上照常起角色。
+  D4 …refuses_a_corrupt_flatten_command——坏的全平指令（不是合法 JSON）：父提交上照常起角色。
+  D5 …when_the_account_cannot_be_read[positions] / [pending_orders]——持仓明细 / 活动挂单明细查不出来：父提交上照常起角色。
+  另有五条同样在父提交上红：PaperSoak 的全新启动不拒绝残留的 killSwitch；带网关的 -PrecheckOnly 在账户有持仓时通过了
+  （退出码 0）；离线预检没有"账户未查"这一行；执行日志只有终态时仍是全新启动、账户有持仓却起了角色；执行日志有未决项
+  （pending / sent / unknown / 撕裂行 / 读不出来五种）时没有"不是全新启动"这一行；静态钉（父提交的脚本里没有这些标记，
+  ValueError: substring not found）。
+  对照（父提交上通过）：
+  D6 test_t225_registered_deployment_with_a_position_still_restarts[restart] / [recover]——固定部署（带 -DeploymentSha、
+     游离 HEAD）先以空账户启动，之后账户里有了本 magic 的仓位再启动一次：登记在、角色还活着（restart，跳过它们），或者
+     整棵树已退出而登记留着（recover，全部补起）。父提交上本来就通过（它不查账户）。
+     test_t225_unsettled_execution_journal_with_a_position_still_starts——没有登记、执行日志里有一条未决的 pending、账户里
+     有本 magic 的仓位：恢复路径，照常启动。父提交上本来就通过。
+
+说明：这是第三次运行的结果，前两次都不算数，如实记在这里。第一次（26 failed）是假网关的夹具 bug——_Trading 类漏了 __init__，
+假网关一构造就抛 TypeError，保险丝在父提交上也失败，失败原因不对号，三条对照也跟着红；修掉夹具后第二次（25 failed, 1 passed）
+是对照用例自己的辅助函数的 bug——第二次启动时重复建策略配置目录（FileExistsError）；把配置目录改成由用例建好传进去之后，
+才有上面这一次。三次换入的假网关只差那一个 __init__，三次的测试文件只差那一个辅助函数的签名；存档的这一次数和提交里的文件
+逐字节相同（上面的 sha256）。
+
+下面是这次运行的输出原样，只把本机路径换了写法（<pytest 临时目录>、<父提交检出>、<venv>、<主工作区>、C:\Users\<用户名>），
+假网关的假账号和假服务器名也换成了占位符（<假账号>、<假服务器>）。被控制台宽度折断的路径接回了占位符里；断言里内嵌的
+启动器输出经 stdout 的 CRLF 转义之后多出来的空行去掉了（那不是输出的一部分）。失败的断言在每一段的 E 行里；多数停在
+"零角色"那一条，E 行后面附的启动器输出就是父提交上照常启动的那一次。
+
+HEAD=351f4ab43fc8b37f71c2f8c9aba84b4b6e379916
+START=2026-11-30T14:54:08Z
+FFFFFFFFFFFFFFFFFFFFFF...F                                               [100%]
+================================== FAILURES ===================================
+__ test_t225_fresh_demo_start_refuses_a_hedged_pair_of_the_configured_magic ___
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref0')
+
+    def test_t225_fresh_demo_start_refuses_a_hedged_pair_of_the_configured_magic(tmp_path):
+        """【351f4ab 上红】账户里本配置的 magic 一多一空各 0.01 手——净持仓是零，可账户里有两张仓。全新 Demo
+        启动失败、零角色、零交易请求；输出里点名这个 magic、持仓 2 张。验空查的是全品种（不带品种参数）的
+        持仓明细和活动挂单明细。父提交上保险丝不查持仓，照常起了四个角色。"""
+        data = _data_dir(tmp_path)
+        book = account_book(tmp_path / "account.json",
+                            positions=[held(MAGIC, "buy"), held(MAGIC, "sell", ticket=7000002)])
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+            proc = demo_launch(tmp_path, roles)
+            out, queries = out_text(proc), roles.queries()
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"账户里有多空相抵的两张仓，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: 账户里有多空相抵的两张仓，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225416.log', 'reconcile-all-20261130-225416.log.err', 'risk-account-20261130-225416.log', 'risk-account-20261130-225416.log.err', 'runner-902601-20261130-225416.log', 'runner-902601-20261130-225416.log.err', 'runner-902602-20261130-225416.log', 'runner-902602-20261130-225416.log.err', 'demo-run-Demo-20261130-225416.json', 'launcher 10976 还活着', 'launcher 15632 还活着', 'launcher 18184 还活着', 'launcher 20300 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref0\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref0\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref0\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref0\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.32 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref0\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225416.log
+E         启动 runner 902602 -> runner-902602-20261130-225416.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225416.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225416.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=12e89688aabbed67f3bb0fe2b9b2be73cbd4ec32e9b76140aab19659fc8282a9
+E         evidence run-0/launcher.json sha256=1b3031f1035195ea73e1e7d8f425ab0079e693b6b51e222088c12eec7c26ad9b
+E         evidence run-0/instances.json sha256=5c89156c98f6b93ff23f62bb04ba8b650eaadfb47fe6e0fa124b98089054f2a4
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref0\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref0\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref0\demo\demo-run-Demo-20261130-225416.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref0\precheck-data\live\r
+E         un-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...416.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1379: AssertionError
+_ test_t225_fresh_demo_start_refuses_a_pending_order_or_another_magics_position[pending-order] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref1')
+book_kind = 'pending-order'
+
+    @pytest.mark.parametrize("book_kind", ["pending-order", "other-magic"])
+    def test_t225_fresh_demo_start_refuses_a_pending_order_or_another_magics_position(tmp_path, book_kind):
+        """【351f4ab 上红】(a) 本配置的 magic 的一张挂单（没有持仓）；(b) 别的 magic 的一张持仓——输出里
+        单列在"别的 magic 的"下面，本配置的 magic 都点名著是零。各自：全新 Demo 启动失败、零角色、零交易
+        请求。"""
+        data = _data_dir(tmp_path)
+        if book_kind == "pending-order":
+            book = account_book(tmp_path / "account.json", pending_orders=[placed(MAGIC)])
+        else:
+            book = account_book(tmp_path / "account.json", positions=[held(OTHER_MAGIC)])
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+            proc = demo_launch(tmp_path, roles)
+            out, queries = out_text(proc), roles.queries()
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"账户不空，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: 账户不空，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225426.log', 'reconcile-all-20261130-225426.log.err', 'risk-account-20261130-225426.log', 'risk-account-20261130-225426.log.err', 'runner-902601-20261130-225426.log', 'runner-902601-20261130-225426.log.err', 'runner-902602-20261130-225426.log', 'runner-902602-20261130-225426.log.err', 'demo-run-Demo-20261130-225426.json', 'launcher 13700 还活着', 'launcher 13992 还活着', 'launcher 17484 还活着', 'launcher 20076 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref1\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref1\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref1\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref1\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.31 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref1\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225426.log
+E         启动 runner 902602 -> runner-902602-20261130-225426.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225426.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225426.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=2dc8a384edbfd40e1fa932262d9740a8c2d43d4b50060d6558036b457f07e728
+E         evidence run-0/launcher.json sha256=9b3678618e413c0b4fec8adb8ab4e8d046b34e770db109bc28726273827c3c0a
+E         evidence run-0/instances.json sha256=b6f1bf9fa0d4bb188913f103e00a855d2d6f58e8510c3dff4d3b43d831fde11d
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref1\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref1\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref1\demo\demo-run-Demo-20261130-225426.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref1\precheck-data\live\r
+E         un-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...426.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1405: AssertionError
+_ test_t225_fresh_demo_start_refuses_a_pending_order_or_another_magics_position[other-magic] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref2')
+book_kind = 'other-magic'
+
+    @pytest.mark.parametrize("book_kind", ["pending-order", "other-magic"])
+    def test_t225_fresh_demo_start_refuses_a_pending_order_or_another_magics_position(tmp_path, book_kind):
+        """【351f4ab 上红】(a) 本配置的 magic 的一张挂单（没有持仓）；(b) 别的 magic 的一张持仓——输出里
+        单列在"别的 magic 的"下面，本配置的 magic 都点名著是零。各自：全新 Demo 启动失败、零角色、零交易
+        请求。"""
+        data = _data_dir(tmp_path)
+        if book_kind == "pending-order":
+            book = account_book(tmp_path / "account.json", pending_orders=[placed(MAGIC)])
+        else:
+            book = account_book(tmp_path / "account.json", positions=[held(OTHER_MAGIC)])
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+            proc = demo_launch(tmp_path, roles)
+            out, queries = out_text(proc), roles.queries()
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"账户不空，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: 账户不空，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225437.log', 'reconcile-all-20261130-225437.log.err', 'risk-account-20261130-225437.log', 'risk-account-20261130-225437.log.err', 'runner-902601-20261130-225437.log', 'runner-902601-20261130-225437.log.err', 'runner-902602-20261130-225437.log', 'runner-902602-20261130-225437.log.err', 'demo-run-Demo-20261130-225437.json', 'launcher 5624 还活着', 'launcher 10352 还活着', 'launcher 11308 还活着', 'launcher 12604 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref2\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref2\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref2\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref2\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.3 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref2\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225437.log
+E         启动 runner 902602 -> runner-902602-20261130-225437.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225437.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225437.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=b4935165e9c101a8a6dcaa2481a420a881abe43e42268b296b3abd4128beca31
+E         evidence run-0/launcher.json sha256=1494196b6f8fc94ff519b8612fe281670ed7005cda9e89b49ddfd6b2970e34cc
+E         evidence run-0/instances.json sha256=e8b853a06c3ba720f1825feed0b68e85174536fd89a314271c039c0744a4a1df
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref2\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref2\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref2\demo\demo-run-Demo-20261130-225437.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref2\precheck-data\live\r
+E         un-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...437.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1405: AssertionError
+____ test_t225_fresh_demo_start_refuses_residual_control_files[halt.json] _____
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref3')
+relative = 'halt.json', marker = 'halt.json', content = '{}'
+
+    @pytest.mark.parametrize("relative, marker, content", RESIDUE_FILES, ids=[row[0] for row in RESIDUE_FILES])
+    def test_t225_fresh_demo_start_refuses_residual_control_files(tmp_path, relative, marker, content):
+        """【351f4ab 上红】全新启动的 live 目录里有残留的控制文件——halt.json、killSwitch、分 magic 的 pause、
+        风险否决文件（halt-risk-veto.json），另有全局 pause.json、活动的全平指令、全平指令的确认残件：各自
+        拒绝启动，输出里点名文件，零角色；文件原样留着（由维护流程处置，脚本不动它）。"""
+        data = _data_dir(tmp_path)
+        live = data / "live"
+        (live / relative).parent.mkdir(parents=True, exist_ok=True)
+        (live / relative).write_text(content, encoding="utf-8")
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+            proc = demo_launch(tmp_path, roles)
+            out = out_text(proc)
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"live 里有 {relative}，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: live 里有 halt.json，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225446.log', 'reconcile-all-20261130-225446.log.err', 'risk-account-20261130-225446.log', 'risk-account-20261130-225446.log.err', 'runner-902601-20261130-225446.log', 'runner-902601-20261130-225446.log.err', 'runner-902602-20261130-225446.log', 'runner-902602-20261130-225446.log.err', 'demo-run-Demo-20261130-225446.json', 'launcher 8908 还活着', 'launcher 10604 还活着', 'launcher 16884 还活着', 'launcher 19912 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref3\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref3\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref3\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref3\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.29 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref3\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225446.log
+E         启动 runner 902602 -> runner-902602-20261130-225446.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225446.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225446.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=ca56c72c32c9df1a0404032bae6ffb878f7c2e61d9ddf7ee643056d7da34d854
+E         evidence run-0/launcher.json sha256=eb012eb58d1ce86b8908fff607ef237ebd1e7ac422bb54bd5952208d61739a4a
+E         evidence run-0/instances.json sha256=101855c937336740f7bc545aa66acd18e218463e27d1f25cd9c5ebc915204947
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref3\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref3\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref3\demo\demo-run-Demo-20261130-225446.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref3\precheck-data\live\r
+E         un-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...446.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1447: AssertionError
+_ test_t225_fresh_demo_start_refuses_residual_control_files[halt-risk-veto.json] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref4')
+relative = 'halt-risk-veto.json', marker = 'halt-risk-veto.json', content = '{}'
+
+    @pytest.mark.parametrize("relative, marker, content", RESIDUE_FILES, ids=[row[0] for row in RESIDUE_FILES])
+    def test_t225_fresh_demo_start_refuses_residual_control_files(tmp_path, relative, marker, content):
+        """【351f4ab 上红】全新启动的 live 目录里有残留的控制文件——halt.json、killSwitch、分 magic 的 pause、
+        风险否决文件（halt-risk-veto.json），另有全局 pause.json、活动的全平指令、全平指令的确认残件：各自
+        拒绝启动，输出里点名文件，零角色；文件原样留着（由维护流程处置，脚本不动它）。"""
+        data = _data_dir(tmp_path)
+        live = data / "live"
+        (live / relative).parent.mkdir(parents=True, exist_ok=True)
+        (live / relative).write_text(content, encoding="utf-8")
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+            proc = demo_launch(tmp_path, roles)
+            out = out_text(proc)
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"live 里有 {relative}，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: live 里有 halt-risk-veto.json，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225456.log', 'reconcile-all-20261130-225456.log.err', 'risk-account-20261130-225456.log', 'risk-account-20261130-225456.log.err', 'runner-902601-20261130-225456.log', 'runner-902601-20261130-225456.log.err', 'runner-902602-20261130-225456.log', 'runner-902602-20261130-225456.log.err', 'demo-run-Demo-20261130-225456.json', 'launcher 8696 还活着', 'launcher 12144 还活着', 'launcher 15540 还活着', 'launcher 16416 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref4\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref4\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref4\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref4\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.29 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref4\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225456.log
+E         启动 runner 902602 -> runner-902602-20261130-225456.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225456.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225456.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=d8e466a55e7ea6cdddaedf8bb7a75dffaf88a566dd039bf327dc237c571ed9a4
+E         evidence run-0/launcher.json sha256=f20d912a0b8b671ddd81a78fffaa989df468c97ba1c0edec5478e59e3bcec587
+E         evidence run-0/instances.json sha256=f9e9a848e9d0f94f7f380a9d2132ee1004ec15c02fda7e30a2497c56b2aef408
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref4\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref4\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref4\demo\demo-run-Demo-20261130-225456.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref4\precheck-data\live\r
+E         un-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...456.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1447: AssertionError
+____ test_t225_fresh_demo_start_refuses_residual_control_files[killSwitch] ____
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref5')
+relative = 'killSwitch', marker = 'killSwitch', content = ''
+
+    @pytest.mark.parametrize("relative, marker, content", RESIDUE_FILES, ids=[row[0] for row in RESIDUE_FILES])
+    def test_t225_fresh_demo_start_refuses_residual_control_files(tmp_path, relative, marker, content):
+        """【351f4ab 上红】全新启动的 live 目录里有残留的控制文件——halt.json、killSwitch、分 magic 的 pause、
+        风险否决文件（halt-risk-veto.json），另有全局 pause.json、活动的全平指令、全平指令的确认残件：各自
+        拒绝启动，输出里点名文件，零角色；文件原样留着（由维护流程处置，脚本不动它）。"""
+        data = _data_dir(tmp_path)
+        live = data / "live"
+        (live / relative).parent.mkdir(parents=True, exist_ok=True)
+        (live / relative).write_text(content, encoding="utf-8")
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+            proc = demo_launch(tmp_path, roles)
+            out = out_text(proc)
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"live 里有 {relative}，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: live 里有 killSwitch，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225505.log', 'reconcile-all-20261130-225505.log.err', 'risk-account-20261130-225505.log', 'risk-account-20261130-225505.log.err', 'runner-902601-20261130-225505.log', 'runner-902601-20261130-225505.log.err', 'runner-902602-20261130-225505.log', 'runner-902602-20261130-225505.log.err', 'demo-run-Demo-20261130-225505.json', 'launcher 14512 还活着', 'launcher 16188 还活着', 'launcher 19816 还活着', 'launcher 19972 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref5\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref5\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref5\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref5\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.28 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref5\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225505.log
+E         启动 runner 902602 -> runner-902602-20261130-225505.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225505.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225505.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=106ee68a6d5bfa291517831430ed3effcdacbeeef1133554c8b60cf9339550b3
+E         evidence run-0/launcher.json sha256=7aaec419d388c42cc37dbfbab9a6c8be3c7c676090295fe889389c3e475f0833
+E         evidence run-0/instances.json sha256=ad76fa25df1c3d8a00fb8a0a6fe7e79e43aadc9714c45764e0f1d78deb0d3454
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref5\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref5\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref5\demo\demo-run-Demo-20261130-225505.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref5\precheck-data\live\r
+E         un-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...505.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1447: AssertionError
+_ test_t225_fresh_demo_start_refuses_residual_control_files[pause-902601.json] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref6')
+relative = 'pause-902601.json', marker = 'pause-902601.json'
+content = '{"paused": true, "reason": "left over"}'
+
+    @pytest.mark.parametrize("relative, marker, content", RESIDUE_FILES, ids=[row[0] for row in RESIDUE_FILES])
+    def test_t225_fresh_demo_start_refuses_residual_control_files(tmp_path, relative, marker, content):
+        """【351f4ab 上红】全新启动的 live 目录里有残留的控制文件——halt.json、killSwitch、分 magic 的 pause、
+        风险否决文件（halt-risk-veto.json），另有全局 pause.json、活动的全平指令、全平指令的确认残件：各自
+        拒绝启动，输出里点名文件，零角色；文件原样留着（由维护流程处置，脚本不动它）。"""
+        data = _data_dir(tmp_path)
+        live = data / "live"
+        (live / relative).parent.mkdir(parents=True, exist_ok=True)
+        (live / relative).write_text(content, encoding="utf-8")
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+            proc = demo_launch(tmp_path, roles)
+            out = out_text(proc)
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"live 里有 {relative}，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: live 里有 pause-902601.json，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225515.log', 'reconcile-all-20261130-225515.log.err', 'risk-account-20261130-225515.log', 'risk-account-20261130-225515.log.err', 'runner-902601-20261130-225515.log', 'runner-902601-20261130-225515.log.err', 'runner-902602-20261130-225515.log', 'runner-902602-20261130-225515.log.err', 'demo-run-Demo-20261130-225515.json', 'launcher 6860 还活着', 'launcher 7500 还活着', 'launcher 14624 还活着', 'launcher 20960 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref6\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref6\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref6\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref6\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.27 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref6\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225515.log
+E         启动 runner 902602 -> runner-902602-20261130-225515.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225515.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225515.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=0cf1dee0d2a0e4ef3609575f63d5261891733461e4fb9606d4ae880408e57a9e
+E         evidence run-0/launcher.json sha256=c3ebd34a03023bd6cfa73e1ba395e95d4c777a24dc90ba7ab11298ef93a70624
+E         evidence run-0/instances.json sha256=248e202e228b2fec818c6dd01c86e7075ee7bffb4b56b080d29eaf85ccedcc6a
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref6\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref6\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref6\demo\demo-run-Demo-20261130-225515.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref6\precheck-data\live\r
+E         un-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...515.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1447: AssertionError
+____ test_t225_fresh_demo_start_refuses_residual_control_files[pause.json] ____
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref7')
+relative = 'pause.json', marker = 'pause.json', content = '{"paused": true}'
+
+    @pytest.mark.parametrize("relative, marker, content", RESIDUE_FILES, ids=[row[0] for row in RESIDUE_FILES])
+    def test_t225_fresh_demo_start_refuses_residual_control_files(tmp_path, relative, marker, content):
+        """【351f4ab 上红】全新启动的 live 目录里有残留的控制文件——halt.json、killSwitch、分 magic 的 pause、
+        风险否决文件（halt-risk-veto.json），另有全局 pause.json、活动的全平指令、全平指令的确认残件：各自
+        拒绝启动，输出里点名文件，零角色；文件原样留着（由维护流程处置，脚本不动它）。"""
+        data = _data_dir(tmp_path)
+        live = data / "live"
+        (live / relative).parent.mkdir(parents=True, exist_ok=True)
+        (live / relative).write_text(content, encoding="utf-8")
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+            proc = demo_launch(tmp_path, roles)
+            out = out_text(proc)
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"live 里有 {relative}，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: live 里有 pause.json，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225524.log', 'reconcile-all-20261130-225524.log.err', 'risk-account-20261130-225524.log', 'risk-account-20261130-225524.log.err', 'runner-902601-20261130-225524.log', 'runner-902601-20261130-225524.log.err', 'runner-902602-20261130-225524.log', 'runner-902602-20261130-225524.log.err', 'demo-run-Demo-20261130-225524.json', 'launcher 3596 还活着', 'launcher 11040 还活着', 'launcher 13704 还活着', 'launcher 14348 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref7\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref7\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref7\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref7\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.27 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref7\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225524.log
+E         启动 runner 902602 -> runner-902602-20261130-225524.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225524.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225524.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=b7adbebeae0cbd5f7b93b16ae8dbf8bfce683f43d8f48988e44928bf3d58ba19
+E         evidence run-0/launcher.json sha256=6899faaa0ec223716776d88f1f2d183cfaac52b0c9dd283b79ed2d044bc9fa28
+E         evidence run-0/instances.json sha256=13df73f42b6249a37950bd3eb58d778f2171b5ed6fe481a5fac33b5719d45a38
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref7\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref7\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref7\demo\demo-run-Demo-20261130-225524.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref7\precheck-data\live\r
+E         un-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...524.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1447: AssertionError
+_ test_t225_fresh_demo_start_refuses_residual_control_files[commands/flatten.json] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref8')
+relative = 'commands/flatten.json'
+marker = 'commands\\flatten.json——活动全平指令（id 0f0f0f0f'
+content = '{"command": "flatten_all", "id": "0f0f0f0f", "reason": "drill", "ts": "2026-11-30T00:00:00+00:00"}'
+
+    @pytest.mark.parametrize("relative, marker, content", RESIDUE_FILES, ids=[row[0] for row in RESIDUE_FILES])
+    def test_t225_fresh_demo_start_refuses_residual_control_files(tmp_path, relative, marker, content):
+        """【351f4ab 上红】全新启动的 live 目录里有残留的控制文件——halt.json、killSwitch、分 magic 的 pause、
+        风险否决文件（halt-risk-veto.json），另有全局 pause.json、活动的全平指令、全平指令的确认残件：各自
+        拒绝启动，输出里点名文件，零角色；文件原样留着（由维护流程处置，脚本不动它）。"""
+        data = _data_dir(tmp_path)
+        live = data / "live"
+        (live / relative).parent.mkdir(parents=True, exist_ok=True)
+        (live / relative).write_text(content, encoding="utf-8")
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+            proc = demo_launch(tmp_path, roles)
+            out = out_text(proc)
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"live 里有 {relative}，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: live 里有 commands/flatten.json，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225534.log', 'reconcile-all-20261130-225534.log.err', 'risk-account-20261130-225534.log', 'risk-account-20261130-225534.log.err', 'runner-902601-20261130-225534.log', 'runner-902601-20261130-225534.log.err', 'runner-902602-20261130-225534.log', 'runner-902602-20261130-225534.log.err', 'demo-run-Demo-20261130-225534.json', 'launcher 572 还活着', 'launcher 15296 还活着', 'launcher 15872 还活着', 'launcher 17396 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref8\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref8\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref8\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref8\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.27 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref8\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225534.log
+E         启动 runner 902602 -> runner-902602-20261130-225534.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225534.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225534.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=b16e4d73f544a2ee309bd7fb153f118f0bcb4263d5117460f77ef6ddafe59e57
+E         evidence run-0/launcher.json sha256=e0420ac27ef7d56dc1e79563c531dcc147653ea8f2f7528f7bb588ce6a356e9a
+E         evidence run-0/instances.json sha256=c536ba17ee82e7f7fac1a704a74902fa11eb459570ce480354cc899c5a1f9f45
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref8\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref8\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref8\demo\demo-run-Demo-20261130-225534.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref8\precheck-data\live\r
+E         un-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...534.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1447: AssertionError
+_ test_t225_fresh_demo_start_refuses_residual_control_files[commands/flatten.ack-902601] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref9')
+relative = 'commands/flatten.ack-902601'
+marker = 'commands\\flatten.ack-902601'
+content = '{"magic": 902601, "id": "0f0f0f0f", "closed": 1, "ts": "2026-11-30T00:00:00+00:00"}'
+
+    @pytest.mark.parametrize("relative, marker, content", RESIDUE_FILES, ids=[row[0] for row in RESIDUE_FILES])
+    def test_t225_fresh_demo_start_refuses_residual_control_files(tmp_path, relative, marker, content):
+        """【351f4ab 上红】全新启动的 live 目录里有残留的控制文件——halt.json、killSwitch、分 magic 的 pause、
+        风险否决文件（halt-risk-veto.json），另有全局 pause.json、活动的全平指令、全平指令的确认残件：各自
+        拒绝启动，输出里点名文件，零角色；文件原样留着（由维护流程处置，脚本不动它）。"""
+        data = _data_dir(tmp_path)
+        live = data / "live"
+        (live / relative).parent.mkdir(parents=True, exist_ok=True)
+        (live / relative).write_text(content, encoding="utf-8")
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+            proc = demo_launch(tmp_path, roles)
+            out = out_text(proc)
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"live 里有 {relative}，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: live 里有 commands/flatten.ack-902601，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225543.log', 'reconcile-all-20261130-225543.log.err', 'risk-account-20261130-225543.log', 'risk-account-20261130-225543.log.err', 'runner-902601-20261130-225543.log', 'runner-902601-20261130-225543.log.err', 'runner-902602-20261130-225543.log', 'runner-902602-20261130-225543.log.err', 'demo-run-Demo-20261130-225543.json', 'launcher 4156 还活着', 'launcher 4244 还活着', 'launcher 12564 还活着', 'launcher 16920 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref9\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref9\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref9\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref9\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.27 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref9\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225543.log
+E         启动 runner 902602 -> runner-902602-20261130-225543.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225543.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225543.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=185bfead21d26a8477c945ce57839c3f3a9bccc8f196c07629e29551ccfff470
+E         evidence run-0/launcher.json sha256=f2f131b0dfa735dee2b1f159dbc2ee561fd090ee4379d4b57a95091bacb75d22
+E         evidence run-0/instances.json sha256=f8303901cbc1702b92cbaf23bab18542ef6578cd3cc6496444bc390fb7f2c67a
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref9\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref9\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref9\demo\demo-run-Demo-20261130-225543.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref9\precheck-data\live\r
+E         un-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...543.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1447: AssertionError
+________ test_t225_fresh_demo_start_refuses_a_corrupt_flatten_command _________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref10')
+
+    def test_t225_fresh_demo_start_refuses_a_corrupt_flatten_command(tmp_path):
+        """【351f4ab 上红】live\\commands\\flatten.json 不是合法 JSON。执行器把读不出的指令当成"要全平"
+        （一启动就全平），所以按有残留处理：拒绝启动，输出里点名文件并说明这一点；零角色、零交易请求。"""
+        data = _data_dir(tmp_path)
+        (data / "live" / "commands").mkdir(parents=True)
+        (data / "live" / "commands" / "flatten.json").write_text("{ not json !!", encoding="utf-8")
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+            proc = demo_launch(tmp_path, roles)
+            out, queries = out_text(proc), roles.queries()
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"坏的全平指令在，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: 坏的全平指令在，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225553.log', 'reconcile-all-20261130-225553.log.err', 'risk-account-20261130-225553.log', 'risk-account-20261130-225553.log.err', 'runner-902601-20261130-225553.log', 'runner-902601-20261130-225553.log.err', 'runner-902602-20261130-225553.log', 'runner-902602-20261130-225553.log.err', 'demo-run-Demo-20261130-225553.json', 'launcher 2636 还活着', 'launcher 9024 还活着', 'launcher 12468 还活着', 'launcher 17148 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref10\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref10\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref10\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref10\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 71.79 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref10\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225553.log
+E         启动 runner 902602 -> runner-902602-20261130-225553.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225553.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225553.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=5b93ce2875d61c0c0376031ebff534d408905898bfa8674087a4db71da5e8470
+E         evidence run-0/launcher.json sha256=c49e614bce7a4d9ff9ac59a4206045b2eaecbbdf7785bbffa640fc4723fc0cc4
+E         evidence run-0/instances.json sha256=a4e2dd18d3887d79585f47f0f6b516f6d262ed9acb66e9fe72269cc26e6c2de0
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref10\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref10\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref10\demo\demo-run-Demo-20261130-225553.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref10\precheck-data\li
+E         ve\run-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...553.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1465: AssertionError
+_ test_t225_fresh_demo_start_refuses_when_the_account_cannot_be_read[positions] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref11')
+failed = 'positions'
+
+    @pytest.mark.parametrize("failed", ["positions", "pending_orders"])
+    def test_t225_fresh_demo_start_refuses_when_the_account_cannot_be_read(tmp_path, failed):
+        """【351f4ab 上红】持仓明细 / 活动挂单明细查不出来（假网关抛连接类异常）：查不了不等于空，拒绝启动
+        并说明是读不出来；零角色、零交易请求。"""
+        data = _data_dir(tmp_path)
+        book = account_book(tmp_path / "account.json", fail=[failed])
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+            proc = demo_launch(tmp_path, roles)
+            out, queries = out_text(proc), roles.queries()
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"{failed} 查不出来，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: positions 查不出来，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225603.log', 'reconcile-all-20261130-225603.log.err', 'risk-account-20261130-225603.log', 'risk-account-20261130-225603.log.err', 'runner-902601-20261130-225603.log', 'runner-902601-20261130-225603.log.err', 'runner-902602-20261130-225603.log', 'runner-902602-20261130-225603.log.err', 'demo-run-Demo-20261130-225603.json', 'launcher 3936 还活着', 'launcher 7296 还活着', 'launcher 17340 还活着', 'launcher 17856 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref11\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref11\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref11\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref11\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 71.77 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref11\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225603.log
+E         启动 runner 902602 -> runner-902602-20261130-225603.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225603.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225603.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=a3d8165749eb086d419368e7b9d3bff05828ab7da90197750ff9d07a9a1e233f
+E         evidence run-0/launcher.json sha256=a7d902d871e3076984ce4a14870728d3a45dcb34fea8e27658b36f2e10cf83e3
+E         evidence run-0/instances.json sha256=b26d096f181febdf0fb32b74c3820edd8d75804dc88521bec31f1b028bef6e81
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref11\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref11\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref11\demo\demo-run-Demo-20261130-225603.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref11\precheck-data\li
+E         ve\run-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...603.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1482: AssertionError
+_ test_t225_fresh_demo_start_refuses_when_the_account_cannot_be_read[pending_orders] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_demo_start_ref12')
+failed = 'pending_orders'
+
+    @pytest.mark.parametrize("failed", ["positions", "pending_orders"])
+    def test_t225_fresh_demo_start_refuses_when_the_account_cannot_be_read(tmp_path, failed):
+        """【351f4ab 上红】持仓明细 / 活动挂单明细查不出来（假网关抛连接类异常）：查不了不等于空，拒绝启动
+        并说明是读不出来；零角色、零交易请求。"""
+        data = _data_dir(tmp_path)
+        book = account_book(tmp_path / "account.json", fail=[failed])
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+            proc = demo_launch(tmp_path, roles)
+            out, queries = out_text(proc), roles.queries()
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"{failed} 查不出来，全新启动却起了角色：{traces}\n" + out
+E       AssertionError: pending_orders 查不出来，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225612.log', 'reconcile-all-20261130-225612.log.err', 'risk-account-20261130-225612.log', 'risk-account-20261130-225612.log.err', 'runner-902601-20261130-225612.log', 'runner-902601-20261130-225612.log.err', 'runner-902602-20261130-225612.log', 'runner-902602-20261130-225612.log.err', 'demo-run-Demo-20261130-225612.json', 'launcher 14288 还活着', 'launcher 16216 还活着', 'launcher 18556 还活着', 'launcher 19204 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_fresh_demo_start_ref12\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_demo_star
+E         t_ref12\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_demo_start
+E         _ref12\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_demo_start_
+E         ref12\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.45 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_demo_start_ref12\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225612.log
+E         启动 runner 902602 -> runner-902602-20261130-225612.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225612.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225612.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=3dfe3b83e2114b30eb8af31ef3272400b9d70c5b4456ad5214fd9e34c247b6c7
+E         evidence run-0/launcher.json sha256=66325fa62bfac928dc70d2e35aee8b71e0609e7a3bf98afcedd28fd3267c54d7
+E         evidence run-0/instances.json sha256=ee61ee4034b7a66112318a28ddaa93159dff4b1a4ea812709446e35abb1f6b6d
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fresh_d
+E         emo_start_ref12\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_demo_start_ref12\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_demo_start_ref12\demo\demo-run-Demo-20261130-225612.json；运行窗：<pytest 临时目录>\test_t225_fresh_demo_start_ref12\precheck-data\li
+E         ve\run-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...612.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1482: AssertionError
+_______ test_t225_fresh_paper_soak_start_refuses_residual_control_files _______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_fresh_paper_soak_sta0')
+
+    def test_t225_fresh_paper_soak_start_refuses_residual_control_files(tmp_path):
+        """【351f4ab 上红】残留控制文件的核对不连终端，两种模式的全新启动都做：PaperSoak 的新 live 目录里
+        有 killSwitch 也拒绝启动，零角色。"""
+        data = _data_dir(tmp_path)
+        (data / "live").mkdir(parents=True)
+        (data / "live" / "killSwitch").write_text("", encoding="utf-8")
+        with fake_roles(tmp_path, data) as roles:
+            proc = launch(tmp_path, roles)
+            out = out_text(proc)
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"live 里有 killSwitch，PaperSoak 的全新启动却起了角色：{traces}\n" + out
+E       AssertionError: live 里有 killSwitch，PaperSoak 的全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225622.log', 'reconcile-all-20261130-225622.log.err', 'risk-account-20261130-225622.log', 'risk-account-20261130-225622.log.err', 'runner-902601-20261130-225622.log', 'runner-902601-20261130-225622.log.err', 'runner-902602-20261130-225622.log', 'runner-902602-20261130-225622.log.err', 'demo-run-PaperSoak-20261130-225622.json', 'launcher 1428 还活着', 'launcher 2820 还活着', 'launcher 15076 还活着', 'launcher 19556 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_fresh_paper_soa
+E         k_sta0\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_fresh_paper_soak
+E         _sta0\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_fresh_paper_soak_
+E         sta0\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.44 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_fresh_paper_soak_sta0\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E         
+E         == 启动模拟盘进程（PaperSoak：--paper 影子券商，绝不连真实下单通道） ==
+E         启动 runner 902601 -> runner-902601-20261130-225622.log
+E         启动 runner 902602 -> runner-902602-20261130-225622.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225622.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225622.log
+E         
+E         模式 PaperSoak：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_fr
+E         esh_paper_soak_sta0\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_fresh_paper_soak_sta0\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_fresh_paper_soak_sta0\demo\demo-run-PaperSoak-20261130-225622.json；运行窗：<pytest 临时目录>\test_t225_fresh_paper_soak_sta0\precheck-d
+E         ata\live\run-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...622.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1501: AssertionError
+_________ test_t225_precheck_with_the_gateway_refuses_a_dirty_account _________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_precheck_with_the_ga0')
+
+    def test_t225_precheck_with_the_gateway_refuses_a_dirty_account(tmp_path):
+        """【351f4ab 上红】带网关的 -PrecheckOnly（假网关）是正式启动的预演：账户里有本配置 magic 的持仓，
+        预检不过（退出码 1），点名 magic。"""
+        data = _data_dir(tmp_path)
+        book = account_book(tmp_path / "account.json", positions=[held(MAGIC)])
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+            proc = demo_precheck(tmp_path, roles)
+            out, queries = out_text(proc), roles.queries()
+            traces = started_roles(data, tmp_path / "demo")
+        assert traces == [], traces
+>       assert proc.returncode == 1, "账户里有持仓，预检却通过了\n" + _diag(proc)
+E       AssertionError: 账户里有持仓，预检却通过了
+E         rc=0
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_precheck_with_the_ga0\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_precheck_with_t
+E         he_ga0\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_precheck_with_th
+E         e_ga0\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_precheck_with_the
+E         _ga0\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.44 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_precheck_with_the_ga0\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == -PrecheckOnly：检查完成，不启动任何进程 ==
+E         未发现存活实例（各 magic/角色当前无运行中的进程）。
+E         
+E       assert 0 == 1
+E        +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...7\xa0\xe8\xbf\x90\xe8\xa1\x8c\xe4\xb8\xad\xe7\x9a\x84\xe8\xbf\x9b\xe7\xa8\x8b\xef\xbc\x89\xe3\x80\x82\r\n', stderr=b'').returncode
+
+tests\test_demo_run_ps1.py:1516: AssertionError
+_ test_t225_offline_precheck_reports_the_account_as_unchecked_and_still_scans_the_live_dir _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_offline_precheck_rep0')
+
+    def test_t225_offline_precheck_reports_the_account_as_unchecked_and_still_scans_the_live_dir(tmp_path):
+        """【351f4ab 上红】runbook §6.8 第 2 步的离线预检（-PrecheckOnly + -SkipGatewayCheck）不连终端：
+        残留控制文件那部分照样核对；账户那一项只能报告"账户未查"，不能写成通过。退出码仍是 0——T51 的
+        契约：离线那部分过了，到了等待网关的边界。往 live 里放一个 halt.json 再跑：退出码 1，点名文件。"""
+        args = ("-ConfigDir", str(two_magics(tmp_path)), "-LogDir", str(tmp_path / "demo"),
+                "-PythonExe", sys.executable, *precheck_artifact_args(tmp_path),
+                "-SkipGatewayCheck", "-PrecheckOnly")
+        proc = run_ps1("-Mode", "Demo", *args)
+        out = out_text(proc)
+        assert proc.returncode == 0, _diag(proc)
+        said = flat(out)
+>       assert "账户未查" in said and "gateway skipped" in said, out
+E       AssertionError: == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_offline_prechec
+E         k_rep0\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_offline_precheck
+E         _rep0\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_offline_precheck_
+E         rep0\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.44 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_offline_precheck_rep0\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检（-SkipGatewayCheck）：保险丝源码语法/字节检查，不连终端 ==
+E           [OK] DEMO 保险丝源码语法检查通过（sha256=f43448f026f6698ce39544d8207ddf21e6b4b331ed3d5c879b1b2730e2b83213，与脚本内原文逐字节一致）
+E           [!]  网关连通检查已跳过（gateway skipped，-SkipGatewayCheck）：到达等待网关边界、未跨越——实际启动必须完整预检（账户为模拟盘 + 逐品种报价）。
+E         
+E         == -PrecheckOnly：检查完成，不启动任何进程 ==
+E         未发现存活实例（各 magic/角色当前无运行中的进程）。
+E         
+E       assert ('账户未查' in '== 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==  [OK] Python 解释器可用：<主工作区>...ipGatewayCheck）：到达等待网关边界、未跨越——实际启动必须完整预检（账户为模拟盘 + 逐品种报价）。== -PrecheckOnly：检查完成，不启动任何进程 ==未发现存活实例（各 magic/角色当前无运行中的进程）。')
+
+tests\test_demo_run_ps1.py:1534: AssertionError
+_________ test_t225_settled_execution_journal_is_still_a_fresh_start __________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_settled_execution_jo0')
+
+    def test_t225_settled_execution_journal_is_still_a_fresh_start(tmp_path):
+        """【351f4ab 上红】执行日志里只有已经有终态的决策（pending → rejected）：没有待恢复的条目，仍是全新
+        启动——账户里有本 magic 的持仓照样拒绝，零角色。"""
+        data = _data_dir(tmp_path)
+        write_journal(data, MAGIC, journal_row(), journal_row(status="rejected"))
+        book = account_book(tmp_path / "account.json", positions=[held(MAGIC)])
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+            proc = demo_launch(tmp_path, roles)
+            out = out_text(proc)
+            traces = started_roles(data, tmp_path / "demo")
+>       assert traces == [], f"执行日志没有未决项，账户里有持仓，却起了角色：{traces}\n" + out
+E       AssertionError: 执行日志没有未决项，账户里有持仓，却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-225642.log', 'reconcile-all-20261130-225642.log.err', 'risk-account-20261130-225642.log', 'risk-account-20261130-225642.log.err', 'runner-902601-20261130-225642.log', 'runner-902601-20261130-225642.log.err', 'runner-902602-20261130-225642.log', 'runner-902602-20261130-225642.log.err', 'demo-run-Demo-20261130-225642.json', 'launcher 4756 还活着', 'launcher 7392 还活着', 'launcher 9932 还活着', 'launcher 18236 还活着']
+E         == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_settled_execution_jo0\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_settled_executi
+E         on_jo0\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_settled_executio
+E         n_jo0\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_settled_execution
+E         _jo0\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.43 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_settled_execution_jo0\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E         启动 runner 902601 -> runner-902601-20261130-225642.log
+E         启动 runner 902602 -> runner-902602-20261130-225642.log
+E         等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready runner 902601
+E           [OK] role-ready runner 902602
+E         启动 risk account -> risk-account-20261130-225642.log
+E         等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E           [OK] role-ready risk
+E         启动 reconcile all -> reconcile-all-20261130-225642.log
+E         
+E         == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E         evidence run-0/manifest.json sha256=cb52129411342827ab4f0f8a733a2f10b4c2486b340db1244c44c6f571b69dcb
+E         evidence run-0/launcher.json sha256=66cceebdd31791a2f2e09424f23530298d8302795328966d7013875c5b2f957d
+E         evidence run-0/instances.json sha256=8bdde339f41203e33ff361bfd0865a7b4f5dd6119bd3b19206cbf0918fbac421
+E         
+E         模式 Demo：本次新启动 4 个进程（登记表：<pytest 临时目录>\test_t225_settled
+E         _execution_jo0\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t225_settled_execution_jo0\demo\pids.txt；运行清单：<pytest 临时目录>\test_t225_settled_execution_jo0\demo\demo-run-Demo-20261130-225642.json；运行窗：<pytest 临时目录>\test_t225_settled_execution_jo0\precheck-data\live\r
+E         un-manifest.json）
+E         停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E         停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E         日常检查        ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E         阶段 F 验收     ：<venv>\Scripts\python.exe 
+E         scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E         
+E       assert ['instances.j...642.log', ...] == []
+E         
+E         Left contains 16 more items, first extra item: 'instances.json'
+E         Use -v to get more diff
+
+tests\test_demo_run_ps1.py:1556: AssertionError
+_ test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[pending-pending 1] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_an_unsettled_executi0')
+what = 'pending', expected = 'pending 1'
+
+    @pytest.mark.parametrize("what, expected", [
+        ("pending", "pending 1"), ("sent", "sent 1"), ("unknown", "unknown 1"),
+        ("torn", "撕裂/损坏行 1"), ("unreadable", "读不出来")])
+    def test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start(
+            tmp_path, what, expected):
+        """【351f4ab 上红】live 里没有登记，但本次配置的 magic 的执行日志里有待恢复的条目——没有终态的
+        pending、发出后没有回音的 sent、结果未知的 unknown、撕裂 / 损坏的行、整个文件读不出来——不是全新
+        启动，是恢复路径（执行器启动时核对这些未决执行）：预检不做账户验空，账户里有本 magic 的仓位也不拦，
+        输出里点名文件和原因。"""
+        data = _data_dir(tmp_path)
+        journal = data / "live" / f"execution-journal-{MAGIC}.jsonl"
+        if what == "unreadable":
+            journal.mkdir(parents=True)             # 名字被一个目录占着：读不出来
+        else:
+            write_journal(data, MAGIC, *{
+                "pending": [journal_row()],
+                "sent": [journal_row(), journal_row(status="sent")],
+                "unknown": [journal_row(), journal_row(status="unknown")],
+                "torn": [journal_row(), "{ not json !!"]}[what])
+        book = account_book(tmp_path / "account.json", positions=[held(MAGIC)])
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+            proc = demo_precheck(tmp_path, roles)
+            out, queries = out_text(proc), roles.queries()
+        assert proc.returncode == 0, f"执行日志里有 {what}：恢复路径的预检没过\n" + _diag(proc)
+        said = flat(out)
+>       assert "不是全新启动" in said and f"execution-journal-{MAGIC}.jsonl" in said and expected in said, out
+E       AssertionError: == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_an_unsettled_executi0\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_an_unsettled_ex
+E         ecuti0\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_an_unsettled_exe
+E         cuti0\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_an_unsettled_exec
+E         uti0\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.43 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_an_unsettled_executi0\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == -PrecheckOnly：检查完成，不启动任何进程 ==
+E         未发现存活实例（各 magic/角色当前无运行中的进程）。
+E         
+E       assert ('不是全新启动' in '== 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==  [OK] Python 解释器可用：<主工作区>...拟盘，USD 余额 0.0 服务器 <假服务器>）OK XAUUSD 报价 bid=3600.0 ask=3600.1== -PrecheckOnly：检查完成，不启动任何进程 ==未发现存活实例（各 magic/角色当前无运行中的进程）。')
+
+tests\test_demo_run_ps1.py:1586: AssertionError
+_ test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[sent-sent 1] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_an_unsettled_executi1')
+what = 'sent', expected = 'sent 1'
+
+    @pytest.mark.parametrize("what, expected", [
+        ("pending", "pending 1"), ("sent", "sent 1"), ("unknown", "unknown 1"),
+        ("torn", "撕裂/损坏行 1"), ("unreadable", "读不出来")])
+    def test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start(
+            tmp_path, what, expected):
+        """【351f4ab 上红】live 里没有登记，但本次配置的 magic 的执行日志里有待恢复的条目——没有终态的
+        pending、发出后没有回音的 sent、结果未知的 unknown、撕裂 / 损坏的行、整个文件读不出来——不是全新
+        启动，是恢复路径（执行器启动时核对这些未决执行）：预检不做账户验空，账户里有本 magic 的仓位也不拦，
+        输出里点名文件和原因。"""
+        data = _data_dir(tmp_path)
+        journal = data / "live" / f"execution-journal-{MAGIC}.jsonl"
+        if what == "unreadable":
+            journal.mkdir(parents=True)             # 名字被一个目录占着：读不出来
+        else:
+            write_journal(data, MAGIC, *{
+                "pending": [journal_row()],
+                "sent": [journal_row(), journal_row(status="sent")],
+                "unknown": [journal_row(), journal_row(status="unknown")],
+                "torn": [journal_row(), "{ not json !!"]}[what])
+        book = account_book(tmp_path / "account.json", positions=[held(MAGIC)])
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+            proc = demo_precheck(tmp_path, roles)
+            out, queries = out_text(proc), roles.queries()
+        assert proc.returncode == 0, f"执行日志里有 {what}：恢复路径的预检没过\n" + _diag(proc)
+        said = flat(out)
+>       assert "不是全新启动" in said and f"execution-journal-{MAGIC}.jsonl" in said and expected in said, out
+E       AssertionError: == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_an_unsettled_executi1\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_an_unsettled_ex
+E         ecuti1\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_an_unsettled_exe
+E         cuti1\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_an_unsettled_exec
+E         uti1\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.43 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_an_unsettled_executi1\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == -PrecheckOnly：检查完成，不启动任何进程 ==
+E         未发现存活实例（各 magic/角色当前无运行中的进程）。
+E         
+E       assert ('不是全新启动' in '== 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==  [OK] Python 解释器可用：<主工作区>...拟盘，USD 余额 0.0 服务器 <假服务器>）OK XAUUSD 报价 bid=3600.0 ask=3600.1== -PrecheckOnly：检查完成，不启动任何进程 ==未发现存活实例（各 magic/角色当前无运行中的进程）。')
+
+tests\test_demo_run_ps1.py:1586: AssertionError
+_ test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[unknown-unknown 1] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_an_unsettled_executi2')
+what = 'unknown', expected = 'unknown 1'
+
+    @pytest.mark.parametrize("what, expected", [
+        ("pending", "pending 1"), ("sent", "sent 1"), ("unknown", "unknown 1"),
+        ("torn", "撕裂/损坏行 1"), ("unreadable", "读不出来")])
+    def test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start(
+            tmp_path, what, expected):
+        """【351f4ab 上红】live 里没有登记，但本次配置的 magic 的执行日志里有待恢复的条目——没有终态的
+        pending、发出后没有回音的 sent、结果未知的 unknown、撕裂 / 损坏的行、整个文件读不出来——不是全新
+        启动，是恢复路径（执行器启动时核对这些未决执行）：预检不做账户验空，账户里有本 magic 的仓位也不拦，
+        输出里点名文件和原因。"""
+        data = _data_dir(tmp_path)
+        journal = data / "live" / f"execution-journal-{MAGIC}.jsonl"
+        if what == "unreadable":
+            journal.mkdir(parents=True)             # 名字被一个目录占着：读不出来
+        else:
+            write_journal(data, MAGIC, *{
+                "pending": [journal_row()],
+                "sent": [journal_row(), journal_row(status="sent")],
+                "unknown": [journal_row(), journal_row(status="unknown")],
+                "torn": [journal_row(), "{ not json !!"]}[what])
+        book = account_book(tmp_path / "account.json", positions=[held(MAGIC)])
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+            proc = demo_precheck(tmp_path, roles)
+            out, queries = out_text(proc), roles.queries()
+        assert proc.returncode == 0, f"执行日志里有 {what}：恢复路径的预检没过\n" + _diag(proc)
+        said = flat(out)
+>       assert "不是全新启动" in said and f"execution-journal-{MAGIC}.jsonl" in said and expected in said, out
+E       AssertionError: == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_an_unsettled_executi2\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_an_unsettled_ex
+E         ecuti2\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_an_unsettled_exe
+E         cuti2\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_an_unsettled_exec
+E         uti2\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.42 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_an_unsettled_executi2\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == -PrecheckOnly：检查完成，不启动任何进程 ==
+E         未发现存活实例（各 magic/角色当前无运行中的进程）。
+E         
+E       assert ('不是全新启动' in '== 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==  [OK] Python 解释器可用：<主工作区>...拟盘，USD 余额 0.0 服务器 <假服务器>）OK XAUUSD 报价 bid=3600.0 ask=3600.1== -PrecheckOnly：检查完成，不启动任何进程 ==未发现存活实例（各 magic/角色当前无运行中的进程）。')
+
+tests\test_demo_run_ps1.py:1586: AssertionError
+_ test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[torn-\u6495\u88c2/\u635f\u574f\u884c 1] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_an_unsettled_executi3')
+what = 'torn', expected = '撕裂/损坏行 1'
+
+    @pytest.mark.parametrize("what, expected", [
+        ("pending", "pending 1"), ("sent", "sent 1"), ("unknown", "unknown 1"),
+        ("torn", "撕裂/损坏行 1"), ("unreadable", "读不出来")])
+    def test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start(
+            tmp_path, what, expected):
+        """【351f4ab 上红】live 里没有登记，但本次配置的 magic 的执行日志里有待恢复的条目——没有终态的
+        pending、发出后没有回音的 sent、结果未知的 unknown、撕裂 / 损坏的行、整个文件读不出来——不是全新
+        启动，是恢复路径（执行器启动时核对这些未决执行）：预检不做账户验空，账户里有本 magic 的仓位也不拦，
+        输出里点名文件和原因。"""
+        data = _data_dir(tmp_path)
+        journal = data / "live" / f"execution-journal-{MAGIC}.jsonl"
+        if what == "unreadable":
+            journal.mkdir(parents=True)             # 名字被一个目录占着：读不出来
+        else:
+            write_journal(data, MAGIC, *{
+                "pending": [journal_row()],
+                "sent": [journal_row(), journal_row(status="sent")],
+                "unknown": [journal_row(), journal_row(status="unknown")],
+                "torn": [journal_row(), "{ not json !!"]}[what])
+        book = account_book(tmp_path / "account.json", positions=[held(MAGIC)])
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+            proc = demo_precheck(tmp_path, roles)
+            out, queries = out_text(proc), roles.queries()
+        assert proc.returncode == 0, f"执行日志里有 {what}：恢复路径的预检没过\n" + _diag(proc)
+        said = flat(out)
+>       assert "不是全新启动" in said and f"execution-journal-{MAGIC}.jsonl" in said and expected in said, out
+E       AssertionError: == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_an_unsettled_executi3\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_an_unsettled_ex
+E         ecuti3\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_an_unsettled_exe
+E         cuti3\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_an_unsettled_exec
+E         uti3\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.42 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_an_unsettled_executi3\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == -PrecheckOnly：检查完成，不启动任何进程 ==
+E         未发现存活实例（各 magic/角色当前无运行中的进程）。
+E         
+E       assert ('不是全新启动' in '== 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==  [OK] Python 解释器可用：<主工作区>...拟盘，USD 余额 0.0 服务器 <假服务器>）OK XAUUSD 报价 bid=3600.0 ask=3600.1== -PrecheckOnly：检查完成，不启动任何进程 ==未发现存活实例（各 magic/角色当前无运行中的进程）。')
+
+tests\test_demo_run_ps1.py:1586: AssertionError
+_ test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[unreadable-\u8bfb\u4e0d\u51fa\u6765] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_t225_an_unsettled_executi4')
+what = 'unreadable', expected = '读不出来'
+
+    @pytest.mark.parametrize("what, expected", [
+        ("pending", "pending 1"), ("sent", "sent 1"), ("unknown", "unknown 1"),
+        ("torn", "撕裂/损坏行 1"), ("unreadable", "读不出来")])
+    def test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start(
+            tmp_path, what, expected):
+        """【351f4ab 上红】live 里没有登记，但本次配置的 magic 的执行日志里有待恢复的条目——没有终态的
+        pending、发出后没有回音的 sent、结果未知的 unknown、撕裂 / 损坏的行、整个文件读不出来——不是全新
+        启动，是恢复路径（执行器启动时核对这些未决执行）：预检不做账户验空，账户里有本 magic 的仓位也不拦，
+        输出里点名文件和原因。"""
+        data = _data_dir(tmp_path)
+        journal = data / "live" / f"execution-journal-{MAGIC}.jsonl"
+        if what == "unreadable":
+            journal.mkdir(parents=True)             # 名字被一个目录占着：读不出来
+        else:
+            write_journal(data, MAGIC, *{
+                "pending": [journal_row()],
+                "sent": [journal_row(), journal_row(status="sent")],
+                "unknown": [journal_row(), journal_row(status="unknown")],
+                "torn": [journal_row(), "{ not json !!"]}[what])
+        book = account_book(tmp_path / "account.json", positions=[held(MAGIC)])
+        with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+            proc = demo_precheck(tmp_path, roles)
+            out, queries = out_text(proc), roles.queries()
+        assert proc.returncode == 0, f"执行日志里有 {what}：恢复路径的预检没过\n" + _diag(proc)
+        said = flat(out)
+>       assert "不是全新启动" in said and f"execution-journal-{MAGIC}.jsonl" in said and expected in said, out
+E       AssertionError: == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E           [OK] Python 
+E         解释器可用：<venv>\Scripts\python.exe
+E           [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E         st_t225_an_unsettled_executi4\gateway.json
+E           [OK] 点差模型缓存存在：<pytest 临时目录>\test_t225_an_unsettled_ex
+E         ecuti4\precheck-spread.json
+E           [OK] 研究库缓存存在：<pytest 临时目录>\test_t225_an_unsettled_exe
+E         cuti4\precheck-research.json
+E           [OK] 合约快照存在：<pytest 临时目录>\test_t225_an_unsettled_exec
+E         uti4\precheck-data\specs\latest.json
+E           [OK] 会话配置存在：<父提交检出>\config\sessions.toml
+E           [OK] 风控配置存在：config/risk.toml
+E           [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+E         dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+E         sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+E           [OK] 磁盘剩余 72.42 GB ≥ 5 GB（盘 C:）
+E           [OK] 配置目录 
+E         <pytest 临时目录>\test_t225_an_unsettled_executi4\configs 
+E         有 2 个 .toml
+E           [OK] 配置解析器存在：scripts/config_check.py
+E           [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+E           [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+E           [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E           [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E         
+E         == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E         OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+E         OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E         
+E         == -PrecheckOnly：检查完成，不启动任何进程 ==
+E         未发现存活实例（各 magic/角色当前无运行中的进程）。
+E         
+E       assert ('不是全新启动' in '== 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==  [OK] Python 解释器可用：<主工作区>...拟盘，USD 余额 0.0 服务器 <假服务器>）OK XAUUSD 报价 bid=3600.0 ask=3600.1== -PrecheckOnly：检查完成，不启动任何进程 ==未发现存活实例（各 magic/角色当前无运行中的进程）。')
+
+tests\test_demo_run_ps1.py:1586: AssertionError
+_ test_t225_launcher_gates_a_fresh_start_inside_the_lock_before_the_first_role _
+
+    def test_t225_launcher_gates_a_fresh_start_inside_the_lock_before_the_first_role():
+        """【351f4ab 上红】静态钉：全新启动的三件事——判定（登记 + 执行日志的未决项）、账户验空（保险丝
+        源码里的 positions() / pending_orders()，不带品种 = 全品种）、残留控制文件清单——都在 instances.lock
+        独占之后、第一个角色（Start-DemoProcess "runner"）之前；验空只在全新启动的参数里才带
+        （--account-empty），恢复 / 重启路径不带；离线分支报告账户未查。"""
+        src = SCRIPT.read_text(encoding="utf-8-sig")
+        lock = src.index("[IO.FileShare]::None")
+>       judged = src.index("全新启动（T225）")
+                 ^^^^^^^^^^^^^^^^^^^^^^^
+E       ValueError: substring not found
+
+tests\test_demo_run_ps1.py:1703: ValueError
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_a_hedged_pair_of_the_configured_magic
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_a_pending_order_or_another_magics_position[pending-order]
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_a_pending_order_or_another_magics_position[other-magic]
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_residual_control_files[halt.json]
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_residual_control_files[halt-risk-veto.json]
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_residual_control_files[killSwitch]
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_residual_control_files[pause-902601.json]
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_residual_control_files[pause.json]
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_residual_control_files[commands/flatten.json]
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_residual_control_files[commands/flatten.ack-902601]
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_a_corrupt_flatten_command
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_when_the_account_cannot_be_read[positions]
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_when_the_account_cannot_be_read[pending_orders]
+FAILED tests/test_demo_run_ps1.py::test_t225_fresh_paper_soak_start_refuses_residual_control_files
+FAILED tests/test_demo_run_ps1.py::test_t225_precheck_with_the_gateway_refuses_a_dirty_account
+FAILED tests/test_demo_run_ps1.py::test_t225_offline_precheck_reports_the_account_as_unchecked_and_still_scans_the_live_dir
+FAILED tests/test_demo_run_ps1.py::test_t225_settled_execution_journal_is_still_a_fresh_start
+FAILED tests/test_demo_run_ps1.py::test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[pending-pending 1]
+FAILED tests/test_demo_run_ps1.py::test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[sent-sent 1]
+FAILED tests/test_demo_run_ps1.py::test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[unknown-unknown 1]
+FAILED tests/test_demo_run_ps1.py::test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[torn-\u6495\u88c2/\u635f\u574f\u884c 1]
+FAILED tests/test_demo_run_ps1.py::test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[unreadable-\u8bfb\u4e0d\u51fa\u6765]
+FAILED tests/test_demo_run_ps1.py::test_t225_launcher_gates_a_fresh_start_inside_the_lock_before_the_first_role
+23 failed, 3 passed, 54 deselected in 252.44s (0:04:12)
+RC=1
+END=2026-11-30T14:58:22Z

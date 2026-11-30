@@ -1,0 +1,486 @@
+T225 独立评审：探针的输出
+==========================
+日期：2026-11-30
+审计者：独立评审子代理（模型 GLM-5.4，ZCode），没有参与实现
+这些探针补的是测试没有盖到的地方。全部经 tests/test_demo_run_ps1.py 自己的夹具（fake_roles、account_book、
+demo_precheck / demo_launch / launch、out_text、flat）跑 scripts/demo_run.ps1：Demo 的网关是假网关（账户台账给持仓和
+挂单明细），角色是假角色；除 P20（PaperSoak）、P21（Demo）是正式启动（经真的 Start-Process 起假角色）以外都是
+-PrecheckOnly，不起角色、不连终端。不是 pytest，是一次一个进程的 Python 脚本（-I -B），脚本本身留在评审临时目录里，不入库。
+环境同前（PYTHONUTF8=1 给子进程；解释器是主工作区的 .venv，只执行）。
+
+一、<工作树>（被评审的提交 5e0431c）上的预检探针，22 段，加 P2 重跑的一段。每段：用例名、退出码，启动器输出里和 T225
+    有关的行（控制台宽度折行的各自成行；用例名里带"账户""残留"的，路径里那几个字也让几行不相干的输出被选了进来，原样留着），
+    假网关被问过的查询（[事件, 品种, 张数, 是否失败]；品种 null = 不带品种 = 全品种），最后一行是我对输出的判读。
+二、执行器的 _journal_refresh（src/mt5live/executor.py）和启动器的 Get-UnsettledJournal 的差分：42 个解释日志文件各算一遍。
+    执行器一侧在进程内直接调 LiveExecutor._journal_refresh（没有适配器，不连终端；导入 mt5live.executor 之后
+    sys.modules 里没有 MetaTrader5——另行核对过，见评审记录 §13）；启动器一侧只把脚本里的两个纯函数取出来在子 PowerShell
+    里求值（journal_ps.ps1），不运行 demo_run.ps1 本身。
+三、两处存活的变异下再跑探针（在 <变异工作树> 里应用变异、跑完还原）。
+四、卫生检索的输出（对 351f4ab..5e0431c 的新增行和两份实现者存档）。
+
+一、<工作树> 上的预检探针（22 段）
+BEGIN=2026-11-30T15:56:10Z WT=<工作树>
+--- P3a-空登记+有仓: rc=1
+    | 全新启动（T225）：<临时目录>\p-P3a-空登记+有仓-56ztoe06\precheck-data\live
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 1 张、活动挂单 0 张
+    | FAIL 全新启动的账户不是空的：全账户应当零持仓、零活动挂单——拒绝启动，不启动任何进程。
+    | [X]  DEMO 保险丝/网关预检未通过——不启动任何进程。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 1, null], ["pending_orders", null, 0, null]]
+    => 全新启动=True 不是全新=False 账户不是空的=True 残留=False
+--- P3b-空登记+空账户: rc=0
+    | <临时目录>\p-P3b-空登记+空账户-n2afs3nr\gateway.json
+    | 点差模型缓存存在：<临时目录>\p-P3b-空登记+空账户-n2afs3nr\precheck-spread.json
+    | 研究库缓存存在：<临时目录>\p-P3b-空登记+空账户-n2afs3nr\precheck-research.json
+    | [OK] 合约快照存在：<临时目录>\p-P3b-空登记+空账户-n2afs3nr\precheck-data\specs\
+    | [OK] 配置目录 <临时目录>\p-P3b-空登记+空账户-n2afs3nr\configs 有 2 个 .toml
+    | 全新启动（T225）：<临时目录>\p-P3b-空登记+空账户-n2afs3nr\precheck-data\live
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | == -PrecheckOnly：检查完成，不启动任何进程 ==
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => 全新启动=True 验空通过=True 没有残留=True 检查完成=True
+--- P3c-空登记+halt.json: rc=1
+    | [i] 全新启动（T225）：<临时目录>\p-P3c-空登记+halt.json-edgefh72\precheck-da
+    | × 残留控制文件：halt.json
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | × 全新启动的 live 目录里有残留的控制文件（1 项，见上）——拒绝启动，不启动任何进程；按维护流程处置后再启动（T225）。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => 残留行=True 登记残留=False
+--- P1-非配置品种的持仓: rc=1
+    | 全新启动（T225）：<临时目录>\p-P1-非配置品种的持仓-8fjcos0z\precheck-data\live
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 2 张、活动挂单 0 张
+    | FAIL 全新启动的账户不是空的：全账户应当零持仓、零活动挂单——拒绝启动，不启动任何进程。
+    | [X]  DEMO 保险丝/网关预检未通过——不启动任何进程。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 2, null], ["pending_orders", null, 0, null]]
+    => 账户不是空的=True 别的magic的BTCUSD=True 本配置的EURUSD=True
+--- P2-非配置品种的挂单: rc=1
+    | 全新启动（T225）：<临时目录>\p-P2-非配置品种的挂单-a7pjl9hz\precheck-data\live
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 1 张
+    | FAIL 全新启动的账户不是空的：全账户应当零持仓、零活动挂单——拒绝启动，不启动任何进程。
+    | [X]  DEMO 保险丝/网关预检未通过——不启动任何进程。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 1, null]]
+    => 账户不是空的=True 别的magic的=False
+--- P12-第二个magic的执行日志有未决项: rc=0
+    | [i] 不是全新启动（T225：恢复/重启路径）：magic 902602 的执行日志 execution-journal-902602.jsonl 里有待恢复的条目（pending
+    | 1）——不做账户验空和残留控制文件核对；已登记的恢复、未决执行的核对和平仓减仓照旧。
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | == -PrecheckOnly：检查完成，不启动任何进程 ==
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null]]
+    => 不是全新=True 点名第二个magic的日志=True 账户不是空的=False 账户查询=[]
+--- P13-未决之后落终态: rc=1
+    | 全新启动（T225）：<临时目录>\p-P13-未决之后落终态-dvwoi14l\precheck-data\live
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 1 张、活动挂单 0 张
+    | FAIL 全新启动的账户不是空的：全账户应当零持仓、零活动挂单——拒绝启动，不启动任何进程。
+    | [X]  DEMO 保险丝/网关预检未通过——不启动任何进程。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 1, null], ["pending_orders", null, 0, null]]
+    => 全新=True 账户不是空的=True
+--- P24-执行日志读不出来+halt.json+账户有仓: rc=0
+    | [i] 不是全新启动（T225：恢复/重启路径）：magic 902601 的执行日志 execution-journal-902601.jsonl
+    | 里有待恢复的条目（读不出来）——不做账户验空和残留控制文件核对；已登记的恢复、未决执行的核对和平仓减仓照旧。
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | == -PrecheckOnly：检查完成，不启动任何进程 ==
+    => 不是全新=True 读不出来=True 残留行=False 账户不是空的=False 账户查询=[]
+--- P6-reconcile-block: rc=0
+    | [i] 全新启动（T225）：<临时目录>\p-P6-reconcile-block-tzbidun9\precheck-d
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | == -PrecheckOnly：检查完成，不启动任何进程 ==
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => 残留=False 没有残留=True 检查完成=True
+--- P7-陈旧心跳和意图: rc=0
+    | 全新启动（T225）：<临时目录>\p-P7-陈旧心跳和意图-mkutt2j_\precheck-data\live
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | == -PrecheckOnly：检查完成，不启动任何进程 ==
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => 残留=False 没有残留=True 检查完成=True
+--- P8-锁文件: rc=0
+    | [i] 全新启动（T225）：<临时目录>\p-P8-锁文件-szghik3j\precheck-data\live
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | == -PrecheckOnly：检查完成，不启动任何进程 ==
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => 残留=False 没有残留=True 检查完成=True
+--- P9-归档和演练证据: rc=0
+    | 全新启动（T225）：<临时目录>\p-P9-归档和演练证据-5xhop3_o\precheck-data\live
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | == -PrecheckOnly：检查完成，不启动任何进程 ==
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => 残留=False 没有残留=True 检查完成=True
+--- P22-退出标记和supervisor状态: rc=0
+    | [i] 全新启动（T225）：<临时目录>\p-P22-退出标记和supervisor状态-yaemj2pl\prechec
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | == -PrecheckOnly：检查完成，不启动任何进程 ==
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => 残留=False 没有残留=True 检查完成=True
+--- P10-大小写变体: rc=1
+    | [i] 全新启动（T225）：<临时目录>\p-P10-大小写变体-pp1ybxrq\precheck-data\live
+    | × 残留控制文件：halt.json
+    | × 残留控制文件：halt-risk-veto.json
+    | × 残留控制文件：killSwitch
+    | × 残留控制文件：Pause.json
+    | × 残留控制文件：PAUSE-902601.JSON
+    | × 残留控制文件：commands\flatten.json——读不出/不是合法的全平指令——执行器会按"要全平"处理
+    | × 残留控制文件：commands\Flatten.Ack-902601
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | × 全新启动的 live 目录里有残留的控制文件（7 项，见上）——拒绝启动，不启动任何进程；按维护流程处置后再启动（T225）。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => killswitch: True
+    => halt.json: True
+    => halt-risk-veto.json: True
+    => pause-902601.json: True
+    => pause.json: True
+    => commands\flatten.json: True
+    => commands\flatten.ack-902601: True
+--- P11-别的magic的pause: rc=1
+    | [i] 全新启动（T225）：<临时目录>\p-P11-别的magic的pause-94tgm3db\precheck-da
+    | × 残留控制文件：pause-777001.json
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | × 全新启动的 live 目录里有残留的控制文件（1 项，见上）——拒绝启动，不启动任何进程；按维护流程处置后再启动（T225）。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => 残留行=True
+--- P17-残留和不空的账户同时存在: rc=1
+    | <临时目录>\p-P17-残留和不空的账户同时存在-3ozdfv9l\gateway.json
+    | 点差模型缓存存在：<临时目录>\p-P17-残留和不空的账户同时存在-3ozdfv9l\precheck-spread.json
+    | [OK] 研究库缓存存在：<临时目录>\p-P17-残留和不空的账户同时存在-3ozdfv9l\precheck-resea
+    | [OK] 合约快照存在：<临时目录>\p-P17-残留和不空的账户同时存在-3ozdfv9l\precheck-data\s
+    | [OK] 配置目录 <临时目录>\p-P17-残留和不空的账户同时存在-3ozdfv9l\configs 有 2 个
+    | [i] 全新启动（T225）：<临时目录>\p-P17-残留和不空的账户同时存在-3ozdfv9l\precheck-dat
+    | × 残留控制文件：halt.json
+    | × 残留控制文件：killSwitch
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 1 张、活动挂单 0 张
+    | FAIL 全新启动的账户不是空的：全账户应当零持仓、零活动挂单——拒绝启动，不启动任何进程。
+    | [X]  DEMO 保险丝/网关预检未通过——不启动任何进程。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 1, null], ["pending_orders", null, 0, null]]
+    => 残留×2=True 账户不是空的=True 连过网关=['state', 'quote', 'positions', 'pending_orders']
+--- P5-flatten.json字段全但ts不是时间: rc=1
+    | [i] 全新启动（T225）：<临时目录>\p-P5-flatten.json字段全但ts不是时间-jpg9u1qc\pre
+    | × 残留控制文件：commands\flatten.json——活动全平指令（id abc，原因：x）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | × 全新启动的 live 目录里有残留的控制文件（1 项，见上）——拒绝启动，不启动任何进程；按维护流程处置后再启动（T225）。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => 残留行=True 说是活动指令=True 说是读不出=False
+--- P5b-旧格式无id的flatten.json: rc=1
+    | [i] 全新启动（T225）：<临时目录>\p-P5b-旧格式无id的flatten.json-zpe40vl3\prech
+    | × 残留控制文件：commands\flatten.json——读不出/不是合法的全平指令——执行器会按"要全平"处理
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | × 全新启动的 live 目录里有残留的控制文件（1 项，见上）——拒绝启动，不启动任何进程；按维护流程处置后再启动（T225）。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => 残留行=True 说是读不出=True
+--- P5c-flatten.json是0字节: rc=1
+    | [i] 全新启动（T225）：<临时目录>\p-P5c-flatten.json是0字节-19_nz4fn\precheck
+    | × 残留控制文件：commands\flatten.json——读不出/不是合法的全平指令——执行器会按"要全平"处理
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | × 全新启动的 live 目录里有残留的控制文件（1 项，见上）——拒绝启动，不启动任何进程；按维护流程处置后再启动（T225）。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => 残留行=True 说是读不出=True
+--- P18-只有ack残件: rc=1
+    | 全新启动（T225）：<临时目录>\p-P18-只有ack残件-t142xh9v\precheck-data\live
+    | × 残留控制文件：commands\flatten.ack-902602
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | × 全新启动的 live 目录里有残留的控制文件（1 项，见上）——拒绝启动，不启动任何进程；按维护流程处置后再启动（T225）。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 0, null]]
+    => 残留行=True
+--- P20-PaperSoak未决执行日志: rc=0
+    | [i] 不是全新启动（T225：恢复/重启路径）：magic 902601 的执行日志 execution-journal-902601.jsonl 里有待恢复的条目（pending
+    | 1）——不做账户验空和残留控制文件核对；已登记的恢复、未决执行的核对和平仓减仓照旧。
+    | [OK] role-ready runner 902601
+    | [OK] role-ready runner 902602
+    | [OK] role-ready risk
+--- P21-非配置品种的持仓-正式启动: rc=1
+    | [i] 全新启动（T225）：<临时目录>\p-P21-非配置品种的持仓-正式启动-pdqukqz7\precheck-da
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 1 张、活动挂单 0 张
+    | FAIL 全新启动的账户不是空的：全账户应当零持仓、零活动挂单——拒绝启动，不启动任何进程。
+    | [X]  DEMO 保险丝/网关预检未通过——不启动任何进程。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 1, null], ["pending_orders", null, 0, null]]
+    => 账户不是空的=True 别的magic的BTCUSD=True
+END=2026-11-30T15:58:20Z
+
+（P2 重跑：只改了判读行里的字符串）
+BEGIN=2026-11-30T15:59:33Z WT=<工作树>
+--- P2-非配置品种的挂单: rc=1
+    | 全新启动（T225）：<临时目录>\p-P2-非配置品种的挂单-mrk48453\precheck-data\live
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 1 张
+    | FAIL 全新启动的账户不是空的：全账户应当零持仓、零活动挂单——拒绝启动，不启动任何进程。
+    | [X]  DEMO 保险丝/网关预检未通过——不启动任何进程。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 1, null]]
+    => 账户不是空的=True 别的magic的挂单点名=True
+END=2026-11-30T15:59:39Z
+
+二、执行器和启动器对解释日志的结论差分
+powershell rc=0 stderr=
+01 空文件
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+02 只有 pending
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+03 pending → sent
+    执行器: {'pending': 0, 'sent': 1, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 1, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+04 pending → sent → unknown
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 1, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 1, 'torn': 0, 'unreadable': False, 'fresh': False}
+05 pending → confirmed
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+06 pending → rejected
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+07 pending → sent → confirmed
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+08 两个决策只终态一个
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+09 终态之后同 id 又 pending
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+10 没有前置 pending 的 sent
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+11 没有前置 pending 的 unknown
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+12 撕裂行 + 合法 pending
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+13 尾部写了一半没有换行
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+14 非对象行
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+15 缺 status
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+16 缺 decision_id
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+17 decision_id 是 0
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+18 decision_id 是 false
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+19 decision_id 是数字 123
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+20 decision_id 是空串
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+21 只有空白行和空行
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+22 CRLF 行尾的 pending
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+23 文件头有 BOM + 合法 pending
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}   <<< 分类不同
+24 字符串里有非法 UTF-8 字节
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+25 字符串外有非法 UTF-8 字节
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+26 JavaScript 写法的对象（键不带引号）
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}   <<< 分类不同
+27 只差大小写的重复键
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}   <<< 分类不同
+28 decision_id 是 23 位整数
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+29 status 是别的值 expired
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+30 status 大写 PENDING
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}   <<< 判定不同
+31 两个决策只差大小写 D1 pending / d1 confirmed
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}   <<< 判定不同
+32 三条撕裂行 + 一条 unknown
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 3, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 3, 'unreadable': False, 'fresh': False}
+33 名字被目录占着
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': True, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': True, 'fresh': False}
+34 行里有 NUL 字节
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}   <<< 分类不同
+35 中文 decision_id
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+36 status 是 null
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+37 交错：d1 pending、d2 pending、d1 sent、d2 confirmed、d1 unknown
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 1, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 1, 'torn': 0, 'unreadable': False, 'fresh': False}
+38 撕裂行在两个合法行之间
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+39 pending 行带 request_uuid 等字段（执行器真实形态）
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+40 孤儿 CR 当行尾
+    执行器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+    启动器: {'pending': 0, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': True}
+41 没有结尾换行的合法 pending
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 0, 'unreadable': False, 'fresh': False}
+42 孤儿 CR 行尾：pending 后面紧跟撕裂片段（无换行分隔）
+    执行器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+    启动器: {'pending': 1, 'sent': 0, 'unknown': 0, 'torn': 1, 'unreadable': False, 'fresh': False}
+合计 42 例：是不是全新 两边一致 40 例；分类计数也一致 36 例
+
+三、存活的变异 M01b 下的探针（<变异工作树>：只保留本次配置品种的持仓和挂单）
+BEGIN=2026-11-30T15:58:25Z WT=<变异工作树>
+--- P1-非配置品种的持仓: rc=0
+    | 全新启动（T225）：<临时目录>\p-P1-非配置品种的持仓-a_s2dxfq\precheck-data\live
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | == -PrecheckOnly：检查完成，不启动任何进程 ==
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 2, null], ["pending_orders", null, 0, null]]
+    => 账户不是空的=False 别的magic的BTCUSD=False 本配置的EURUSD=False
+--- P2-非配置品种的挂单: rc=0
+    | 全新启动（T225）：<临时目录>\p-P2-非配置品种的挂单-gmtbxudm\precheck-data\live
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | == -PrecheckOnly：检查完成，不启动任何进程 ==
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 0, null], ["pending_orders", null, 1, null]]
+    => 账户不是空的=False 别的magic的挂单点名=False
+--- P21-非配置品种的持仓-正式启动: rc=0
+    | [i] 全新启动（T225）：<临时目录>\p-P21-非配置品种的持仓-正式启动-sbr4yrgd\precheck-da
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+    | OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+    | == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+    | [OK] role-ready runner 902601
+    | [OK] role-ready runner 902602
+    | [OK] role-ready risk
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 1, null], ["pending_orders", null, 0, null]]
+    => 账户不是空的=False 别的magic的BTCUSD=False
+END=2026-11-30T15:58:45Z
+
+（存活的变异 M23 下的探针：只看第一个 magic 的执行日志）
+BEGIN=2026-11-30T15:58:47Z WT=<变异工作树>
+--- P12-第二个magic的执行日志有未决项: rc=1
+    | [i] 全新启动（T225）：<临时目录>\p-P12-第二个magic的执行日志有未决项-__5eyjhr\prechec
+    | [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）
+    | OK 网关连通；账户 <假账号>（trade_mode=0 模拟盘，USD 余额 0.0 服务器 <假服务器>）
+    | OK 账户持仓与挂单明细已查询：持仓 1 张、活动挂单 0 张
+    | FAIL 全新启动的账户不是空的：全账户应当零持仓、零活动挂单——拒绝启动，不启动任何进程。
+    | [X]  DEMO 保险丝/网关预检未通过——不启动任何进程。
+    queries=[["state", null, null, null], ["quote", "XAUUSD", null, null], ["positions", null, 1, null], ["pending_orders", null, 0, null]]
+    => 不是全新=False 点名第二个magic的日志=False 账户不是空的=True 账户查询=['positions', 'pending_orders']
+END=2026-11-30T15:58:52Z
+
+四、卫生检索的输出（diff_hygiene.py：对 351f4ab..5e0431c 的新增行和两份实现者存档；[类别] 后面是命中的行数和片段）
+文件（新增/删除行）:
+  docs/ops/demo-runbook.md: +11 / -1
+  docs/reviews/probes/2026-11-30-t225-branch-green.txt: +99 / -0
+  docs/reviews/probes/2026-11-30-t225-parent-red.txt: +1741 / -0
+  scripts/demo_run.ps1: +245 / -3
+  tests/fake_roles/_t224_fake_gateway.py: +76 / -2
+  tests/test_demo_run_ps1.py: +430 / -3
+== 新增行：2602 行
+  [盘符路径] 1 行
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …了写法（<pytest 临时目录>、<父提交检出>、<venv>、<主工作区>、C:\Users\<用户名>），…
+  [用户目录] 1 行
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …（<pytest 临时目录>、<父提交检出>、<venv>、<主工作区>、C:\Users\<用户名>），…
+  [8位以上长数字] 90 行
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …ifest.json', 'pids.txt', 'reconcile-all-20261130-225416.log', 'reconcile-all-20261130-22…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …      启动 runner 902601 -> runner-902601-20261130-225416.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …      启动 runner 902602 -> runner-902602-20261130-225416.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …        启动 risk account -> risk-account-20261130-225416.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …      启动 reconcile all -> reconcile-all-20261130-225416.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …resh_demo_start_ref0\demo\demo-run-Demo-20261130-225416.json；运行窗：<pytest 临时目录>\test_t225…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …ifest.json', 'pids.txt', 'reconcile-all-20261130-225426.log', 'reconcile-all-20261130-22…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …      启动 runner 902601 -> runner-902601-20261130-225426.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …      启动 runner 902602 -> runner-902602-20261130-225426.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …        启动 risk account -> risk-account-20261130-225426.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …      启动 reconcile all -> reconcile-all-20261130-225426.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …resh_demo_start_ref1\demo\demo-run-Demo-20261130-225426.json；运行窗：<pytest 临时目录>\test_t225…
+== 仓库 scan_text 扫新增行: 无命中
+== 整文件 docs/reviews/probes/2026-11-30-t225-parent-red.txt：1742 行
+  [盘符路径] 1 行
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …了写法（<pytest 临时目录>、<父提交检出>、<venv>、<主工作区>、C:\Users\<用户名>），…
+  [用户目录] 1 行
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …（<pytest 临时目录>、<父提交检出>、<venv>、<主工作区>、C:\Users\<用户名>），…
+  [8位以上长数字] 90 行
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …ifest.json', 'pids.txt', 'reconcile-all-20261130-225416.log', 'reconcile-all-20261130-22…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …      启动 runner 902601 -> runner-902601-20261130-225416.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …      启动 runner 902602 -> runner-902602-20261130-225416.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …        启动 risk account -> risk-account-20261130-225416.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …      启动 reconcile all -> reconcile-all-20261130-225416.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …resh_demo_start_ref0\demo\demo-run-Demo-20261130-225416.json；运行窗：<pytest 临时目录>\test_t225…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …ifest.json', 'pids.txt', 'reconcile-all-20261130-225426.log', 'reconcile-all-20261130-22…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …      启动 runner 902601 -> runner-902601-20261130-225426.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …      启动 runner 902602 -> runner-902602-20261130-225426.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …        启动 risk account -> risk-account-20261130-225426.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …      启动 reconcile all -> reconcile-all-20261130-225426.log…
+      docs/reviews/probes/2026-11-30-t225-parent-red.txt: …resh_demo_start_ref1\demo\demo-run-Demo-20261130-225426.json；运行窗：<pytest 临时目录>\test_t225…
+== 仓库 scan_text 扫整文件 docs/reviews/probes/2026-11-30-t225-parent-red.txt: 无命中
+== 整文件 docs/reviews/probes/2026-11-30-t225-branch-green.txt：100 行
+  无命中
+== 仓库 scan_text 扫整文件 docs/reviews/probes/2026-11-30-t225-branch-green.txt: 无命中
+== 删除行（供对账）
+  - docs/ops/demo-runbook.md:      `<生产根>\data\live\` 是新的——没有登记，没有 halt、pause、killSwitch、全平指令。
+  - scripts/demo_run.ps1:     启动（exit 1）。
+  - scripts/demo_run.ps1: symbols = [s for s in sys.argv[2:] if s]
+  - scripts/demo_run.ps1:             Invoke-PythonFile $demoFusePy (@($GatewayConfigAbs) + $symbols)
+  - tests/fake_roles/_t224_fake_gateway.py: 替身只做三件事：``load`` 读一下网关配置文件（和真的一样，文件读不到就抛）；``account.state()``
+  - tests/fake_roles/_t224_fake_gateway.py: 每一次查询追加到记录文件（JSON 行），测试据此断言报价检查查的是哪个品种。
+  - tests/test_demo_run_ps1.py:                gateway=""):
+  - tests/test_demo_run_ps1.py:     （[{event: "state"} | {event: "quote", symbol: …}]）。
+  - tests/test_demo_run_ps1.py:         yield SimpleNamespace(env=env, stop=stop, queries=lambda: _read_jsonl(queries_file))
