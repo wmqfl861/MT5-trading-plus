@@ -29,7 +29,11 @@ D67 原文：**开轮前彩排——同一条命令在安慰剂输入上端到�
   （round open → screen → gate → ledger verify），逐阶段计时、记
   退出码/输出尾部/台账足迹；gate 关卡在安慰剂上的**实质通过与否只
   报告**（安慰剂无效应，关卡不过属预期），机械完整（跑完、有 gates
-  行、无超时/崩溃）才算阶段完成。
+  行、无超时/崩溃）才算阶段完成。阶段子进程以沙盒为 cwd，所以沙盒根
+  （含 CLI 缺省的相对路径 data/rehearse）先按调用方 cwd 解析成绝对路径
+  再进子进程参数——否则相对路径会在子进程里被再解析一次
+  （<沙盒>/data/rehearse/…），缺省调用在 round_open 必败（裁决二问题 3
+  第 24 项；回归用例见 tests/test_rehearse.py 的 sandbox_root 两条）。
 - **报告**：JSON（原始产物，随沙盒留 data/，不入库）+ 人读 md
   （`docs/research/rehearse-<R#>-<时刻>.md`，A1 材料，入库）。
 
@@ -558,6 +562,8 @@ def run_rehearsal(round_path, *, bt_script, sandbox_root=None,
       装载失败（RoundError）如实上抛——预注册本身不合法时无彩排可言）；
     - bt_script：scripts/bt.py 绝对路径（阶段以子进程跑真实 CLI）；
     - sandbox_root：缺省 data/rehearse（data/ 不入库，事后整目录可清理）；
+      相对路径按**调用方 cwd** 解析成绝对路径后再交给阶段子进程（子进程
+      以沙盒为 cwd，见模块 docstring"同一条命令"一条）；
     - formal_ledger：缺省 data/research/ledger.sqlite——**只读**快照对比，
       该轮已在正式台账开启时拒绝彩排（D67 是开轮**前**彩排；读不到
       轮次状态同样拒绝——fail-closed，F-1）；
@@ -568,8 +574,14 @@ def run_rehearsal(round_path, *, bt_script, sandbox_root=None,
     """
     round_path = Path(round_path)
     bt_script = Path(bt_script)
-    sandbox_root = Path(sandbox_root) if sandbox_root is not None \
-        else Path("data") / "rehearse"
+    # 沙盒根先解析成绝对路径，再拼任何子进程参数（裁决二问题 3 第 24 项）。
+    # CLI 缺省值 data/rehearse 是相对**调用方 cwd** 的路径，而各阶段子进程
+    # 以沙盒为 cwd（下方 add → _run_stage(cwd=sandbox)）：相对路径在子进程
+    # 里被再解析一次（<沙盒>/data/rehearse/…），round_open 必败；显式绝对
+    # 路径才通过。.resolve() 与 _cleanup_sandbox 的护栏同口径（那里对
+    # sandbox_root、sandbox 各自 resolve 后比父子关系）。
+    sandbox_root = (Path(sandbox_root) if sandbox_root is not None
+                    else Path("data") / "rehearse").resolve()
     formal_ledger = Path(formal_ledger) if formal_ledger is not None \
         else Path("data") / "research" / "ledger.sqlite"
     report_dir = Path(report_dir) if report_dir is not None \
