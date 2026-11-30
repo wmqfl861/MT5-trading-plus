@@ -1,0 +1,106 @@
+# T223 独立评审：变异探针的原始结果（评审记录：docs/reviews/2026-11-30-t223-review.md §5）
+# 做法：<变异工作树> 是被评审提交 e0ac7ee 的另一个临时工作树（git worktree add <变异工作树> e0ac7ee --detach，
+#   放在系统临时目录下）。每一轮：一个小脚本对 scripts/demo_check.py 做一处字符串替换（脚本先断言被替换的原文
+#   在文件里恰好出现一次），跑下面同一条 pytest 命令，再 git checkout -- scripts/demo_check.py 还原。
+#   13 轮串行，一次只有一个 pytest 进程。全部跑完后变异工作树 git status --short 的行数记在文件末尾（0 表示已还原）。
+# 命令（cd <变异工作树>；环境变量 PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1）：
+#   <主工作区>\.venv\Scripts\python.exe -m pytest tests/test_demo_formal_window.py -k t223 -q -p no:cacheprovider --tb=no -rf
+# 每一段："#####" 行是变异编号；其后一行是它放宽了实现里的什么；再往下是 pytest 列出的失败用例
+#   （原文；用例名里的中文是 pytest 自己转成的 \u 转义；去掉了行尾的断言摘要）和总计一行。
+# 起止时刻（UTC，取自系统时钟）：2026-11-30T01:55:06Z – 2026-11-30T02:10:05Z
+##### M01
+M01: completion boundary closed on the right ([lo, hi])
+FAILED test_t223_alert_at_completion_belongs_to_the_window_only_once
+1 failed, 26 passed, 150 deselected in 67.22s (0:01:07)
+
+##### M02
+M02: start boundary open on the left ((lo, hi))
+FAILED test_t223_start_boundary_is_closed_at_earliest_role_start[20-1]
+1 failed, 26 passed, 150 deselected in 66.78s (0:01:06)
+
+##### M03
+M03: no lower bound (every historical row judged)
+FAILED test_t223_history_before_earliest_role_start_is_not_judged
+FAILED test_t223_start_boundary_is_closed_at_earliest_role_start[21-3]
+2 failed, 25 passed, 150 deselected in 68.92s (0:01:08)
+
+##### M04
+M04: latest role start instead of the earliest
+FAILED test_t223_startup_rejections_before_anchor_fail_with_exit_one[9]
+FAILED test_t223_start_boundary_is_closed_at_earliest_role_start[20-1]
+FAILED test_t223_startup_alerts_stay_out_of_the_formal_window_view
+FAILED test_t223_startup_start_comes_from_retained_anchor_registry
+FAILED test_t223_forbidden_session_reject_at_startup_is_neither_anomaly_nor_drill
+FAILED test_t223_startup_segment_follows_kind_and_existing_rules[LOOP_EXIT-risk \u4e3b\u5faa\u73af\u8fde\u7eed 5 \u8f6e\u5931\u8d25\uff08synthetic\uff09\u2014\u2014\u5199\u9000\u51fa\u6807\u8bb0\u5e76\u4ee5\u4e13\u7528\u9000\u51fa\u7801 79 \u9000\u51fa\uff08T142\uff09-True]
+FAILED test_t223_startup_segment_follows_kind_and_existing_rules[STATE_CORRUPT-magic 902601 state_corrupt: \u72b6\u6001\u6587\u4ef6\u635f\u574f\u2014\u2014\u6682\u505c\u5f00\u65b0\u4ed3-True]
+FAILED test_t223_startup_segment_follows_kind_and_existing_rules[SUPERVISOR_REFUSED-risk \u90e8\u7f72\u6811\u4e0d\u5e72\u51c0\uff1asynthetic-True]
+8 failed, 19 passed, 150 deselected in 67.64s (0:01:07)
+
+##### M05
+M05: current registry instead of the retained anchor registry
+FAILED test_t223_startup_start_comes_from_retained_anchor_registry
+1 failed, 26 passed, 150 deselected in 70.87s (0:01:10)
+
+##### M06
+M06: RISK_REJECT never counts (reason ignored)
+FAILED test_t223_startup_rejections_before_anchor_fail_with_exit_one[9]
+FAILED test_t223_startup_rejections_before_anchor_fail_with_exit_one[2]
+FAILED test_t223_startup_start_comes_from_retained_anchor_registry
+FAILED test_t223_declared_drill_magic_reject_at_startup_is_classified_by_reason
+FAILED test_t223_startup_item_is_reported_on_deployment_day[False]
+5 failed, 22 passed, 150 deselected in 67.23s (0:01:07)
+
+##### M07
+M07: every RISK_REJECT counts (reason ignored)
+FAILED test_t223_forbidden_session_reject_at_startup_is_neither_anomaly_nor_drill
+FAILED test_t223_startup_item_is_reported_on_deployment_day[True]
+FAILED test_t223_startup_item_is_reported_on_deployment_day[False]
+3 failed, 24 passed, 150 deselected in 67.88s (0:01:07)
+
+##### M08
+M08: startup alerts leak into the formal-window alert view
+FAILED test_t223_startup_rejections_before_anchor_fail_with_exit_one[9]
+FAILED test_t223_startup_rejections_before_anchor_fail_with_exit_one[2]
+FAILED test_t223_start_boundary_is_closed_at_earliest_role_start[20-1]
+FAILED test_t223_startup_alerts_stay_out_of_the_formal_window_view
+4 failed, 23 passed, 150 deselected in 66.33s (0:01:06)
+
+##### M09
+M09: deployment-day startup item neutralised (never exit 1)
+FAILED test_t223_startup_item_is_reported_on_deployment_day[False]
+1 failed, 26 passed, 150 deselected in 69.06s (0:01:09)
+
+##### M10
+M10: startup item dropped from run_formal_accept
+FAILED test_t223_startup_rejections_before_anchor_fail_with_exit_one[9]
+FAILED test_t223_startup_rejections_before_anchor_fail_with_exit_one[2]
+FAILED test_t223_history_before_earliest_role_start_is_not_judged
+FAILED test_t223_start_boundary_is_closed_at_earliest_role_start[20-1]
+FAILED test_t223_alert_at_completion_belongs_to_the_window_only_once
+FAILED test_t223_startup_alerts_stay_out_of_the_formal_window_view
+FAILED test_t223_startup_start_comes_from_retained_anchor_registry
+FAILED test_t223_forbidden_session_reject_at_startup_is_neither_anomaly_nor_drill
+FAILED test_t223_startup_segment_follows_kind_and_existing_rules[LOOP_EXIT-risk \u4e3b\u5faa\u73af\u8fde\u7eed 5 \u8f6e\u5931\u8d25\uff08synthetic\uff09\u2014\u2014\u5199\u9000\u51fa\u6807\u8bb0\u5e76\u4ee5\u4e13\u7528\u9000\u51fa\u7801 79 \u9000\u51fa\uff08T142\uff09-True]
+FAILED test_t223_startup_segment_follows_kind_and_existing_rules[STATE_CORRUPT-magic 902601 state_corrupt: \u72b6\u6001\u6587\u4ef6\u635f\u574f\u2014\u2014\u6682\u505c\u5f00\u65b0\u4ed3-True]
+FAILED test_t223_startup_segment_follows_kind_and_existing_rules[SUPERVISOR_REFUSED-risk \u90e8\u7f72\u6811\u4e0d\u5e72\u51c0\uff1asynthetic-True]
+FAILED test_t223_startup_segment_follows_kind_and_existing_rules[HEARTBEAT_TIMEOUT-heartbeat-902601.json-False]
+FAILED test_t223_startup_segment_follows_kind_and_existing_rules[RECOVERABLE_FAILURE-risk \u4e3b\u5faa\u73af\u5df2\u77e5\u53ef\u6062\u590d\u5f02\u5e38\uff08synthetic\uff09\u2014\u2014\u8bb0\u5f55\u540e\u7ee7\u7eed-False]
+FAILED test_t223_declared_drill_magic_reject_at_startup_is_classified_by_reason
+14 failed, 13 passed, 150 deselected in 67.34s (0:01:07)
+
+##### M11
+M11: kind of startup rows not validated
+FAILED test_t223_malformed_startup_alert_is_invalid_evidence[UNCLASSIFIED_KIND-synthetic failure-alerts.unknown_kind]
+1 failed, 26 passed, 150 deselected in 64.35s (0:01:04)
+
+##### M12
+M12: recorded-class reclassification dropped in _startup_anomaly
+27 passed, 150 deselected in 66.48s (0:01:06)
+
+##### M13
+M13: magic attribution of startup rows not validated
+FAILED test_t223_malformed_startup_alert_is_invalid_evidence[RISK_REJECT-\u672a\u5199 magic \u7684\u62d2\u5355\uff1arisk_health-alerts.unattributed]
+FAILED test_t223_malformed_startup_alert_is_invalid_evidence[RISK_REJECT-magic 902603 XAUUSD|H1|synthetic\uff1arisk_health: missing-alerts.magic]
+2 failed, 25 passed, 150 deselected in 63.57s (0:01:03)
+
+final-status-lines=0

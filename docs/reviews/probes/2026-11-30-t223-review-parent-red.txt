@@ -1,0 +1,541 @@
+# T223 独立评审：反事实的原始输出（评审记录：docs/reviews/2026-11-30-t223-review.md §1）
+# 工作树：<父提交临时工作树>（git worktree add <父提交临时工作树> 0387a1f --detach），
+#   只换入被评审提交 e0ac7ee 的 tests/test_demo_formal_window.py（git show e0ac7ee:tests/test_demo_formal_window.py >）。
+#   换入后该文件的 blob 与提交里的相同（5e175ad…）；scripts/demo_check.py 仍是 0387a1f 的；
+#   git status --short 只有 " M tests/test_demo_formal_window.py" 一行。
+# 命令（cd <父提交临时工作树>；环境变量 PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1）：
+#   <主工作区>\.venv\Scripts\python.exe -m pytest tests/test_demo_formal_window.py -k t223 -q -p no:cacheprovider --tb=short
+# 运行结束于 2026-11-30T01:43:37Z（系统时钟，用时 70.46 秒），pytest 退出码 1。
+# 下面是 stdout 与 stderr 合并后的原文；本机路径、用户名已换成占位符（<主工作区>），其余未动。
+FFFF.FFFFFFFFF....FFFFFFF.F                                              [100%]
+================================== FAILURES ===================================
+______ test_t223_startup_rejections_before_anchor_fail_with_exit_one[9] _______
+tests\test_demo_formal_window.py:1331: in test_t223_startup_rejections_before_anchor_fail_with_exit_one
+    out = assert_result(formal(tmp_path), 1)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T01:42:29.370872Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 1
+E    +  where 3 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+______ test_t223_startup_rejections_before_anchor_fail_with_exit_one[2] _______
+tests\test_demo_formal_window.py:1331: in test_t223_startup_rejections_before_anchor_fail_with_exit_one
+    out = assert_result(formal(tmp_path), 1)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T01:42:32.054954Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 1
+E    +  where 3 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_________ test_t223_history_before_earliest_role_start_is_not_judged __________
+tests\test_demo_formal_window.py:1351: in test_t223_history_before_earliest_role_start_is_not_judged
+    assert startup_line(out).startswith("[满足]"), out
+           ^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:1320: in startup_line
+    return next(ln for ln in out.splitlines() if "启动期异常" in ln)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   StopIteration
+_______ test_t223_start_boundary_is_closed_at_earliest_role_start[20-1] _______
+tests\test_demo_formal_window.py:1360: in test_t223_start_boundary_is_closed_at_earliest_role_start
+    out = assert_result(formal(tmp_path), code)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T01:42:37.329371Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 1
+E    +  where 3 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+________ test_t223_alert_at_completion_belongs_to_the_window_only_once ________
+tests\test_demo_formal_window.py:1371: in test_t223_alert_at_completion_belongs_to_the_window_only_once
+    assert startup_line(out).startswith("[满足]"), out
+           ^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:1320: in startup_line
+    return next(ln for ln in out.splitlines() if "启动期异常" in ln)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   StopIteration
+_________ test_t223_startup_alerts_stay_out_of_the_formal_window_view _________
+tests\test_demo_formal_window.py:1386: in test_t223_startup_alerts_stay_out_of_the_formal_window_view
+    assert len(startup) == 1 and startup[0].ok is False
+E   assert (0 == 1)
+E    +  where 0 = len([])
+_________ test_t223_startup_start_comes_from_retained_anchor_registry _________
+tests\test_demo_formal_window.py:1397: in test_t223_startup_start_comes_from_retained_anchor_registry
+    line = startup_line(assert_result(formal(tmp_path), 1))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T01:42:47.816940Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 2 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 1
+E    +  where 3 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_t223_forbidden_session_reject_at_startup_is_neither_anomaly_nor_drill __
+tests\test_demo_formal_window.py:1409: in test_t223_forbidden_session_reject_at_startup_is_neither_anomaly_nor_drill
+    assert startup_line(out).startswith("[满足]") and "RISK_REJECT" in startup_line(out), out
+           ^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:1320: in startup_line
+    return next(ln for ln in out.splitlines() if "启动期异常" in ln)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   StopIteration
+_ test_t223_startup_segment_follows_kind_and_existing_rules[LOOP_EXIT-risk \u4e3b\u5faa\u73af\u8fde\u7eed 5 \u8f6e\u5931\u8d25\uff08synthetic\uff09\u2014\u2014\u5199\u9000\u51fa\u6807\u8bb0\u5e76\u4ee5\u4e13\u7528\u9000\u51fa\u7801 79 \u9000\u51fa\uff08T142\uff09-True] _
+tests\test_demo_formal_window.py:1424: in test_t223_startup_segment_follows_kind_and_existing_rules
+    out = assert_result(formal(tmp_path), 1 if anomaly else 3)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T01:42:53.204608Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 1
+E    +  where 3 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_t223_startup_segment_follows_kind_and_existing_rules[STATE_CORRUPT-magic 902601 state_corrupt: \u72b6\u6001\u6587\u4ef6\u635f\u574f\u2014\u2014\u6682\u505c\u5f00\u65b0\u4ed3-True] _
+tests\test_demo_formal_window.py:1424: in test_t223_startup_segment_follows_kind_and_existing_rules
+    out = assert_result(formal(tmp_path), 1 if anomaly else 3)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T01:42:55.934450Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 1
+E    +  where 3 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_t223_startup_segment_follows_kind_and_existing_rules[SUPERVISOR_REFUSED-risk \u90e8\u7f72\u6811\u4e0d\u5e72\u51c0\uff1asynthetic-True] _
+tests\test_demo_formal_window.py:1424: in test_t223_startup_segment_follows_kind_and_existing_rules
+    out = assert_result(formal(tmp_path), 1 if anomaly else 3)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T01:42:58.693848Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 1
+E    +  where 3 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_t223_startup_segment_follows_kind_and_existing_rules[HEARTBEAT_TIMEOUT-heartbeat-902601.json-False] _
+tests\test_demo_formal_window.py:1425: in test_t223_startup_segment_follows_kind_and_existing_rules
+    assert startup_line(out).startswith("[不满足]" if anomaly else "[满足]"), out
+           ^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:1320: in startup_line
+    return next(ln for ln in out.splitlines() if "启动期异常" in ln)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   StopIteration
+_ test_t223_startup_segment_follows_kind_and_existing_rules[RECOVERABLE_FAILURE-risk \u4e3b\u5faa\u73af\u5df2\u77e5\u53ef\u6062\u590d\u5f02\u5e38\uff08synthetic\uff09\u2014\u2014\u8bb0\u5f55\u540e\u7ee7\u7eed-False] _
+tests\test_demo_formal_window.py:1425: in test_t223_startup_segment_follows_kind_and_existing_rules
+    assert startup_line(out).startswith("[不满足]" if anomaly else "[满足]"), out
+           ^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:1320: in startup_line
+    return next(ln for ln in out.splitlines() if "启动期异常" in ln)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   StopIteration
+_ test_t223_malformed_startup_alert_is_invalid_evidence[UNCLASSIFIED_KIND-synthetic failure-alerts.unknown_kind] _
+tests\test_demo_formal_window.py:1463: in test_t223_malformed_startup_alert_is_invalid_evidence
+    assert_result(formal(tmp_path), 2, code)
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T01:43:15.933700Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 2
+E    +  where 3 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_t223_malformed_startup_alert_is_invalid_evidence[SUPERVISOR_EVIDENCE-seq=1 component=risk before copy failed: OSError-evidence.retention_failed] _
+tests\test_demo_formal_window.py:1463: in test_t223_malformed_startup_alert_is_invalid_evidence
+    assert_result(formal(tmp_path), 2, code)
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T01:43:18.548443Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 2
+E    +  where 3 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_t223_malformed_startup_alert_is_invalid_evidence[RISK_REJECT-\u672a\u5199 magic \u7684\u62d2\u5355\uff1arisk_health-alerts.unattributed] _
+tests\test_demo_formal_window.py:1463: in test_t223_malformed_startup_alert_is_invalid_evidence
+    assert_result(formal(tmp_path), 2, code)
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T01:43:21.262189Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 2
+E    +  where 3 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_t223_malformed_startup_alert_is_invalid_evidence[RISK_REJECT-magic 902603 XAUUSD|H1|synthetic\uff1arisk_health: missing-alerts.magic] _
+tests\test_demo_formal_window.py:1463: in test_t223_malformed_startup_alert_is_invalid_evidence
+    assert_result(formal(tmp_path), 2, code)
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T01:43:23.806571Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 2
+E    +  where 3 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+__ test_t223_declared_drill_magic_reject_at_startup_is_classified_by_reason ___
+tests\test_demo_formal_window.py:1475: in test_t223_declared_drill_magic_reject_at_startup_is_classified_by_reason
+    line = startup_line(assert_result(formal(tmp_path), 1))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T01:43:26.542096Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 1
+E    +  where 3 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_________ test_t223_startup_item_is_reported_on_deployment_day[True] __________
+tests\test_demo_formal_window.py:1504: in test_t223_startup_item_is_reported_on_deployment_day
+    line = startup_line(out)
+           ^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:1320: in startup_line
+    return next(ln for ln in out.splitlines() if "启动期异常" in ln)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   StopIteration
+_________ test_t223_startup_item_is_reported_on_deployment_day[False] _________
+tests\test_demo_formal_window.py:1503: in test_t223_startup_item_is_reported_on_deployment_day
+    out = assert_result(formal(tmp_path), 2 if clean else 1, "calendar.window_not_started")
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     invalid_evidence=calendar.window_not_started
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 2 == 1
+E    +  where 2 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...d\nmechanical_checks_passed=false\ninvalid_evidence=calendar.window_not_started\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_t223_unverifiable_evidence_on_deployment_day_is_still_two[alerts_row-alerts.row] _
+tests\test_demo_formal_window.py:1523: in test_t223_unverifiable_evidence_on_deployment_day_is_still_two
+    assert_result(formal(tmp_path), 2, code)
+tests\test_demo_formal_window.py:93: in assert_result
+    assert detail in out, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     invalid_evidence=calendar.window_not_started
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 'alerts.row' in 'historical_identity_verified=false\na5_status=not_evaluated\nmechanical_checks_passed=false\ninvalid_evidence=calendar.window_not_started\n仅机械核对；历史真实性及独立 A5 尚未审定。\n'
+=========================== short test summary info ===========================
+FAILED tests/test_demo_formal_window.py::test_t223_startup_rejections_before_anchor_fail_with_exit_one[9]
+FAILED tests/test_demo_formal_window.py::test_t223_startup_rejections_before_anchor_fail_with_exit_one[2]
+FAILED tests/test_demo_formal_window.py::test_t223_history_before_earliest_role_start_is_not_judged
+FAILED tests/test_demo_formal_window.py::test_t223_start_boundary_is_closed_at_earliest_role_start[20-1]
+FAILED tests/test_demo_formal_window.py::test_t223_alert_at_completion_belongs_to_the_window_only_once
+FAILED tests/test_demo_formal_window.py::test_t223_startup_alerts_stay_out_of_the_formal_window_view
+FAILED tests/test_demo_formal_window.py::test_t223_startup_start_comes_from_retained_anchor_registry
+FAILED tests/test_demo_formal_window.py::test_t223_forbidden_session_reject_at_startup_is_neither_anomaly_nor_drill
+FAILED tests/test_demo_formal_window.py::test_t223_startup_segment_follows_kind_and_existing_rules[LOOP_EXIT-risk \u4e3b\u5faa\u73af\u8fde\u7eed 5 \u8f6e\u5931\u8d25\uff08synthetic\uff09\u2014\u2014\u5199\u9000\u51fa\u6807\u8bb0\u5e76\u4ee5\u4e13\u7528\u9000\u51fa\u7801 79 \u9000\u51fa\uff08T142\uff09-True]
+FAILED tests/test_demo_formal_window.py::test_t223_startup_segment_follows_kind_and_existing_rules[STATE_CORRUPT-magic 902601 state_corrupt: \u72b6\u6001\u6587\u4ef6\u635f\u574f\u2014\u2014\u6682\u505c\u5f00\u65b0\u4ed3-True]
+FAILED tests/test_demo_formal_window.py::test_t223_startup_segment_follows_kind_and_existing_rules[SUPERVISOR_REFUSED-risk \u90e8\u7f72\u6811\u4e0d\u5e72\u51c0\uff1asynthetic-True]
+FAILED tests/test_demo_formal_window.py::test_t223_startup_segment_follows_kind_and_existing_rules[HEARTBEAT_TIMEOUT-heartbeat-902601.json-False]
+FAILED tests/test_demo_formal_window.py::test_t223_startup_segment_follows_kind_and_existing_rules[RECOVERABLE_FAILURE-risk \u4e3b\u5faa\u73af\u5df2\u77e5\u53ef\u6062\u590d\u5f02\u5e38\uff08synthetic\uff09\u2014\u2014\u8bb0\u5f55\u540e\u7ee7\u7eed-False]
+FAILED tests/test_demo_formal_window.py::test_t223_malformed_startup_alert_is_invalid_evidence[UNCLASSIFIED_KIND-synthetic failure-alerts.unknown_kind]
+FAILED tests/test_demo_formal_window.py::test_t223_malformed_startup_alert_is_invalid_evidence[SUPERVISOR_EVIDENCE-seq=1 component=risk before copy failed: OSError-evidence.retention_failed]
+FAILED tests/test_demo_formal_window.py::test_t223_malformed_startup_alert_is_invalid_evidence[RISK_REJECT-\u672a\u5199 magic \u7684\u62d2\u5355\uff1arisk_health-alerts.unattributed]
+FAILED tests/test_demo_formal_window.py::test_t223_malformed_startup_alert_is_invalid_evidence[RISK_REJECT-magic 902603 XAUUSD|H1|synthetic\uff1arisk_health: missing-alerts.magic]
+FAILED tests/test_demo_formal_window.py::test_t223_declared_drill_magic_reject_at_startup_is_classified_by_reason
+FAILED tests/test_demo_formal_window.py::test_t223_startup_item_is_reported_on_deployment_day[True]
+FAILED tests/test_demo_formal_window.py::test_t223_startup_item_is_reported_on_deployment_day[False]
+FAILED tests/test_demo_formal_window.py::test_t223_unverifiable_evidence_on_deployment_day_is_still_two[alerts_row-alerts.row]
+21 failed, 6 passed, 150 deselected in 70.46s (0:01:10)
