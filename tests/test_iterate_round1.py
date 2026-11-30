@@ -513,6 +513,38 @@ def test_refuses_when_spread_watermark_is_after_the_bound(tmp_path):
     assert ledger.used() == 0
 
 
+def test_synthetic_generators_produce_valid_bars_markers_and_sentinels(tmp_path):
+    """两个安慰剂生成器（缺省 = 继续路径；regimed = 封存路径）：OHLC 自洽、留出段与锁箱段是 NaN 哨兵、
+    稀疏的 2014–2016 每天一根；合成库根下有 synthetic.json 标记，点差里有薄桶。"""
+    from mt5quant.research.iterate.data import SYNTHETIC_MARKER, is_synthetic
+    times = synthetic.synth_times()
+    for gen in (synthetic.synth_bars, synthetic.synth_bars_regimed):
+        bars = gen(times)
+        assert len(bars) == len(times) and bars["time"].is_monotonic_increasing and bars["time"].is_unique
+        dev = bars[pd.to_datetime(bars["time"]) < pd.Timestamp("2023-10-24")]
+        assert dev[["open", "high", "low", "close"]].notna().all().all()
+        assert (dev["high"] >= dev[["open", "close"]].max(axis=1) - 1e-9).all()
+        assert (dev["low"] <= dev[["open", "close"]].min(axis=1) + 1e-9).all()
+        assert (dev["close"] > 0).all()
+        late = bars[pd.to_datetime(bars["time"]) >= pd.Timestamp("2023-10-24")]
+        assert late[["open", "high", "low", "close"]].isna().all().all()        # 哨兵
+        sparse = bars[pd.to_datetime(bars["time"]) < pd.Timestamp("2017-01-01")]
+        assert (pd.to_datetime(sparse["time"]).dt.hour == 0).all()
+        again = gen(times, seed=1)                                          # 确定性：同种子逐位相同
+        pd.testing.assert_frame_equal(gen(times, seed=1), again)
+    dev_times = times < pd.Timestamp("2023-10-24")
+    a = synthetic.synth_bars(times)["close"].to_numpy()[dev_times]
+    b = synthetic.synth_bars_regimed(times)["close"].to_numpy()[dev_times]
+    assert not np.array_equal(a, b)                                         # 两个生成器不同
+    for regimed in (False, True):
+        root = synthetic.make_synthetic_store(tmp_path / f"store-{regimed}", regimed=regimed)
+        assert is_synthetic(root) and (tmp_path / f"store-{regimed}" / SYNTHETIC_MARKER).exists()
+        payload, _ = synthetic.synth_spread_payload()
+        hours = payload["per_symbol"]["XAUUSD"]
+        assert hours["3"]["n_days"] == synthetic.THIN_HOUR_DAYS and "17" not in hours
+        assert hours["4"]["n_days"] == 210
+
+
 def test_slots_table_matches_the_ruling():
     assert len(proto.SLOTS) == 8 and proto.TRIAL_BUDGET == 8
     assert [s.slot_id for s in proto.SLOTS] == ["route_er035", "route_er050", "trend_only", "range_only",

@@ -105,7 +105,7 @@ def synth_bars_regimed(times: pd.DatetimeIndex, *, seed: int = SEALED_PATH_SEED,
     """封存路径安慰剂：强趋势段与快速回归段交替（稀疏的早年一律按回归段生成）。"""
     rng = np.random.default_rng(seed)
     n = len(times)
-    dense = (times >= pd.Timestamp(DENSE_FROM)).to_numpy()
+    dense = np.asarray(times >= pd.Timestamp(DENSE_FROM))
     regime = np.zeros(n, dtype="int8")            # 0 回归段；+1 / −1 趋势段
     i = 0
     sign = 1

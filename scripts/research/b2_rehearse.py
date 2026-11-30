@@ -397,6 +397,21 @@ def stage_verify(sb: Path, log: dict) -> dict:
     return {"rc": 0 if ok else 1}
 
 
+def _g0_notes(report: dict) -> list[str]:
+    """G0 没过的名额如实写进报告（哪个库、哪个名额、探针数）。空 = 全部通过，不写。"""
+    notes = []
+    for tag, label in (("summary_shadow", "库 A（继续路径）"), ("summary_sealed", "库 B（封存路径）")):
+        slots = (report.get(tag) or {}).get("slots", {})
+        failed = {k: v["g0"] for k, v in slots.items() if not v.get("g0", {}).get("passed", True)}
+        for k, g in failed.items():
+            notes.append(
+                f"- **G0 没过**：{label} 上的 `{k}`——窗口不变性随机探针 {len(g.get('window_violations', []))}/"
+                f"{g.get('probes')} 处不一致、连续 {g.get('sweep_span')} 根比对 {len(g.get('window_sweep_violations', []))} 处、"
+                f"截断 {len(g.get('truncation_violations', []))} 处、静态扫描 {len(g.get('static_findings', []))} 处"
+                "（唐奇安状态机的回看声明是经验口径，强趋势段会让时间止损生效、相位错开——见预注册草案 §4 与 §9-2）")
+    return notes
+
+
 def render(report: dict) -> str:
     lines = [f"# D67 彩排报告：B2 首轮（目标 H1 命令，合成数据 + 非零合成点差）", ""]
     g = report["git"]
@@ -473,6 +488,7 @@ def render(report: dict) -> str:
               "**不带**该开关，示范首规格通过即封存、0.50 无占位、6/8（裁决五第 10 项）",
               "- 封存路径安慰剂（库 B）是**为了让首规格通过**而构造的合成数据：它只演示机械路径，"
               "不是任何证据；其数字不得引用",
+              *_g0_notes(report),
               "- 卡号是合成的（`C9REH-xx`）；正式运行的前置（bt round open、A1、真实卡登记、正式卡号映射）不在彩排面内",
               "- 合成库的点差是情景值，不代表任何真实成本；各名额的数字只说明机械跑通，不说明策略表现",
               "- 合成库没有 ext/ 段与 server_clock.json；真实研究库的边界契约会多核对 ext manifest 的声明",
