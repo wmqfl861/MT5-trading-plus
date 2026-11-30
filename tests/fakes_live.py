@@ -564,3 +564,45 @@ def mk_decision(decision_id: str = "XAUUSD|M15|2026-10-20T18:00:00",
         sl=None, tp=None, bars_used=30)
     base.update(kw)
     return Decision(**base)
+
+
+# ---- T222：独立风控"已就绪"的现场（主循环用例第一轮就要决策时用） ----
+
+def risk_is_ready(monkeypatch, live_dir, *, now, magic, sha="") -> None:
+    """把"独立风控已完成一轮有效检查"的现场一次搭好，冷启动的常驻运行器第一轮就放行。
+
+    T222 起 scripts/live_runner.py 的常驻运行器在全新启动（本 magic 零持仓、零挂单，
+    执行日志没有待恢复的未决项）时，第一次策略决策之前要等独立风控就绪
+    （mt5live.startup.risk_ready 的四条，上限 60 秒）。经真实 main() 跑主循环、又指望
+    第一轮就决策的用例，在 main() 之前调它。它搭的是：
+    - 登记 <live_dir>/instances.json：风控那一项和本运行器（magic）那一项，启动器都是
+      本测试进程，deployment_sha 都是 sha；
+    - 风控心跳 heartbeat-risk.json：存活、时刻 now、带本轮字段（risk_cycle_ok=True，
+      account_checked_utc=now），pid 是本测试进程；
+    - 运行器读进程表的接缝（mt5live.startup.process_table）换成只有这个启动器的手写表。
+    账户上已有仓位、挂单或未决执行的用例不是冷启动，不需要它；只写一份风控心跳
+    （write_role_heartbeat）不够——那种心跳不带本轮字段，运行器会等到 60 秒到期。
+    """
+    import os
+    from datetime import timedelta, timezone
+
+    import mt5live.startup as startup
+    from mt5live.fileio import write_json_atomic
+    from mt5live.monitor import iso_utc
+
+    pid = os.getpid()
+    started = now - timedelta(seconds=12)       # 风控启动器先于运行器启动
+    created = started.replace(tzinfo=timezone.utc).timestamp()
+    beat = iso_utc(now)
+    write_json_atomic(os.path.join(str(live_dir), "instances.json"), {
+        "schema_version": 1,
+        "instances": [
+            dict(pid=pid, kind="risk", magic=None, started_utc=iso_utc(started),
+                 deployment_sha=sha),
+            dict(pid=pid, kind="runner", magic=magic, started_utc=iso_utc(started),
+                 deployment_sha=sha)]})
+    write_json_atomic(os.path.join(str(live_dir), "heartbeat-risk.json"), {
+        "component": "risk", "runner_alive": True, "ts": beat, "interval_s": 10.0,
+        "pid": pid, "deployment_sha": sha,
+        "risk_cycle_ok": True, "account_checked_utc": beat})
+    monkeypatch.setattr(startup, "process_table", lambda: {pid: (1, created)})

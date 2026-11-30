@@ -1,0 +1,82 @@
+"""T222：demo_run.ps1 测试用的假角色。
+
+每个进程只做一件事：按真实角色心跳的格式，每秒往 <DataDir>/live 写自己的心跳，直到停机
+文件出现或寿命到期再退出。不连终端，不下单；DataDir 是测试的临时目录。
+
+行为由环境变量给出（测试经 demo_run.ps1 传下来，角色键见下）：
+- T222_FAKE_STOP：停机文件的路径，出现就退出；
+- T222_FAKE_LIFETIME：最长寿命（秒，缺省 180）——测试没来得及收尾也不会留下进程；
+- T222_FAKE_STALL：这些角色不写心跳（一直起不来）；
+- T222_FAKE_DEGRADED：这些风控心跳不带本轮字段（等终端、断线降级那种）；
+- T222_FAKE_FOREIGN_PID：这些角色在心跳里写一个不属于启动器进程树的 pid（上一个实例那种）。
+
+角色键：运行器是 ``runner:<magic>``，风控是 ``risk``，对账是 ``reconcile``。
+"""
+import json
+import os
+import sys
+import time
+import tomllib
+from datetime import datetime, timezone
+
+ROLE_BY_SCRIPT = {"live_runner.py": "runner", "risk_process.py": "risk",
+                  "live_reconcile.py": "reconcile"}
+TICK_S = 0.25                 # 多久看一次停机文件
+BEAT_S = 1.0                  # 多久写一次心跳
+FOREIGN_PID = 999_999         # 系统里不会有这个 pid
+
+
+def _flag(name):
+    return [item for item in os.environ.get(name, "").split(",") if item]
+
+
+def _write_atomic(path, doc):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f)
+    os.replace(tmp, path)
+
+
+def _beat(live, key, heartbeat_interval):
+    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    doc = {"runner_alive": True, "ts": now, "interval_s": heartbeat_interval, "component": key.split(":")[0],
+           "deployment_sha": os.environ.get("MT5_DEPLOYMENT_SHA", "")}
+    if key in _flag("T222_FAKE_FOREIGN_PID"):
+        doc["pid"] = FOREIGN_PID
+    else:
+        doc["pid"] = os.getpid()
+    return doc
+
+
+def run():
+    role = ROLE_BY_SCRIPT[os.path.basename(sys.argv[0])]
+    argv = sys.argv[1:]
+    data_dir = argv[argv.index("--data-dir") + 1]
+    live = os.path.join(data_dir, "live")
+    if role == "runner":
+        with open(argv[argv.index("--config") + 1], "rb") as f:
+            magic = int(tomllib.load(f)["magic"])
+        key, name = "runner:%d" % magic, "heartbeat-%d.json" % magic
+    else:
+        key, name = role, "heartbeat-%s.json" % role
+    path = os.path.join(live, name)
+    stall = key in _flag("T222_FAKE_STALL")
+    degraded = role == "risk" and key in _flag("T222_FAKE_DEGRADED")
+    stop = os.environ.get("T222_FAKE_STOP", "")
+    deadline = time.monotonic() + float(os.environ.get("T222_FAKE_LIFETIME", "180"))
+    last = None
+    while not (stop and os.path.exists(stop)) and time.monotonic() < deadline:
+        if not stall and (last is None or time.monotonic() - last >= BEAT_S):
+            doc = _beat(live, key, BEAT_S)
+            if role == "risk" and not degraded:
+                # 成功轮：带上本轮字段（scripts/risk_process.py::run_one_cycle 写的那两个）
+                doc["risk_cycle_ok"] = True
+                doc["account_checked_utc"] = doc["ts"]
+            _write_atomic(path, doc)
+            last = time.monotonic()
+        time.sleep(TICK_S)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # sitecustomize 里抛 SystemExit 会被当成"site 模块导入失败"（Fatal Python error），
+    # 所以直接退出，不留任何输出。
+    os._exit(0)

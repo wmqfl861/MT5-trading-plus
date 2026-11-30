@@ -26,6 +26,12 @@
      的 15 分钟窗，三套计时互不干扰。完整码表见 src/mt5live/monitor.py
      的 T142 注释块（supervisor/取证统一汇总）。
 
+风控心跳的本轮字段（T222）：成功读取账户并完成本轮检查之后写的心跳带
+risk_cycle_ok=True 和 account_checked_utc（本轮读取账户的时刻）；断线降级轮显式写
+risk_cycle_ok=False；等终端、账户取数失败、文件访问失败的轮次写的心跳不带这两个
+字段。冷启动的运行器（scripts/live_runner.py）只凭前一种心跳放行第一次策略决策，
+见 mt5live.startup。
+
 用法：
     .venv/Scripts/python.exe scripts/risk_process.py --config config/risk.toml --once
     .venv/Scripts/python.exe scripts/risk_process.py --config config/risk.toml --loop --interval 10
@@ -49,15 +55,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from mt5gw import GatewayConfig, MT5Gateway  # noqa: E402
 from mt5gw.errors import DataUnavailableError, NotConnectedError  # noqa: E402
 from mt5live.monitor import (  # noqa: E402
+    ACCOUNT_CHECKED_UTC,
     ACCOUNT_UNAVAILABLE_LIMIT_S,
     ALERT_ACCOUNT_POLL_ERROR,
     ALERT_DISCONNECTED,
     LOOP_EXIT_RC,
+    RISK_CYCLE_OK,
     AccountUnavailableWatch,
     DisconnectWatch,
     LoopFailureWatch,
     append_alert,
     guarded_main,
+    iso_utc,
     reset_watchdog,
     write_role_heartbeat,
 )
@@ -133,6 +142,11 @@ def run_one_cycle(risk: RiskProcess, gw, *,
     T141：degraded_reason 非 None = 断线降级轮——不查账户（snapshot=None，
     日亏/分线检查本轮跳过），文件级检查（心跳/killSwitch/flatten 归档）
     照常，角色心跳照写（supervisor 判活不受降级影响）。
+
+    T222：这份心跳告诉冷启动的运行器"独立风控就绪了没有"。成功读取账户并完成
+    本轮检查之后写的带 risk_cycle_ok=True 和 account_checked_utc；降级轮把
+    risk_cycle_ok 显式写成 False。等终端、账户取数失败、文件访问失败的轮次在别处
+    写心跳，不带这两个字段（心跳整文件重写，上一轮的值不会留下来）。
     """
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     snap = None if degraded_reason else build_snapshot(gw, now)
@@ -145,7 +159,12 @@ def run_one_cycle(risk: RiskProcess, gw, *,
           f"halt={'是' if res.halt_active else '否'} "
           f"flatten={'写入' if res.flatten_written else '—'} "
           f"日亏触发={'是' if res.daily_loss_breached else '否'}", flush=True)
-    write_role_heartbeat(risk.live_dir, "risk", interval=getattr(risk, "interval_s", 10.0))
+    if degraded_reason:
+        cycle = {RISK_CYCLE_OK: False}
+    else:
+        cycle = {RISK_CYCLE_OK: True, ACCOUNT_CHECKED_UTC: iso_utc(now)}
+    write_role_heartbeat(risk.live_dir, "risk", interval=getattr(risk, "interval_s", 10.0),
+                         **cycle)
     return res
 
 

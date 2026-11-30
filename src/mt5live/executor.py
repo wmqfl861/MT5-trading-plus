@@ -663,6 +663,23 @@ class LiveExecutor:
         except NotConnectedError as exc:
             return self._broker_disconnected(decision, exc, n)
 
+    def is_cold(self, now: datetime | None = None) -> bool | None:
+        """T222：是不是"全新启动"——本 magic 零持仓、零挂单，且 execution journal 里没有
+        待恢复的未决项（pending/sent/unknown/torn）。
+
+        True / False 是核实过的结论。券商查询抛错时返回 None：核实不了不算冷启动，
+        调用方按原来的路径走。journal 读不出按"有未决项"处理（和 poll 一样，合成的
+        torn@unreadable 挡着），所以那是 False。只读：不查成交历史，不下单，不写意图。
+        """
+        n = naive_utc(now if now is not None else datetime.now(timezone.utc))
+        try:
+            self._journal_refresh(n)
+            cold = not self._undecided
+            cold = cold and not self._adapter.positions()
+            return bool(cold and not self._adapter.pending_orders())
+        except Exception:
+            return None        # 账户读不出等：核实不了，不算冷启动
+
     def _poll(self, decision, n: datetime) -> RoundReport:
         # R10/T58（C-2）：deals 证据行的 decision_bar——当轮决策的信号 bar
         # 收盘时刻（与 decision_id 后缀同源）；无决策轮（休市轮询/flatten）
