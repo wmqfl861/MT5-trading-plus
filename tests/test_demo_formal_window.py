@@ -1273,3 +1273,251 @@ def test_fix4_saturday_3077s_recorded_degradation_within_daily_output(tmp_path):
     ])
     out = assert_result(formal(tmp_path), 3)
     assert f"{sat.date()} 记录类 4 次、降级 3077 秒" in out
+
+
+# T223（docs/reviews/2026-11-30-t222-t223-design-codex-ruling.md）：启动期异常。
+# 起点＝锚点留存 instances.json 里四个角色最早的 started_utc；终点＝锚点已核验的
+# 部署完成时刻（本夹具里恰是 S）。落在 [起点, 终点) 的告警单列一项，不并入正式
+# 窗口的统计。夹具缺省：四个角色 S-5 秒启动，manifest 锚点 S-3 秒，完成时刻＝S。
+# 下面把两个运行器的登记提前到 S-20 秒、风控 S-6 秒（对账不动），四个角色的启动
+# 时刻各不相同，"取最早的一个"才测得出来。
+
+
+T223_HEALTH = "risk_health: missing; independent monitor unavailable"
+T223_LEAD = {str(MAGICS[0]): 20, str(MAGICS[1]): 20, "risk": 6}
+
+
+def t223_reject(magic, bar_close):
+    """执行器 alert_reject 的消息形态：magic <n> <decision_id>：<闸门原因>。"""
+    return f"magic {magic} XAUUSD|M15|{bar_close:%Y-%m-%dT%H:%M:%S}：{T223_HEALTH}"
+
+
+def stagger_role_starts(f, lead):
+    """角色登记的 started_utc 提前到 S 之前 lead 秒（键：magic 的字符串、risk、
+    reconcile）。锚点留存副本与当前登记同步改，描述符里的哈希刷新。"""
+    for path in (f.root / "retained/instances-0.json", f.live / "instances.json"):
+        doc = get(path)
+        for e in doc["instances"]:
+            key = str(e["magic"]) if e["kind"] == "runner" else e["kind"]
+            if key in lead:
+                e["started_utc"] = iso(f.start - timedelta(seconds=lead[key]))
+        put(path, doc)
+    refresh(f, f.descriptor["anchor"]["instances_snapshot"])
+    save_descriptor(f)
+
+
+def t223_four_alerts(when):
+    """2026-11-30 那四条的形态：两条 RISK_HEALTH、两条原因 risk_health 的
+    RISK_REJECT（各带一个正式 magic）。"""
+    bar_close = datetime.combine(when.date(), datetime.min.time())
+    return [(when, "RISK_HEALTH", T223_HEALTH),
+            (when, "RISK_REJECT", t223_reject(MAGICS[0], bar_close)),
+            (when, "RISK_HEALTH", T223_HEALTH),
+            (when, "RISK_REJECT", t223_reject(MAGICS[1], bar_close))]
+
+
+def startup_line(out):
+    return next(ln for ln in out.splitlines() if "启动期异常" in ln)
+
+
+@pytest.mark.parametrize("seconds_before", [9, 2])
+def test_t223_startup_rejections_before_anchor_fail_with_exit_one(tmp_path, seconds_before):
+    """父提交红测。S-9 秒的四条在 manifest 锚点（S-3 秒）之前，原读取器第一道筛选
+    就丢掉；S-2 秒的四条过了第一道、被正式窗口 [S,T] 的第二道筛掉。两种都必须
+    返回 1，启动期一项列出两种告警各两条；演练次数不增加；不并入"窗口内异常"。"""
+    f = build_evidence(tmp_path)
+    stagger_role_starts(f, T223_LEAD)
+    prepend_alerts(f, t223_four_alerts(f.start - timedelta(seconds=seconds_before)))
+    out = assert_result(formal(tmp_path), 1)
+    line = startup_line(out)
+    assert line.startswith("[不满足]"), out
+    assert line.count("RISK_HEALTH") == 2, line
+    assert line.count("RISK_REJECT") == 2, line
+    assert "换日禁入拒单×1" in out, out        # 启动段的 RISK_REJECT 不计演练
+    assert "窗口内异常" not in out, out         # 单列一项
+
+
+def test_t223_history_before_earliest_role_start_is_not_judged(tmp_path):
+    # 早于最早角色启动时刻（S-20 秒）的历史行照旧只校验行格式：仍是 3。
+    f = build_evidence(tmp_path)
+    stagger_role_starts(f, T223_LEAD)
+    old = f.start - timedelta(days=1)
+    prepend_alerts(f, t223_four_alerts(f.start - timedelta(seconds=21)) + [
+        (old, "RISK_HEALTH", T223_HEALTH),
+        (old + timedelta(seconds=5), "RISK_REJECT",
+         f"magic {drill_magic()} legacy forbidden_session（锚点前演练 magic）"),
+    ])
+    out = assert_result(formal(tmp_path), 3)
+    assert startup_line(out).startswith("[满足]"), out
+
+
+@pytest.mark.parametrize("offset, code", [(20, 1), (21, 3)])
+def test_t223_start_boundary_is_closed_at_earliest_role_start(tmp_path, offset, code):
+    # 恰在最早角色启动时刻（S-20 秒）的算启动期；再早一秒的是历史行。
+    f = build_evidence(tmp_path)
+    stagger_role_starts(f, T223_LEAD)
+    prepend_alerts(f, [(f.start - timedelta(seconds=offset), "RISK_HEALTH", T223_HEALTH)])
+    out = assert_result(formal(tmp_path), code)
+    assert ("[不满足] 启动期异常" in out) is (code == 1), out
+    assert out.count("RISK_HEALTH") == (1 if code == 1 else 0), out
+
+
+def test_t223_alert_at_completion_belongs_to_the_window_only_once(tmp_path):
+    # 正好落在终点（＝S）的告警归正式窗口那一段：启动期一项不计，"窗口内异常"里只出现一次。
+    f = build_evidence(tmp_path)
+    stagger_role_starts(f, T223_LEAD)
+    prepend_alerts(f, [(f.start, "RISK_HEALTH", T223_HEALTH)])
+    out = assert_result(formal(tmp_path), 1)
+    assert startup_line(out).startswith("[满足]"), out
+    window = next(ln for ln in out.splitlines() if ln.startswith("[不满足] 窗口内异常"))
+    assert window.count("RISK_HEALTH") == 1, window
+
+
+def test_t223_startup_alerts_stay_out_of_the_formal_window_view(tmp_path):
+    # 只读层：正式窗口其它判定看到的告警集合不变（仍是窗口内那 4 条），
+    # 多出来的只有启动期一项不满足。
+    f = build_evidence(tmp_path)
+    stagger_role_starts(f, T223_LEAD)
+    prepend_alerts(f, t223_four_alerts(f.start - timedelta(seconds=9)))
+    mod, ctx = raw_formal(f)
+    assert len(ctx["alerts"]) == 4 and all(a.time >= f.start for a in ctx["alerts"])
+    checks = mod.run_formal_accept(ctx)
+    startup = [c for c in checks if "启动期异常" in c.name]
+    assert len(startup) == 1 and startup[0].ok is False
+    assert all(c.ok is True for c in checks if "启动期异常" not in c.name)
+
+
+def test_t223_startup_start_comes_from_retained_anchor_registry(tmp_path):
+    # 当前登记被后来的运行整体改写（四个角色的登记都晚于 S）也不影响：起点只取
+    # 验过哈希的锚点留存副本。
+    f = build_evidence(tmp_path)
+    stagger_role_starts(f, T223_LEAD)
+    append_run(f)
+    prepend_alerts(f, t223_four_alerts(f.start - timedelta(seconds=9)))
+    line = startup_line(assert_result(formal(tmp_path), 1))
+    assert line.count("RISK_HEALTH") == 2 and line.count("RISK_REJECT") == 2, line
+
+
+def test_t223_forbidden_session_reject_at_startup_is_neither_anomaly_nor_drill(tmp_path):
+    # D97 的口径照旧：换日禁入拒单不算启动期异常；启动段也不贡献演练次数。
+    f = build_evidence(tmp_path)
+    stagger_role_starts(f, T223_LEAD)
+    when = f.start - timedelta(seconds=9)
+    prepend_alerts(f, [(when, "RISK_REJECT",
+                        f"magic {MAGICS[0]} XAUUSD|M15|{when:%Y-%m-%dT%H:%M:%S}：forbidden_session 换日窗禁止开仓")])
+    out = assert_result(formal(tmp_path), 3)
+    assert startup_line(out).startswith("[满足]") and "RISK_REJECT" in startup_line(out), out
+    assert "换日禁入拒单×1" in out, out
+
+
+@pytest.mark.parametrize("kind, message, anomaly", [
+    ("LOOP_EXIT", "risk 主循环连续 5 轮失败（synthetic）——写退出标记并以专用退出码 79 退出（T142）", True),
+    ("STATE_CORRUPT", f"magic {MAGICS[0]} state_corrupt: 状态文件损坏——暂停开新仓", True),
+    ("SUPERVISOR_REFUSED", "risk 部署树不干净：synthetic", True),
+    ("HEARTBEAT_TIMEOUT", f"heartbeat-{MAGICS[0]}.json", False),          # 演练类
+    ("RECOVERABLE_FAILURE", "risk 主循环已知可恢复异常（synthetic）——记录后继续", False),   # 记录类
+])
+def test_t223_startup_segment_follows_kind_and_existing_rules(tmp_path, kind, message, anomaly):
+    f = build_evidence(tmp_path)
+    stagger_role_starts(f, T223_LEAD)
+    prepend_alerts(f, [(f.start - timedelta(seconds=9), kind, message)])
+    out = assert_result(formal(tmp_path), 1 if anomaly else 3)
+    assert startup_line(out).startswith("[不满足]" if anomaly else "[满足]"), out
+
+
+@pytest.mark.parametrize("damage, code", [
+    ("hash", "instances_snapshot.hash"), ("missing_file", "instances_snapshot.unreadable"),
+    ("missing_role", "instances.roles"), ("bad_time", "instances.time")])
+def test_t223_unverifiable_anchor_registry_is_invalid_evidence(tmp_path, damage, code):
+    # 启动期的起点取自锚点留存登记：哈希不对、文件缺失、缺角色或时间格式不对 → 2。
+    f = build_evidence(tmp_path)
+    prepend_alerts(f, t223_four_alerts(f.start - timedelta(seconds=4)))
+    p = tmp_path / "retained/instances-0.json"
+    if damage == "hash":
+        f.descriptor["anchor"]["instances_snapshot"]["sha256"] = "0" * 64
+    elif damage == "missing_file":
+        p.unlink()
+    else:
+        doc = get(p)
+        if damage == "missing_role":
+            doc["instances"] = [e for e in doc["instances"] if e["kind"] != "risk"]
+        else:
+            doc["instances"][0]["started_utc"] = "not a time"
+        put(p, doc)
+        refresh(f, f.descriptor["anchor"]["instances_snapshot"])
+    save_descriptor(f)
+    assert_result(formal(tmp_path), 2, code)
+
+
+@pytest.mark.parametrize("kind, message, code", [
+    ("UNCLASSIFIED_KIND", "synthetic failure", "alerts.unknown_kind"),
+    ("SUPERVISOR_EVIDENCE", "seq=1 component=risk before copy failed: OSError", "evidence.retention_failed"),
+    ("RISK_REJECT", "未写 magic 的拒单：risk_health", "alerts.unattributed"),
+    ("RISK_REJECT", f"magic {drill_magic()} XAUUSD|H1|synthetic：risk_health: missing", "alerts.magic"),
+])
+def test_t223_malformed_startup_alert_is_invalid_evidence(tmp_path, kind, message, code):
+    # 启动段里的行按窗口内同一套规则校验类型归属与 magic：核验不了 → 2
+    # （最后一条是未声明的演练 magic）。
+    f = build_evidence(tmp_path)
+    prepend_alerts(f, [(f.start - timedelta(seconds=4), kind, message)])
+    assert_result(formal(tmp_path), 2, code)
+
+
+def test_t223_declared_drill_magic_reject_at_startup_is_classified_by_reason(tmp_path):
+    # 声明了的演练 magic 出现在 RISK_REJECT 里合法（已有规则）；算不算启动期异常
+    # 看原因：risk_health 就是，和正式 magic 一样。
+    f = build_evidence(tmp_path)
+    drill = drill_magic()
+    f.descriptor["drill_magics"] = [drill]
+    save_descriptor(f)
+    when = f.start - timedelta(seconds=4)
+    prepend_alerts(f, [(when, "RISK_REJECT", t223_reject(drill, when))])
+    line = startup_line(assert_result(formal(tmp_path), 1))
+    assert line.count("RISK_REJECT") == 1, line
+
+
+def deploy_today(f):
+    """把部署完成时刻挪到现在：正式窗口要到下一个交易日才开始（部署当天的形态）。"""
+    claim = f.descriptor["anchor"]["deployment_claim"]
+    p = f.root / "retained/deployment.txt"
+    text = p.read_bytes().replace(iso(f.start).encode(), iso(f.now).encode())
+    p.write_bytes(text)
+    claim.update(completed_utc=iso(f.now), excerpt_sha256=hashlib.sha256(text).hexdigest())
+    refresh(f, claim["source"])
+    cal = get(f.root / "calendar.json")
+    cal["days"] = [row for row in cal["days"] if row["date"] == str(f.now.date())]
+    put(f.root / "calendar.json", cal)
+    refresh(f, f.descriptor["calendar"])
+    save_descriptor(f)
+
+
+@pytest.mark.parametrize("clean", [True, False])
+def test_t223_startup_item_is_reported_on_deployment_day(tmp_path, clean):
+    # 部署当天正式窗口未开始：其余项照旧报 calendar.window_not_started，启动期一项
+    # 照常输出；有启动期异常返回 1，没有则仍是 2。
+    f = build_evidence(tmp_path)
+    stagger_role_starts(f, T223_LEAD)
+    deploy_today(f)
+    if not clean:
+        prepend_alerts(f, t223_four_alerts(f.now - timedelta(seconds=9)))
+    out = assert_result(formal(tmp_path), 2 if clean else 1, "calendar.window_not_started")
+    line = startup_line(out)
+    assert line.startswith("[满足]" if clean else "[不满足]"), out
+    if not clean:
+        assert line.count("RISK_HEALTH") == 2 and line.count("RISK_REJECT") == 2, line
+
+
+@pytest.mark.parametrize("victim, code", [
+    ("instances_snapshot", "instances_snapshot.hash"), ("alerts_row", "alerts.row")])
+def test_t223_unverifiable_evidence_on_deployment_day_is_still_two(tmp_path, victim, code):
+    f = build_evidence(tmp_path)
+    stagger_role_starts(f, T223_LEAD)
+    deploy_today(f)
+    prepend_alerts(f, t223_four_alerts(f.now - timedelta(seconds=9)))
+    if victim == "instances_snapshot":
+        f.descriptor["anchor"]["instances_snapshot"]["sha256"] = "0" * 64
+        save_descriptor(f)
+    else:
+        with (f.live / "alerts.log").open("a", encoding="utf-8") as out:
+            out.write("not a row\n")
+    assert_result(formal(tmp_path), 2, code)

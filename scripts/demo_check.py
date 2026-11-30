@@ -13,6 +13,11 @@ All finished trading days (at least ten) and all natural days in [S,T] are
 required; same-deployment restarts do not reset S. Every positive event and its
 supporting reference is filtered by its own timestamp and strategy magic.
 Current protections are checked separately, including pre-window state.
+One separate item (T223) judges the startup segment, from the earliest
+registered role start in the hash-verified retained anchor instances.json to
+the verified deployment completion: alerts there are attributed by their
+actual reason, magic and the existing rules, and never feed formal days,
+samples or drill counts. It is reported from the deployment day on.
 
 Formal exit codes: 2 invalid/incomplete evidence, 1 known unmet checks,
 3 mechanical checks satisfied. Never 0. Every formal result fixes
@@ -101,6 +106,16 @@ class DayReport:
 
 class FormalInvalid(ValueError):
     """Only logical aliases/codes may cross the formal CLI boundary."""
+
+
+class FormalWindowNotStarted(FormalInvalid):
+    """T223：S 未到（部署当天）。走到这里时身份、哈希与日历都已核过，只差正式
+    窗口的开始；对外仍是 calendar.window_not_started。启动期判据不依赖 S，
+    所以把已核验的 [起点, 终点) 带给调用方。"""
+
+    def __init__(self, startup_bounds):
+        super().__init__("calendar.window_not_started")
+        self.startup_bounds = startup_bounds
 
 
 def _require(condition, code):
@@ -419,6 +434,9 @@ class FormalWindow:
     run_starts: tuple[datetime, ...] = field(default=(), repr=False)
     # T210(b)：日历 trading=false 的日子（rc=78 退出告警的记录类判定用）
     non_trading_days: frozenset = field(default=frozenset(), repr=False)
+    # T223：启动期 [最早角色登记的启动时刻, 已核验的部署完成时刻)，
+    # 取自已绑定并验哈希的锚点留存登记；这一段的告警单列"启动期异常"
+    startup_bounds: tuple = field(default=None, repr=False)
 
 
 def resolve_formal_window(manifest, descriptor, bound_records, *, now):
@@ -468,6 +486,12 @@ def resolve_formal_window(manifest, descriptor, bound_records, *, now):
             registry_starts.extend(dict(magic=int(role), ts=registry[role]["started_utc"],
                                         log="launcher-retained", retained=True)
                                    for role in launched if role.isdigit())
+    # T223：启动期的起点＝锚点留存登记（已绑定并验哈希，不是后来被 supervisor
+    # 更新的当前登记）里四个角色最早的 started_utc；终点＝同一锚点已核验的
+    # 部署完成时刻。上面的校验已蕴含"角色启动 ≤ launcher 时刻 ≤ 完成时刻"，
+    # 这里只把区间有序写成不变量（fail-closed）。
+    startup_bounds = (min(e["started_utc"] for e in baseline.values()), completed)
+    _require(startup_bounds[0] <= startup_bounds[1], "anchor.startup_order")
     # The CLI supplies the complete raw physical journal and current registry.
     journal = getattr(batch, "journal", [])
     relevant = [(n, row) for n, row in journal
@@ -532,13 +556,15 @@ def resolve_formal_window(manifest, descriptor, bound_records, *, now):
     _require(dates == expected, "calendar.coverage")
     starts = [datetime.combine(day, datetime.min.time()) for day in trading
               if datetime.combine(day, datetime.min.time()) >= completed]
-    _require(starts and starts[0] <= now, "calendar.window_not_started")
+    if not starts or starts[0] > now:
+        raise FormalWindowNotStarted(startup_bounds)
     start = starts[0]
     return FormalWindow(d["deployment_sha"], anchor, start, now,
         tuple(day for day in trading if start.date() <= day < now.date()),
         tuple(day for day in dates if day >= start.date()), current,
         tuple(row for _, row in relevant), tuple(registry_starts), tuple(run_starts),
-        non_trading_days=frozenset(set(dates) - set(trading)))
+        non_trading_days=frozenset(set(dates) - set(trading)),
+        startup_bounds=startup_bounds)
 
 
 def _formal_jsonl(batch, path, alias):
@@ -680,9 +706,50 @@ def _normal_log_metadata(line):
     ))
 
 
+def _formal_alerts(text, *, anchor_ts, startup_bounds, magics, drills):
+    """严格读 alerts.log →（锚点起的告警, 启动段内的告警）。
+
+    行格式（三段、时间可解析、类型大写标识符）对包括锚点前在内的全部历史行
+    校验。类型归属与 magic 归属对两段行校验，用的是同一套规则：
+
+    - 锚点（锚点运行的 started_utc）及以后的行——T191 的原有范围，第一项；
+    - T223 启动段 [起点, 终点) 里的行——第二项。锚点早于完成时刻时两段重叠，
+      同一条告警只校验一次、各归各家；随后 build_accept_ctx 只把第一项按
+      [S,T] 再筛，启动段的告警进不了正式窗口的任何统计。
+
+    早于起点的历史行照旧只校验行格式、不参与任何判定。"""
+    from mt5live.monitor import Alert
+
+    alerts, startup = [], []
+    lo, hi = startup_bounds
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t", 2)
+        _require(len(parts) == 3 and bool(re.fullmatch(r"[A-Z][A-Z_0-9]*", parts[1])) and bool(parts[2]), "alerts.row")
+        t = _utc(parts[0], "alerts", naive=True)
+        in_startup = lo <= t < hi
+        if t < anchor_ts and not in_startup:
+            continue
+        kind = parts[1]
+        if kind in FORMAL_INVALID_ALERTS:
+            # SUPERVISOR_EVIDENCE：证据保全失败，窗口内出现即证据无效
+            raise FormalInvalid("evidence.retention_failed")
+        _require(kind in FORMAL_CLASSIFIED_ALERTS, "alerts.unknown_kind")
+        # T191：演练 magic 只允许出现在 RISK_REJECT/RISK_HALT 告警里
+        allowed = magics | (drills if kind in ("RISK_REJECT", "RISK_HALT") else set())
+        found = _alert_magics(parts[2], allowed)
+        if kind in ("RECONCILE_MISMATCH", "EXTERNAL_EXIT", "HEARTBEAT_TIMEOUT", "RISK_REJECT"):
+            _require(found, "alerts.unattributed")
+        if in_startup:
+            startup.append(Alert(t, kind, parts[2]))
+        if t >= anchor_ts:
+            alerts.append(Alert(t, kind, parts[2]))
+    return alerts, startup
+
+
 def load_formal_raw(args, descriptor, batch, *, now):
     """Strict raw reader. No calls into the forgiving day/summary loaders."""
-    from mt5live.monitor import Alert
     from mt5live.reconcile import Intent
     from mt5data.sessions import _session_policy_from_dict
     import tomllib
@@ -706,12 +773,22 @@ def load_formal_raw(args, descriptor, batch, *, now):
                      and (row["old_pid"] is None or _integer(row["old_pid"], 1))
                      and _integer(row["new_pid"], 1) and _hex(row["deployment_sha"], 40), "journal.schema")
             last = t
-    window = resolve_formal_window(manifest, descriptor, batch, now=now)
     magics = set(descriptor["magics"])
     drills = set(descriptor.get("drill_magics") or [])
+    try:
+        window = resolve_formal_window(manifest, descriptor, batch, now=now)
+    except FormalWindowNotStarted as pending:
+        # T223：部署当天 S 未到，正式窗口照旧拒绝（退出 2）；启动期判据不依赖
+        # S，这时就判。其余输入照旧不读。manifest 此时已经 _manifest 校验。
+        return dict(window=None, startup_bounds=pending.startup_bounds,
+                    startup_alerts=_formal_alerts(
+                        batch.text(live / "alerts.log", "alerts"),
+                        anchor_ts=_utc(manifest["runs"][descriptor["anchor"]["run_index"]]["started_utc"], "manifest"),
+                        startup_bounds=pending.startup_bounds, magics=magics, drills=drills)[1])
     # T191 历史范围锚点 = 锚点运行的 started_utc：早于锚点的告警行只校验
     # 行格式、不参与任何判定；日志目录与 live 目录下 mtime 早于锚点的
-    # *.log、*.log.err 不读。
+    # *.log、*.log.err 不读。T223 的例外只有一处：启动段 [起点, 终点) 里的
+    # 告警行按窗口内同一套规则校验、单列一项（见 _formal_alerts）。
     anchor_ts = _utc(manifest["runs"][descriptor["anchor"]["run_index"]]["started_utc"], "manifest")
     try:
         policy = _session_policy_from_dict(tomllib.loads(batch.text(args.sessions_config, "sessions")), "sessions")
@@ -831,28 +908,10 @@ def load_formal_raw(args, descriptor, batch, *, now):
                                comment=row.get("decision_bar") if event == "fill_open" else "close" if event == "fill_close" else "",
                                reason=REASON_CODE_BY_NAME.get(row.get("reason")))
                     deals.append(row)
-    alerts = []
-    for line in batch.text(live / "alerts.log", "alerts").splitlines():
-        if not line.strip():
-            continue
-        parts = line.split("\t", 2)
-        # 行格式（三段、时间可解析、类型大写标识符）对包括锚点前在内的全部
-        # 历史行校验；类型归属与 magic 归属只对窗口内行校验。
-        _require(len(parts) == 3 and bool(re.fullmatch(r"[A-Z][A-Z_0-9]*", parts[1])) and bool(parts[2]), "alerts.row")
-        t = _utc(parts[0], "alerts", naive=True)
-        if t < anchor_ts:
-            continue
-        kind = parts[1]
-        if kind in FORMAL_INVALID_ALERTS:
-            # SUPERVISOR_EVIDENCE：证据保全失败，窗口内出现即证据无效
-            raise FormalInvalid("evidence.retention_failed")
-        _require(kind in FORMAL_CLASSIFIED_ALERTS, "alerts.unknown_kind")
-        # T191：演练 magic 只允许出现在 RISK_REJECT/RISK_HALT 告警里
-        allowed = magics | (drills if kind in ("RISK_REJECT", "RISK_HALT") else set())
-        found = _alert_magics(parts[2], allowed)
-        if kind in ("RECONCILE_MISMATCH", "EXTERNAL_EXIT", "HEARTBEAT_TIMEOUT", "RISK_REJECT"):
-            _require(found, "alerts.unattributed")
-        alerts.append(Alert(t, kind, parts[2]))
+    # 原有读取位置不变（校验顺序同前）；T223 多返回启动段 [起点, 终点) 内的告警
+    alerts, startup_alerts = _formal_alerts(
+        batch.text(live / "alerts.log", "alerts"), anchor_ts=anchor_ts,
+        startup_bounds=window.startup_bounds, magics=magics, drills=drills)
     logs = []
     stderr_files = []
     seen = set()
@@ -933,7 +992,8 @@ def load_formal_raw(args, descriptor, batch, *, now):
             raise FormalInvalid("reports.date") from None
         reports[day] = batch.text(path, "reports")
     return dict(manifest=manifest, window=window, deals=deals, orders=orders, alerts=alerts,
-                log_events=logs, pauses=pauses, executor_states=states, intents=intents,
+                startup_alerts=startup_alerts, log_events=logs, pauses=pauses,
+                executor_states=states, intents=intents,
                 current_controls=controls, reports=reports, drill_rounds=rounds, session_policy=policy,
                 stderr_files=stderr_files,
                 paper_state_files=_formal_glob(live / "paper", "state-*.json", "paper"))
@@ -973,6 +1033,9 @@ def build_accept_ctx(raw_ctx, formal_window):
                 evidence["reconcile_days"].add(day)
     deals = [r for r in raw["deals"] if inside(r["_t"])]
     orders = [r for r in raw["orders"] if inside(r["_t"])]
+    # T223：正式窗口各判定看到的告警集合不变——仍只从"锚点起"的那一份按 [S,T]
+    # 筛。启动段的告警在 raw["startup_alerts"] 里原样带过去（**raw），只供
+    # formal_startup_anomalies 一项使用，不进这里，也不进 activity。
     alerts = [a for a in raw["alerts"] if inside(a.time)]
     report_days = {day for day in raw["reports"] if w.start_utc.date() <= day <= w.end_utc.date()}
     activity = report_days | {d["_t"].date() for d in deals} | {a.time.date() for a in alerts}
@@ -1235,8 +1298,56 @@ def formal_recorded_degradation(ctx):
     return Check("记录类告警与降级（逐日）", True, detail)
 
 
+# T223（docs/reviews/2026-11-30-t222-t223-design-codex-ruling.md）：启动期异常。
+# 启动段里的 RISK_REJECT 按原因归属：闸门因独立风控不可用而拒单（原因码
+# risk_health，RISK_HEALTH 的下游记录）算启动期异常；换日禁入 forbidden_session
+# 等 D97 的口径照旧不算，也不计演练次数。
+STARTUP_REJECT_ANOMALY_MARK = "risk_health"
+STARTUP_CHECK_NAME = "启动期异常（最早角色启动时刻 → 部署完成时刻）"
+
+
+def _startup_anomaly(alert, restarts=(), non_trading_days=frozenset()):
+    """T223：启动段 [起点, 终点) 里的一条告警算不算启动期异常——按实际原因、
+    magic 和已有规则归属（类型与 magic 的归属在读入时已按窗口内同一套规则校验）：
+
+    - FORMAL_ANOMALY_ALERTS 里的种类、退出类 DISCONNECTED 算；按消息与日历改判
+      为记录类的照旧不算（同"窗口内异常"的口径）；
+    - RISK_REJECT 列在演练类不足以证明发生过演练：原因是 risk_health 的算；
+     其余原因不算，也不计演练次数；
+    - 其余演练类、记录类不算。"""
+    if alert.kind == "RISK_REJECT":
+        return STARTUP_REJECT_ANOMALY_MARK in alert.message
+    return ((alert.kind in FORMAL_ANOMALY_ALERTS
+             or (alert.kind == "DISCONNECTED" and DISCONNECT_EXIT_MARK in alert.message))
+            and not _alert_is_recorded_class(alert, restarts, non_trading_days))
+
+
+def formal_startup_anomalies(ctx):
+    """T223：启动期异常，单列一项，不并入正式窗口的统计。
+
+    区间 [起点, 终点) 取自已核验的锚点留存登记与部署完成时刻
+    （resolve_formal_window：有窗口时在 formal_window.startup_bounds，部署当天
+    没有窗口时由 load_formal_raw 直接给出 ctx["startup_bounds"]）。启动段不贡献
+    正式天数、成交样本或演练次数；正好落在终点上的告警不属启动段，归完成时刻
+    之后那一段（正式窗口按 [S,T] 自行筛选），不重复计。"""
+    w = ctx.get("formal_window")
+    lo, hi = w.startup_bounds if w else ctx["startup_bounds"]
+    restarts = [(row["component"], _utc(row["utc"], "journal")) for row in (w.restart_rows if w else ())]
+    non_trading_days = w.non_trading_days if w else frozenset()
+    alerts = sorted(ctx["startup_alerts"], key=lambda a: (a.time, a.kind, a.message))
+    bad = [a for a in alerts if _startup_anomaly(a, restarts, non_trading_days)]
+    span = f"[{lo.isoformat()}Z, {hi.isoformat()}Z)"
+    if bad:
+        return Check(STARTUP_CHECK_NAME, False, f"{span} 内 {len(bad)} 条："
+                     + "；".join(f"{a.time} {a.kind}" for a in bad))
+    detail = f"{span} 内无启动期异常类告警"
+    if alerts:
+        detail += "（读到但不计：" + "；".join(f"{a.time} {a.kind}" for a in alerts) + "）"
+    return Check(STARTUP_CHECK_NAME, True, detail)
+
+
 def run_formal_accept(ctx):
-    checks = [accept_evidence_source(ctx), formal_current_state(ctx), formal_day_coverage(ctx),
+    checks = [formal_startup_anomalies(ctx), accept_evidence_source(ctx), formal_current_state(ctx), formal_day_coverage(ctx),
               formal_process_liveness(ctx), accept_sl_tp_samples(ctx), accept_drills(ctx),
               accept_double_flatten(ctx), accept_slippage(ctx), formal_recorded_degradation(ctx)]
     w = ctx["formal_window"]
@@ -2861,6 +2972,13 @@ def main(argv=None) -> int:
             descriptor = validate_formal_descriptor(batch.json(descriptor_path, "descriptor"))
             now = datetime.now(timezone.utc).replace(tzinfo=None)  # single production observation
             raw = load_formal_raw(args, descriptor, batch, now=now)
+            if raw["window"] is None:
+                # T223：部署当天，正式窗口未开始——其余项照旧（invalid_evidence=
+                # calendar.window_not_started，退出 2）；启动期一项这时就能判，
+                # 有启动期异常是已知不满足，返回 1 而不是"无法判定"。
+                startup = formal_startup_anomalies(raw)
+                return _formal_result(1 if startup.ok is False else 2, checks=[startup],
+                                      error="calendar.window_not_started")
             ctx = build_accept_ctx(raw, raw["window"])
             checks = run_formal_accept(ctx)
             code = 3 if all(c.ok is True for c in checks) else 1
