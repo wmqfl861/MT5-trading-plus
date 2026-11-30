@@ -425,8 +425,8 @@ round = "R1"                     # 所属研究轮次（轮次文件须已提交
 strategy = "mt5quant.strategies.library.<模块>:<类>"
 symbols = ["USTEC"]
 timeframe = "D1"
-evaluation_mode = "event"        # "standard" | "event" | "pooled"
-primary_statistic = "event_mean_return_one_sided"   # 轮次文件里预先写定
+evaluation_mode = "standard"     # 卡级只收 "standard" | "probability"（cards.py 的 _EVALUATION_MODES）
+primary_statistic = "randomization"   # 说明性字段，与轮次文件 [evaluation] 的 primary 一致；H 线卡装载时不校验取值
 selection_rule = "max_net_profit"
 session = "America/New_York"
 phenomenon = "<观察到的现象>"
@@ -447,6 +447,8 @@ param_a = [1, 2]
 trades_per_year = "<范围>"
 effect_size = "<折算后的预期夏普或每事件收益>"
 ```
+
+**事件模式不是卡级取值（2026-11-30 更正，裁决二问题 3 第 29 项）。** `cards.py` 只收 `standard`、`probability`；H 线事件卡的卡级 `evaluation_mode` 取 `standard`，事件分派读的是轮次文件 `[evaluation]` 里该候选的 `mode = "event"` 与 `primary`（附录 D；`bt` 的 `_round_eval_mode`），主统计量在轮次文件里预先写定。卡级没有 `pooled`；组合能力须经实现和评审。
 
 ## 附录 B：门槛
 
