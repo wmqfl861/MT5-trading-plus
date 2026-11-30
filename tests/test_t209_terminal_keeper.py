@@ -61,6 +61,15 @@ def quote(text) -> str:
     return "'" + str(text).replace("'", "''") + "'"
 
 
+def trace_text(path) -> str:
+    """读测试替身写的调用记录。替身用 Add-Content 追加：Windows 上它写入的一瞬间文件不让读
+    （共享冲突，表现为 PermissionError；CI #458 在轮询时碰上过一次），这时当作还没写。"""
+    try:
+        return path.read_text(encoding="utf-8")
+    except PermissionError:
+        return ""
+
+
 def run_keeper(work, terminal_path, *options, procs=(), env=None, prelude=FAKES):
     """跑一次看护脚本。返回 (退出码, 标准输出, 调用记录)。"""
     trace = work / "trace.txt"
@@ -198,7 +207,7 @@ def test_the_lock_is_per_terminal_and_a_second_keeper_of_the_same_terminal_backs
                             env=dict(os.environ, KEEPER_TRACE=str(slow_trace), KEEPER_PROCS=""))
     try:
         deadline = time.monotonic() + 30
-        while "START " not in slow_trace.read_text(encoding="utf-8"):      # the first keeper is starting the terminal
+        while "START " not in trace_text(slow_trace):                   # the first keeper is starting the terminal
             assert time.monotonic() < deadline and slow.poll() is None, "the slow keeper never reached Start-Process"
             time.sleep(0.1)
         rc, out, _ = run_keeper(work, terminal)                              # the same terminal, meanwhile
