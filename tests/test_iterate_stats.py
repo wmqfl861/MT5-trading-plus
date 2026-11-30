@@ -119,3 +119,44 @@ def test_effective_trials_identical_vs_independent():
     assert stats.effective_trials(indep) == pytest.approx(5.0, abs=0.5)
     assert stats.effective_trials({"flat": np.zeros(10)}) == 0.0
     assert stats.effective_trials({"a": base}) == 1.0
+
+
+# ---------------------------------------------------------------- RS4 与两种收益口径（裁决五）
+
+def _trades_with_costs(n=3) -> pd.DataFrame:
+    return pd.DataFrame({"side": ["long"] * n, "net": [0.1, -0.05, 0.2][:n],
+                         "bars_held": [3] * n, "commission": [0.0] * n, "swap": [0.0] * n,
+                         "slippage_cost": [0.0] * n, "spread_cost": [0.02, 0.02, 0.03][:n]})
+
+
+def test_cost_components_are_summed_from_trade_records():
+    """评审 RS4：三个零分项要从成交记录加总出来（看得见的 0），不靠常量串。"""
+    p = stats.performance(_frame(1), trades=_trades_with_costs())
+    assert p["commission_total"] == 0.0 and p["swap_total"] == 0.0 and p["slippage_total"] == 0.0
+    assert p["spread_total"] == pytest.approx(0.07)
+    assert p["return_convention"] == "b2_fixed_lot(delta_equity / initial_capital)"
+    no_trades = stats.performance(_frame(1))
+    assert no_trades["commission_total"] == 0.0 and no_trades["swap_total"] == 0.0
+    assert no_trades["slippage_total"] == 0.0 and no_trades["spread_total"] == 0.0
+    paid = stats.performance(_frame(1), trades=_trades_with_costs().assign(commission=0.5, swap=-0.25))
+    assert paid["commission_total"] == pytest.approx(1.5) and paid["swap_total"] == pytest.approx(-0.75)
+    # 缺列按 0 计（手工构造的成交表）
+    assert stats.cost_components(pd.DataFrame({"net": [1.0]})) == {
+        "commission_total": 0.0, "swap_total": 0.0, "slippage_total": 0.0, "spread_total": 0.0}
+
+
+def test_g3_summary_matches_the_formal_g3_formula():
+    r = np.array([0.01, -0.02, 0.005, 0.0])
+    g = stats.g3_summary(r, bpy=6000.0)
+    assert g["total_return_g3"] == pytest.approx(np.prod(1 + r) - 1)
+    assert g["sharpe_g3"] == pytest.approx(r.mean() / r.std(ddof=1) * np.sqrt(6000.0))
+    assert g["return_convention"].startswith("g3")
+    assert stats.g3_summary(np.zeros(0), 6000.0) == {"total_return_g3": 0.0, "sharpe_g3": None,
+                                                      "bars": 0}
+    assert stats.g3_summary(np.zeros(10), 6000.0)["sharpe_g3"] is None      # std = 0
+    # B2 口径与 G3 口径只在分母上不同：G3 序列首根相对初始资金，之后逐根 pct_change
+    b2 = np.array([0.001, 0.002, -0.001])
+    eq = np.concatenate(([1.0], 1.0 + np.cumsum(b2)))
+    g3 = np.diff(eq) / eq[:-1]
+    assert len(g3) == len(b2)
+    assert stats.g3_summary(g3, 6000.0)["total_return_g3"] == pytest.approx(eq[-1] - 1.0, abs=1e-12)

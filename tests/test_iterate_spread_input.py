@@ -1,6 +1,8 @@
-"""B2 迭代线：点差输入——评审 R3（tick 水位必须严格早于留出段首根，否则拒绝装载）
-与 S3（统计量校验；缺桶回退取有效小时的最大 p90；min_days 取调用方/policy 的值）。
-夹具是合成的点差缓存（三统计量互不相同、非零、17 点缺桶），不含任何真实 tick。"""
+"""B2 迭代线：点差输入——评审 R3（tick 水位必须严格早于留出段首根，否则拒绝装载）、
+S3（统计量校验；缺桶回退取有效小时的最大 p90；min_days 取调用方/policy 的值）、
+RS5（薄桶：有统计但覆盖不足 20 天的小时，装配成本前去掉）、RS6（水位与模型互相核对；
+记整份文件与"模型 + 水位"的指纹）。夹具是合成的点差缓存（三统计量互不相同、非零、
+17 点缺桶、3 点薄桶），不含任何真实 tick。"""
 import hashlib
 import json
 
@@ -9,40 +11,46 @@ import pandas as pd
 import pytest
 
 from mt5quant.costs.spread import SpreadModel, SpreadStat
+from mt5quant.research.iterate.evaluator import build_costs, cost_version, entry_policy, scaled
 from mt5quant.research.iterate.ledger import canonical_json
 from mt5quant.research.iterate.spread_input import (
     SpreadInputError,
     bound_to_ms,
     describe_model,
+    effective_model,
     hour_table,
     load_spread_model,
+    thin_hours,
 )
 
 HOLDOUT_START = pd.Timestamp("2023-10-24T00:00:00")
+ROWS_PER_HOUR = 1000
 
 
 def ms(iso: str) -> int:
     return int(pd.Timestamp(iso).tz_localize("UTC").value // 1_000_000)
 
 
-def payload(*, short_hour: int | None = None) -> dict:
+def payload(*, thin_hour: int | None = None, days: int = 210) -> dict:
     hours = {}
     for h in range(24):
         if h == 17:
             continue
         base = (h + 1) * 1e-5                     # 每小时互不相同 → 能分辨"按哪个小时成交"
         hours[str(h)] = {"median": base * 0.8, "p90": base, "p99": base * 1.4,
-                         "n": 1000, "n_days": (5 if h == short_hour else 210)}
+                         "n": ROWS_PER_HOUR, "n_days": (5 if h == thin_hour else days)}
     return {"mode": "relative", "sampling": "bar_open_m1", "bucket_tz": "America/New_York",
             "per_symbol": {"XAUUSD": hours}, "overall_median": {"XAUUSD": 1e-5}}
 
 
 def write_cache(path, *, pl=None, last="2023-10-20T21:00:00", first="2023-01-01T00:00:00",
-                drop_wm=False, break_sha=False, mode="relative") -> str:
+                drop_wm=False, break_sha=False, mode="relative", rows=None) -> str:
     pl = payload() if pl is None else pl
+    n = sum(h["n"] for h in pl["per_symbol"]["XAUUSD"].values())
     doc = {"version": 2, "mode": mode,
            "watermarks": {} if drop_wm else {
-               "XAUUSD": {"rows": 1000, "first_msc": ms(first), "last_msc": ms(last)}},
+               "XAUUSD": {"rows": n * 10 if rows is None else rows,
+                          "first_msc": ms(first), "last_msc": ms(last)}},
            "model": pl,
            "model_sha256": "0" * 64 if break_sha else hashlib.sha256(
                canonical_json(pl).encode()).hexdigest()}
@@ -60,8 +68,14 @@ def test_watermark_before_bound_is_accepted(tmp_path):
     assert isinstance(model, SpreadModel)
     assert info["tick_last_utc"].startswith("2023-10-20T21:00:00")
     assert info["tick_first_utc"].startswith("2023-01-01T00:00:00")
-    assert info["missing_hours_ny"] == [17] and info["bound"] == HOLDOUT_START.isoformat()
-    assert len(info["spread_model_sha256"]) == 64 and info["tick_rows"] == 1000
+    assert info["missing_hours_ny"] == [17] and info["thin_hours_ny"] == []
+    assert info["bound"] == HOLDOUT_START.isoformat()
+    assert len(info["spread_model_sha256"]) == 64 and info["tick_rows"] == 230000
+    assert info["watermark_check"] == {"hour_samples_total": 23000, "max_hour_n_days": 210,
+                                       "watermark_span_days": 293}
+    with open(p, "rb") as f:                                      # 整份文件的 sha256（RS6）
+        assert info["spread_file_sha256"] == hashlib.sha256(f.read()).hexdigest()
+    assert len(info["spread_input_sha256"]) == 64
 
 
 def test_watermark_at_or_after_bound_is_refused(tmp_path):
@@ -85,6 +99,8 @@ def test_missing_or_bad_watermark_is_refused(tmp_path):
         load_spread_model(tmp_path / "does-not-exist.json", "XAUUSD", bound=HOLDOUT_START)
     with pytest.raises(SpreadInputError, match="不在点差缓存"):
         load_spread_model(write_cache(tmp_path / "ok.json"), "EURUSD", bound=HOLDOUT_START)
+    with pytest.raises(SpreadInputError, match="不可解析"):
+        load_spread_model(write_cache(tmp_path / "rows.json", rows=0), "XAUUSD", bound=HOLDOUT_START)
 
 
 def test_tampered_or_wrong_basis_cache_is_refused(tmp_path):
@@ -95,6 +111,41 @@ def test_tampered_or_wrong_basis_cache_is_refused(tmp_path):
         load_spread_model(write_cache(tmp_path / "abs.json", mode="absolute"), "XAUUSD",
                           bound=HOLDOUT_START)
 
+
+# ---------------------------------------------------------------- RS6：水位与模型互相核对
+
+def test_watermark_must_be_consistent_with_the_model(tmp_path):
+    """水位是自报字段：样本数之和不能超过 tick 行数；覆盖天数不能超过水位跨度的日期数。"""
+    p = write_cache(tmp_path / "fewer_rows.json", rows=23000 - 1)
+    with pytest.raises(SpreadInputError, match="超过水位里的 tick 行数"):
+        load_spread_model(p, "XAUUSD", bound=HOLDOUT_START)
+    # 把 last_msc 改早，跨度容不下 210 个日期：拒绝
+    p = write_cache(tmp_path / "short_span.json", first="2023-09-01T00:00:00",
+                    last="2023-10-01T00:00:00")
+    with pytest.raises(SpreadInputError, match="最多只有"):
+        load_spread_model(p, "XAUUSD", bound=HOLDOUT_START)
+    # 跨度刚好容得下（210 天覆盖，水位 210 天）：接受
+    p = write_cache(tmp_path / "just_enough.json", first="2023-03-15T00:00:00",
+                    last="2023-10-10T21:00:00")
+    _, info = load_spread_model(p, "XAUUSD", bound=HOLDOUT_START)
+    assert info["watermark_check"]["watermark_span_days"] >= 210
+
+
+def test_watermark_is_bound_into_the_input_fingerprint(tmp_path):
+    """改水位元组 → "模型 + 水位"的输入指纹变 → 成本版本串变（RS6：水位不再是不留痕的自报字段）。"""
+    a = write_cache(tmp_path / "a.json", last="2023-10-20T21:00:00")
+    b = write_cache(tmp_path / "b.json", last="2023-10-19T21:00:00")
+    _, ia = load_spread_model(a, "XAUUSD", bound=HOLDOUT_START)
+    _, ib = load_spread_model(b, "XAUUSD", bound=HOLDOUT_START)
+    assert ia["spread_model_sha256"] == ib["spread_model_sha256"]       # 模型负载没变
+    assert ia["spread_input_sha256"] != ib["spread_input_sha256"]
+    assert ia["spread_file_sha256"] != ib["spread_file_sha256"]
+    assert cost_version(ia) != cost_version(ib)
+    assert cost_version(ia) == cost_version(ia) and cost_version(ia).startswith("spread-only")
+    assert cost_version("ab" * 32) != cost_version("cd" * 32)
+
+
+# ---------------------------------------------------------------- S3：小时表
 
 def test_hour_table_validates_stat_and_falls_back_to_max_p90(tmp_path):
     p = write_cache(tmp_path / "m.json")
@@ -114,20 +165,23 @@ def test_hour_table_validates_stat_and_falls_back_to_max_p90(tmp_path):
 
 
 def test_min_days_threshold_comes_from_caller(tmp_path):
-    p = write_cache(tmp_path / "m.json", pl=payload(short_hour=3))    # 3 点只覆盖 5 天
+    p = write_cache(tmp_path / "m.json", pl=payload(thin_hour=3))    # 3 点只覆盖 5 天
     model, info = load_spread_model(p, "XAUUSD", bound=HOLDOUT_START)
     assert sorted(info["missing_hours_ny"]) == [3, 17]                # 缺省 20 天
+    assert info["thin_hours_ny"] == [3] and info["covered_hours"] == [
+        h for h in range(24) if h not in (3, 17)]
     assert hour_table(model, "XAUUSD", stat="p90")[3] == pytest.approx(24e-5)
-    lenient, _ = load_spread_model(p, "XAUUSD", bound=HOLDOUT_START, min_days_per_hour=5)
+    lenient, info2 = load_spread_model(p, "XAUUSD", bound=HOLDOUT_START, min_days_per_hour=5)
     assert lenient.missing_hours("XAUUSD", min_days_per_hour=5) == (17,)
+    assert info2["thin_hours_ny"] == []
     assert hour_table(lenient, "XAUUSD", stat="p90", min_days_per_hour=5)[3] == pytest.approx(4e-5)
 
 
-def test_describe_model_marks_insufficient_hours(tmp_path):
-    p = write_cache(tmp_path / "m.json", pl=payload(short_hour=3))
+def test_describe_model_marks_missing_and_thin_hours(tmp_path):
+    p = write_cache(tmp_path / "m.json", pl=payload(thin_hour=3))
     model, _ = load_spread_model(p, "XAUUSD", bound=HOLDOUT_START)
     d = describe_model(model, "XAUUSD")
-    assert d["17"] is None and d["3"] is None
+    assert d["17"] is None and d["3"]["thin"] is True and d["3"]["n_days"] == 5
     assert d["4"]["n_days"] == 210 and d["4"]["p90"] == pytest.approx(5e-5)
 
 
@@ -136,3 +190,56 @@ def test_model_with_no_valid_hour_is_refused():
                     {"XAUUSD": 1e-5}, mode="relative", sampling="bar_open_m1")
     with pytest.raises(ValueError):
         hour_table(m, "XAUUSD")
+
+
+# ---------------------------------------------------------------- RS5：薄桶
+
+def test_thin_bucket_is_dropped_before_assembly_and_exits_at_max_valid_p90(tmp_path):
+    """薄桶（3 点，5 天，p90 很小）：开仓侧并入禁入；平仓侧取有效小时的最大 p90，
+    不论引擎是否带 min_days_per_hour；×1.5 / ×2 / 滑点敏感性继承同一条规则。"""
+    pl = payload(thin_hour=3)
+    pl["per_symbol"]["XAUUSD"]["3"]["p90"] = 1e-7                   # 薄桶自己的 p90 很小
+    p = write_cache(tmp_path / "thin.json", pl=pl)
+    raw, info = load_spread_model(p, "XAUUSD", bound=HOLDOUT_START)
+    assert info["thin_hours_ny"] == [3]
+    assert thin_hours(raw, "XAUUSD") == [3]
+    assert raw.spread_p90("XAUUSD", 3, price=2000.0) == pytest.approx(2e-4)   # 原始模型：用自己的 p90
+    eff, dropped = effective_model(raw, "XAUUSD")
+    assert dropped == [3] and eff is not raw
+    assert 3 not in eff.to_dict()["per_symbol"]["XAUUSD"]
+    assert eff.spread_p90("XAUUSD", 3, price=2000.0) == pytest.approx(24e-5 * 2000.0)   # 最大有效 p90
+    assert eff.missing_hours("XAUUSD") == (3, 17)                   # 不带阈值也把薄桶当缺桶
+    # 没有薄桶：原样返回同一个对象
+    clean, _ = load_spread_model(write_cache(tmp_path / "clean.json"), "XAUUSD", bound=HOLDOUT_START)
+    same, none = effective_model(clean, "XAUUSD")
+    assert same is clean and none == []
+    # 全是薄桶 → 拒绝（不能退回全表）
+    all_thin = SpreadModel({"XAUUSD": {h: SpreadStat(1e-5, 1e-5, 1e-5, 10, 2) for h in range(24)}},
+                           {"XAUUSD": 1e-5}, mode="relative", sampling="bar_open_m1")
+    with pytest.raises(SpreadInputError, match="没有任何有效小时"):
+        effective_model(all_thin, "XAUUSD")
+
+
+def test_build_costs_uses_the_effective_model_and_policy_forbids_thin_hours(tmp_path):
+    pl = payload(thin_hour=3)
+    pl["per_symbol"]["XAUUSD"]["3"]["p90"] = 1e-7
+    raw, _ = load_spread_model(write_cache(tmp_path / "thin.json", pl=pl), "XAUUSD",
+                               bound=HOLDOUT_START)
+    costs = build_costs(raw, "XAUUSD")
+    assert costs.spread.missing_hours("XAUUSD") == (3, 17)          # 装配进去的是有效模型
+    assert costs.spread_p90("XAUUSD", 3, price=2000.0) == pytest.approx(24e-5 * 2000.0)
+    assert costs.slippage("XAUUSD", 3, price=2000.0) == 0.0          # 基础口径：额外滑点 0
+    for factor in (1.5, 2.0):
+        sc = scaled(costs, factor)
+        assert sc.spread_p90("XAUUSD", 3, price=2000.0) == pytest.approx(24e-5 * 2000.0 * factor)
+        assert sc.spread_p90("XAUUSD", 4, price=2000.0) == pytest.approx(5e-5 * 2000.0 * factor)
+    slip = build_costs(raw, "XAUUSD", slippage_fraction=0.1)
+    assert slip.slippage("XAUUSD", 3, price=2000.0) == pytest.approx(0.1 * 24e-5 * 2000.0)
+    with pytest.raises(ValueError):
+        build_costs(raw, "XAUUSD", slippage_fraction=-0.1)
+    # 禁入政策与成本用同一个有效模型：薄桶并入禁入
+    from mt5data.sessions import load_session_policy
+    from mt5quant.research.iterate.runner import SESSIONS_PATH
+    policy = load_session_policy(str(SESSIONS_PATH))
+    merged = entry_policy(policy, "XAUUSD", costs.spread)
+    assert set(merged.forbidden_hours_ny["XAUUSD"]) >= {3, 17}

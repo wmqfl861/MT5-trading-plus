@@ -144,6 +144,64 @@ def test_short_round_trip_full_p90_on_ask_exit_leg(model):
     assert t["net"] == pytest.approx((995.0 * (1 + s_of(14)) - 1000.0) * -1 * LOTS * CS)
 
 
+# ---------------------------------------------------------------- RS5 / 裁决五：薄桶在成交路径上
+
+@pytest.fixture(scope="module")
+def thin_model() -> SpreadModel:
+    """纽约 14 点是薄桶（只覆盖 5 天、自己的 p90 很小）；其余同 model。"""
+    table = {h: SpreadStat(median=s_of(h) * 0.8, p90=s_of(h), p99=s_of(h) * 1.4, n=1000, n_days=210)
+             for h in range(24) if h != 17}
+    table[14] = SpreadStat(median=1e-8, p90=1e-7, p99=2e-7, n=275, n_days=5)
+    return SpreadModel({"XAUUSD": table}, {"XAUUSD": 1e-5}, mode="relative",
+                       sampling="bar_open_m1")
+
+
+SHORT_ROWS = [(T5[0], 1000, 1001, 999, 1000), (T5[1], 1000, 1001, 999, 1000),
+              (T5[2], 999, 1000, 998, 999), (T5[3], 996, 997, 995, 996),
+              (T5[4], 995, 996, 994, 995)]
+
+
+def test_thin_hour_exit_is_charged_max_valid_p90_on_the_fill_path(thin_model):
+    """空头在薄桶小时（纽约 14 点）出场：成交记的成本是有效小时的最大 p90，不是薄桶自己的。"""
+    assert ny_hour(T5[4]) == 14
+    bars = bars_from(SHORT_ROWS)
+    costs = build_costs(thin_model, SYM)
+    spec = make_spec(None, symbol=SYM, timeframe="H1", contract_size=CS, volume_lots=LOTS,
+                     initial_capital=CAP, session_policy=entry_policy(SessionPolicy(), SYM, costs.spread))
+    for factor in (1.0, 1.5, 2.0):
+        cv = costs if factor == 1.0 else scaled(costs, factor)
+        res = run(spec, bars, cv, strategy=fixed_signals([-1, -1, -1, 0, 0], ExitRules()))
+        t = res.trades.iloc[0]
+        assert t["exit_price"] == pytest.approx(995.0 * (1 + 24e-5 * factor))    # 最大有效 p90
+        assert t["spread_cost"] == pytest.approx(24e-5 * factor * 995.0 * LOTS * CS)
+        assert t["spread_cost"] != pytest.approx(1e-7 * 995.0 * LOTS * CS)
+    # 对照：把原始模型直接装配后交给引擎 A（引擎既有的口径）会按薄桶自己的 p90 记——
+    # B2 的 build_costs 先去薄桶，堵住了这条路
+    from mt5quant.costs import CommissionModel, Costs, SlippageModel
+    from mt5quant.costs.swap import SwapModel, SwapRule
+    naive = Costs(spread=thin_model, slippage_model=SlippageModel(thin_model, spread_fraction=0.0, fixed_price=0.0),
+                  commission=CommissionModel(default_per_lot=0.0),
+                  swap=SwapModel({SYM: SwapRule(long_per_day=0.0, short_per_day=0.0)}), overshoot_model=None)
+    raw = run(spec, bars, naive, strategy=fixed_signals([-1, -1, -1, 0, 0], ExitRules()))
+    assert raw.trades.iloc[0]["spread_cost"] == pytest.approx(1e-7 * 995.0 * LOTS * CS)
+
+
+def test_thin_hour_entry_is_forbidden(thin_model):
+    """薄桶小时（纽约 14 点）不开仓：禁入那一根的入场被挡，信号仍在时顺延到下一根可入场 bar。"""
+    times = hourly("2023-06-01 17:00", 6)                      # 纽约 13、14、15、16、17(缺)、18
+    assert [ny_hour(t) for t in times[:3]] == [13, 14, 15]
+    bars = bars_from([(t, 1000, 1001, 999, 1000) for t in times])
+    costs = build_costs(thin_model, SYM)
+    policy = entry_policy(SessionPolicy(), SYM, costs.spread)
+    assert set(policy.forbidden_hours_ny[SYM]) >= {14, 17}
+    spec = make_spec(None, symbol=SYM, timeframe="H1", contract_size=CS, volume_lots=LOTS,
+                     initial_capital=CAP, session_policy=policy)
+    res = run(spec, bars, costs, strategy=fixed_signals(np.array([1, 0, 0, 0, 0, 0]), ExitRules()))
+    assert len(res.trades) == 0                                 # 14 点薄桶禁入；之后信号已撤
+    res2 = run(spec, bars, costs, strategy=fixed_signals(np.array([1, 1, 0, 0, 0, 0]), ExitRules()))
+    assert len(res2.trades) == 1 and ny_hour(res2.trades.iloc[0]["entry_time"]) == 15
+
+
 def test_pipeline_equals_direct_engine_a_call(model):
     rng = np.random.default_rng(3)
     times = hourly("2023-06-01 00:00", 1500)

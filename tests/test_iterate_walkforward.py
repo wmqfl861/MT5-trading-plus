@@ -90,7 +90,7 @@ def test_fold_returns_match_run_g3(world):
         assert int(in_test.sum()) == seg["oos_trades"]
 
 
-def test_fitted_strategy_is_refit_per_fold_on_the_training_slice(world):
+def test_fitted_strategy_is_refit_per_fold_on_the_complete_training_window(world):
     bars, _, spec, costs = world
     strat = strategies.HistMeanBaseline()
     windows = walkforward.plan_monthly_windows(bars["time"])
@@ -98,12 +98,56 @@ def test_fitted_strategy_is_refit_per_fold_on_the_training_slice(world):
         walkforward.run_fold(bars, windows[0], strat, spec, costs)
     models = []
     for w in windows:
-        fit_bars = bars.iloc[max(0, w["t1"] - strategies.HIST_MEAN_LOOKBACK):w["t1"]]
+        fit_bars = walkforward.fit_slice(bars, w)
+        assert len(fit_bars) == w["t1"] - max(0, w["t0"] - 1)      # 完整训练窗 [t0, t1) + 锚
+        assert pd.to_datetime(fit_bars["time"]).max() < w["test_start"]
         _result, _oos, model = walkforward.run_fold(bars, w, strat, spec, costs, fit_bars=fit_bars)
         assert model["train_end"] == w["test_start"].isoformat()
-        models.append(model["mean_r"])
+        assert model["months_in_window"] == 24
+        # 首折的训练窗从数据第一根开始：首月没有月初锚 → 缺月（23 个完整月）；其后每折 24 个
+        assert model["n_months"] == (23 if w is windows[0] else 24)
+        models.append(model["mean_monthly_return"])
     assert len(set(models)) == len(models)             # 每个训练窗各自拟合
     assert strat.model is None                          # 原实例不被改动
+
+
+def test_dev_segment_2017_to_2023_has_nine_folds_and_a_tail_in_no_window():
+    """评审 RR3 / 裁决五：2017-01 → 2023-10-24 的开发段上最多 9 个半年测试窗，最后一个
+    [2023-01, 2023-07)；2023-07 → 2023-10-24 的残段不在任何测试窗里（不是第 10 折）。"""
+    times = pd.date_range("2017-01-01", "2023-10-24", freq="h", inclusive="left")
+    times = times[times.dayofweek < 5]
+    ws = walkforward.plan_monthly_windows(times)
+    assert len(ws) == 9
+    assert [w["test_start"].strftime("%Y-%m") for w in ws] == [
+        "2019-01", "2019-07", "2020-01", "2020-07", "2021-01", "2021-07", "2022-01", "2022-07", "2023-01"]
+    assert ws[-1]["test_end"] == pd.Timestamp("2023-07-01")
+    tail = pd.Timestamp("2023-10-24") - ws[-1]["test_end"]
+    assert pd.Timedelta(days=110) < tail < pd.Timedelta(days=116)          # 约 3.7 个月
+    assert all(w["test_end"] <= pd.Timestamp("2023-07-01") for w in ws)
+    assert ws[-1]["t2"] < len(times)                                     # 残段存在……
+    assert times[ws[-1]["t2"]:].max() < pd.Timestamp("2023-10-24")       # ……但不进任何窗
+
+
+def test_two_return_conventions_differ_only_in_the_denominator(world):
+    bars, cfg, spec, costs = world
+    strat = strategies.DonchianTrend()
+    windows = walkforward.plan_monthly_windows(bars["time"])
+    from mt5quant.research.iterate import evaluator
+    for w in windows:
+        sl = walkforward.fold_slice(w, walkforward.run_lookback(strat))
+        res = evaluator.run(spec, bars.iloc[sl], costs, strategy=strat)
+        off = w["t1"] - sl.start
+        g3, b2 = walkforward.oos_returns_g3(res, w, off), walkforward.oos_returns_b2(res, w, off)
+        eq = res.equity.astype("float64").to_numpy()
+        prev = eq[off - 1]
+        np.testing.assert_allclose(g3, np.diff(np.concatenate(([prev], eq[off:off + w["t2"] - w["t1"]]))) / np.concatenate(([prev], eq[off:off + w["t2"] - w["t1"]]))[:-1])
+        np.testing.assert_allclose(b2, np.diff(np.concatenate(([prev], eq[off:off + w["t2"] - w["t1"]]))) / res.initial_capital)
+        assert g3 == pytest.approx(walkforward.oos_returns(res, w, off))       # 显式别名
+        assert not np.allclose(g3, b2) or abs(eq[off - 1] - res.initial_capital) < 1e-9
+        assert len(g3) == len(b2) == w["t2"] - w["t1"]
+    assert walkforward.run_lookback(strat) == strategies.DONCHIAN_LOOKBACK
+    assert walkforward.run_lookback(strategies.HistMeanBaseline()) == walkforward.ENGINE_WARMUP_BARS
+    assert walkforward.strategy_lookback(strategies.HistMeanBaseline()) == 1
 
 
 def test_run_fold_with_pregenerated_values(world):

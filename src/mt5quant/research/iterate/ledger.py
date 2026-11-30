@@ -4,43 +4,50 @@
 经 official.py 的适配层走正式台账的 ``reserve_trial``。本模块实现同一套
 ``TrialGate`` 接口的影子版（裁决三 D 的纪律在影子台账里同样成立）：
 
-- **预算落盘、调用方改不了**：新建时第一行是 header（round_id、max_trials、
-  协议版本）；之后每次打开都从 header 读预算，调用方传了不同的 max_trials 或
+- **预算落盘、调用方改不了**：新建时第一行是 header（round_id、max_trials、协议版本、
+  台账标识 ledger_uid）；之后每次打开都从 header 读预算，调用方传了不同的 max_trials 或
   round_id 即拒绝——改预算要新台账（评审 R4）。
 - **计算前占位**：``reserve(trial_key)`` 在任何计算之前写 trial_reserve 行；
   阶段机与正式台账相同：started → reached_primary → completed | failed；
   voided 仅自 started（未达主检验的取消）。同身份重试幂等、不占新名额；
   预算用尽即拒。本轮已用 = 非 voided 的占位数。
-- **留出段整项研究只能领取一次**：``claim_holdout(identity)`` 对同一留出数据
-  身份只发一次凭证；第二次领取即拒绝，不论第一次是 revealed 还是 failed
-  （失败也计用）。只记领取，不占用 G5 的任何额度（裁决三 D）。
-行数说明（D71）：本模块略超 300 行，多出的是模块文档（预算落盘、阶段机、领取一次语义、
-无密钥哈希链的边界都要写明）与按记录种类拆开的小方法，没有可以拆出去的独立职责。
-
+- **留出段整项研究只能领取一次**（裁决五第 7 项）：``claim_holdout`` 对同一**固定身份**
+  只发一次凭证，并记下内容绑定；凭证带本台账的 ledger_uid；``release_holdout`` 在发放
+  数据前原子地把 claimed 记为 released（一张凭证只能读一次）；``finish_holdout`` 由 released
+  结算为 revealed 或 failed。claimed / released / revealed / failed 四种状态都算"已用"，
+  同一身份的第二次领取一律拒绝。
 - 只追加、哈希链（row_hash = sha256(规范化 JSON(去掉 row_hash 的整行)))、
   ``verify()`` 核对。无密钥哈希链防的是局部损坏与无心改动；尾部截断和整段
-  重算要靠链外锚（评审 S2），影子台账只承担前者。
+  重算要靠链外锚（评审 S2：彩排报告记影子文件的 sha256、行数与链头），影子台账只承担前者。
 - 记录里不写账号、服务器名、本机绝对路径。
 
 既往探索台账（aee36de 的 docs/research/b2/trials-2026-11-30.jsonl）没有 header：
 只能以只读方式打开（verify / rows），任何写入都被拒绝。
+
+行数说明（D71）：本模块超过 300 行（约 400）——模块文档（预算落盘、阶段机、领取一次语义、
+无密钥哈希链的边界都要写明）、留痕记录与按记录种类拆开的小方法（占位 / 阶段 / 结果 / 领取 /
+释放 / 结算各自一个小方法，便于逐个测试），没有可以拆出去的独立职责（预算与领取同在一个
+只追加文件里才是"一本台账"）。
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import uuid
 from datetime import datetime, timezone
 
 from mt5quant.research.iterate.data import (
     CLAIM_DONE,
     CLAIM_OPEN,
-    HoldoutAlreadyClaimedError,
+    CLAIM_RELEASED,
     HoldoutAccessError,
+    HoldoutAlreadyClaimedError,
     HoldoutClaim,
 )
 
-PROTOCOL = "b2-shadow-v1"
+PROTOCOL = "b2-shadow-v2"
+LEDGER_KIND = "shadow-jsonl"
 KINDS = ("header", "observed_in_sample", "holdout_claim", "holdout_result",
          "trial_reserve", "trial_stage", "trial")
 STAGES = ("started", "reached_primary", "completed", "failed", "voided")
@@ -48,6 +55,8 @@ FORWARD = {"started": ("reached_primary", "voided"),
            "reached_primary": ("completed", "failed"),
            "completed": (), "failed": (), "voided": ()}
 _HASH_KEYS = ("prev_hash", "row_hash")
+CLAIM_FIELDS = ("claim_id", "identity", "content_sha256", "ledger_uid", "purpose",
+                "custodian", "frozen_ref")
 
 
 class LedgerBudgetError(RuntimeError):
@@ -91,10 +100,15 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _valid_claim_args(identity, content_sha256, frozen_ref, custodian) -> None:
+    if not identity or not content_sha256 or not frozen_ref or not custodian:
+        raise ValueError("领取留出段须给出 identity、content_sha256、frozen_ref、custodian")
+
+
 class ShadowTrialLedger:
     """影子台账（JSONL）：实现 TrialGate 接口。"""
 
-    ledger_kind = "shadow-jsonl"
+    ledger_kind = LEDGER_KIND
 
     def __init__(self, path: str, *, round_id: str | None = None,
                  max_trials: int | None = None, create: bool = True,
@@ -111,12 +125,15 @@ class ShadowTrialLedger:
         header = self.header
         if header is None:
             if self._rows:                      # 既往探索台账：只读
-                self._round_id, self._budget = None, None
+                self._round_id, self._budget, self._uid = None, None, None
             else:                               # 空文件：视同新建
                 self._start(round_id, max_trials)
         else:
             self._round_id = header["round_id"]
             self._budget = int(header["max_trials"])
+            self._uid = header.get("ledger_uid")
+            if not self._uid:
+                raise LedgerBudgetError("影子台账 header 没有台账标识（旧版）——请新建台账")
             if (max_trials is not None and int(max_trials) != self._budget) or \
                     (round_id is not None and round_id != self._round_id):
                 raise LedgerBudgetError(
@@ -131,9 +148,10 @@ class ShadowTrialLedger:
         if not round_id or not isinstance(round_id, str):
             raise ValueError("新建影子台账必须给出 round_id")
         self._rows = []
+        self._uid = uuid.uuid4().hex
         self._append({"kind": "header", "round_id": round_id,
-                      "max_trials": int(max_trials), "protocol": PROTOCOL},
-                     allow_unheadered=True)
+                      "max_trials": int(max_trials), "protocol": PROTOCOL,
+                      "ledger_uid": self._uid}, allow_unheadered=True)
         self._round_id, self._budget = round_id, int(max_trials)
 
     # ---- 读写与链 ----
@@ -151,6 +169,10 @@ class ShadowTrialLedger:
     @property
     def round_id(self) -> str | None:
         return self._round_id
+
+    @property
+    def ledger_uid(self) -> str | None:
+        return self._uid
 
     def rows(self, kind: str | None = None) -> list[dict]:
         sel = self._rows if kind is None else [r for r in self._rows
@@ -171,7 +193,18 @@ class ShadowTrialLedger:
                     row.get("row_hash"):
                 raise LedgerTamperedError(f"第 {i} 行 row_hash 与内容不符（行被改写）")
             prev = row["row_hash"]
+        self._chain_head = prev
         return len(rows)
+
+    def chain_anchor(self) -> dict:
+        """链外锚用的三项（评审 S2 / 裁决五第 11 项）：文件 sha256、行数、末行链头。
+        文件字节只在打开核对时读一次（影子台账只在彩排/测试里用）。"""
+        with open(self.path, "rb") as f:
+            file_sha = hashlib.sha256(f.read()).hexdigest()
+        self.verify()
+        return {"file_sha256": file_sha, "rows": len(self._rows),
+                "chain_head": self._rows[-1]["row_hash"] if self._rows else None,
+                "ledger_uid": self._uid}
 
     def _writable(self) -> None:
         if self.header is None:
@@ -233,7 +266,7 @@ class ShadowTrialLedger:
             raise ValueError("trial_key 必须是非空字符串")
         current = self.reservation(trial_key)
         if current is not None and current["stage"] != "voided":
-            return current                         # 幂等：不占新额度
+            return dict(current)                  # 幂等：不占新额度
         if self.used() >= self._budget:
             raise TrialBudgetExceededError(
                 f"本轮试验预算已满（{self.used()}/{self._budget}）——本次占位不写入")
@@ -271,53 +304,92 @@ class ShadowTrialLedger:
         if res["stage"] not in ("reached_primary", "completed", "failed"):
             raise ReservationError(
                 "结果只能在到达主检验之后写（阶段 started 不能写结果）")
+        if any(r["kind"] == "trial" and int(r["reservation_id"]) == int(reservation_id)
+               for r in self._rows):
+            raise ReservationError(f"占位 {reservation_id} 的结果已经写过——不重复写")
         return self._append({"kind": "trial", "reservation_id": int(reservation_id),
-                             "trial_key": res["trial_key"], **payload})
+                            "trial_key": res["trial_key"], **payload})
+
+    def stored_payload(self, trial_key: str) -> dict | None:
+        """已写入的结果（续跑时取回核对）；没写过 → None。
+        只去掉行的书目键（kind / seq / 链 / 时间 / 占位号）；trial_key 本身是载荷的一部分
+        （_slot_payload 也写了一份同值的），保留，这样取回的与重算的可以逐项比较。"""
+        hits = [r for r in self._rows if r["kind"] == "trial" and r.get("trial_key") == trial_key]
+        if not hits:
+            return None
+        row = dict(hits[-1])
+        for k in ("kind", "seq", "prev_hash", "row_hash", "written_at_utc", "reservation_id"):
+            row.pop(k, None)
+        return row
 
     # ---- 留出段领取 ----
-    def claims(self, identity: str | None = None) -> list[HoldoutClaim]:
-        status: dict[str, str] = {}
-        out = []
+    def claim_record(self, claim_id: str) -> dict | None:
+        """凭证此刻在本台账里的记录（含状态）；不存在 → None。"""
+        status: str | None = None
+        rec: dict | None = None
         for r in self._rows:
-            if r["kind"] == "holdout_claim":
-                status[r["claim_id"]] = CLAIM_OPEN
-                out.append((r, r["claim_id"]))
-            elif r["kind"] == "holdout_result":
-                status[r["claim_id"]] = r["status"]
-        return [HoldoutClaim(claim_id=cid, identity=r["identity"], ledger="shadow-jsonl",
-                             status=status[cid], purpose=r["purpose"],
-                             actor=r["actor"], claimed_at=r["written_at_utc"])
-                for r, cid in out if identity is None or r["identity"] == identity]
+            if r["kind"] == "holdout_claim" and r["claim_id"] == claim_id:
+                status, rec = CLAIM_OPEN, r
+            elif r["kind"] == "holdout_result" and r["claim_id"] == claim_id:
+                status = r["status"]
+        if rec is None:
+            return None
+        out = {k: rec[k] for k in CLAIM_FIELDS}
+        out["claimed_at"] = rec["written_at_utc"]
+        out["ledger"] = LEDGER_KIND
+        out["status"] = status
+        return out
 
-    def claim_holdout(self, identity: str, *, purpose: str, actor: str) -> HoldoutClaim:
-        """领取凭证：同一留出身份只发一次；领取前记账。"""
-        self._writable()
-        if not identity or not purpose or not actor:
-            raise ValueError("领取留出段须给出 identity、purpose、actor")
-        if self.claims(identity):
-            raise HoldoutAlreadyClaimedError(
-                "这段留出数据已被领取过（整项研究只能用一次；失败也计用）——拒绝")
-        rec = self._append({"kind": "holdout_claim", "claim_id": f"h{len(self._rows) + 1}",
-                            "identity": identity, "purpose": purpose, "actor": actor})
-        return HoldoutClaim(claim_id=rec["claim_id"], identity=identity,
-                            ledger="shadow-jsonl", status=CLAIM_OPEN, purpose=purpose,
-                            actor=actor, claimed_at=rec["written_at_utc"])
+    def claims(self, identity: str | None = None) -> list[HoldoutClaim]:
+        ids = []
+        for r in self._rows:
+            if r["kind"] == "holdout_claim" and (identity is None or r["identity"] == identity):
+                ids.append(r["claim_id"])
+        return [self._as_claim(self.claim_record(cid)) for cid in ids]
 
     def claim_status(self, claim_id: str) -> str | None:
-        """领取凭证此刻在台账里的状态（claimed / revealed / failed）；不存在 → None。"""
-        hits = [c.status for c in self.claims() if c.claim_id == claim_id]
-        return hits[-1] if hits else None
+        rec = self.claim_record(claim_id)
+        return None if rec is None else rec["status"]
+
+    @staticmethod
+    def _as_claim(rec: dict) -> HoldoutClaim:
+        return HoldoutClaim(**{k: rec[k] for k in (
+            "claim_id", "identity", "content_sha256", "ledger", "ledger_uid", "status",
+            "purpose", "custodian", "frozen_ref", "claimed_at")})
+
+    def claim_holdout(self, identity: str, *, content_sha256: str, frozen_ref: str,
+                      custodian: str, purpose: str = "") -> HoldoutClaim:
+        """领取凭证：同一固定身份只发一次（不论此前是何种状态）；领取前记账。"""
+        self._writable()
+        _valid_claim_args(identity, content_sha256, frozen_ref, custodian)
+        if self.claims(identity):
+            raise HoldoutAlreadyClaimedError(
+                "这段留出段已被领取过（整项研究只能用一次；失败也计用）——拒绝")
+        rec = self._append({"kind": "holdout_claim", "claim_id": f"h{len(self._rows) + 1}",
+                            "identity": identity, "content_sha256": content_sha256,
+                            "ledger_uid": self._uid, "purpose": purpose,
+                            "custodian": custodian, "frozen_ref": frozen_ref})
+        return self._as_claim(self.claim_record(rec["claim_id"]))
+
+    def release_holdout(self, claim_id: str) -> None:
+        """发放数据之前原子地记为 released（裁决五第 7 项）：只能从 claimed 且只此一次。"""
+        self._writable()
+        if self.claim_status(claim_id) != CLAIM_OPEN:
+            raise HoldoutAccessError(
+                f"凭证 {claim_id} 不是 claimed（{self.claim_status(claim_id)!r}）——不能发放")
+        self._append({"kind": "holdout_result", "claim_id": claim_id, "status": CLAIM_RELEASED})
 
     def finish_holdout(self, claim_id: str, status: str) -> None:
-        """结算领取凭证：revealed（结果已揭示）或 failed（失败也计用）；不可逆。"""
+        """结算：只能从 released 到 revealed 或 failed；不可逆。"""
         self._writable()
         if status not in CLAIM_DONE:
             raise ValueError(f"结算状态须为 {CLAIM_DONE} 之一，收到 {status!r}")
-        cur = [c for c in self.claims() if c.claim_id == claim_id]
-        if not cur:
+        cur = self.claim_status(claim_id)
+        if cur is None:
             raise HoldoutAccessError(f"领取凭证 {claim_id} 不存在")
-        if cur[0].status != CLAIM_OPEN:
-            raise HoldoutAccessError(f"领取凭证 {claim_id} 已结算为 {cur[0].status}")
+        if cur != CLAIM_RELEASED:
+            raise HoldoutAccessError(
+                f"凭证 {claim_id} 的状态是 {cur}（不是 {CLAIM_RELEASED}）——不能这样结算")
         self._append({"kind": "holdout_result", "claim_id": claim_id, "status": status})
 
     # ---- 既往暴露留痕 ----

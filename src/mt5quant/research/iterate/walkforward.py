@@ -6,20 +6,29 @@ plan_windows——与正式 G3 同一个窗口函数。逐折运行的约定与 
 （tests/test_iterate_walkforward.py 里对账）：
 
 - 测试切片 = bars[t1 − lookback, t2)：预热条取自训练窗末尾（属于样本内数据），
-  A 层引擎从切片起点空仓起步；
-- 折的样本外收益 = 切片权益在测试窗 [t1, t2) 上的逐 bar 百分比变化（与 run_g3 的
-  oos_returns 同一定义；跨测试窗起点的持仓浮动盈亏计入）；
+  A 层引擎从切片起点空仓起步；lookback 取策略回看与 ENGINE_WARMUP_BARS 的较大者
+  （引擎的 ATR14 是 Wilder 递推，预热不够时前几根没有止损止盈——评审 RS9 说的正是
+  这一点；首轮协议的切片恒有 ≥ 200 根预热）；
+- 两种收益口径（裁决五"OOS 收益分母"）逐折都算：
+  * **G3 口径** ``oos_returns`` = 切片权益在测试窗 [t1, t2) 上的逐 bar 百分比变化
+    （与 run_g3 的 ``equity.iloc[-(t2−t1+1):].pct_change().dropna()`` 逐位相同）；
+  * **B2 口径** ``oos_returns_b2`` = 权益变动 ÷ 初始资金（固定手数的开发比较口径，
+    非复利、可加；``evaluator.bar_frame`` 的 ret 在 [t1, t2) 上的切片）。
 - 拼接的样本外收益 = 各折首尾相接，不重叠、不重复计费；
 - 缺口之后由预热条重新预热；跨界的训练收益不计入（只取 [t1, t2)）。
 
-可拟合的策略（fittable=True，如训练段历史均值基准）：每折只在训练切片上
-fit（train_end = 测试窗首根时刻），冻结后 with_model 得到的新实例才进测试切片
-（铁律 21：拟合与使用分离）。
+可拟合的策略（fittable=True，如历史均值基准）：每折只在**完整的训练窗**
+[t0, t1) 上 fit（train_end = 测试窗首根时刻；训练窗首月月初的锚取 t0 前一根），
+冻结后 with_model 得到的新实例才进测试切片（铁律 21：拟合与使用分离）。
 
 **选择规则**（best_sharpe / static_map）是探索阶段的机制（既往暴露），首轮协议
 不用它；保留只为将来的预注册研究做回归测试。打分只用训练窗 [t0, t1) 上的
 "只在状态 s 里跑"的收益流（score_window），与测试窗无关——tests 用"截断在
 t1 独立重算、对所有窗口比较前三名"钉住（评审 M11）。
+
+**探索用 ``walk_forward`` 的已知局限（评审 RS9）**：它的测试切片从 t1 起切、不带
+预热条，引擎在切片上重算 ATR，前 14 根是 NaN，这期间开的仓没有止损止盈。首轮协议
+不走这条路（``round1._fold`` 恒带预热）；这里只如实记录，不改探索路径的行为。
 """
 from __future__ import annotations
 
@@ -33,6 +42,7 @@ from mt5quant.validation.walkforward import plan_windows as _calendar_windows
 RULES = ("static_map", "best_sharpe")
 TRAIN_MONTHS = 24
 TEST_MONTHS = 6
+ENGINE_WARMUP_BARS = 200     # ATR14（Wilder 递推）预热下限：(13/14)^186 ≈ 2e-6 的初值残余
 
 
 def plan_monthly_windows(times, *, train_months: int = TRAIN_MONTHS,
@@ -61,15 +71,25 @@ def window_table(windows: list[dict]) -> list[dict]:
             for w in windows]
 
 
+def strategy_lookback(strategy) -> int:
+    """策略声明的信号回看（G0 窗口不变性用的就是它）。"""
+    return int(getattr(strategy.required_data, "lookback_bars", 0) or 0)
+
+
+def run_lookback(strategy) -> int:
+    """逐折运行切片的预热条数：信号回看与引擎预热下限的较大者。"""
+    return max(strategy_lookback(strategy), ENGINE_WARMUP_BARS)
+
+
 def fold_slice(window: dict, lookback: int) -> slice:
     """测试切片 [max(0, t1 − lookback), t2)。"""
     return slice(max(0, window["t1"] - int(lookback)), window["t2"])
 
 
 def oos_returns(result, window: dict, t1_offset: int) -> np.ndarray:
-    """折的样本外收益：测试窗 [t1, t2) 内逐 bar 的权益百分比变化（长度 t2 − t1）。
-    t1_offset = 切片里测试窗之前有多少根预热条；为 0 时首根的上一期权益取初始资金
-    （引擎从切片起点空仓起步）。与 run_g3 的 oos_returns 同一定义。"""
+    """折的样本外收益（**G3 口径**）：测试窗 [t1, t2) 内逐 bar 的权益百分比变化
+    （长度 t2 − t1）。t1_offset = 切片里测试窗之前有多少根预热条；为 0 时首根的
+    上一期权益取初始资金（引擎从切片起点空仓起步）。与 run_g3 的 oos_returns 同一定义。"""
     n_test = window["t2"] - window["t1"]
     equity = result.equity.astype("float64").to_numpy()
     prev = equity[t1_offset - 1] if t1_offset > 0 else float(result.initial_capital)
@@ -77,19 +97,33 @@ def oos_returns(result, window: dict, t1_offset: int) -> np.ndarray:
     return np.diff(tail) / tail[:-1]
 
 
-def strategy_lookback(strategy) -> int:
-    return int(getattr(strategy.required_data, "lookback_bars", 0) or 0)
+oos_returns_g3 = oos_returns      # 显式别名：标 V3 的诊断只用这个口径的序列
+
+
+def oos_returns_b2(result, window: dict, t1_offset: int) -> np.ndarray:
+    """折的样本外收益（**B2 口径**：权益变动 ÷ 初始资金，固定手数的开发比较口径）。
+    长度 t2 − t1；与 G3 口径只差分母。"""
+    n_test = window["t2"] - window["t1"]
+    equity = result.equity.astype("float64").to_numpy()
+    prev = equity[t1_offset - 1] if t1_offset > 0 else float(result.initial_capital)
+    tail = np.concatenate(([prev], equity[t1_offset:t1_offset + n_test]))
+    return np.diff(tail) / float(result.initial_capital)
+
+
+def fit_slice(bars: pd.DataFrame, window: dict) -> pd.DataFrame:
+    """可拟合策略的训练切片：完整训练窗 [t0, t1)，外加 t0 前一根（训练窗首月月初的锚）。
+    全部早于测试窗首根。"""
+    return bars.iloc[max(0, window["t0"] - 1):window["t1"]]
 
 
 def run_fold(bars: pd.DataFrame, window: dict, strategy, spec, costs, *,
              fit_bars: pd.DataFrame | None = None, lookback: int | None = None,
              values: np.ndarray | None = None):
-    """跑一折：返回 (A 层结果, 折的样本外收益, 拟合模型或 None)。
-
+    """跑一折：返回 (A 层结果, 折的样本外收益（G3 口径）, 拟合模型或 None)。
     values 给出时用预生成目标仓位（如延迟一根）替代策略自己的信号。可拟合策略
     （fittable=True）必须给训练切片 fit_bars：只在它上面 fit（train_end = 测试窗
     首根），冻结后的新实例才进测试切片。"""
-    lookback = strategy_lookback(strategy) if lookback is None else int(lookback)
+    lookback = run_lookback(strategy) if lookback is None else int(lookback)
     fitted = None
     runner = strategy
     if getattr(strategy, "fittable", False):
@@ -161,12 +195,15 @@ def walk_forward(bars: pd.DataFrame, feats: pd.DataFrame, regime, strategies: di
                  train_months: int = TRAIN_MONTHS, test_months: int = TEST_MONTHS
                  ) -> dict:
     """探索用的状态→策略滚动评估（既往暴露机制；首轮协议不用）。
-
     strategies：{key: (exit_rules, 目标方向 ndarray)}；候选必须共用同一套出场规则
     （A 层引擎一次运行只读一套 exit_rules）。每窗从空仓起步连续模拟：窗内状态
     切换只换目标方向（同向保留原仓止损止盈，反向先平后开——引擎语义）。
     返回 oos（拼接样本外：time / ret）、windows（逐窗逐状态的选择与前三名）、
-    labels、states。"""
+    labels、states。
+
+    已知局限（评审 RS9，照实记录）：测试切片从 t1 起切、**不带预热条**，引擎在切片上
+    重算 ATR14，前 14 根为 NaN，这期间开的仓没有止损止盈。只用于探索回归，
+    首轮协议不走这条路（round1._fold 用 fold_slice 恒带预热）。"""
     if rule not in RULES:
         raise ValueError(f"未知选择规则：{rule!r}")
     rules = {rules_ for rules_, _ in strategies.values()}

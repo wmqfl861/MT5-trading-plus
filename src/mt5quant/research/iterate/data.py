@@ -1,37 +1,44 @@
 """B2 迭代线的数据装载：开发视图、留出段领取、锁箱永不读（只读隔离研究库）。
 
-段（裁决三 B，按日期硬切，左闭右开）：
+段（裁决三 B，按日期硬切，左闭右开；裁决五第 7 项）：
 
-    开发段 dev      [首根 bar, holdout_start)      开发者只拿这一段
-    留出段 holdout  [holdout_start, cutoff)        整项研究最多用一次；领取前记账
-    锁箱  lockbox   [cutoff, ∞)                    永不读
+    开发段 dev      [首根 bar, 2023-10-24 00:00)      开发者只拿这一段
+    留出段 holdout  [2023-10-24, 2025-10-24)          整项 B2 至多领取一次；发放前原子记为已用
+    锁箱  lockbox   [2025-10-24, ∞)                    永不读
 
-cutoff = 钉住的期望上界 EXPECTED_CUTOFF（2025-10-24 00:00 UTC）；库里的声明
-（lockbox.json v2 的 global_cutoff 或研究导出库 meta.source_cutoff）必须与它
-**完全相等**，不等即拒绝（评审 S1：单一声明被改写时装载函数要能自证）。
-holdout_start = cutoff − HOLDOUT_YEARS 年。
+两个日期是模块常量 EXPECTED_CUTOFF（2025-10-24 00:00 UTC）与 HOLDOUT_START
+（= cutoff − HOLDOUT_YEARS）。库里的声明（lockbox.json v2 的 global_cutoff 或研究导出库
+meta.source_cutoff）必须与 EXPECTED_CUTOFF **完全相等**，不等即拒绝（评审 S1）。
+公开函数**没有**挪动边界的参数（评审 RR1）：`holdout_years`、`expected_cutoff`、
+`read_bound`、`include_holdout` 都不是参数；要改边界只能改这里的常量并改代码。
 
-行数说明（D71）：本模块略超 300 行，多出的是五道防线与留出领取契约的文档，以及两个台账
-共用的数据身份（哈希、凭证数据类）；不拆是因为"边界只有一个来源"。
+行数说明（D71）：本模块略超 300 行，多出的是防线与领取契约的文档，以及两个台账共用的
+数据身份与凭证数据类；不拆是因为"边界只有一个来源"。
 
 代码层防线（每道都有测试）：
 
-1. 研究者唯一入口是 ``load_dev_view``：读上界 = holdout_start，parquet 按
+1. 研究者唯一入口是 ``load_dev_view``：读上界 = HOLDOUT_START，parquet 按
    ``time < 读上界`` 做谓词下推，留出段与锁箱段的行不进返回帧。
 2. 读后断言：max(time) < 读上界、时间严格递增无重复、没有 NaT（评审 S4）、
-   页脚行数 = meta.rows。显式上界不是公开参数。
-3. 留出段只能经 ``load_holdout(ledger=..., claim=...)`` 读：claim 必须是某个台账
-   （影子 JSONL 或正式台账适配层）对**这段数据的固定身份**发出的领取凭证，且在
-   那个台账里此刻仍是 claimed；没有台账、没有凭证、凭证身份不符、凭证已结算，
-   都拒绝。领取"一次"的语义在台账侧：同一身份第二次领取被拒，失败也计用
-   （评审 R1、裁决三 B/D）。
-4. 留出数据身份 = 品种/周期/起止 + meta.json 字节哈希 + parquet **文件**字节哈希
-   + 导出段内容指纹 + 行数。对文件字节求哈希不解码任何行、不进任何计算（与
-   mt5data.store.load_bars_checked 的 content_sha256 同一做法）。
+   页脚行数 = meta.rows。
+3. 留出段只能经 ``load_holdout(ledger=..., claim=...)`` 读：
+   - 凭证由台账的 ``claim_holdout`` 发放，记录在本台账里（按凭证号取回的记录必须与凭证
+     逐字段相同——另一本台账里的同号凭证过不了）；凭证的台账标识必须与传入台账相同；
+   - 凭证的**固定身份**（品种/周期/两段区间，不含任何文件或元数据哈希）必须等于本线的
+     留出段身份，凭证的**内容绑定**（导出段内容指纹 meta.data_sha256）必须等于本库此刻的
+     指纹——同一批行重新落盘、重排、改 meta 都不会让"只能用一次"归零；
+   - 凭证此刻必须是 claimed；**发放数据之前**台账原子地把它记为 released（裁决五第 7 项：
+     发放前原子记为已用，失败或崩溃也计用），所以一张凭证只能读一次；released 之后由
+     保管方结算为 revealed 或 failed。同一身份第二次领取在任何状态下都被拒。
+4. 堵不住的两处（如实）：`load_holdout` 是依赖注入的接口，一个"对任何凭证都答 claimed"
+   的哑对象配自拼的凭证在 duck typing 下无从区分（评审 H-3）——真正的约束是保管方只用
+   正式台账那一个库；领取表不在正式台账的哈希链与锚里（评审 RS2）。两项都列进预注册草案
+   的"开轮前须由主会话处理"清单。
+5. 合成库标记：彩排模式要求库根下有 ``synthetic.json``，真实模式拒绝带标记的库——
+   防止拿彩排入口（影子台账、强制全槽）去跑真实行情，也防止反过来。
 
-如实说明：谓词在 Arrow 扫描层对每一行的 time 列求值（含上界之后的行），
-只有 time 列参与比较，价格列与上界之后的行都不落成 DataFrame、不进任何计算；
-页脚核对与文件哈希只读 parquet 的元数据和字节。
+如实说明：谓词在 Arrow 扫描层对每一行的 time 列求值（含上界之后的行），只有 time 列参与
+比较，价格列与上界之后的行都不落成 DataFrame、不进任何计算；页脚核对只读 parquet 元数据。
 """
 from __future__ import annotations
 
@@ -47,43 +54,57 @@ from mt5data.store import StoreConsistencyError, read_watermark
 
 EXPECTED_CUTOFF = pd.Timestamp("2025-10-24T00:00:00")   # 裁决三 B：全局 cutoff，钉住
 HOLDOUT_YEARS = 2                                        # 裁决三 B：两年留出段
-DEV = "dev"
-HOLDOUT = "holdout"
-LOCKBOX = "lockbox"
+RESEARCH_ID = "B2"                                       # 留出段的固定身份属于整项 B2
+SYNTHETIC_MARKER = "synthetic.json"
 CLAIM_OPEN = "claimed"
-CLAIM_DONE = ("revealed", "failed")                     # 领取的两种终态；都算"已用"
+CLAIM_RELEASED = "released"                              # 数据已发放（已用）；待保管方结算
+CLAIM_DONE = ("revealed", "failed")                      # 结算终态；三种非 claimed 状态都算"已用"
+
+
+def holdout_start_of(cutoff, years: int) -> pd.Timestamp:
+    """cutoff 往前 years 年（纯函数；装载只用下面的常量，不接受调用方给年份）。"""
+    if isinstance(years, bool) or not isinstance(years, int) or years < 1:
+        raise ValueError(f"years 须为正整数，收到 {years!r}")
+    return pd.Timestamp(cutoff) - pd.DateOffset(years=years)
+
+
+HOLDOUT_START = holdout_start_of(EXPECTED_CUTOFF, HOLDOUT_YEARS)   # 2023-10-24 00:00
 
 
 class HoldoutAccessError(RuntimeError):
-    """没有领取凭证、凭证不符或已结束，却要读留出段。"""
+    """没有领取凭证、凭证不符或已结算，却要读留出段。"""
 
 
 class HoldoutAlreadyClaimedError(HoldoutAccessError):
-    """这段留出数据已被领取过（整项研究只能用一次；失败也计用）。"""
+    """这段留出段已被领取过（整项研究只能用一次；失败也计用）。"""
 
 
 @dataclass(frozen=True)
 class HoldoutClaim:
-    """台账发出的留出段领取凭证（只由台账的 claim_holdout 产生）。"""
+    """台账发出的留出段领取凭证（只由台账的 claim_holdout 产生；字段须与台账里的记录逐项相同）。"""
 
     claim_id: str
-    identity: str
-    ledger: str
-    status: str
+    identity: str              # 固定身份：品种/周期/两段区间
+    content_sha256: str        # 内容绑定：领取时的导出段内容指纹
+    ledger: str                # 台账种类（shadow-jsonl / official-sqlite）
+    ledger_uid: str            # 发证台账的标识（影子的 header uuid；正式库固定串）
+    status: str                # 发放时的快照；读的时候以台账当前状态为准
     purpose: str
-    actor: str
+    custodian: str
+    frozen_ref: str
     claimed_at: str
 
 
 @dataclass(frozen=True)
 class DevView:
-    """开发视图：bar 全部早于 holdout_start；带数据身份供台账登记。"""
+    """开发视图：bar 全部早于 HOLDOUT_START；带数据身份供台账登记。"""
 
     bars: pd.DataFrame
     cutoff: pd.Timestamp
     holdout_start: pd.Timestamp
     declared_by: tuple[str, ...]
     identity: dict
+    synthetic: bool
 
     def describe(self) -> dict:
         t = pd.to_datetime(self.bars["time"])
@@ -91,16 +112,9 @@ class DevView:
                 "last": t.iloc[-1].isoformat(),
                 "cutoff": self.cutoff.isoformat(),
                 "holdout_start": self.holdout_start.isoformat(),
-                "declared_by": list(self.declared_by),
-                "identity": dict(self.identity),
+                "declared_by": list(self.declared_by), "identity": dict(self.identity),
+                "synthetic": bool(self.synthetic),
                 "holdout_read": False, "lockbox_read": False}
-
-
-def holdout_start_of(cutoff, years: int = HOLDOUT_YEARS) -> pd.Timestamp:
-    """留出段起点 = cutoff 往前 years 年（保留 cutoff 的时刻；2/29 → 2/28）。"""
-    if isinstance(years, bool) or not isinstance(years, int) or years < 1:
-        raise ValueError(f"holdout_years 须为正整数，收到 {years!r}")
-    return pd.Timestamp(cutoff) - pd.DateOffset(years=years)
 
 
 def assert_within(frame: pd.DataFrame, bound, what: str) -> None:
@@ -132,71 +146,58 @@ def _meta_path(data_root, symbol: str, timeframe: str) -> str:
                         "meta.json")
 
 
-def _sha256_file(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def series_identity(data_root, symbol: str, timeframe: str) -> dict:
-    """序列的数据身份：meta.json 的字节哈希、parquet **文件**的字节哈希、导出段内容
-    指纹、声明行数。文件哈希与 mt5data.store.load_bars_checked 的 content_sha256 同一
-    做法（对文件字节求哈希，不解码行、不进任何计算）——两份元数据相同、价格不同
-    的库身份不同。正式台账 runs.data_sha256 与这里不是同一个量（那是开发段 bar 的
-    内容哈希，由调用方另算）。"""
+    """序列的数据身份（只用元数据）：meta.json 的字节哈希、导出段内容指纹、声明行数。
+    正式台账 runs.data_sha256 与这里不是同一个量（那是开发段 bar 的内容哈希，由调用方另算）。"""
     mp = _meta_path(data_root, symbol, timeframe)
-    pp = _series_path(data_root, symbol, timeframe)
-    if not os.path.exists(mp) or not os.path.exists(pp):
-        raise FileNotFoundError(f"研究库没有 {symbol}/{timeframe} 的 meta.json / data.parquet")
+    if not os.path.exists(mp):
+        raise FileNotFoundError(f"研究库没有 {symbol}/{timeframe} 的 meta.json")
     with open(mp, encoding="utf-8") as f:
         meta = json.load(f)
     return {"symbol": symbol, "timeframe": timeframe.upper(),
-            "meta_sha256": _sha256_file(mp),
-            "parquet_sha256": _sha256_file(pp),
+            "meta_sha256": hashlib.sha256(open(mp, "rb").read()).hexdigest(),
             "export_sha256": meta.get("data_sha256"),
             "meta_rows": meta.get("rows")}
 
 
-def holdout_identity(identity: dict, *, holdout_start, cutoff) -> str:
-    """留出段的固定身份：品种/周期 + 起止 + 序列元数据身份的规范化 JSON 哈希。"""
-    payload = {"symbol": identity["symbol"], "timeframe": identity["timeframe"],
-               "holdout_start": pd.Timestamp(holdout_start).isoformat(),
-               "cutoff": pd.Timestamp(cutoff).isoformat(),
-               "meta_sha256": identity["meta_sha256"],
-               "parquet_sha256": identity["parquet_sha256"],
-               "export_sha256": identity["export_sha256"],
-               "meta_rows": identity["meta_rows"]}
-    text = json.dumps(payload, ensure_ascii=False, sort_keys=True,
-                      separators=(",", ":"))
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+def holdout_identity(symbol: str, timeframe: str) -> str:
+    """留出段的**固定身份**（裁决五第 7 项）：整项 B2 的品种、周期与两段 UTC 区间。
+    不含文件或元数据哈希——同一批行重新落盘、改 meta 都不改变它。"""
+    payload = {"research": RESEARCH_ID, "symbol": symbol, "timeframe": timeframe.upper(),
+               "holdout_start": HOLDOUT_START.isoformat(),
+               "cutoff": EXPECTED_CUTOFF.isoformat()}
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                                    separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def _bound(data_root, symbol: str, timeframe: str, *, expected_cutoff):
-    """(声明上界, 来源标签)。声明必须等于钉住的期望上界；无声明 → 拒绝。"""
+def is_synthetic(data_root) -> bool:
+    """库根下是否有合成库标记（彩排模式必须有、真实模式必须没有）。"""
+    return os.path.exists(os.path.join(str(data_root), SYNTHETIC_MARKER))
+
+
+def _bound(data_root, symbol: str, timeframe: str) -> tuple[pd.Timestamp, tuple[str, ...]]:
+    """(声明上界, 来源标签)。声明必须等于钉住的常量；无声明 → 拒绝。"""
     bound = effective_research_bound(data_root, symbol, timeframe)
     if bound.declared is None:
         raise LockboxError(
             f"{symbol}/{timeframe} 没有任何已声明的研究上界（lockbox.json / "
             "meta.source_cutoff / ext manifest 均缺）——拒绝读取")
     declared = pd.Timestamp(bound.declared)
-    expected = pd.Timestamp(expected_cutoff)
-    if declared != expected:
+    if declared != EXPECTED_CUTOFF:
         raise LockboxError(
             f"{symbol}/{timeframe} 声明的研究上界 {declared.isoformat()} 与钉住的"
-            f"期望上界 {expected.isoformat()} 不符——拒绝（上界只能由裁决改动并改代码）")
+            f"研究上界 {EXPECTED_CUTOFF.isoformat()} 不符——拒绝（上界只能由裁决改动并改代码）")
     return declared, tuple(bound.sources)
 
 
-def _read_bounded(data_root, symbol: str, timeframe: str, *, read_bound,
-                  expected_cutoff) -> pd.DataFrame | None:
+def _read_bounded(data_root, symbol: str, timeframe: str, *, read_bound) -> pd.DataFrame | None:
     """读 [首根, read_bound) 的 bar（私有：显式上界不是公开参数）。
 
     谓词下推 = ``time < read_bound 或 time 为空/NaT``：NaT 行不被静默丢弃，
-    而是随行返回、由 assert_within 拒绝（评审 S4）。读上界不得晚于声明上界。
+    而是随行返回、由 assert_within 拒绝（评审 S4）。read_bound 只在本模块内部取
+    HOLDOUT_START（开发视图）或 EXPECTED_CUTOFF（留出段）。
     """
-    declared, _ = _bound(data_root, symbol, timeframe, expected_cutoff=expected_cutoff)
+    declared, _ = _bound(data_root, symbol, timeframe)
     read_bound = pd.Timestamp(read_bound)
     if read_bound > declared:
         raise LockboxError(
@@ -223,61 +224,72 @@ def _read_bounded(data_root, symbol: str, timeframe: str, *, read_bound,
 
 # ---------------------------------------------------------------- 公开：开发视图与留出段
 
-def load_dev_view(data_root, symbol: str, timeframe: str, *,
-                  expected_cutoff=EXPECTED_CUTOFF,
-                  holdout_years: int = HOLDOUT_YEARS,
-                  start=None) -> DevView:
-    """开发视图 [max(start, 首根), holdout_start)。研究者只有这一个入口；
-    它永远不会返回留出段或锁箱段的行。"""
-    cutoff, sources = _bound(data_root, symbol, timeframe,
-                             expected_cutoff=expected_cutoff)
-    holdout_start = holdout_start_of(cutoff, holdout_years)
+def load_dev_view(data_root, symbol: str, timeframe: str, *, start=None,
+                  expect_synthetic: bool | None = None) -> DevView:
+    """开发视图 [max(start, 首根), HOLDOUT_START)。研究者只有这一个入口；
+    它永远不会返回留出段或锁箱段的行（边界是常量，没有参数）。
+
+    expect_synthetic：True = 彩排模式，库必须是带标记的合成库；False = 真实模式，库必须
+    没有标记；None = 不检查（测试与只读核对）。"""
+    synthetic = is_synthetic(data_root)
+    if expect_synthetic is True and not synthetic:
+        raise ValueError(f"{data_root} 不是带 {SYNTHETIC_MARKER} 标记的合成库——彩排模式拒绝读取")
+    if expect_synthetic is False and synthetic:
+        raise ValueError("真实模式拒绝读取带合成标记的库")
+    cutoff, sources = _bound(data_root, symbol, timeframe)
     identity = series_identity(data_root, symbol, timeframe)
-    frame = _read_bounded(data_root, symbol, timeframe, read_bound=holdout_start,
-                          expected_cutoff=expected_cutoff)
+    frame = _read_bounded(data_root, symbol, timeframe, read_bound=HOLDOUT_START)
     if frame is None:
         raise FileNotFoundError(
             f"研究库没有 {symbol}/{timeframe} 的 data.parquet")
     if start is not None:
         frame = frame[pd.to_datetime(frame["time"]) >= pd.Timestamp(start)]
     frame = frame.reset_index(drop=True)
-    assert_within(frame, holdout_start, "开发视图")
-    return DevView(bars=frame, cutoff=cutoff, holdout_start=holdout_start,
-                   declared_by=sources, identity=identity)
+    assert_within(frame, HOLDOUT_START, "开发视图")
+    return DevView(bars=frame, cutoff=cutoff, holdout_start=HOLDOUT_START,
+                   declared_by=sources, identity=identity, synthetic=synthetic)
 
 
-def load_holdout(data_root, symbol: str, timeframe: str, *, ledger, claim: HoldoutClaim,
-                 expected_cutoff=EXPECTED_CUTOFF,
-                 holdout_years: int = HOLDOUT_YEARS) -> pd.DataFrame:
-    """留出段 [holdout_start, cutoff)：**只有持领取凭证的独立保管方**能读。
+def _claim_matches(claim: HoldoutClaim, record: dict) -> bool:
+    return all(record.get(k) == getattr(claim, k) for k in (
+        "claim_id", "identity", "content_sha256", "ledger", "ledger_uid", "purpose",
+        "custodian", "frozen_ref", "claimed_at"))
 
-    凭证必须（1）是 HoldoutClaim；（2）在发出它的台账里此刻仍是 claimed（结算后
-    不能再读——以台账为准，凭证对象上的状态不算）；（3）身份与本库这段留出数据的
-    固定身份相同。读出后由调用方结算凭证（revealed / failed）；同一身份的第二次
-    领取在台账侧被拒。锁箱段的行永不返回。"""
+
+def load_holdout(data_root, symbol: str, timeframe: str, *, ledger, claim: HoldoutClaim
+                 ) -> pd.DataFrame:
+    """留出段 [HOLDOUT_START, EXPECTED_CUTOFF)：**只有持领取凭证的独立保管方**能读。
+
+    顺序（任一不符即拒绝、不读数据）：凭证是 HoldoutClaim → 台账能按凭证号取回记录，且记录
+    与凭证逐字段相同（另一本台账的同号凭证过不了）→ 记录状态是 claimed → 固定身份与内容
+    绑定都与本库相符 → 台账**原子地**把凭证记为 released（数据发放前记为已用）→ 才读。
+    released 之后由保管方结算为 revealed / failed；同一身份不能再领。锁箱段的行永不返回。
+    """
     if not isinstance(claim, HoldoutClaim):
         raise HoldoutAccessError(
             "读留出段必须持台账发出的领取凭证（HoldoutClaim）——没有凭证即拒绝")
-    if ledger is None or not hasattr(ledger, "claim_status"):
+    if ledger is None or not hasattr(ledger, "claim_record") or not hasattr(ledger, "release_holdout"):
         raise HoldoutAccessError("读留出段必须带上发出凭证的台账——没有台账即拒绝")
-    if ledger.claim_status(claim.claim_id) != CLAIM_OPEN:
+    record = ledger.claim_record(claim.claim_id)
+    if record is None or not _claim_matches(claim, record):
         raise HoldoutAccessError(
-            f"领取凭证 {claim.claim_id} 已结束或不存在（台账状态 "
-            f"{ledger.claim_status(claim.claim_id)!r}）——留出段已退役，不能再读")
-    cutoff, _ = _bound(data_root, symbol, timeframe, expected_cutoff=expected_cutoff)
-    holdout_start = holdout_start_of(cutoff, holdout_years)
-    identity = series_identity(data_root, symbol, timeframe)
-    expected_identity = holdout_identity(identity, holdout_start=holdout_start,
-                                         cutoff=cutoff)
-    if claim.identity != expected_identity:
-        raise HoldoutAccessError("领取凭证的身份与本库留出段的固定身份不符——拒绝")
-    frame = _read_bounded(data_root, symbol, timeframe, read_bound=cutoff,
-                          expected_cutoff=expected_cutoff)
+            f"凭证 {claim.claim_id} 不是这本台账发放的，或与台账记录不符——拒绝")
+    if record["status"] != CLAIM_OPEN:
+        raise HoldoutAccessError(
+            f"凭证 {claim.claim_id} 在台账里是 {record['status']}——数据已发放或已结算，不能再读")
+    if claim.identity != holdout_identity(symbol, timeframe):
+        raise HoldoutAccessError("凭证的固定身份不是本线这段留出段——拒绝")
+    content = series_identity(data_root, symbol, timeframe)["export_sha256"]
+    if not content or content != claim.content_sha256:
+        raise HoldoutAccessError(
+            "本库此刻的导出内容指纹与凭证的内容绑定不符（或库没有内容指纹）——拒绝")
+    ledger.release_holdout(claim.claim_id)                  # 原子：claimed → released
+    frame = _read_bounded(data_root, symbol, timeframe, read_bound=EXPECTED_CUTOFF)
     if frame is None:
         raise FileNotFoundError(
             f"研究库没有 {symbol}/{timeframe} 的 data.parquet")
-    holdout = frame[pd.to_datetime(frame["time"]) >= holdout_start].reset_index(drop=True)
-    assert_within(holdout, cutoff, "留出段")
+    holdout = frame[pd.to_datetime(frame["time"]) >= HOLDOUT_START].reset_index(drop=True)
+    assert_within(holdout, EXPECTED_CUTOFF, "留出段")
     return holdout
 
 

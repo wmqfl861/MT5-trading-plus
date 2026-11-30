@@ -18,9 +18,17 @@
 首轮预注册的两个交易族在 strategies.py（唐奇安 20/4 名义日、H1 20 根均值 2σ
 均值回归），复用这里的信号函数。
 
-窗口不变性（G0）：每个配置声明 lookback_bars——任一时刻的信号只依赖至多这么
+窗口不变性（G0）：每个配置声明 lookback_bars——任一时刻的信号只依赖至多这么多
 多根之前的 bar。有信号层时间止损的状态机取 entry_n + max_hold + 24；没有硬
 时限的状态机（bb_mr 不带时间止损、breakout_atr 的吊灯状态）声明 UNBOUNDED_STATE_LOOKBACK。
+**如实说明**：这些状态机（含带时间止损的）的回看声明都是经验口径，不是可证明的上界——
+持有计时使信号带有路径相位，两段相同的近期行情配上不同的更早历史可以让相位一直错开
+（见 ``bb_mr_window`` 的说明与 tests/test_iterate_features.py 的反例）。首轮预注册的均值
+回归信号因此改用下面这个**有限窗定义**；唐奇安族沿用 B1 的状态机，其窗口不变性由 G0
+每次运行实测（100 随机探针 + 500 根连续比对），不是证明。探索族保留原样只为复现既往探索。
+
+行数说明（D71）：本模块超过 300 行（约 350）——探索库的 23 个配置分 6 个信号函数 + 配置数据类 +
+有限窗定义，每个函数都带因果性与回看的说明；拆出去会把"信号族与它们的回看声明"分开。
 """
 from __future__ import annotations
 
@@ -36,6 +44,9 @@ from mt5quant.strategies.base import BaseStrategy, ExitRules, RequiredData
 BARS_PER_DAY = 24
 DONCHIAN_MAX_HOLD = 24 * 30     # 信号层时间止损（与 B1 相同：30 天）
 UNBOUNDED_STATE_LOOKBACK = 2000  # 无硬时限的状态机声明的回看（约 8 个月的 H1）
+MR_MAX_HOLD_BARS = 96           # 首轮均值回归的有限窗宽度（4 个名义日的 H1）——
+                                # 沿用探索库里 bb_mr / rsi_mr 既有的 time_stop=96 约定，
+                                # 事前取定，不是从任何收益里选的（裁决五第 9 项）
 
 
 @dataclass(frozen=True)
@@ -187,6 +198,58 @@ def _bb_mr(close: pd.Series, n: int, k: float, max_hold: int | None = 96) -> np.
     return _mean_reversion(e_long, e_short, x_long, x_short, max_hold)
 
 
+def _latest_print_index(mask: np.ndarray) -> np.ndarray:
+    """每根 bar 上"最近一次印"的下标（本根有印即本根；此前从没有 → −1）。"""
+    idx = np.where(mask, np.arange(len(mask), dtype="int64"), -1)
+    return np.maximum.accumulate(idx)
+
+
+def window_target(sup_long: np.ndarray, ex_long: np.ndarray, sup_short: np.ndarray,
+                  ex_short: np.ndarray, window: int = MR_MAX_HOLD_BARS) -> np.ndarray:
+    """有限窗目标（只看四类印的布尔序列）：目标 +1 ⟺ 最近 window 根里出现过多头支撑印，
+    且它之后没有多头退出印；目标 −1 ⟺ 空头的对称条件；其余 0。
+    "最近一次印"用累加最大值求得，所以目标是最近 window 根印的纯函数——可证明的有限记忆。"""
+    if window < 1:
+        raise ValueError(f"window_target：window ≥ 1（收到 {window}）")
+    sup_li, ex_li = _latest_print_index(sup_long), _latest_print_index(ex_long)
+    sup_si, ex_si = _latest_print_index(sup_short), _latest_print_index(ex_short)
+    t = np.arange(len(sup_long), dtype="int64")
+    long_now = (sup_li >= 0) & (sup_li > t - window) & (sup_li > ex_li)
+    short_now = (sup_si >= 0) & (sup_si > t - window) & (sup_si > ex_si)
+    return (long_now.astype("int8") - short_now.astype("int8"))
+
+
+def bb_mr_window(close: pd.Series, n: int, k: float, window: int = MR_MAX_HOLD_BARS) -> np.ndarray:
+    """均值回归信号的**有限窗定义**（首轮预注册口径；裁决五第 9 项"等价的有限窗定义"）。
+
+    z = (close − SMA_n) / σ_n（σ 为 0 或预热不足 → 该根无印；σ = 0 时 20 根收盘价全同，
+    偏离没有尺度，按无印处理而不是除零）。每根 bar 上只看两类印：
+    支撑印（多头 z < −k、空头 z > +k）与退出印（多头 z ≥ 0、空头 z ≤ 0）。目标由
+    ``window_target`` 给出：
+    - 目标 **+1** ⟺ 最近 window 根（含本根）里出现过多头支撑印，且它之后没有多头退出印；
+    - 目标 **−1** ⟺ 最近 window 根里出现过空头支撑印，且它之后没有空头退出印；
+    - 其余 0。k > 0 时两个条件不会同时成立。
+
+    重新入场语义：退出印（z 过零）之后只有**新的**支撑印才再入场；没有退出印时，每一根
+    新的支撑印都把"最长持有"重新锚定——信号最多维持到最后一根支撑印之后 window−1 根，
+    之后即使 z 仍停在 (−k, 0) 也归零（这就是信号层的最长持有 + 确定性复位）。
+
+    可证明的有限记忆：目标是最近 window 根 z 的纯函数，所以信号只依赖最近 window + n − 1
+    根收盘价；单族、路由与合并对照三处共用这一个函数。对比：``_mean_reversion`` 那种带
+    持有计时的状态机做不到——信号带有路径相位，截窗重算与全历史可以在任意远处不一致
+    （tests/test_iterate_library.py 用构造的印序列给出反例）。
+    """
+    if n < 2 or not k > 0:
+        raise ValueError(f"bb_mr_window：n ≥ 2、k > 0（收到 {n}, {k}）")
+    mid = close.rolling(n).mean()
+    sd = close.rolling(n).std()
+    z = ((close - mid) / sd.where(sd > 0)).to_numpy()
+    with np.errstate(invalid="ignore"):
+        sup_l, ex_l = z < -k, z >= 0
+        sup_s, ex_s = z > k, z <= 0
+    return window_target(sup_l, ex_l, sup_s, ex_s, int(window))
+
+
 def _rsi_mr(close: pd.Series, n: int, lo: float, hi: float, max_hold: int | None = 96) -> np.ndarray:
     r = _rsi(close, n).to_numpy()
     with np.errstate(invalid="ignore"):
@@ -227,9 +290,10 @@ def _voltrend_long(close: pd.Series, sma_n: int) -> np.ndarray:
     return above.astype("int8")
 
 
-# 公开别名：首轮预注册策略（strategies.py）复用这两个信号函数
+# 公开别名：首轮预注册策略（strategies.py）复用这些信号函数
 donchian_signal = _donchian
-bb_mr_signal = _bb_mr
+bb_mr_signal = _bb_mr                # 探索用状态机（既往暴露；无硬时限）
+bb_mr_finite_window = bb_mr_window   # 首轮预注册的有限窗定义
 
 
 def direction(cfg: StrategyConfig, bars: pd.DataFrame) -> np.ndarray:

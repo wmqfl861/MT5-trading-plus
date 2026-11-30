@@ -1,4 +1,4 @@
-"""正式台账适配层：真实历史上的每一次评估都经这里走正式台账（裁决三 D）。
+"""正式台账适配层：真实历史上的每一次评估都经这里走正式台账（裁决三 D；裁决五第 7 项）。
 
 正式台账是 ``mt5quant.research.ledger.Ledger``（SQLite 哈希链，受保护路径，本
 模块不改它，只调用它的公开接口）。本模块实现与影子台账相同的 ``TrialGate``
@@ -7,23 +7,33 @@
 - **占位走 reserve_trial**：``reserve(trial_key)`` 在任何计算之前调用
   ``Ledger.reserve_trial(round_id, trial_key)``。不传 budget——预算从已登记的
   轮次（rounds.trial_budget）读，调用方改不了；预算用尽由正式台账拒绝。
-- **阶段机走 advance_trial_stage**：started → reached_primary → completed |
-  failed；voided 仅自 started。到达主检验后失败不回收名额。
+- **阶段机走 advance_trial_stage**：started → reached_primary → completed | failed；
+  voided 仅自 started。到达主检验后失败不回收名额。
 - **运行与关卡落 runs / gates**：``record_run`` / ``record_gate`` 包装正式台账的
   同名方法，round_id 与 round_trial_budget 由本层填（后者是正式台账新口径下的
-  对账后盾：成功行去重数超过申报上限即整体回滚）。strategy_sha 用
-  ``cards.strategy_fingerprint``（策略模块及其项目内导入闭包的 git blob 哈希）。
+  对账后盾：成功行去重数超过申报上限即整体回滚）。``stored_payload`` 取回已写的
+  结果（续跑时核对）。
+- **代码指纹**（评审 RS3）：``code_fingerprint`` 覆盖策略模块**和**评估、滚动、协议、
+  编排、成本装配、点差输入、台账适配这些会改变数字的文件（它们的项目内导入闭包），
+  用 cards.strategy_files / strategy_fingerprint 同一算法（git blob 哈希）。
 - **主检验 N**：``primary_n`` = ``Ledger.primary_test_n(continues_family)["n"]``
-  （轮次内跨轮去重 + 延续谱系的轮次外历史）。B2 既往暴露的 74 次按裁决四另加，
-  由调用方加（round1.PRIOR_EXPOSURE_N）。
-- **留出段领取**：裁决三 D 允许"在同库加一张只记领取的表，按固定留出数据
-  身份唯一约束"。本层用独立连接在同库建 ``b2_holdout_claims``（首次领取时才
-  建），holdout_identity 唯一；第二次领取 → 完整性错误 → 拒绝；失败也计用。
-  不占用 G5 的 lockbox_uses。这张表不在正式台账的哈希链上——它是一次性领取
-  登记，靠 UNIQUE 约束保证跨轮、跨进程的原子防重。
+  （轮次内跨轮去重 + 延续谱系的轮次外历史）。B2 既往暴露的 74（主口径）由调用方加
+  （round1.PRIOR_EXPOSURE_N）。
+- **留出段领取**（裁决三 D、五第 7 项）：同库的一张只记领取的表 ``b2_holdout_claims``
+  （裁决允许；表结构留在适配层，**生产建表、审计与锚定归主会话，发放归独立保管方**）。
+  UNIQUE(holdout_identity) 约束的是整项 B2 的固定身份（品种/周期/两段区间），内容指纹
+  （导出段内容哈希）、冻结卡/规格、保管方另记在行里作绑定；发放数据之前
+  ``release_holdout`` 原子地把 claimed 记为 released（只能一次），之后结算为 revealed 或
+  failed；三种非 claimed 状态都阻止再次领取。不占用 G5 的 lockbox_uses。
+  如实说明：这张表**不在**正式台账的哈希链、chain_meta 快照与 git 锚里——直接删行可让
+  同一身份再领（评审 RS2）；堵这个洞要由主会话在建表与锚定时处理，列在预注册草案的
+  "开轮前须由主会话处理"清单。
 
 正式台账本身由主会话操作（开轮、锚定、查询）；研究代码只在拿到已开启的
-round_id 后调用本层。测试用临时库。
+round_id 后调用本层。测试与彩排用临时库。
+
+行数说明（D71）：本模块略超 300 行——模块文档要写明占位走正式台账、阶段机、运行与关卡落库、
+代码指纹的覆盖范围与领取表的边界；方法按 TrialGate 接口与领取接口分组，各自只有几行。
 """
 from __future__ import annotations
 
@@ -31,11 +41,12 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 
-from mt5quant.research.cards import strategy_fingerprint
+from mt5quant.research.cards import strategy_files, strategy_fingerprint
 from mt5quant.research.ledger import Ledger, TRIAL_STAGES
 from mt5quant.research.iterate.data import (
     CLAIM_DONE,
     CLAIM_OPEN,
+    CLAIM_RELEASED,
     HoldoutAccessError,
     HoldoutAlreadyClaimedError,
     HoldoutClaim,
@@ -47,15 +58,32 @@ _CLAIMS_DDL = """
 CREATE TABLE IF NOT EXISTS b2_holdout_claims(
   claim_id         TEXT NOT NULL PRIMARY KEY,
   holdout_identity TEXT NOT NULL UNIQUE,
+  content_sha256   TEXT NOT NULL,
   round_id         TEXT NOT NULL,
   purpose          TEXT NOT NULL,
-  actor            TEXT NOT NULL,
+  custodian        TEXT NOT NULL,
+  frozen_ref       TEXT NOT NULL,
   claimed_utc      TEXT NOT NULL,
   status           TEXT NOT NULL DEFAULT 'claimed',
+  released_utc     TEXT,
   finished_utc     TEXT
 )
 """
 STRATEGY_REF = "mt5quant.research.iterate.strategies:Er24Router"
+# 代码指纹的入口模块（评审 RS3）：策略 + 会改变数字的评估/编排文件
+FINGERPRINT_REFS = (
+    STRATEGY_REF,
+    "mt5quant.research.iterate.evaluator:build_costs",
+    "mt5quant.research.iterate.walkforward:plan_monthly_windows",
+    "mt5quant.research.iterate.round1:evaluate_slot",
+    "mt5quant.research.iterate.runner:run_round1",
+    "mt5quant.research.iterate.spread_input:load_spread_model",
+    "mt5quant.research.iterate.official:OfficialTrialLedger",
+    "mt5quant.research.iterate.ledger:ShadowTrialLedger",
+    "mt5quant.research.iterate.data:load_dev_view",
+    "mt5quant.research.iterate.stats:performance",
+)
+OFFICIAL_LEDGER_UID = "official-sqlite"
 
 
 class OfficialLedgerError(RuntimeError):
@@ -67,15 +95,18 @@ def _now() -> str:
 
 
 def code_fingerprint(repo_root) -> str:
-    """策略代码指纹（策略模块及其项目内导入闭包的 git blob 哈希；D23）。
-    影子台账与正式台账共用——试次身份必须含代码指纹。"""
-    return strategy_fingerprint(STRATEGY_REF, repo_root=repo_root)
+    """代码指纹：FINGERPRINT_REFS 各模块及其项目内导入闭包的 git blob 哈希
+    （cards.strategy_fingerprint 同一算法；研究子代理与主会话共用——试次身份必须含代码）。"""
+    files: set = set()
+    for ref in FINGERPRINT_REFS:
+        files.update(strategy_files(ref))
+    return strategy_fingerprint(STRATEGY_REF, repo_root=repo_root, files=sorted(files))
 
 
 class OfficialTrialLedger:
     """正式台账适配层（实现 TrialGate 接口）。用完 close()。"""
 
-    ledger_kind = "official-sqlite"
+    ledger_kind = OFFICIAL_LEDGER_UID
 
     def __init__(self, path: str, *, round_id: str, actor: str = "b2-iterate",
                  create: bool = False):
@@ -127,7 +158,8 @@ class OfficialTrialLedger:
         return int(self._ledger.round_n_trials(self.round_id))
 
     def reserve(self, trial_key: str, *, identity_digest: str | None = None) -> dict:
-        """计算前占位 → 正式台账 reserve_trial（预算从轮次读，调用方改不了）。"""
+        """计算前占位 → 正式台账 reserve_trial（预算从轮次读，调用方改不了）。
+        同身份幂等：已存在的占位（不论阶段）原样返回，不占新额度。"""
         return dict(self._ledger.reserve_trial(
             self.round_id, trial_key, actor=self.actor,
             identity_digest=identity_digest))
@@ -160,6 +192,24 @@ class OfficialTrialLedger:
     def record_gate(self, run_id: int, gate: str, passed: bool, details: dict) -> None:
         self._ledger.record_gate(int(run_id), gate, bool(passed), details)
 
+    def has_run(self, card_id: str) -> bool:
+        """该卡在本轮是否已有成功的 runs 行（续跑时不重复写）。"""
+        row = self._ledger.conn.execute(
+            "SELECT 1 FROM runs WHERE round_id=? AND card_id=? AND json_extract("
+            "metrics_json, '$.ok') = 1 LIMIT 1", (self.round_id, card_id)).fetchone()
+        return row is not None
+
+    def stored_payload(self, card_id: str) -> dict | None:
+        """该卡在本轮最近一条成功运行的 metrics 载荷（续跑时取回核对）；没有 → None。"""
+        row = self._ledger.conn.execute(
+            "SELECT metrics_json FROM runs WHERE round_id=? AND card_id=? AND json_extract("
+            "metrics_json, '$.ok') = 1 ORDER BY run_id DESC LIMIT 1",
+            (self.round_id, card_id)).fetchone()
+        if row is None:
+            return None
+        import json
+        return json.loads(row[0]).get("metrics")
+
     def primary_n(self, continues_family: str = "") -> int:
         return int(self._ledger.primary_test_n(continues_family)["n"])
 
@@ -168,65 +218,104 @@ class OfficialTrialLedger:
         if self._claims_conn is None:
             conn = sqlite3.connect(self._ledger.path, timeout=30.0)
             conn.isolation_level = None
+            conn.row_factory = sqlite3.Row
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(_CLAIMS_DDL)
             conn.execute("COMMIT")
             self._claims_conn = conn
         return self._claims_conn
 
-    def claims(self, identity: str | None = None) -> list[HoldoutClaim]:
-        exists = self._ledger.conn.execute(
+    def _claims_table_exists(self) -> bool:
+        return self._ledger.conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name="
-            "'b2_holdout_claims'").fetchone()
-        if exists is None:
+            "'b2_holdout_claims'").fetchone() is not None
+
+    def claim_record(self, claim_id: str) -> dict | None:
+        if not self._claims_table_exists():
+            return None
+        r = self._ledger.conn.execute(
+            "SELECT claim_id, holdout_identity, content_sha256, purpose, custodian,"
+            " frozen_ref, claimed_utc, status FROM b2_holdout_claims WHERE claim_id=?",
+            (claim_id,)).fetchone()
+        if r is None:
+            return None
+        return {"claim_id": r[0], "identity": r[1], "content_sha256": r[2],
+                "purpose": r[3], "custodian": r[4], "frozen_ref": r[5],
+                "claimed_at": r[6], "status": r[7], "ledger": OFFICIAL_LEDGER_UID,
+                "ledger_uid": OFFICIAL_LEDGER_UID}
+
+    def claims(self, identity: str | None = None) -> list[HoldoutClaim]:
+        if not self._claims_table_exists():
             return []
-        sql = ("SELECT claim_id, holdout_identity, purpose, actor, claimed_utc, status"
-               " FROM b2_holdout_claims")
-        rows = self._ledger.conn.execute(
-            sql + ("" if identity is None else " WHERE holdout_identity=?"),
-            () if identity is None else (identity,)).fetchall()
-        return [HoldoutClaim(claim_id=r[0], identity=r[1], ledger=self.ledger_kind,
-                             status=r[5], purpose=r[2], actor=r[3], claimed_at=r[4])
-                for r in rows]
+        sql = ("SELECT claim_id FROM b2_holdout_claims"
+               + ("" if identity is None else " WHERE holdout_identity=?"))
+        args = () if identity is None else (identity,)
+        ids = [r[0] for r in self._ledger.conn.execute(sql, args).fetchall()]
+        return [self._as_claim(self.claim_record(cid)) for cid in ids]
 
     def claim_status(self, claim_id: str) -> str | None:
-        """领取凭证此刻在正式台账里的状态；不存在 → None。"""
-        hits = [c.status for c in self.claims() if c.claim_id == claim_id]
-        return hits[-1] if hits else None
+        rec = self.claim_record(claim_id)
+        return None if rec is None else rec["status"]
 
-    def claim_holdout(self, identity: str, *, purpose: str, actor: str) -> HoldoutClaim:
-        """领取前记账；同一留出身份第二次领取被 UNIQUE 约束拒绝（失败也计用）。"""
-        if not identity or not purpose or not actor:
-            raise ValueError("领取留出段须给出 identity、purpose、actor")
+    @staticmethod
+    def _as_claim(rec: dict) -> HoldoutClaim:
+        return HoldoutClaim(**{k: rec[k] for k in (
+            "claim_id", "identity", "content_sha256", "ledger", "ledger_uid", "status",
+            "purpose", "custodian", "frozen_ref", "claimed_at")})
+
+    def claim_holdout(self, identity: str, *, content_sha256: str, frozen_ref: str,
+                      custodian: str, purpose: str = "") -> HoldoutClaim:
+        """领取前记账；同一固定身份第二次领取被 UNIQUE 约束拒绝（失败也计用）。"""
+        if not identity or not content_sha256 or not frozen_ref or not custodian:
+            raise ValueError("领取留出段须给出 identity、content_sha256、frozen_ref、custodian")
         conn = self._claims()
         claim_id = f"b2h-{uuid.uuid4().hex[:16]}"
         now = _now()
         conn.execute("BEGIN IMMEDIATE")
         try:
             conn.execute(
-                "INSERT INTO b2_holdout_claims(claim_id, holdout_identity, round_id,"
-                " purpose, actor, claimed_utc, status) VALUES (?,?,?,?,?,?,'claimed')",
-                (claim_id, identity, self.round_id, purpose, actor, now))
+                "INSERT INTO b2_holdout_claims(claim_id, holdout_identity, content_sha256,"
+                " round_id, purpose, custodian, frozen_ref, claimed_utc, status)"
+                " VALUES (?,?,?,?,?,?,?,?, 'claimed')",
+                (claim_id, identity, content_sha256, self.round_id, purpose, custodian,
+                 frozen_ref, now))
             conn.execute("COMMIT")
         except sqlite3.IntegrityError as e:
             conn.execute("ROLLBACK")
             raise HoldoutAlreadyClaimedError(
-                "这段留出数据已被领取过（整项研究只能用一次；失败也计用）——拒绝") from e
+                "这段留出段已被领取过（整项研究只能用一次；失败也计用）——拒绝") from e
         return HoldoutClaim(claim_id=claim_id, identity=identity,
-                            ledger=self.ledger_kind, status=CLAIM_OPEN,
-                            purpose=purpose, actor=actor, claimed_at=now)
+                            content_sha256=content_sha256, ledger=OFFICIAL_LEDGER_UID,
+                            ledger_uid=OFFICIAL_LEDGER_UID, status=CLAIM_OPEN,
+                            purpose=purpose, custodian=custodian, frozen_ref=frozen_ref,
+                            claimed_at=now)
+
+    def release_holdout(self, claim_id: str) -> None:
+        """发放数据之前原子地记为 released（裁决五第 7 项）：只能从 claimed 且只此一次。"""
+        conn = self._claims()
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            "UPDATE b2_holdout_claims SET status=?, released_utc=? WHERE claim_id=?"
+            " AND status='claimed'", (CLAIM_RELEASED, _now(), claim_id))
+        if cur.rowcount != 1:
+            conn.execute("ROLLBACK")
+            raise HoldoutAccessError(
+                f"凭证 {claim_id} 不存在或不是 claimed（{self.claim_status(claim_id)!r}）"
+                "——不能发放")
+        conn.execute("COMMIT")
 
     def finish_holdout(self, claim_id: str, status: str) -> None:
-        """结算：revealed 或 failed；不可逆（status 已非 claimed 的行不再更新）。"""
+        """结算：只能从 released 到 revealed 或 failed；不可逆。"""
         if status not in CLAIM_DONE:
             raise ValueError(f"结算状态须为 {CLAIM_DONE} 之一，收到 {status!r}")
         conn = self._claims()
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
             "UPDATE b2_holdout_claims SET status=?, finished_utc=? WHERE claim_id=?"
-            " AND status='claimed'", (status, _now(), claim_id))
+            " AND status='released'", (status, _now(), claim_id))
         if cur.rowcount != 1:
             conn.execute("ROLLBACK")
             raise HoldoutAccessError(
-                f"领取凭证 {claim_id} 不存在或已结算（不能二次结算）")
+                f"凭证 {claim_id} 不存在或不是 {CLAIM_RELEASED}"
+                f"（{self.claim_status(claim_id)!r}）——不能这样结算")
         conn.execute("COMMIT")

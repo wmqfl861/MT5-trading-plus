@@ -1,8 +1,14 @@
 """B2 迭代线的绩效指标与多重检验扣减（诊断用，不是关卡判决）。
 
-- performance()：一条 A 层逐 bar 表（evaluator.bar_frame；收益占初始资金、固定手数
-  下非复利）的净值、夏普、日夏普、最大回撤、换手、点差成本合计、逐年收益；
-- sharpe_difference()：两条逐 bar 表在同一日历上的**日净收益夏普差**（裁决三 E：
+收益口径（裁决五"OOS 收益分母"）：``performance()`` 与 ``daily_returns()`` 吃的是
+``evaluator.bar_frame`` 的逐 bar 收益 = **权益变动 ÷ 初始资金**——B2 固定手数的开发比较
+口径（非复利、可加）。正式 G3 用权益的 ``pct_change()``；G3 口径的序列与统计见
+``walkforward.oos_returns_g3`` 与下面的 ``g3_summary``，标 V3 的 DSR 诊断只用 G3 口径。
+
+- performance()：净值、夏普、日夏普、最大回撤、换手、点差成本合计、逐年收益，以及
+  从**成交记录**加总的四个成本分项（佣金、隔夜费、滑点、点差；评审 RS4——三个零分项
+  要在输出里看得见，不靠常量串）；
+- sharpe_difference()：两条逐 bar 表在同一日历上的**日净夏普差**（裁决三 E：
   "相对预定无路由对照的日收益净夏普差 >0"）；
 - 多重检验：复用 mt5quant.validation.stats.deflated_sharpe_probability，并列报告
   PSR(0)、DSR(N, V₀)（关卡 v3 的 V₀ 工作点，公式照 validation.gates 复算，**不是**
@@ -75,7 +81,10 @@ def sharpe_difference(frame_a: pd.DataFrame, frame_b: pd.DataFrame) -> dict:
 
 
 def performance(frame: pd.DataFrame, *, trades: pd.DataFrame | None = None) -> dict:
-    """逐 bar 表 → 指标 dict（收益占初始资金；净值 = 期末权益 / 初始资金 − 1）。"""
+    """逐 bar 表（B2 口径：收益 = 权益变动 ÷ 初始资金）→ 指标 dict。
+    净值 = 期末权益 / 初始资金 − 1。成本分项：点差与滑点另从逐 bar 表按"占初始资金的
+    比例"合计；四个分项都从**成交记录**加总（账户货币）——COST_BASIS 声称 spread-only
+    时 commission_total / swap_total / slippage_total 必须是 0（runner 断言，RS4）。"""
     ret = np.asarray(frame["ret"], dtype="float64")
     eq = np.asarray(frame["equity"], dtype="float64")
     times = pd.to_datetime(pd.Series(frame["time"].to_numpy()))
@@ -107,6 +116,7 @@ def performance(frame: pd.DataFrame, *, trades: pd.DataFrame | None = None) -> d
         "gross_return_before_cost": total + spread + slip,
         "yearly": {str(k): float(v) for k, v in yearly.items()},
         "yearly_spread_cost": {str(k): float(v) for k, v in yearly_cost.items()},
+        "return_convention": "b2_fixed_lot(delta_equity / initial_capital)",
     }
     if trades is not None and len(trades):
         net = trades["net"].to_numpy(dtype="float64")
@@ -118,15 +128,42 @@ def performance(frame: pd.DataFrame, *, trades: pd.DataFrame | None = None) -> d
             "profit_factor": (float(net[net > 0].sum() / -net[net < 0].sum())
                               if (net < 0).any() else None),
             "avg_bars_held": float(trades["bars_held"].mean()),
-            # 下面两个量是账户货币（A 层引擎的金额口径），其余收益都是占初始资金的比例
+            # 下面几个量是账户货币（A 层引擎的金额口径），其余收益都是占初始资金的比例
             "expectancy_per_trade": float(net.mean()),
             "net_total": float(net.sum()),
+            **cost_components(trades),
         })
     else:
         out.update({"trades": 0, "long_trades": 0, "short_trades": 0, "win_rate": None,
                     "profit_factor": None, "avg_bars_held": None,
-                    "expectancy_per_trade": None, "net_total": 0.0})
+                    "expectancy_per_trade": None, "net_total": 0.0,
+                    "commission_total": 0.0, "swap_total": 0.0, "slippage_total": 0.0,
+                    "spread_total": 0.0})
     return out
+
+
+def cost_components(trades: pd.DataFrame) -> dict:
+    """成交记录里四个成本分项的合计（账户货币；没有成交 → 全 0）。列缺失按 0 计。"""
+    def _sum(col: str) -> float:
+        return float(trades[col].to_numpy(dtype="float64").sum()) if col in trades else 0.0
+    return {"commission_total": _sum("commission"), "swap_total": _sum("swap"),
+            "slippage_total": _sum("slippage_cost"), "spread_total": _sum("spread_cost")}
+
+
+def g3_summary(ret_g3, bpy: float | None) -> dict:
+    """正式 G3 口径（权益 pct_change 拼接序列）的汇总：累计收益 Π(1+r) − 1 与 G3 的
+    oos_sharpe = mean / std(ddof=1) × √bpy（与 validation.walkforward.run_g3 同式；
+    std ≤ 0 或不足 2 根 → None）。只用于对账，不是判决。"""
+    r = np.asarray(ret_g3, dtype="float64")
+    if len(r) == 0:
+        return {"total_return_g3": 0.0, "sharpe_g3": None, "bars": 0}
+    sharpe = None
+    if len(r) >= 2 and bpy:
+        std = float(r.std(ddof=1))
+        if std > 0:
+            sharpe = float(r.mean()) / std * math.sqrt(float(bpy))
+    return {"total_return_g3": float(np.prod(1.0 + r) - 1.0), "sharpe_g3": sharpe,
+            "bars": int(len(r)), "return_convention": "g3(equity pct_change, stitched)"}
 
 
 def _prob(ret, *, n_trials: int, trial_sharpes) -> float | None:

@@ -104,8 +104,15 @@ def test_record_trial_after_primary(tmp_path):
     led.advance(r, "reached_primary")
     row = led.record_trial(r, {"metrics": {"x": 1.0}})
     assert row["kind"] == "trial" and row["trial_key"] == "k1"
-    led.advance(r, "failed")                                 # 主检验后失败：名额不回收
+    # 续跑时取回核对：只去掉行的书目键；trial_key 本身是载荷的一部分，保留
+    assert led.stored_payload("k1") == {"trial_key": "k1", "metrics": {"x": 1.0}}
+    assert led.stored_payload("never") is None
+    with pytest.raises(ReservationError):
+        led.record_trial(r, {"metrics": {"x": 2.0}})              # 不重复写（评审 RR2）
+    led.advance(r, "failed")                                      # 主检验后失败：名额不回收
     assert led.used() == 1
+    with pytest.raises(ReservationError):
+        led.record_trial(led.reserve("k3")["reservation_id"], {"a": 1})   # 未达主检验不能写结果
 
 
 def test_voided_reservation_frees_budget_only_before_primary(tmp_path):
@@ -119,18 +126,29 @@ def test_voided_reservation_frees_budget_only_before_primary(tmp_path):
 
 # ---------------------------------------------------------------- 留出段领取
 
+CUSTODY = {"content_sha256": "c" * 64, "frozen_ref": "card:v", "custodian": "custodian-t"}
+
+
 def test_holdout_can_be_claimed_once_failure_counts(tmp_path):
     led = new(tmp_path)
-    c = led.claim_holdout("id-1", purpose="review", actor="custodian")
+    c = led.claim_holdout("id-1", purpose="review", **CUSTODY)
     assert c.status == "claimed" and c.identity == "id-1" and c.ledger == "shadow-jsonl"
+    assert c.ledger_uid == led.ledger_uid and c.content_sha256 == "c" * 64
     assert [x.claim_id for x in led.claims()] == [c.claim_id]
+    assert led.claim_record(c.claim_id)["status"] == "claimed"
+    assert led.claims("other") == [] and led.claim_status("nope") is None
+    led.release_holdout(c.claim_id)                              # 发放前记为已用（只能一次）
+    assert led.claim_status(c.claim_id) == "released"
+    with pytest.raises(HoldoutAccessError):
+        led.release_holdout(c.claim_id)
     led.finish_holdout(c.claim_id, "failed")
     assert led.claims("id-1")[0].status == "failed"
     with pytest.raises(HoldoutAlreadyClaimedError):
-        led.claim_holdout("id-1", purpose="again", actor="custodian")
+        led.claim_holdout("id-1", purpose="again", **CUSTODY)
     other = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"))
     assert other.claims("id-1")[0].status == "failed"
-    c2 = other.claim_holdout("id-2", purpose="other segment", actor="custodian")
+    assert other.ledger_uid == led.ledger_uid
+    c2 = other.claim_holdout("id-2", purpose="other segment", **CUSTODY)
     assert len(other.claims()) == 2
     with pytest.raises(HoldoutAccessError):
         other.finish_holdout(c.claim_id, "revealed")        # 不能二次结算
@@ -139,9 +157,28 @@ def test_holdout_can_be_claimed_once_failure_counts(tmp_path):
     with pytest.raises(ValueError):
         other.finish_holdout(c2.claim_id, "done")
     with pytest.raises(ValueError):
-        other.claim_holdout("", purpose="p", actor="a")
+        other.claim_holdout("", purpose="p", **CUSTODY)
     with pytest.raises(ValueError):
-        other.claim_holdout("id-3", purpose="", actor="a")
+        other.claim_holdout("id-3", content_sha256="", frozen_ref="f", custodian="a")
+    with pytest.raises(HoldoutAccessError):
+        other.finish_holdout(c2.claim_id, "revealed")       # 还没发放，不能结算
+
+
+def test_header_carries_ledger_uid_and_old_header_is_refused(tmp_path):
+    led = new(tmp_path)
+    led.reserve("k1")
+    rows = led.rows()
+    assert len(rows) == 2
+    assert len(rows[0]["ledger_uid"]) == 32 and rows[0]["protocol"] == "b2-shadow-v2"
+    del rows[0]["ledger_uid"]                                    # 旧版 header：没有台账标识
+    rows[0].pop("row_hash")                                      # 重算链，让它是一份"合法的旧文件"
+    rows[0]["row_hash"] = hashlib.sha256(canonical_json(rows[0]).encode()).hexdigest()
+    rows[1]["prev_hash"] = rows[0]["row_hash"]
+    rows[1].pop("row_hash")
+    rows[1]["row_hash"] = hashlib.sha256(canonical_json(rows[1]).encode()).hexdigest()
+    write_lines(tmp_path, [canonical_json(r) for r in rows])
+    with pytest.raises(LedgerBudgetError):
+        ShadowTrialLedger(str(tmp_path / "shadow.jsonl"))
 
 
 # ---------------------------------------------------------------- 既往探索台账只读
@@ -159,7 +196,7 @@ def test_legacy_ledger_without_header_is_read_only(tmp_path):
     path.write_text("\n".join(canonical_json(r) for r in rows) + "\n", encoding="utf-8")
     led = ShadowTrialLedger(str(path))
     assert led.budget() is None and len(led.rows()) == 2 and led.verify() == 2
-    for call in (lambda: led.reserve("k"), lambda: led.claim_holdout("i", purpose="p", actor="a"),
+    for call in (lambda: led.reserve("k"), lambda: led.claim_holdout("i", purpose="p", **CUSTODY),
                  lambda: led.append_observed_in_sample(who="w", code_version={}, symbol="XAUUSD",
                                                        segment="dev", metrics_seen=["x"])):
         with pytest.raises(LedgerBudgetError):
@@ -179,6 +216,11 @@ def test_hash_chain_and_tampering(tmp_path):
     assert rows[2]["prev_hash"] == rows[1]["row_hash"]
     assert rows[1]["metrics_seen"] == ["a", "b"] and rows[1]["code_version"] == {"commit": "abc"}
     assert led.verify() == 3
+    anchor = led.chain_anchor()                                  # 评审 S2：链外锚
+    assert anchor["rows"] == 3 and anchor["chain_head"] == rows[-1]["row_hash"]
+    assert anchor["file_sha256"] == hashlib.sha256(
+        (tmp_path / "shadow.jsonl").read_bytes()).hexdigest()
+    assert anchor["ledger_uid"] == led.ledger_uid
     lines = path_lines(tmp_path)
     bad = json.loads(lines[1])
     bad["who"] = "someone-else"
