@@ -1,148 +1,190 @@
-"""B2 迭代线：年度滚动评估与选择规则——窗口边界、选择只看训练窗、静态映射固定、
-OOS 从首个测试窗起点空仓起步、稳定规则的两道过滤。"""
+"""B2 迭代线：滚动评估——冻结的 24/6/6 月窗（与正式 G3 同一个窗口函数、同一个折
+收益定义）、可拟合策略逐折只在训练切片上拟合、探索用选择规则的打分只看训练窗
+（评审 M11：对所有窗口，与"截断在测试窗首根的独立重算"逐位相同）。"""
 import numpy as np
 import pandas as pd
 import pytest
 
-from mt5quant.research.iterate import features, library, regime, walkforward
-from mt5quant.research.iterate.runner import CostSetup
-from mt5quant.research.iterate.walkforward import (
-    _select,
-    plan_yearly_windows,
-    walk_forward,
-)
-from tests.test_iterate_features import perturb_after, synthetic_bars
+from mt5quant.backtest.engine_a import ENGINE_VERSION
+from mt5quant.costs.spread import SpreadModel, SpreadStat
+from mt5quant.research.iterate import features, library, regime, strategies, walkforward
+from mt5quant.research.iterate.evaluator import build_costs, entry_policy, make_spec
+from mt5quant.research.iterate.stats import annualized_sharpe
+from mt5quant.strategies.base import ExitRules
+from mt5quant.validation.gates import load_gates
+from mt5quant.validation.walkforward import run_g3
+from mt5data.sessions import SessionPolicy
 
 
-def test_plan_yearly_windows_boundaries():
-    times = pd.date_range("2014-01-14", "2023-10-23 23:00", freq="h")
-    w = plan_yearly_windows(times, train_years=3)
-    assert [x["year"] for x in w] == list(range(2017, 2024))
-    assert w[0]["train_start"] == pd.Timestamp("2014-01-01")
-    assert w[0]["test_start"] == pd.Timestamp("2017-01-01")
-    t = pd.Series(times)
-    for x in w:
-        assert x["train_start"] < x["test_start"] < x["test_end"]
-        assert t.iloc[x["t0"]] >= x["train_start"]
-        assert t.iloc[x["t1"]] >= x["test_start"]
-        assert t.iloc[x["t2"] - 1] < x["test_end"]
-        if x["t2"] < len(t):
-            assert t.iloc[x["t2"]] >= x["test_end"]
-    assert w[-1]["test_end"] == t.iloc[-1] + pd.Timedelta(hours=1)   # 末窗截短
-    # 首根晚于当年 1 月 → 首个测试年再推一年
-    late = pd.date_range("2014-03-01", "2018-06-01", freq="h")
-    assert [x["year"] for x in plan_yearly_windows(late, train_years=3)] == [2018]
-    with pytest.raises(ValueError):
-        plan_yearly_windows(times, train_years=0)
-
-
-def test_select_rules():
-    cands = [{"key": "a", "score": 0.9, "pos_years": 3, "n_trades": 40},
-             {"key": "b", "score": 1.5, "pos_years": 1, "n_trades": 5},
-             {"key": "c", "score": None, "pos_years": 0, "n_trades": 0},
-             {"key": "d", "score": -0.2, "pos_years": 0, "n_trades": 60}]
-    assert _select("best_sharpe", "range", cands, None, min_trades=20,
-                   min_pos_years=2) == ("b", "best_of_3")
-    assert _select("stable_sharpe", "range", cands, None, min_trades=20,
-                   min_pos_years=2) == ("a", "best_of_1")     # b、d 都不过滤
-    only_bad = [cands[3], cands[2]]
-    assert _select("best_sharpe", "range", only_bad, None, min_trades=20,
-                   min_pos_years=2) == (None, "best_nonpositive")
-    assert _select("stable_sharpe", "range", [cands[1]], None, min_trades=20,
-                   min_pos_years=2) == (None, "no_scored_candidate")
-    assert _select("static_map", "high_vol", cands, {"high_vol": None},
-                   min_trades=20, min_pos_years=2) == (None, "static")
-    assert _select("static_map", "range", cands, {"range": "d"},
-                   min_trades=20, min_pos_years=2) == ("d", "static")
-    with pytest.raises(ValueError):
-        _select("bogus", "range", cands, None, min_trades=20, min_pos_years=2)
+def synthetic_bars(n, seed=5):
+    rng = np.random.default_rng(seed)
+    times = pd.date_range("2015-01-05", periods=n * 2, freq="h")
+    times = times[times.dayofweek < 5][:n]
+    vol = 0.0015 * np.exp(0.25 * np.cumsum(rng.normal(0, 0.03, n)))
+    close = 1300.0 * np.exp(np.cumsum(rng.normal(0.0, 1.0, n) * vol))
+    open_ = np.concatenate(([close[0]], close[:-1]))
+    high = np.maximum(open_, close) * 1.0006
+    low = np.minimum(open_, close) * 0.9994
+    return pd.DataFrame({"time": times, "open": open_, "high": high, "low": low, "close": close})
 
 
 @pytest.fixture(scope="module")
 def world():
-    bars = synthetic_bars(n=30000, seed=5)       # 约 4.8 年：测试窗 2017、2018
-    feats = features.compute_features(bars)
-    n = len(bars)
-    cost = CostSetup(np.full(n, 5e-5), np.full(n, 4.2e-5), np.ones(n, bool),
-                     feats["atr14"].to_numpy(), 0.005, 3.0)
-    cfgs = [c for c in library.SELECTABLE if c.key in (
-        "ma_cross(fast=10,slow=30)", "donchian(entry_days=20,exit_days=10)",
-        "bb_mr(k=2.0,n=20)")]
-    series = {c.key: (c, library.build_series(c, bars)) for c in cfgs}
-    return bars, feats, cost, series
+    bars = synthetic_bars(26000)                      # 约 35 个月：两个测试窗
+    cfg, _ = load_gates()
+    model = SpreadModel({"XAUUSD": {h: SpreadStat(4e-5, 5e-5, 6e-5, 100, 210)
+                                    for h in range(24) if h != 17}},
+                        {"XAUUSD": 4e-5}, mode="relative", sampling="bar_open_m1")
+    spec = make_spec(None, symbol="XAUUSD", timeframe="H1", contract_size=100.0,
+                     volume_lots=0.01, initial_capital=10_000.0,
+                     session_policy=entry_policy(SessionPolicy(), "XAUUSD", model))
+    costs = build_costs(model, "XAUUSD")
+    return bars, cfg, spec, costs
 
 
-def _wf(world, rule, **kw):
-    bars, feats, cost, series = world
-    model = regime.MaSlopeRegime()
-    return walk_forward(bars, feats, model, series, cost, rule=rule,
-                        static_map=walkforward.STATIC_MAP_KEYS, **kw), model
-
-
-def test_selection_for_first_window_does_not_depend_on_test_data(world):
-    bars = world[0]
-    base, model = _wf(world, "best_sharpe")
-    first = base["windows"][0]
-    t1 = plan_yearly_windows(bars["time"])[0]["t1"]
-    # 把首个测试窗起点之后的行情整段换掉：训练窗一根 bar 都没动
-    changed_bars = perturb_after(bars, t1 - 1, seed=99)
-    changed_feats = features.compute_features(changed_bars)
-    changed_series = {k: (c, library.build_series(c, changed_bars))
-                      for k, (c, _) in world[3].items()}
-    changed = walk_forward(changed_bars, changed_feats, model, changed_series, world[2],
-                           rule="best_sharpe", train_years=3)
-    got = {s: d["chosen"] for s, d in changed["windows"][0]["selection"].items()}
-    exp = {s: d["chosen"] for s, d in first["selection"].items()}
-    assert got == exp
-    # 之后的窗可以用到被改的行情，OOS 也确实变了（测试有效）
-    assert not np.allclose(base["oos"].ret, changed["oos"].ret)
-
-
-def test_static_map_is_fixed_and_oos_uses_mapped_strategies(world):
-    bars, feats, cost, series = world
-    wf, model = _wf(world, "static_map")
-    labels = model.labels(bars, feats).to_numpy()
-    start = wf["oos_start_idx"]
-    desired = wf["combined"][0]
-    for w in wf["windows"]:
-        for s, d in w["selection"].items():
-            assert d["why"] == "static"
-            assert d["chosen"] == walkforward.STATIC_MAP_KEYS[s]
-    # OOS 每根 bar 的目标方向 = 当时状态对应的映射策略的方向
-    up = series[walkforward.STATIC_MAP_KEYS["trend_up"]][1].desired
-    dn = series[walkforward.STATIC_MAP_KEYS["trend_down"]][1].desired
-    rg = series[walkforward.STATIC_MAP_KEYS["range"]][1].desired
-    lab = labels[start:]
-    expect = np.where(lab == 0, up[start:], np.where(lab == 1, dn[start:],
-                                                     np.where(lab == 2, rg[start:], 0)))
-    assert np.array_equal(desired, expect.astype("int8"))
-
-
-def test_oos_starts_flat_and_spans_test_windows(world):
-    bars = world[0]
-    wf, _ = _wf(world, "best_sharpe")
-    times = pd.to_datetime(bars["time"])
-    windows = plan_yearly_windows(times, train_years=3)
-    assert wf["oos"].position[0] == 0.0                       # 起点空仓
-    assert pd.Timestamp(wf["oos"].time[0]) == times.iloc[windows[0]["t1"]]
-    assert pd.Timestamp(wf["oos"].time[-1]) == times.iloc[-1]
-    assert len(wf["oos"].ret) == len(bars) - windows[0]["t1"]
-    assert wf["oos"].position[-1] == 0.0                      # 末尾强平
-
-
-def test_walk_forward_rejects_unknown_inputs(world):
-    bars, feats, cost, series = world
+def test_monthly_windows_are_the_frozen_h1_convention(world):
+    bars, cfg, _, _ = world
+    assert (cfg.train_months_hourly, cfg.test_months_hourly) == (24, 6)
+    ws = walkforward.plan_monthly_windows(bars["time"])
+    assert [(w["test_start"], w["test_end"]) for w in ws] == [
+        (pd.Timestamp("2017-01-01"), pd.Timestamp("2017-07-01")),
+        (pd.Timestamp("2017-07-01"), pd.Timestamp("2018-01-01")),
+        (pd.Timestamp("2018-01-01"), pd.Timestamp("2018-07-01")),
+        (pd.Timestamp("2018-07-01"), pd.Timestamp("2019-01-01"))]      # 2019-01 起的窗不够一个测试月，不列
+    assert ws[0]["train_start"] == pd.Timestamp("2015-01-01")
+    t = pd.to_datetime(bars["time"])
+    for w in ws:                                      # 位置与时刻一致；首尾相接；末窗被数据终点截短
+        assert t.iloc[w["t1"]] >= w["test_start"] and t.iloc[w["t1"] - 1] < w["test_start"]
+        assert t.iloc[w["t2"] - 1] < w["test_end"]
+        assert w["t0"] < w["t1"] < w["t2"] <= len(bars)
+    assert all(a["t2"] == b["t1"] for a, b in zip(ws, ws[1:]))
+    assert ws[-1]["t2"] < len(bars)                   # 数据末尾之后不再有完整的测试月
+    assert walkforward.window_table(ws)[0]["test_bars"] == ws[0]["t2"] - ws[0]["t1"]
     with pytest.raises(ValueError):
-        walk_forward(bars, feats, regime.MaSlopeRegime(), series, cost, rule="nope")
-    with pytest.raises(ValueError):                          # 数据不足一个窗
-        walk_forward(bars.iloc[:4000], feats.iloc[:4000], regime.MaSlopeRegime(),
-                     series, cost, rule="best_sharpe", train_years=3)
+        walkforward.plan_monthly_windows(bars["time"], train_months=0)
 
 
-def test_training_scores_cover_every_candidate(world):
-    wf, _ = _wf(world, "best_sharpe")
-    for w in wf["windows"]:
-        for s, d in w["selection"].items():
-            assert 1 <= len(d["top3"]) <= 3
-            sharpes = [t["sharpe"] for t in d["top3"] if t["sharpe"] is not None]
-            assert sharpes == sorted(sharpes, reverse=True)
+def test_fold_returns_match_run_g3(world):
+    bars, cfg, spec, costs = world
+    strat = strategies.DonchianTrend()
+    windows = walkforward.plan_monthly_windows(bars["time"])
+    stitched = []
+    for w in windows:
+        result, oos, fitted = walkforward.run_fold(bars, w, strat, spec, costs)
+        assert fitted is None
+        stitched.append(oos)
+        assert len(oos) == w["t2"] - w["t1"]
+    spec_g3 = make_spec(strat, symbol="XAUUSD", timeframe="H1", contract_size=100.0,
+                        volume_lots=0.01, initial_capital=10_000.0,
+                        session_policy=spec.session_policy)
+    g3 = run_g3(spec_g3, bars, costs, grid=[{}], in_sample_sharpe=0.0, cfg=cfg)
+    mine = np.concatenate(stitched)
+    assert len(mine) == g3["n_test_bars_total"] == sum(s["test_bars"] for s in g3["segments"])
+    bpy = (len(bars) - 1) / ((pd.to_datetime(bars["time"]).iloc[-1]
+                              - pd.to_datetime(bars["time"]).iloc[0]).total_seconds() / 86400 / 365.25)
+    assert annualized_sharpe(mine, bpy) == pytest.approx(g3["oos_sharpe"], rel=1e-9)
+    # 折内只计测试窗入场：与 run_g3 的 oos_trades 逐窗相同
+    for w, seg in zip(windows, g3["segments"]):
+        result, _, _ = walkforward.run_fold(bars, w, strat, spec, costs)
+        in_test = pd.to_datetime(result.trades["entry_time"]) >= w["test_start"]
+        assert int(in_test.sum()) == seg["oos_trades"]
+
+
+def test_fitted_strategy_is_refit_per_fold_on_the_training_slice(world):
+    bars, _, spec, costs = world
+    strat = strategies.HistMeanBaseline()
+    windows = walkforward.plan_monthly_windows(bars["time"])
+    with pytest.raises(ValueError, match="fit_bars"):
+        walkforward.run_fold(bars, windows[0], strat, spec, costs)
+    models = []
+    for w in windows:
+        fit_bars = bars.iloc[max(0, w["t1"] - strategies.HIST_MEAN_LOOKBACK):w["t1"]]
+        _result, _oos, model = walkforward.run_fold(bars, w, strat, spec, costs, fit_bars=fit_bars)
+        assert model["train_end"] == w["test_start"].isoformat()
+        models.append(model["mean_r"])
+    assert len(set(models)) == len(models)             # 每个训练窗各自拟合
+    assert strat.model is None                          # 原实例不被改动
+
+
+def test_run_fold_with_pregenerated_values(world):
+    bars, _, spec, costs = world
+    strat = strategies.DonchianTrend()
+    w = walkforward.plan_monthly_windows(bars["time"])[0]
+    values = strat.generate_signals(bars, {}).to_numpy()
+    delayed = np.concatenate((np.zeros(1, dtype="int64"), values[:-1]))
+    _, base, _ = walkforward.run_fold(bars, w, strat, spec, costs)
+    _, lag, _ = walkforward.run_fold(bars, w, strat, spec, costs, values=delayed)
+    assert not np.array_equal(base, lag)
+
+
+def test_selection_for_every_window_equals_independent_truncated_scoring(world):
+    """评审 M11：打分窗口若后移（把测试窗最前几根算进训练分），这里会被抓到——
+    对每个窗口，用截断在测试窗首根的数据独立重算特征/信号/限定模拟/打分，前三名逐位相同。"""
+    bars, _, spec, costs = world
+    rules = ExitRules(stop_loss_atr=2.0, take_profit_atr=3.0)
+
+    def strat_values(frame):
+        return {k: (rules, library.direction(library.StrategyConfig(*spec_), frame))
+                for k, spec_ in (("ma", ("ma_cross", {"fast": 5, "slow": 15})),
+                                 ("don", ("donchian", {"entry_days": 10, "exit_days": 2})),
+                                 ("rsi", ("rsi_mr", {"n": 14, "lo": 30, "hi": 70})),
+                                 ("bb", ("bb_mr", {"n": 20, "k": 2.0})))}
+
+    feats = features.compute_features(bars)
+    full = walkforward.walk_forward(bars, feats, regime.AdxMaRegime(), strat_values(bars),
+                                    spec, costs, rule="best_sharpe")
+    windows = full["windows_raw"]
+    assert len(windows) >= 2
+    for w, win in zip(windows, full["windows"]):
+        cut = bars.iloc[:w["t1"]]                       # 截断在测试窗首根：测试窗一根都没有
+        t_cut = pd.to_datetime(cut["time"])
+        span = (t_cut.iloc[-1] - t_cut.iloc[0]).total_seconds() / 86400 / 365.25
+        bpy_cut = (len(cut) - 1) / span
+        labels_cut = regime.AdxMaRegime().labels(cut, feats.iloc[:w["t1"]]).to_numpy()
+        restricted = walkforward.restricted_returns(cut, labels_cut, full["states"],
+                                                    strat_values(cut), spec, costs)
+        assert set(win["selection"]) == set(full["states"])
+        for state in win["selection"]:
+            cands = walkforward.score_window({k: restricted[(k, state)] for k in restricted_by_state(restricted, state)},
+                                             w, t_cut, bpy_cut)
+            exp = sorted([c for c in cands if c["score"] is not None], key=lambda c: -c["score"])[:3]
+            got = win["selection"][state]["top3"]
+            assert [x["key"] for x in got] == [x["key"] for x in exp]
+            # 年化系数按各自数据跨度实测：比较去掉系数后的每 bar 夏普
+            assert ([x["sharpe"] / np.sqrt(full["bpy"]) for x in got]
+                    == pytest.approx([x["score"] / np.sqrt(bpy_cut) for x in exp], rel=1e-12))
+            assert got[0]["n_trades"] == exp[0]["n_trades"]
+            chosen, _ = walkforward._select("best_sharpe", state, cands, None)
+            assert win["selection"][state]["chosen"] == chosen
+    # 把测试窗之后的行情整段换掉：该窗之前所有窗口的选择与分数不变
+    t_cut = windows[-1]["t1"]
+    later = bars.copy()
+    later.loc[t_cut:, ["open", "high", "low", "close"]] *= 1.3
+    changed = walkforward.walk_forward(later, features.compute_features(later), regime.AdxMaRegime(),
+                                       strat_values(later), spec, costs, rule="best_sharpe")
+    assert changed["windows"][0] == full["windows"][0]
+
+
+def restricted_by_state(restricted, state):
+    return {k[0]: v for k, v in restricted.items() if k[1] == state}
+
+
+def test_walk_forward_static_map_and_validation(world):
+    bars, _, spec, costs = world
+    rules = ExitRules(stop_loss_atr=2.0, take_profit_atr=3.0)
+    feats = features.compute_features(bars)
+    strat = {"a": (rules, library.direction(library.StrategyConfig("ma_cross", {"fast": 5, "slow": 15}), bars))}
+    out = walkforward.walk_forward(bars, feats, regime.SingleRegime(), strat, spec, costs,
+                                   rule="static_map", static_map={"all": "a"})
+    assert out["windows"][0]["selection"]["all"]["why"] == "static"
+    assert len(out["oos"]) == sum(w["t2"] - w["t1"] for w in out["windows_raw"])
+    assert out["oos"]["time"].is_monotonic_increasing and out["oos"]["time"].is_unique
+    first = out["windows_raw"][0]
+    assert first["test_start"] <= out["oos"]["time"].iloc[0] < first["test_end"]
+    assert out["oos"]["time"].iloc[-1] < out["windows_raw"][-1]["test_end"]
+    with pytest.raises(ValueError):
+        walkforward.walk_forward(bars, feats, regime.SingleRegime(), strat, spec, costs, rule="stable_sharpe")
+    mixed = {**strat, "b": (ExitRules(stop_loss_atr=3.0), strat["a"][1])}
+    with pytest.raises(ValueError, match="共用同一套出场规则"):
+        walkforward.walk_forward(bars, feats, regime.SingleRegime(), mixed, spec, costs, rule="best_sharpe")
+    assert ENGINE_VERSION == "A-1.7"

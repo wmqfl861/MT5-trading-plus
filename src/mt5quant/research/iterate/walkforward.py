@@ -1,216 +1,213 @@
-"""B2 迭代线的滚动评估（walk-forward）与选择规则（开发段内；结果一律视为样本内）。
+"""B2 迭代线的滚动评估：冻结的 H1 月窗 + 逐折运行 + 选择规则（后两者是探索用）。
 
-窗口：测试窗 = 开发段内的**日历年** [Y-01-01, Y+1-01-01)（末窗被开发段终点截短），
-训练窗 = 其前 train_years 个日历年 [Y−train_years-01-01, Y-01-01)。首个测试年 =
-首根 bar 所在年 + train_years（首根晚于当年 1 月时再推一年，保证训练窗有
-≥ train_years 年数据）。每个测试窗的选择**只看训练窗**。
+**冻结的 H1 滚动口径**（裁决三 B；gates.toml [g3]）：训练 24 个月、测试 6 个月、
+步长 6 个月（= 测试月数），日历月窗口直接复用 mt5quant.validation.walkforward.
+plan_windows——与正式 G3 同一个窗口函数。逐折运行的约定与 run_g3 相同
+（tests/test_iterate_walkforward.py 里对账）：
 
-流程：
-1. 每个策略配置 c 在整段开发段上模拟一次（因果），得到收益流 ret_c[t]；
-2. 对状态模型 S 的每个状态 s：把 c 的目标方向在"s 之外"的 bar 置零再模拟一次，
-   得到"c 只在状态 s 里跑"的因果收益流 ret_{c,s}[t]（状态切换的买卖腿都计成本）；
-3. 每个测试窗、每个状态：只用训练窗 [t0, t1) 上的 ret_{c,s} 打分，按选择规则定
-   该状态这一年用哪个策略（或空仓）；
-4. 样本外收益流 = 把整段 OOS 跨度上"每个 bar 按当时状态对应的被选策略"拼成一条
-   目标序列，**从 OOS 起点空仓起步连续模拟**（跨年换策略、状态切换都按评估器的
-   成交规则成交）。
+- 测试切片 = bars[t1 − lookback, t2)：预热条取自训练窗末尾（属于样本内数据），
+  A 层引擎从切片起点空仓起步；
+- 折的样本外收益 = 切片权益在测试窗 [t1, t2) 上的逐 bar 百分比变化（与 run_g3 的
+  oos_returns 同一定义；跨测试窗起点的持仓浮动盈亏计入）；
+- 拼接的样本外收益 = 各折首尾相接，不重叠、不重复计费；
+- 缺口之后由预热条重新预热；跨界的训练收益不计入（只取 [t1, t2)）。
 
-选择规则（阈值在看任何结果之前定死）：
-- static_map    不打分：按事先写死的"状态 → 策略"映射（趋势 → donchian 20/10 日，
-                震荡 → 布林带 20/2，高波动 → 空仓）；单一状态模型没有这一条；
-- best_sharpe   训练窗夏普最高者；最高分 ≤ 0 → 该状态这一年空仓；
-- stable_sharpe 同上，但候选须在训练窗里 ≥ min_pos_years 个日历年收益为正且
-                开仓 ≥ min_trades 笔；没有合格者 → 空仓。
+可拟合的策略（fittable=True，如训练段历史均值基准）：每折只在训练切片上
+fit（train_end = 测试窗首根时刻），冻结后 with_model 得到的新实例才进测试切片
+（铁律 21：拟合与使用分离）。
+
+**选择规则**（best_sharpe / static_map）是探索阶段的机制（既往暴露），首轮协议
+不用它；保留只为将来的预注册研究做回归测试。打分只用训练窗 [t0, t1) 上的
+"只在状态 s 里跑"的收益流（score_window），与测试窗无关——tests 用"截断在
+t1 独立重算、对所有窗口比较前三名"钉住（评审 M11）。
 """
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-from mt5quant.research.iterate.evaluator import simulate
+from mt5quant.research.iterate import evaluator
 from mt5quant.research.iterate.stats import annualized_sharpe
+from mt5quant.validation.walkforward import plan_windows as _calendar_windows
 
-RULES = ("static_map", "best_sharpe", "stable_sharpe")
-STATIC_MAP_KEYS = {
-    "trend_up": "donchian(entry_days=20,exit_days=10)",
-    "trend_down": "donchian(entry_days=20,exit_days=10)",
-    "range": "bb_mr(k=2.0,n=20)",
-    "high_vol": None,
-}
+RULES = ("static_map", "best_sharpe")
+TRAIN_MONTHS = 24
+TEST_MONTHS = 6
 
 
-def plan_yearly_windows(times, *, train_years: int = 3) -> list[dict]:
-    """年度滚动窗计划：每项含 train/test 的起止时刻与整数位置 [t0, t1) / [t1, t2)。"""
-    if train_years < 1:
-        raise ValueError(f"train_years 须 ≥ 1，收到 {train_years}")
-    t = pd.to_datetime(pd.Series(times)).reset_index(drop=True)
-    first, last = t.iloc[0], t.iloc[-1]
-    y0 = int(first.year) + int(train_years)
-    if first > pd.Timestamp(year=int(first.year), month=1, day=31):
-        y0 += 1
+def plan_monthly_windows(times, *, train_months: int = TRAIN_MONTHS,
+                         test_months: int = TEST_MONTHS) -> list[dict]:
+    """冻结的日历月窗口 + 整数位置：每项含 train_start/test_start/test_end 与
+    [t0, t1) / [t1, t2)（与 run_g3 同法 searchsorted left）。整段落进缺口的窗跳过。"""
+    if train_months < 1 or test_months < 1:
+        raise ValueError("train_months / test_months 须 ≥ 1")
+    t = pd.Series(pd.to_datetime(times)).reset_index(drop=True)
     out = []
-    for y in range(y0, int(last.year) + 1):
-        train_start = pd.Timestamp(year=y - train_years, month=1, day=1)
-        test_start = pd.Timestamp(year=y, month=1, day=1)
-        test_end = pd.Timestamp(year=y + 1, month=1, day=1)
-        if test_start >= last:
-            break
-        t0 = int(t.searchsorted(train_start, side="left"))
-        t1 = int(t.searchsorted(test_start, side="left"))
-        t2 = int(t.searchsorted(test_end, side="left"))
+    for w in _calendar_windows(t, train_months=train_months, test_months=test_months):
+        t0 = int(t.searchsorted(w["train_start"], side="left"))
+        t1 = int(t.searchsorted(w["test_start"], side="left"))
+        t2 = int(t.searchsorted(w["test_end"], side="left"))
         if t1 <= t0 or t2 <= t1:
             continue
-        out.append({"year": y, "train_start": train_start, "test_start": test_start,
-                    "test_end": min(test_end, last + pd.Timedelta(hours=1)),
-                    "t0": t0, "t1": t1, "t2": t2})
+        out.append({**w, "t0": t0, "t1": t1, "t2": t2})
     return out
 
 
-def run_strategy(cfg, series, bars, cost, *, sl=slice(None), mask=None,
-                 stat: str = "p90", slippage_fraction: float = 0.0,
-                 spread_scale: float = 1.0):
-    """在 bars[sl] 上模拟一个策略配置（切片起点空仓）；mask 为与切片等长的布尔
-    掩码，False 处目标方向置零（状态之外不持仓）。"""
-    desired = series.desired[sl]
-    if mask is not None:
-        desired = np.where(np.asarray(mask, dtype=bool), desired, 0).astype("int8")
-    spread = cost.spread_p90 if stat == "p90" else cost.spread_median
-    if stat not in ("p90", "median"):
-        raise ValueError(f"run_strategy 的 stat 须为 p90|median，收到 {stat!r}")
-    return simulate(
-        time=bars["time"].to_numpy()[sl], open_=bars["open"].to_numpy()[sl],
-        high=bars["high"].to_numpy()[sl], low=bars["low"].to_numpy()[sl],
-        close=bars["close"].to_numpy()[sl], desired=desired,
-        size_dist=series.size_dist[sl], atr14=cost.atr14[sl], spread_rel=spread[sl],
-        entry_ok=cost.entry_ok[sl], sizing=cfg.sizing, stop_k=cfg.stop_k,
-        take_k=cfg.take_k, time_stop=cfg.time_stop, risk_frac=cost.risk_frac,
-        max_leverage=cost.max_leverage, slippage_fraction=slippage_fraction,
-        spread_scale=spread_scale)
+def window_table(windows: list[dict]) -> list[dict]:
+    return [{"test_start": w["test_start"].isoformat(),
+             "test_end": w["test_end"].isoformat(),
+             "train_start": w["train_start"].isoformat(),
+             "train_bars": w["t1"] - w["t0"], "test_bars": w["t2"] - w["t1"]}
+            for w in windows]
 
 
-def _select(rule: str, state: str, cands: list[dict], static_map, *,
-            min_trades: int, min_pos_years: int) -> tuple[str | None, str]:
-    """cands：[{key, score, pos_years, n_trades}]。返回 (被选 key 或 None, 说明)。"""
+def fold_slice(window: dict, lookback: int) -> slice:
+    """测试切片 [max(0, t1 − lookback), t2)。"""
+    return slice(max(0, window["t1"] - int(lookback)), window["t2"])
+
+
+def oos_returns(result, window: dict, t1_offset: int) -> np.ndarray:
+    """折的样本外收益：测试窗 [t1, t2) 内逐 bar 的权益百分比变化（长度 t2 − t1）。
+    t1_offset = 切片里测试窗之前有多少根预热条；为 0 时首根的上一期权益取初始资金
+    （引擎从切片起点空仓起步）。与 run_g3 的 oos_returns 同一定义。"""
+    n_test = window["t2"] - window["t1"]
+    equity = result.equity.astype("float64").to_numpy()
+    prev = equity[t1_offset - 1] if t1_offset > 0 else float(result.initial_capital)
+    tail = np.concatenate(([prev], equity[t1_offset:t1_offset + n_test]))
+    return np.diff(tail) / tail[:-1]
+
+
+def strategy_lookback(strategy) -> int:
+    return int(getattr(strategy.required_data, "lookback_bars", 0) or 0)
+
+
+def run_fold(bars: pd.DataFrame, window: dict, strategy, spec, costs, *,
+             fit_bars: pd.DataFrame | None = None, lookback: int | None = None,
+             values: np.ndarray | None = None):
+    """跑一折：返回 (A 层结果, 折的样本外收益, 拟合模型或 None)。
+
+    values 给出时用预生成目标仓位（如延迟一根）替代策略自己的信号。可拟合策略
+    （fittable=True）必须给训练切片 fit_bars：只在它上面 fit（train_end = 测试窗
+    首根），冻结后的新实例才进测试切片。"""
+    lookback = strategy_lookback(strategy) if lookback is None else int(lookback)
+    fitted = None
+    runner = strategy
+    if getattr(strategy, "fittable", False):
+        if fit_bars is None:
+            raise ValueError("可拟合策略必须给训练切片 fit_bars")
+        fitted = strategy.fit({"XAUUSD": fit_bars}, {"XAUUSD": costs}, {},
+                              train_end=window["test_start"],
+                              purge_bars=int(getattr(strategy, "HORIZON_BARS", 0) or 0))
+        runner = strategy.with_model(fitted)
+    sl = fold_slice(window, lookback)
+    sub = bars.iloc[sl]
+    if values is not None:
+        runner = evaluator.fixed_signals(values[sl], getattr(runner, "exit_rules", None))
+    result = evaluator.run(spec, sub, costs, strategy=runner)
+    return result, oos_returns(result, window, window["t1"] - sl.start), fitted
+
+
+# ---------------------------------------------------------------- 探索用：状态→策略
+
+def score_window(returns_by_key: dict[str, tuple[np.ndarray, np.ndarray]],
+                 window: dict, times, bpy: float) -> list[dict]:
+    """只用训练窗 [t0, t1) 打分。returns_by_key：{key: (逐 bar 收益, 入场 bar 下标)}。
+    每项 {key, score（训练窗年化夏普）, pos_years（为正的日历年数）, n_trades}。"""
+    t0, t1 = window["t0"], window["t1"]
+    years = pd.to_datetime(pd.Series(np.asarray(times)[t0:t1])).dt.year.to_numpy()
+    out = []
+    for key, (r, entries) in returns_by_key.items():
+        seg = np.asarray(r, dtype="float64")[t0:t1]
+        pos_years = int(sum(1 for y in np.unique(years) if seg[years == y].sum() > 0))
+        n_tr = int(np.count_nonzero((np.asarray(entries) >= t0) & (np.asarray(entries) < t1)))
+        out.append({"key": key, "score": annualized_sharpe(seg, bpy),
+                    "pos_years": pos_years, "n_trades": n_tr})
+    return out
+
+
+def _select(rule: str, state: str, cands: list[dict], static_map) -> tuple[str | None, str]:
     if rule == "static_map":
-        key = static_map.get(state) if static_map else None
-        return key, "static"
-    if rule == "best_sharpe":
-        pool = cands
-    elif rule == "stable_sharpe":
-        pool = [c for c in cands if c["n_trades"] >= min_trades
-                and c["pos_years"] >= min_pos_years]
-    else:
+        return (static_map or {}).get(state), "static"
+    if rule != "best_sharpe":
         raise ValueError(f"未知选择规则：{rule!r}")
-    scored = [c for c in pool if c["score"] is not None]
+    scored = [c for c in cands if c["score"] is not None]
     if not scored:
         return None, "no_scored_candidate"
     best = max(scored, key=lambda c: c["score"])
-    if best["score"] <= 0:
-        return None, "best_nonpositive"
-    return best["key"], f"best_of_{len(scored)}"
+    return (best["key"], f"best_of_{len(scored)}") if best["score"] > 0 else (None, "best_nonpositive")
 
 
-def restricted_sims(bars, regime, series_by_key: dict, cost, labels) -> dict:
-    """每个 (策略 key, 状态) 的"c 只在状态 s 里跑"因果收益流（整段开发段，
-    起点空仓）。同一状态模型的几条选择规则共用这一份（调用方缓存）。"""
+def restricted_returns(bars: pd.DataFrame, labels: np.ndarray, states: tuple[str, ...],
+                       strategies: dict, spec, costs) -> dict[tuple[str, str], tuple[np.ndarray, np.ndarray]]:
+    """{(key, state): (收益流, 入场下标)}：策略 c 只在状态 s 里跑（状态之外目标归零）。"""
     out = {}
-    for k, name in enumerate(regime.states):
-        mask = labels == k
-        for key, (cfg, ser) in series_by_key.items():
-            out[(key, name)] = run_strategy(cfg, ser, bars, cost, mask=mask)
+    for key, (rules, values) in strategies.items():
+        for k, name in enumerate(states):
+            res = evaluator.run(spec, bars, costs, strategy=evaluator.fixed_signals(
+                np.where(labels == k, values, 0), rules))
+            frame = evaluator.bar_frame(res)
+            tr = res.trades
+            # 入场下标直接取自 A 层的成交记录（不靠持仓序列反推：末根入场即强平的单子
+            # 在持仓序列上不可见）
+            entries = (np.searchsorted(frame["time"].to_numpy(),
+                                       pd.to_datetime(tr["entry_time"]).to_numpy())
+                       if len(tr) else np.zeros(0, dtype="int64"))
+            out[(key, name)] = (frame["ret"].to_numpy(), entries)
     return out
 
 
-def walk_forward(bars: pd.DataFrame, feats: pd.DataFrame, regime, series_by_key: dict,
-                 cost, *, rule: str, train_years: int = 3, static_map=None,
-                 min_trades: int = 20, min_pos_years: int = 2,
-                 restricted: dict | None = None) -> dict:
-    """一个 (状态模型, 选择规则) 的年度滚动评估。返回：
-    oos（OOS 跨度的评估结果）、run_oos（换成本口径复算的函数）、combined（OOS
-    跨度上的目标序列）、windows（逐窗逐状态的选择与分数）、labels、states。"""
+def walk_forward(bars: pd.DataFrame, feats: pd.DataFrame, regime, strategies: dict,
+                 spec, costs, *, rule: str, static_map=None,
+                 train_months: int = TRAIN_MONTHS, test_months: int = TEST_MONTHS
+                 ) -> dict:
+    """探索用的状态→策略滚动评估（既往暴露机制；首轮协议不用）。
+
+    strategies：{key: (exit_rules, 目标方向 ndarray)}；候选必须共用同一套出场规则
+    （A 层引擎一次运行只读一套 exit_rules）。每窗从空仓起步连续模拟：窗内状态
+    切换只换目标方向（同向保留原仓止损止盈，反向先平后开——引擎语义）。
+    返回 oos（拼接样本外：time / ret）、windows（逐窗逐状态的选择与前三名）、
+    labels、states。"""
     if rule not in RULES:
         raise ValueError(f"未知选择规则：{rule!r}")
-    n = len(bars)
-    times = bars["time"]
+    rules = {rules_ for rules_, _ in strategies.values()}
+    if len(rules) != 1:
+        raise ValueError("候选必须共用同一套出场规则（A 层引擎一次运行只读一套 exit_rules）")
+    exit_rules = next(iter(rules))
+    times = pd.to_datetime(bars["time"])
     labels = regime.labels(bars, feats).to_numpy()
     states = tuple(regime.states)
-    windows = plan_yearly_windows(times, train_years=train_years)
+    windows = plan_monthly_windows(times, train_months=train_months, test_months=test_months)
     if not windows:
-        raise ValueError("开发段不足以构成任何训练/测试窗")
-    bpy_all = (n - 1) / ((pd.to_datetime(times).iloc[-1]
-                          - pd.to_datetime(times).iloc[0]).total_seconds()
-                         / 86400.0 / 365.25)
-    keys = list(series_by_key)
-    if restricted is None:
-        restricted = restricted_sims(bars, regime, series_by_key, cost, labels)
-    win_out = []
-    sel_by_win: list[dict[str, str | None]] = []
+        raise ValueError("数据不足以构成任何训练/测试窗")
+    span_years = (times.iloc[-1] - times.iloc[0]).total_seconds() / 86400.0 / 365.25
+    bpy = (len(bars) - 1) / span_years if span_years > 0 else 0.0
+    restricted = restricted_returns(bars, labels, states, strategies, spec, costs)
+    win_out, stitched = [], []
     for w in windows:
-        t0, t1, t2 = w["t0"], w["t1"], w["t2"]
-        years = pd.to_datetime(times).dt.year.to_numpy()[t0:t1]
-        choices: dict[str, str | None] = {}
-        detail = {}
+        # 目标方向序列是因果的、已在全历史上算好：测试切片不需要预热条，从 t1 起
+        sl = slice(w["t1"], w["t2"])
+        lab = labels[sl]
+        detail, desired = {}, np.zeros(w["t2"] - w["t1"], dtype="int64")
         for name in states:
-            cands = []
-            for key in keys:
-                sim = restricted[(key, name)]
-                r = sim.ret[t0:t1]
-                score = annualized_sharpe(r, bpy_all)
-                pos_years = int(sum(1 for _, g in pd.Series(r).groupby(years)
-                                    if g.sum() > 0)) if len(r) else 0
-                n_tr = int(((sim.trades["entry_i"] >= t0)
-                            & (sim.trades["entry_i"] < t1)).sum())
-                cands.append({"key": key, "score": score,
-                              "pos_years": pos_years, "n_trades": n_tr})
-            chosen, why = _select(rule, name, cands, static_map,
-                                  min_trades=min_trades, min_pos_years=min_pos_years)
-            choices[name] = chosen
+            cands = score_window({k: restricted[(k, name)] for k in strategies}, w, times, bpy)
+            chosen, why = _select(rule, name, cands, static_map)
             top = sorted([c for c in cands if c["score"] is not None],
                          key=lambda c: -c["score"])[:3]
             detail[name] = {"chosen": chosen, "why": why,
                             "top3": [{"key": c["key"], "sharpe": c["score"],
-                                      "pos_years": c["pos_years"],
-                                      "n_trades": c["n_trades"]} for c in top]}
-        sel_by_win.append(choices)
-        win_out.append({"year": w["year"],
-                        "train": [w["train_start"].isoformat(), w["test_start"].isoformat()],
-                        "test": [w["test_start"].isoformat(), w["test_end"].isoformat()],
-                        "selection": detail})
-    # OOS 跨度上的组合目标序列（每个 bar 按当时状态对应的被选策略）
-    start = windows[0]["t1"]
-    m = n - start
-    desired = np.zeros(m, dtype="int8")
-    size_dist = np.full(m, np.nan)
-    stop_arr = np.full(m, np.nan)
-    take_arr = np.full(m, np.nan)
-    ts_arr = np.zeros(m)
-    for w, choices in zip(windows, sel_by_win):
-        for i in range(max(w["t1"], start), w["t2"]):
-            k = int(labels[i])
-            if k < 0:
-                continue
-            key = choices[states[k]]
-            if key is None:
-                continue
-            cfg, ser = series_by_key[key]
-            desired[i - start] = ser.desired[i]
-            size_dist[i - start] = ser.size_dist[i]
-            stop_arr[i - start] = cfg.stop_k if cfg.stop_k is not None else np.nan
-            take_arr[i - start] = cfg.take_k if cfg.take_k is not None else np.nan
-            ts_arr[i - start] = cfg.time_stop if cfg.time_stop is not None else 0.0
-    combined = (desired, size_dist, stop_arr, take_arr, ts_arr)
-
-    def run_oos(*, stat="p90", slippage_fraction=0.0, spread_scale=1.0):
-        spread = cost.spread_p90 if stat == "p90" else cost.spread_median
-        return simulate(
-            time=bars["time"].to_numpy()[start:], open_=bars["open"].to_numpy()[start:],
-            high=bars["high"].to_numpy()[start:], low=bars["low"].to_numpy()[start:],
-            close=bars["close"].to_numpy()[start:], desired=desired,
-            size_dist=size_dist, atr14=cost.atr14[start:], spread_rel=spread[start:],
-            entry_ok=cost.entry_ok[start:], stop_k=stop_arr, take_k=take_arr,
-            time_stop=ts_arr, risk_frac=cost.risk_frac, max_leverage=cost.max_leverage,
-            slippage_fraction=slippage_fraction, spread_scale=spread_scale)
-
-    return {"oos": run_oos(), "run_oos": run_oos, "combined": combined,
-            "windows": win_out, "labels": labels, "states": states,
-            "oos_start_idx": start}
+                                      "pos_years": c["pos_years"], "n_trades": c["n_trades"]}
+                                     for c in top]}
+            if chosen is not None:
+                m = lab == states.index(name)
+                desired[m] = strategies[chosen][1][sl][m]
+        win_out.append({"test_start": w["test_start"].isoformat(),
+                        "test_end": w["test_end"].isoformat(),
+                        "train_start": w["train_start"].isoformat(), "selection": detail})
+        res = evaluator.run(spec, bars.iloc[sl], costs,
+                            strategy=evaluator.fixed_signals(desired, exit_rules))
+        stitched.append(oos_returns(res, w, 0))
+    start, end = windows[0]["t1"], windows[-1]["t2"]
+    oos = pd.DataFrame({"time": times.to_numpy()[start:end], "ret": np.concatenate(stitched)})
+    assert len(oos) == sum(w["t2"] - w["t1"] for w in windows)   # 首尾相接、不重叠
+    return {"oos": oos, "windows": win_out, "labels": labels, "states": states,
+            "restricted": restricted, "windows_raw": windows, "bpy": bpy}

@@ -1,7 +1,13 @@
-"""B2 迭代线：评估器成交规则逐条手算对账（模块 docstring 的 13 条）。
+"""B2 迭代线：评估器 = A 层引擎 + 只算点差的成本装配（裁决三 C；评审 R2、R5）。
 
-手算口径：bar 价格按 mid；相对点差 s = 0.0004 → 半点差 = 0.0002×价格；ATR14
-恒为 2.0；stop_k=2 → 定仓距离 4.0，risk_frac=0.005 → units = 0.00125。
+手算口径：bar 价即 Bid；相对点差 s(h) = (纽约小时 h + 1) × 1e-5，纽约 17 点缺桶
+（回退 = 全天最大 p90）；多头 Ask 入（+s(h)×价）、Bid 出；空头 Bid 入、Ask 出
+（+s(h)×价）；隔夜费 0、佣金 0、额外滑点 0。0.01 手、合约大小 100、初始资金 10,000。
+
+评审点名的四类回归（M05、M08、M09、M11）：收盘估值按引擎（空头按 Ask）、止损止盈
+价位取**信号 bar** 的 ATR14、定仓距离取**信号 bar** 的 ATR14（M11 在 walkforward 的
+测试文件里）。另按 R2：与引擎 A 直接调用逐笔一致；止盈门槛与引擎相同（多头要求
+Bid high ≥ 入场 Ask + k·ATR，比"中间价各半"的口径高一个点差）。
 """
 import numpy as np
 import pandas as pd
@@ -9,289 +15,353 @@ import pytest
 
 from mt5quant.backtest import engine_a
 from mt5quant.costs.spread import SpreadModel, SpreadStat
-from mt5quant.research.iterate import evaluator
-from mt5quant.research.iterate.evaluator import entry_mask, simulate, spread_table
-from mt5quant.strategies.base import BaseStrategy, ExitRules, RequiredData
+from mt5quant.research.iterate.evaluator import (
+    COST_BASIS,
+    EVALUATOR_VERSION,
+    bar_frame,
+    build_costs,
+    cost_version,
+    entry_policy,
+    fixed_signals,
+    make_spec,
+    run,
+    scaled,
+)
+from mt5quant.sizing import RiskSizing
+from mt5quant.strategies.base import ExitRules
 from mt5data.sessions import SessionPolicy
 
-S = 0.0004
-HS = S / 2.0
-ATR = 2.0
-UNITS = 0.005 / 4.0
+SYM = "XAUUSD"
+CS = 100.0
+LOTS = 0.01
+CAP = 10_000.0
 
 
-def run(ohlc, desired, **kw):
-    """ohlc：[(o, h, l, c), ...]。缺省：全允许开仓、点差恒为 S、ATR 恒为 2。"""
-    n = len(desired)
-    rows = list(ohlc) + [FLAT[0]] * (n - len(ohlc))        # 不足处用平盘 bar 补齐
-    a = np.asarray(rows[:n], dtype="float64")
-    times = pd.date_range("2023-06-01 12:00", periods=n, freq="h")
-    kw.setdefault("size_dist", np.full(n, 4.0))
-    kw.setdefault("atr14", np.full(n, ATR))
-    kw.setdefault("spread_rel", np.full(n, S))
-    kw.setdefault("entry_ok", np.ones(n, dtype=bool))
-    kw.setdefault("risk_frac", 0.005)
-    kw.setdefault("max_leverage", 3.0)
-    return simulate(time=times.to_numpy(), open_=a[:, 0], high=a[:, 1], low=a[:, 2],
-                    close=a[:, 3], desired=np.asarray(desired, dtype="int8"), **kw)
+def s_of(hour_ny: int) -> float:
+    return (hour_ny + 1) * 1e-5 if hour_ny != 17 else 24e-5
 
 
-FLAT = [(1000, 1001, 999, 1000)] * 6
+@pytest.fixture(scope="module")
+def model() -> SpreadModel:
+    return SpreadModel(
+        {"XAUUSD": {h: SpreadStat(median=s_of(h) * 0.8, p90=s_of(h), p99=s_of(h) * 1.4,
+                                  n=1000, n_days=210) for h in range(24) if h != 17}},
+        {"XAUUSD": 1e-5}, mode="relative", sampling="bar_open_m1")
 
 
-def test_signal_fills_at_next_open_with_half_spread_on_each_leg():
-    res = run(FLAT, [1, 1, 0, 0, 0, 0], stop_k=2.0, take_k=3.0)
+def costs_for(model, **kw):
+    return build_costs(model, SYM, **kw)
+
+
+def spec_for(model, *, exit_rules=None, sizing=None, policy_min_days=20):
+    policy = entry_policy(SessionPolicy(min_days_per_hour=policy_min_days), SYM, model)
+    return make_spec(None, symbol=SYM, timeframe="H1", contract_size=CS, volume_lots=LOTS,
+                     initial_capital=CAP, session_policy=policy)
+
+
+def hourly(start: str, n: int) -> list:
+    return list(pd.date_range(start, periods=n, freq="h"))
+
+
+def flat_bars(times, price=1000.0, rng=2.0) -> list:
+    return [(t, price, price + rng / 2, price - rng / 2, price) for t in times]
+
+
+def bars_from(rows) -> pd.DataFrame:
+    frame = pd.DataFrame(rows, columns=["time", "open", "high", "low", "close"])
+    frame["time"] = pd.to_datetime(frame["time"])
+    return frame
+
+
+def ny_hour(ts) -> int:
+    return pd.Timestamp(ts).tz_localize("UTC").tz_convert("America/New_York").hour
+
+
+# 2023-06-01 14:00 UTC = 纽约 10:00（夏令时）：bar0..bar4 → 纽约 10、11、12、13、14
+T5 = hourly("2023-06-01 14:00", 5)
+
+
+# ---------------------------------------------------------------- 成本装配
+
+def test_costs_are_spread_only(model):
+    c = costs_for(model)
+    assert c.commission_per_lot(SYM) == 0.0
+    assert c.overnight_fee(SYM, "long", pd.Timestamp("2023-06-01"), pd.Timestamp("2023-06-05"),
+                           price=1000.0) == 0.0
+    assert c.slippage(SYM, 11, price=1000.0) == 0.0
+    assert c.spread_p90(SYM, 11, price=1000.0) == pytest.approx(s_of(11) * 1000.0)
+    assert c.stop_overshoot(SYM, 11, price=1000.0) == 0.0
+    assert "swap=0" in COST_BASIS and EVALUATOR_VERSION.startswith("engine-a:")
+    assert "spread_sha=abcdef" in cost_version("abcdef0123", spread_scale=1.5, slippage_fraction=0.1)
+
+
+def test_pressure_scales_only_spread_and_slippage_is_a_sensitivity(model):
+    base = costs_for(model)
+    for factor in (1.5, 2.0):
+        sc = scaled(base, factor)
+        assert sc.spread_p90(SYM, 11, price=1000.0) == pytest.approx(s_of(11) * 1000.0 * factor)
+        assert sc.commission_per_lot(SYM) == 0.0
+        assert sc.slippage(SYM, 11, price=1000.0) == 0.0
+        assert sc.overnight_fee(SYM, "short", pd.Timestamp("2023-06-01"),
+                                pd.Timestamp("2023-06-02"), price=1000.0) == 0.0
+    sens = costs_for(model, slippage_fraction=0.1)
+    assert sens.slippage(SYM, 11, price=1000.0) == pytest.approx(0.1 * s_of(11) * 1000.0)
+    with pytest.raises(ValueError):
+        costs_for(model, slippage_fraction=-0.1)
+    with pytest.raises(ValueError):
+        scaled(base, 0.0)
+
+
+# ---------------------------------------------------------------- 来回的手算（不同小时）
+
+def test_long_round_trip_full_p90_on_ask_entry_leg(model):
+    rows = [(T5[0], 1000, 1001, 999, 1000), (T5[1], 1000, 1001, 999, 1000),
+            (T5[2], 1001, 1002, 1000, 1001), (T5[3], 1004, 1005, 1003, 1004),
+            (T5[4], 1005, 1006, 1004, 1005)]
+    bars = bars_from(rows)
+    res = run(spec_for(model), bars, costs_for(model), strategy=fixed_signals([1, 1, 1, 0, 0], ExitRules()))
     assert len(res.trades) == 1
     t = res.trades.iloc[0]
-    assert (t["entry_i"], t["exit_i"], t["reason"], t["side"]) == (1, 3, "signal", "long")
-    assert t["entry_px"] == pytest.approx(1000 * (1 + HS))      # 买 = bar 价 + s/2
-    assert t["exit_px"] == pytest.approx(1000 * (1 - HS))       # 卖 = bar 价 − s/2
-    assert t["units"] == pytest.approx(UNITS)
-    # 同价进出恰亏一个点差 × 名义
-    assert t["pnl"] == pytest.approx(-S * 1000 * UNITS)
-    assert res.spread_cost.sum() == pytest.approx(S * 1000 * UNITS)
-    assert res.turnover.sum() == pytest.approx(2 * 1000 * UNITS)
-    assert res.position.tolist() == [0, UNITS, UNITS, 0, 0, 0]
-    assert res.equity[-1] == pytest.approx(1 - S * 1000 * UNITS)
-    assert res.ret[0] == 0.0                                 # 切片起点空仓
+    assert t["side"] == "long" and t["exit_reason"] == "signal"
+    assert t["entry_price"] == pytest.approx(1000.0 * (1 + s_of(11)))      # 纽约 11 点的 p90
+    assert t["exit_price"] == pytest.approx(1005.0)                        # Bid 出：不加点差
+    assert t["spread_cost"] == pytest.approx(s_of(11) * 1000.0 * LOTS * CS)
+    assert t["slippage_cost"] == 0.0 and t["commission"] == 0.0 and t["swap"] == 0.0
+    assert t["net"] == pytest.approx((1005.0 - 1000.0 * (1 + s_of(11))) * LOTS * CS)
 
 
-def test_long_stop_triggers_on_bid_low_and_fills_at_level():
-    ohlc = [(1000, 1001, 999, 1000), (1000, 1002, 998, 1001), (1001, 1003, 990, 992),
-            (992, 993, 991, 992), *FLAT]
-    res = run(ohlc, [1, 1, 0, 0, 0, 0], stop_k=2.0, take_k=3.0)
+def test_short_round_trip_full_p90_on_ask_exit_leg(model):
+    rows = [(T5[0], 1000, 1001, 999, 1000), (T5[1], 1000, 1001, 999, 1000),
+            (T5[2], 999, 1000, 998, 999), (T5[3], 996, 997, 995, 996),
+            (T5[4], 995, 996, 994, 995)]
+    bars = bars_from(rows)
+    res = run(spec_for(model), bars, costs_for(model), strategy=fixed_signals([-1, -1, -1, 0, 0], ExitRules()))
     t = res.trades.iloc[0]
-    assert t["reason"] == "stop" and t["exit_i"] == 2
-    assert t["exit_px"] == pytest.approx(1000 * (1 + HS) - 4.0)       # 价位成交
-    assert t["pnl"] == pytest.approx(-0.005)                           # = −risk_frac
-    # 两腿各半：入场腿按开盘价计，止损腿按价位价计（半个点差已含在价位里）
-    assert res.spread_cost.sum() == pytest.approx(
-        UNITS * HS * (1000 + (1000 * (1 + HS) - 4.0)))
+    assert t["side"] == "short"
+    assert t["entry_price"] == pytest.approx(1000.0)                       # Bid 入：不加点差
+    assert t["exit_price"] == pytest.approx(995.0 * (1 + s_of(14)))        # 纽约 14 点的 p90
+    assert t["spread_cost"] == pytest.approx(s_of(14) * 995.0 * LOTS * CS)
+    assert t["net"] == pytest.approx((995.0 * (1 + s_of(14)) - 1000.0) * -1 * LOTS * CS)
 
 
-def test_long_take_profit_triggers_on_bid_high():
-    ohlc = [(1000, 1001, 999, 1000), (1000, 1002, 998, 1001), (1001, 1010, 999, 1008),
-            (1008, 1009, 1007, 1008), *FLAT]
-    res = run(ohlc, [1, 1, 0, 0, 0, 0], stop_k=2.0, take_k=3.0)
+def test_pipeline_equals_direct_engine_a_call(model):
+    rng = np.random.default_rng(3)
+    times = hourly("2023-06-01 00:00", 1500)
+    times = [t for t in times if ny_hour(t) != 17]
+    ret = rng.normal(0, 0.001, len(times))
+    close = 1000 * np.exp(np.cumsum(ret))
+    open_ = np.concatenate(([close[0]], close[:-1]))
+    bars = bars_from(list(zip(times, open_, np.maximum(open_, close) * 1.0005,
+                              np.minimum(open_, close) * 0.9995, close)))
+    values = np.where(rng.random(len(bars)) < 0.01, rng.choice([-1, 1], len(bars)), 0)
+    rules = ExitRules(stop_loss_atr=2.0, take_profit_atr=3.0, time_stop_bars=48)
+    costs = costs_for(model)
+    spec = spec_for(model, exit_rules=rules)
+    mine = run(spec, bars, costs, strategy=fixed_signals(values, rules))
+    theirs = engine_a.run_backtest(fixed_signals(values, rules), bars, costs, symbol=SYM, params={},
+                                   contract_size=CS, volume_lots=LOTS, initial_capital=CAP,
+                                   timeframe="H1", session_policy=spec.session_policy)
+    assert len(mine.trades) > 10
+    pd.testing.assert_frame_equal(mine.trades, theirs.trades)
+    np.testing.assert_array_equal(mine.equity.to_numpy(), theirs.equity.to_numpy())
+    # 一行里只允许一种成交语义：引擎版本就是 A 层的版本
+    assert mine.equity.iloc[-1] == theirs.equity.iloc[-1]
+
+
+# ---------------------------------------------------------------- R2：止盈门槛与引擎相同
+
+def test_take_profit_threshold_is_the_engine_a_one(model):
+    prefix = flat_bars(hourly("2023-06-01 04:00", 21))            # 纽约 0 点起 21 根，ATR14 = 2.0
+    t_entry = prefix[-1][0] + pd.Timedelta(hours=1)
+    times = [r[0] for r in prefix] + [t_entry + pd.Timedelta(hours=i) for i in range(4)]
+    assert ny_hour(times[21]) == ny_hour(prefix[-1][0]) + 1
+    s_entry = s_of(ny_hour(times[21]))
+    entry = 1000.0 * (1 + s_entry)
+    tp_long = entry + 3.0 * 2.0
+    mid_level = 1000.0 + 6.0                    # "中间价各半"口径下的止盈门槛（低一个点差）
+    assert mid_level < tp_long
+    rows = list(prefix) + [
+        (times[21], 1000, 1001, 999, 1000),                        # 入场 bar
+        (times[22], 1005, mid_level + 0.004, 1004, 1005),          # 过了旧门槛、没过引擎的门槛
+        (times[23], 1005, tp_long + 0.01, 1004, 1005),             # 过了引擎的门槛
+        (times[24], 1005, 1006, 1004, 1005)]
+    bars = bars_from(rows)
+    rules = ExitRules(take_profit_atr=3.0)
+    values = np.zeros(len(bars), dtype="int64")
+    values[20:25] = 1
+    res = run(spec_for(model, exit_rules=rules), bars, costs_for(model), strategy=fixed_signals(values, rules))
     t = res.trades.iloc[0]
-    assert t["reason"] == "take_profit"
-    assert t["exit_px"] == pytest.approx(1000 * (1 + HS) + 6.0)
-    assert t["pnl"] == pytest.approx(6.0 * UNITS)
-
-
-def test_same_bar_stop_and_tp_gives_stop_priority():
-    ohlc = [(1000, 1001, 999, 1000), (1000, 1002, 998, 1001), (1001, 1010, 990, 1000),
-            *FLAT]
-    res = run(ohlc, [1, 1, 0, 0, 0, 0], stop_k=2.0, take_k=3.0)
+    assert t["exit_reason"] == "take_profit" and t["bars_held"] == 2     # 第 2 根才触发，不是第 1 根
+    assert t["exit_time"] == times[23]
+    assert t["exit_price"] == pytest.approx(tp_long)
+    assert engine_a.atr_series(bars).iloc[20] == pytest.approx(2.0)
+    # 空头：价位 = 入场 Bid − 3·ATR；触发看 Ask = low + s·low。low 恰等于价位不够
+    tp_short = 1000.0 - 6.0
+    rows = list(prefix) + [
+        (times[21], 1000, 1001, 999, 1000),
+        (times[22], 995, 996, tp_short, 995),                       # low = 价位：Ask 仍高于价位
+        (times[23], 994, 995, tp_short - 0.5, 994),                 # Ask 低于价位 → 触发
+        (times[24], 994, 995, 993, 994)]
+    bars = bars_from(rows)
+    values = np.zeros(len(bars), dtype="int64")
+    values[20:25] = -1
+    res = run(spec_for(model, exit_rules=rules), bars, costs_for(model), strategy=fixed_signals(values, rules))
     t = res.trades.iloc[0]
-    assert t["reason"] == "stop" and t["exit_px"] == pytest.approx(1000 * (1 + HS) - 4.0)
+    assert t["exit_reason"] == "take_profit" and t["bars_held"] == 2
+    assert t["exit_time"] == times[23]
+    assert t["exit_price"] == pytest.approx(tp_short, abs=0.01)
 
 
-def test_gap_through_stop_fills_at_open_and_gap_through_tp_at_level():
-    gap_stop = run([(1000, 1001, 999, 1000), (1000, 1002, 998, 1001), (990, 991, 989, 990),
-                    *FLAT], [1, 1, 0, 0, 0, 0], stop_k=2.0, take_k=3.0).trades.iloc[0]
-    assert gap_stop["reason"] == "stop_gap"
-    assert gap_stop["exit_px"] == pytest.approx(990 * (1 - HS))      # 比止损价更差
-    gap_tp = run([(1000, 1001, 999, 1000), (1000, 1002, 998, 1001), (1010, 1011, 1009, 1010),
-                  *FLAT], [1, 1, 0, 0, 0, 0], stop_k=2.0, take_k=3.0).trades.iloc[0]
-    assert gap_tp["reason"] == "take_profit_gap"
-    assert gap_tp["exit_px"] == pytest.approx(1000 * (1 + HS) + 6.0)  # 保守：按价位
+# ---------------------------------------------------------------- S3：收盘腿用该 bar 的小时
 
-
-def test_short_side_triggers_on_ask():
-    base = [(1000, 1001, 999, 1000), (1000, 1002, 998, 1001)]
-    stop = run(base + [(1001, 1005, 999, 1004), *FLAT], [-1, -1, 0, 0, 0, 0],
-               stop_k=2.0, take_k=3.0).trades.iloc[0]
-    assert stop["reason"] == "stop" and stop["side"] == "short"
-    assert stop["entry_px"] == pytest.approx(1000 * (1 - HS))       # 空头入场 = 卖出
-    assert stop["exit_px"] == pytest.approx(1000 * (1 - HS) + 4.0)  # Ask = bar 价 + s/2
-    assert stop["pnl"] == pytest.approx(-0.005)
-    tp = run(base + [(1001, 1003, 990, 992), *FLAT], [-1, -1, 0, 0, 0, 0],
-             stop_k=2.0, take_k=3.0).trades.iloc[0]
-    assert tp["reason"] == "take_profit"
-    assert tp["exit_px"] == pytest.approx(1000 * (1 - HS) - 6.0)
-    assert tp["pnl"] == pytest.approx(6.0 * UNITS)
-
-
-def test_entry_bar_is_subject_to_intrabar_stop_but_not_gap_check():
-    res = run([(1000, 1001, 999, 1000), (1000, 1002, 990, 991), *FLAT],
-              [1, 1, 0, 0, 0, 0], stop_k=2.0, take_k=3.0)
-    assert res.trades.iloc[0]["reason"] == "stop"
-    assert res.trades.iloc[0]["exit_i"] == 1
-    # 入场当根不存在"跳空"：入场价就是该根开盘价，盘中仍按 low − s/2 触发
-    res2 = run([(1000, 1001, 999, 1000), (990, 992, 984, 991), *FLAT],
-               [1, 0, 0, 0, 0, 0], stop_k=2.0)
-    assert res2.trades.iloc[0]["reason"] == "stop"
-    assert res2.trades.iloc[0]["exit_px"] == pytest.approx(990 * (1 + HS) - 4.0)
-
-
-def test_entry_banned_bar_defers_entry_and_exits_are_never_blocked():
-    ok = np.ones(6, dtype=bool)
-    ok[1] = False
-    res = run(FLAT, [1, 1, 0, 0, 0, 0], stop_k=2.0, entry_ok=ok)
-    assert res.blocked_entries == 1
-    assert res.trades.iloc[0]["entry_i"] == 2                # 顺延到下一个允许的开盘
-    ok2 = np.ones(6, dtype=bool)
-    ok2[3] = False
-    res2 = run(FLAT, [1, 1, 0, 0, 0, 0], stop_k=2.0, entry_ok=ok2)
-    assert res2.trades.iloc[0]["exit_i"] == 3                # 平仓不受禁入限制
-
-
-def test_time_stop_exits_at_close_of_the_bar():
-    res = run(FLAT, [1, 1, 1, 1, 1, 1], stop_k=None, time_stop=2)
+def test_close_price_exit_uses_the_bar_hour_not_the_next_hour(model):
+    # 纽约 12、13、14、15、16 点的五根；在纽约 13 点那根入场，持有 3 根后在纽约 16 点那根收盘出
+    times = hourly("2023-06-01 16:00", 5)
+    assert [ny_hour(t) for t in times] == [12, 13, 14, 15, 16]
+    rows = [(times[0], 1000, 1001, 999, 1000), (times[1], 1000, 1001, 999, 1000),
+            (times[2], 999, 1000, 998, 999), (times[3], 998, 999, 997, 998),
+            (times[4], 997, 998, 996, 997)]
+    bars = bars_from(rows)
+    rules = ExitRules(time_stop_bars=3)
+    res = run(spec_for(model, exit_rules=rules), bars, costs_for(model),
+              strategy=fixed_signals([-1] * 5, rules))
     t = res.trades.iloc[0]
-    assert t["reason"] == "time_stop" and t["exit_i"] == 3 and t["bars_held"] == 2
-    assert t["exit_px"] == pytest.approx(1000 * (1 - HS))
+    assert t["exit_reason"] == "time_stop" and t["exit_time"] == times[4]
+    assert t["exit_price"] == pytest.approx(997.0 * (1 + s_of(16)))   # 16 点的 p90
+    assert t["exit_price"] != pytest.approx(997.0 * (1 + s_of(17)))   # 不是收盘时刻（17 点，缺桶回退）
+    assert t["exit_price"] != pytest.approx(997.0 * (1 + s_of(15)))
 
 
-def test_immediate_reentry_after_protective_exit():
-    ohlc = [(1000, 1001, 999, 1000), (1000, 1002, 998, 1001), (1001, 1003, 990, 992),
-            (992, 993, 991, 992), *FLAT]
-    res = run(ohlc, [1, 1, 1, 0, 0, 0], stop_k=2.0)
-    assert res.trades["reason"].tolist()[:2] == ["stop", "signal"]
-    assert res.trades["entry_i"].tolist()[1] == 3             # 下一根开盘重入
+# ---------------------------------------------------------------- R5：M05 收盘估值
+
+def test_mark_to_market_follows_engine_a(model):
+    rows = [(T5[0], 1000, 1001, 999, 1000), (T5[1], 1000, 1001, 999, 1000),
+            (T5[2], 1003, 1004, 1002, 1003), (T5[3], 1003, 1004, 1002, 1003),
+            (T5[4], 1003, 1004, 1002, 1003)]
+    bars = bars_from(rows)
+    long = run(spec_for(model), bars, costs_for(model), strategy=fixed_signals([1, 1, 1, 1, 1], ExitRules()))
+    short = run(spec_for(model), bars, costs_for(model), strategy=fixed_signals([-1] * 5, ExitRules()))
+    entry_long = 1000.0 * (1 + s_of(11))
+    assert long.equity.iloc[2] == pytest.approx(CAP + (1003.0 - entry_long) * LOTS * CS)
+    assert short.equity.iloc[2] == pytest.approx(
+        CAP + (1003.0 * (1 + s_of(12)) - 1000.0) * -1 * LOTS * CS)   # 空头按收盘 Ask（全额点差）
+    frame = bar_frame(short)
+    assert frame["position"].iloc[2] == pytest.approx(-LOTS)
+    assert frame["equity"].iloc[2] == pytest.approx(short.equity.iloc[2] / CAP)
 
 
-def test_position_sizing_risk_fraction_and_leverage_cap():
-    res = run(FLAT, [1, 1, 0, 0, 0, 0], stop_k=2.0)
-    assert res.trades.iloc[0]["units"] == pytest.approx(0.005 / 4.0)
-    res2 = run(FLAT, [1, 1, 0, 0, 0, 0], stop_k=2.0,
-               size_dist=np.full(6, 0.001))                   # 0.005/0.001 = 5 倍名义
-    assert res2.capped_entries == 1
-    assert res2.trades.iloc[0]["units"] == pytest.approx(3.0 / 1000)   # 名义按 bar 价
-    res3 = run(FLAT, [1, 1, 0, 0, 0, 0], stop_k=2.0, size_dist=np.full(6, np.nan))
-    assert res3.unsized_entries == 2 and len(res3.trades) == 0   # 每次尝试计一次
-    full = run(FLAT, [1, 1, 0, 0, 0, 0], sizing="full", size_dist=np.full(6, np.nan),
-               stop_k=2.0)
-    assert full.trades.iloc[0]["units"] == pytest.approx(1.0 / 1000)   # 名义 = 资金
+# ---------------------------------------------------------------- R5：M08 / M09 信号 bar 的 ATR
+
+def _atr_regime_bars():
+    """前 31 根振幅 2（ATR14 = 2.0）；第 31 根（成交 bar）真实波幅 6 → 之后 ATR 变大，
+    但最高/最低都不碰 SL（入场 − 4）和 TP（入场 + 6）。"""
+    prefix = flat_bars(hourly("2023-06-01 00:00", 31))
+    t = [r[0] for r in prefix]
+    extra = [t[-1] + pd.Timedelta(hours=i) for i in range(1, 5)]
+    rows = list(prefix) + [
+        (extra[0], 1000, 1005.5, 999.5, 1005),                       # 成交 bar：TR = 6 → ATR 变大
+        (extra[1], 1005, 1005.5, 1004.5, 1005),
+        (extra[2], 1005, 1005.5, 1004.5, 1005),
+        (extra[3], 1005, 1005.5, 1004.5, 1005)]
+    return bars_from(rows), prefix, extra
 
 
-def test_end_of_data_forces_close_at_last_close():
-    res = run(FLAT, [1, 1, 1, 1, 1, 1], stop_k=2.0)
+def test_stop_level_uses_signal_bar_atr(model):
+    bars, _prefix, extra = _atr_regime_bars()
+    atr = engine_a.atr_series(bars)
+    assert atr.iloc[30] == pytest.approx(2.0) and 2.2 < atr.iloc[31] < 2.4   # 信号 bar 与成交 bar 的 ATR 不同
+    s_entry = s_of(ny_hour(extra[0]))
+    entry = 1000.0 * (1 + s_entry)
+    sl = entry - 2.0 * 2.0                                               # 用信号 bar：ATR = 2
+    sl_if_fill_bar = entry - 2.0 * atr.iloc[31]                         # 若错用成交 bar 的 ATR
+    bars.loc[32, "low"] = sl - 0.3                                      # 穿过信号 bar 的价位、没到错用的价位
+    assert sl_if_fill_bar < bars.loc[32, "low"] < sl
+    bars.loc[33, "low"] = sl_if_fill_bar - 0.3                          # 两个价位都穿过
+    bars.loc[32, "open"] = bars.loc[32, "close"] = 1005.0
+    bars.loc[33, "open"] = bars.loc[33, "close"] = 1005.0
+    rules = ExitRules(stop_loss_atr=2.0, take_profit_atr=3.0)
+    values = np.zeros(len(bars), dtype="int64")
+    values[30:35] = 1
+    res = run(spec_for(model, exit_rules=rules), bars, costs_for(model),
+              strategy=fixed_signals(values, rules))
     t = res.trades.iloc[0]
-    assert t["reason"] == "end_of_data" and t["exit_i"] == 5
-    assert t["exit_px"] == pytest.approx(1000 * (1 - HS))
-    assert res.position[-1] == 0.0 and res.equity[-1] == pytest.approx(1 + t["pnl"])
+    assert t["exit_reason"] == "stop" and t["exit_time"] == extra[1]    # 第 32 根就止损
+    assert t["exit_price"] == pytest.approx(sl)                          # 不是 entry − 2×ATR(成交 bar)
 
 
-def test_no_stop_or_take_profit_when_atr_is_unavailable():
-    res = run([(1000, 1001, 999, 1000), (1000, 1002, 990, 991), *FLAT],
-              [1, 1, 0, 0, 0, 0], stop_k=2.0, atr14=np.full(6, np.nan))
-    assert res.trades.iloc[0]["reason"] == "signal"          # ATR 不可得 → 不设 SL/TP
-
-
-def test_slippage_is_an_adverse_addon_per_leg():
-    res = run(FLAT, [1, 1, 0, 0, 0, 0], stop_k=2.0, slippage_fraction=0.1)
+def test_sizing_distance_uses_signal_bar_atr(model):
+    bars, _prefix, extra = _atr_regime_bars()
+    s_entry = s_of(ny_hour(extra[0]))
+    sl = 1000.0 * (1 + s_entry) - 4.0
+    bars.loc[32, "low"] = sl - 0.5
+    bars.loc[32, "open"] = bars.loc[32, "close"] = 1005.0
+    rules = ExitRules(stop_loss_atr=2.0, take_profit_atr=3.0)
+    values = np.zeros(len(bars), dtype="int64")
+    values[30:35] = 1
+    policy = entry_policy(SessionPolicy(), SYM, model)
+    spec = make_spec(None, symbol=SYM, timeframe="H1", contract_size=CS, volume_lots=None,
+                     initial_capital=CAP, session_policy=policy,
+                     sizing=RiskSizing(risk_fraction=0.01, basis="initial", fallback_stop_atr=1.0),
+                     vol_min=0.01, vol_step=0.01, vol_max=100.0)
+    res = run(spec, bars, costs_for(model), strategy=fixed_signals(values, rules))
     t = res.trades.iloc[0]
-    assert t["entry_px"] == pytest.approx(1000 * (1 + HS + 0.1 * S))
-    assert t["exit_px"] == pytest.approx(1000 * (1 - HS - 0.1 * S))
-    assert res.spread_cost.sum() == pytest.approx(
-        (S + 2 * 0.1 * S) * 1000 * UNITS)                     # 点差 + 滑点合计（拆分口径含滑点）
+    # 风险额 100 ÷（止损 2 × 信号 bar ATR 2.0 = 4 价格单位 × 合约 100 = 400 / 手）= 0.25 手
+    assert t["volume_lots"] == pytest.approx(0.25)
+    atr_fill = float(engine_a.atr_series(bars).iloc[31])
+    wrong = np.floor(100.0 / (2.0 * atr_fill * CS) / 0.01) * 0.01      # 若错用成交 bar 的 ATR
+    assert t["volume_lots"] != pytest.approx(wrong)
 
 
-def test_reversal_closes_then_opens_in_the_same_open():
-    res = run(FLAT, [1, -1, -1, 0, 0, 0], stop_k=2.0)
-    assert res.trades["side"].tolist()[:2] == ["long", "short"]
-    assert res.trades["exit_i"].iloc[0] == 2 and res.trades["entry_i"].iloc[1] == 2
-    assert res.turnover[2] == pytest.approx(2 * 1000 * UNITS)  # 平 + 开
+# ---------------------------------------------------------------- 禁入与缺桶
 
-
-def _model(hour_values: dict) -> SpreadModel:
-    per = {"XAUUSD": {h: SpreadStat(median=v, p90=v, p99=v, n=100, n_days=100)
-                      for h, v in hour_values.items()}}
-    return SpreadModel(per, {"XAUUSD": 1e-5}, mode="relative",
-                        sampling="bar_open_m1")
-
-
-def test_spread_table_uses_new_york_hour_with_max_fallback():
-    hours = {h: (h + 1) * 1e-5 for h in range(24) if h != 17}
-    model = _model(hours)
+def test_entry_policy_bans_missing_bucket_and_uses_policy_min_days():
+    hours = {h: SpreadStat(1e-5, 2e-5, 3e-5, 100, (5 if h == 3 else 210)) for h in range(24) if h != 17}
+    m = SpreadModel({"XAUUSD": hours}, {"XAUUSD": 1e-5}, mode="relative", sampling="bar_open_m1")
+    strict = entry_policy(SessionPolicy(min_days_per_hour=20), SYM, m)
+    lenient = entry_policy(SessionPolicy(min_days_per_hour=5), SYM, m)
     bars = pd.DataFrame({"time": pd.to_datetime([
-        "2023-06-01 20:00",   # 16:00 纽约（夏令时）
-        "2023-06-01 21:00",   # 17:00 纽约：缺统计
-        "2023-12-01 22:00",   # 17:00 纽约（冬令时）：缺统计
-        "2023-12-01 03:00",   # 22:00 纽约（冬令时）
+        "2023-06-01 06:00",      # 纽约 2 点：允许
+        "2023-06-01 07:00",      # 纽约 3 点：只覆盖 5 天 → 20 天口径禁入，5 天口径允许
+        "2023-06-01 20:55",      # 纽约 16:55：换日禁入窗
+        "2023-06-01 21:00",      # 纽约 17 点：禁入窗 + 缺桶
+        "2023-06-01 22:00",      # 纽约 18 点：允许
     ])})
-    tab = spread_table(bars, model, "XAUUSD")
-    assert tab.tolist() == pytest.approx([17e-5, 24e-5, 24e-5, 23e-5])
-    assert spread_table(bars, model, "XAUUSD", stat="median").tolist() == pytest.approx(
-        tab.tolist())
-    with pytest.raises(ValueError):
-        spread_table(bars, model, "XAUUSD", stat="p50")
+    times = list(bars["time"])
+    assert [strict.entry_allowed(SYM, t.to_pydatetime()) for t in times] == [True, False, False, False, True]
+    assert [lenient.entry_allowed(SYM, t.to_pydatetime()) for t in times] == [True, True, False, False, True]
+    assert entry_policy(SessionPolicy(missing_hour_policy="forbid"), SYM, m).forbidden_hours_ny[SYM] == frozenset({3, 17})
 
 
-def test_entry_mask_bans_rollover_window_and_missing_hour():
-    model = _model({h: 1e-5 for h in range(24) if h != 17})
-    policy = SessionPolicy()
-    bars = pd.DataFrame({"time": pd.to_datetime([
-        "2023-06-01 20:00",   # 16:00 纽约：允许
-        "2023-06-01 20:54",   # 16:54 纽约：允许
-        "2023-06-01 20:55",   # 16:55 纽约：禁入窗开始
-        "2023-06-01 21:00",   # 17:00 纽约：禁入窗 + 缺统计小时
-        "2023-06-01 21:59",   # 17:59 纽约：禁入窗内
-        "2023-06-01 22:00",   # 18:00 纽约：禁入窗结束
-        "2023-12-01 03:00",   # 22:00 纽约（冬令时）：窗外
-        "2023-12-01 22:30",   # 17:30 纽约（冬令时 = 22:30 UTC）：禁入窗内
-        "2023-12-01 23:00",   # 18:00 纽约（冬令时）：禁入窗结束
-    ])})
-    assert entry_mask(bars, "XAUUSD", policy, model).tolist() == [
-        True, True, False, False, False, True, True, False, True]
+def test_missing_bucket_hour_never_opens_and_exits_fall_back_to_max_p90(model):
+    # 纽约 16 点那根的收盘信号 → 17 点那根开盘本该入场：缺桶 + 禁入窗 → 不开；顺延到下一根允许的开盘
+    times = hourly("2023-06-01 19:00", 5)                             # 纽约 15、16、17、18、19
+    rows = flat_bars(times)
+    bars = bars_from(rows)
+    values = np.array([0, 1, 1, 1, 0], dtype="int64")
+    res = run(spec_for(model), bars, costs_for(model), strategy=fixed_signals(values, ExitRules()))
+    t = res.trades.iloc[0]
+    assert t["entry_time"] == times[3]                                # 顺延到纽约 18 点
+    assert t["entry_price"] == pytest.approx(1000.0 * (1 + s_of(18)))
 
 
-class _Fixed(BaseStrategy):
-    params_schema = ()
-    required_data = RequiredData(symbols=("XAUUSD",), timeframe="H1", lookback_bars=1)
-    exit_rules = ExitRules()
+# ---------------------------------------------------------------- 逐 bar 表
 
-    def generate_signals(self, bars, params):
-        return pd.Series(self._sig, index=bars.index, dtype="int64")
-
-
-class _RelCosts:
-    """与评估器同一相对点差 s（全小时），零滑点/佣金/隔夜费——只为对账。"""
-
-    def spread_p90(self, symbol, hour_ny, *, price=None):
-        return S * price
-
-    def slippage(self, symbol, hour_ny, *, price=None):
-        return 0.0
-
-    def commission_per_lot(self, symbol):
-        return 0.0
-
-    def overnight_fee(self, symbol, side, from_ts, to_ts, *, price=None):
-        return 0.0
-
-
-def test_round_trip_spread_cost_matches_engine_a_on_flat_prices():
-    """同价进出：本评估器（两腿各半）与现有 A 层引擎（一腿全幅）的来回点差成本逐位一致。"""
-    sig = [1, 1, 0, 0, 0, 0]
-    mine = run(FLAT, sig, sizing="full", size_dist=np.full(6, np.nan))
-    strat = _Fixed()
-    strat._sig = sig
-    bars = pd.DataFrame(FLAT, columns=["open", "high", "low", "close"])
-    bars.insert(0, "time", pd.date_range("2023-06-01 12:00", periods=6, freq="h"))
-    lots = float(mine.trades.iloc[0]["units"])
-    theirs = engine_a.run_backtest(strat, bars, _RelCosts(), symbol="XAUUSD", params={},
-                                   contract_size=1.0, volume_lots=lots,
-                                   initial_capital=1.0, timeframe="H1")
-    t = theirs.trades.iloc[0]
-    assert t["spread_cost"] == pytest.approx(mine.spread_cost.sum(), rel=1e-12)
-    assert t["net"] == pytest.approx(mine.trades.iloc[0]["pnl"], rel=1e-12)
-    assert t["spread_cost"] == pytest.approx(S * 1000 * lots)
-
-
-def test_input_validation():
-    with pytest.raises(ValueError):
-        run(FLAT, [1] * 6, risk_frac=0.0)
-    with pytest.raises(ValueError):
-        run(FLAT, [1] * 6, max_leverage=0)
-    with pytest.raises(ValueError):
-        run(FLAT, [1] * 6, sizing="bogus")
-    with pytest.raises(ValueError):
-        run(FLAT, [1] * 6, slippage_fraction=-0.1)
-    with pytest.raises(ValueError):
-        run(FLAT, [1] * 6, spread_rel=np.full(5, S))        # 长度不符
-    with pytest.raises(ValueError):
-        evaluator._per_bar([1.0, 2.0], 6, np.nan)
-    assert evaluator.EVALUATOR_VERSION == "B2E-1"
+def test_bar_frame_attributes_legs(model):
+    rows = [(T5[0], 1000, 1001, 999, 1000), (T5[1], 1000, 1001, 999, 1000),
+            (T5[2], 1001, 1002, 1000, 1001), (T5[3], 1004, 1005, 1003, 1004),
+            (T5[4], 1005, 1006, 1004, 1005)]
+    bars = bars_from(rows)
+    long = run(spec_for(model), bars, costs_for(model), strategy=fixed_signals([1, 1, 1, 0, 0], ExitRules()))
+    short = run(spec_for(model), bars, costs_for(model), strategy=fixed_signals([-1, -1, -1, 0, 0], ExitRules()))
+    fl, fs = bar_frame(long), bar_frame(short)
+    assert fl["position"].tolist() == [0, LOTS, LOTS, LOTS, 0]
+    assert fs["position"].tolist() == [0, -LOTS, -LOTS, -LOTS, 0]
+    assert fl["spread_cost"].iloc[1] == pytest.approx(s_of(11) * 1000.0 * LOTS * CS / CAP)
+    assert fl["spread_cost"].sum() == pytest.approx(fl["spread_cost"].iloc[1])   # 多头：点差在入场腿
+    assert fs["spread_cost"].iloc[4] == pytest.approx(s_of(14) * 1005.0 * LOTS * CS / CAP)
+    assert fs["spread_cost"].iloc[1] == 0.0                                    # 空头：点差在出场腿
+    assert fl["turnover"].iloc[1] == pytest.approx(1000.0 * (1 + s_of(11)) * LOTS * CS / CAP)
+    assert fl["turnover"].iloc[4] == pytest.approx(1005.0 * LOTS * CS / CAP)
+    assert fl["exposure"].iloc[2] == pytest.approx(1001.0 * LOTS * CS / CAP)
+    assert fl["ret"].sum() == pytest.approx(long.equity.iloc[-1] / CAP - 1.0)
+    assert list(fl["time"][:2]) == [np.datetime64(T5[0]), np.datetime64(T5[1])]

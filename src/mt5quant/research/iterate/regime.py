@@ -1,30 +1,33 @@
 """B2 迭代线的状态预测器：把每个时点的市场分到一个状态（只用已收盘 bar）。
 
-接口（RegimeModel）——第一轮只有规则式实现；机器学习分类器这一轮不做，
-接口给它留着：
+接口（RegimeModel）——首轮只有规则式实现；机器学习分类器不做，接口给它留着：
 
     name: str                    模型名（进台账的配置哈希）
     states: tuple[str, ...]      状态标签表；labels() 返回的整数是它的下标
+    fittable: bool               规则式为 False；会拟合的实现必须声明 True
     fit(bars, feats, *, train_end) -> self
-                                 规则式无可拟合参数：原样返回 self，并断言
-                                 不依赖任何数据；ML 实现**只能**用
-                                 time < train_end 的 bar 拟合（铁律 21）
+                                 规则式无可拟合参数：原样返回 self；fittable=True
+                                 的实现**必须**拿到 train_end（None 即拒绝——评审
+                                 S8：没有约束的 fit 等于允许全样本拟合），且只能
+                                 用 time < train_end 的 bar（铁律 21）
     labels(bars, feats) -> Series[int8]
                                  t 时刻的状态 = 看 t 及之前已收盘 bar 的判定；
                                  -1 = 预热不足、不出标签
 
-状态在 bar t 收盘时确定，用于 t 收盘的决策，成交发生在 t+1 开盘（评估器的
+状态在 bar t 收盘时确定，用于 t 收盘的决策，成交发生在 t+1 开盘（A 层引擎的
 "下一根 bar 开盘成交"），所以标签本身不需要再平移。
 
-四个规则式模型（阈值在看任何策略结果之前定死；S0 是对照）：
+**首轮预注册的路由状态（裁决三 G）**：``Er24Regime``——见类文档。
+
+探索阶段（aee36de 的第一轮，既往暴露）用过的四个规则式模型，阈值是当时看策略
+结果之前定死的，保留只为复现那份探索，**未预注册不得在真实历史上再跑**：
 - S1_adx_ma  ：高波动 = vol_rank ≥ 0.80（覆盖）；否则 ADX ≥ 25 且 close > SMA200
                → 趋势向上，ADX ≥ 25 且 close < SMA200 → 趋势向下；其余震荡；
 - S2_vr_spike：高波动 = atr14/atr100 ≥ 1.5（波动尖峰）；否则（vr24 ≥ 1.05 或
                acf1 ≥ 0.05）且 ret100 > 0 → 趋势向上、< 0 → 趋势向下；其余震荡；
 - S3_ma_slope：三个状态，没有高波动——close > SMA200 且 sma50 的 24 根斜率 > 0
                → 趋势向上，对称地趋势向下；其余震荡；
-- S0_none    ：只有一个状态（对照：检验"按状态选策略"是否比"不分状态、只在
-               滚动训练段上挑策略"多出东西）。
+- S0_none    ：只有一个状态（对照）。
 """
 from __future__ import annotations
 
@@ -35,6 +38,7 @@ import pandas as pd
 
 STATES4 = ("trend_up", "trend_down", "range", "high_vol")
 STATES3 = ("trend_up", "trend_down", "range")
+STATES_ROUTE = ("trend_long", "trend_short", "range", "flat")
 UNLABELED = -1
 
 
@@ -43,8 +47,16 @@ class RegimeModel:
 
     name: str = ""
     states: tuple[str, ...] = ()
+    fittable: bool = False
 
     def fit(self, bars: pd.DataFrame, feats: pd.DataFrame, *, train_end):
+        if self.fittable:
+            if train_end is None:
+                raise ValueError(
+                    f"{type(self).__name__} 是可拟合的状态模型：fit 必须给出 "
+                    "train_end（铁律 21：只能用训练窗拟合）——拒绝")
+            raise NotImplementedError(
+                f"{type(self).__name__} 声明了 fittable=True 但没有实现 fit")
         return self
 
     def labels(self, bars: pd.DataFrame, feats: pd.DataFrame) -> pd.Series:
@@ -142,6 +154,75 @@ class SingleRegime(RegimeModel):
 
 
 RULE_REGIMES = (AdxMaRegime, VrSpikeRegime, MaSlopeRegime, SingleRegime)
+
+
+@dataclass(frozen=True)
+class Er24Regime(RegimeModel):
+    """**首轮预注册的路由状态**（裁决三 G）。
+
+    趋势强度 = 最近 24 根收盘的效率比 er24 = |c_t − c_{t−24}| ÷ Σ|Δc|，方向取
+    c_t − c_{t−24} 的符号。
+    - er24 ≥ threshold → 同方向趋势：trend_long（符号为正）/ trend_short（为负）；
+      首规格 threshold = 0.35，唯一允许的改进规格 0.50；
+    - 其余 → range（震荡）；
+    - 24 根与 120 根小时收益波动率之比 ≥ vol_ratio_max（1.5）→ flat（空仓，
+      覆盖以上两条）；预热不足或分母为零（特征为 NaN）也 → flat。
+    标签在 t 收盘确定，最早 t+1 开盘成交。这里不拟合任何概率。"""
+
+    threshold: float = 0.35
+    vol_ratio_max: float = 1.5
+    name: str = "ER24"
+    states: tuple[str, ...] = STATES_ROUTE
+
+    def labels(self, bars, feats):
+        er, chg, vr = feats["er24"], feats["chg24"], feats["vol_ratio"]
+        flat = (vr >= self.vol_ratio_max) | vr.isna() | er.isna() | chg.isna()
+        trend = er >= self.threshold
+        everything = pd.Series(True, index=feats.index)
+        return _codes(feats.index, everything, 2,
+                      (0, trend & (chg > 0)),
+                      (1, trend & (chg < 0)),
+                      (3, flat))
+
+    def describe(self) -> dict:
+        return {**super().describe(), "er_n": 24, "vol_fast": 24, "vol_slow": 120,
+                "threshold": self.threshold, "vol_ratio_max": self.vol_ratio_max}
+
+
+def occupancy_profile(labels: pd.Series, states: tuple[str, ...]) -> dict:
+    """只用标签的画像（不看价格）：各状态占比、切换次数、每 bar 切换率、
+    各状态平均持续 bar 数、转移次数矩阵。裁决三 G 要求"各状态占比与换手"。"""
+    lab = labels.to_numpy()
+    valid = lab >= 0
+    counts = np.bincount(lab[valid], minlength=len(states))
+    total = int(counts.sum())
+    both = valid[1:] & valid[:-1]
+    switches = int((both & (lab[1:] != lab[:-1])).sum())
+    trans = np.zeros((len(states), len(states)), dtype=np.int64)
+    np.add.at(trans, (lab[:-1][both], lab[1:][both]), 1)
+    runs: list[list[int]] = [[] for _ in range(len(states))]
+    start = None
+    for i in range(len(lab)):
+        if not valid[i]:
+            if start is not None:
+                runs[lab[start]].append(i - start)
+                start = None
+            continue
+        if start is None or lab[i] != lab[start]:
+            if start is not None:
+                runs[lab[start]].append(i - start)
+            start = i
+    if start is not None:
+        runs[lab[start]].append(len(lab) - start)
+    return {"n_bars": int(len(lab)), "n_labeled": total,
+            "occupancy": {s: (float(counts[k] / total) if total else 0.0)
+                          for k, s in enumerate(states)},
+            "avg_run_bars": {s: (float(np.mean(runs[k])) if runs[k] else None)
+                             for k, s in enumerate(states)},
+            "switches": switches,
+            "switch_rate": (float(switches / both.sum()) if both.sum() else None),
+            "transitions": {a: {b: int(trans[i, j]) for j, b in enumerate(states)}
+                            for i, a in enumerate(states)}}
 
 
 def regime_diagnostics(labels: pd.Series, states: tuple[str, ...],

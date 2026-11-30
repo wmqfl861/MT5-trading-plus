@@ -1,272 +1,135 @@
-"""B2 迭代线的评估器（新模块；engine_a / engine_b 的成交规则一个字节不动）。
+"""评估器 = A 层引擎 + "只算点差"的成本装配（裁决三 C；评审 R2）。
 
-成交规则（文档即规格；tests/test_iterate_evaluator.py 逐条手算对账）：
+本模块不再自己模拟成交：所有买卖、止损止盈、跳空、禁入窗、缺桶、估值都由
+``mt5quant.backtest.engine_a.run_backtest``（冻结的 A 层引擎，ENGINE_VERSION 见下）
+执行——与关卡、对账工具、Demo 同一套执行语义（铁律 5）。探索阶段那份"中间价
+两边各半"的自建评估器已按评审 R2 撤掉，代码库里不再有第二套成交口径。
 
- 1. 信号在 bar i 收盘产生（目标方向 desired[i] ∈ {−1, 0, +1}，只用已收盘 bar），
-    在 bar i+1 的**开盘价**成交（下一根 bar 开盘）。
- 2. bar 价格按中间价口径处理（K 线本身是 Bid；点差只有几个基点，按 mid 近似）。
-    **买卖各计半个点差**：买入成交价 = bar 价 + s(h)/2 × 价格，卖出成交价 =
-    bar 价 − s(h)/2 × 价格；s(h) = 点差模型里成交 bar 的**纽约本地小时** h 的相对
-    点差（缺省 p90，与现有引擎的成本口径一致；敏感性用 median）。一个来回合计
-    恰为一个完整点差。
- 3. 缺统计的小时（XAUUSD 为纽约 17 点）：禁止入场（与 config/sessions.toml 的
-    missing_hour_policy="forbid" 同源）；出场与估值取全天最大点差（保守）。
- 4. 换日禁入窗（sessions.toml：纽约 17:00 前 5 分钟到后 60 分钟）内不开仓；平仓
-    永不受限；信号持续时顺延到下一个允许的 bar 开盘。
- 5. 硬止损 / 硬止盈：价位 = 入场成交价 ∓ k × **信号 bar** 的 ATR14（Wilder，
-    backtest.engine_a.atr_series）。多头按 Bid 触发（low − s/2 ≤ SL，high + s/2 ≥
-    TP），空头按 Ask 触发（high + s/2 ≥ SL，low − s/2 ≤ TP）；触发按价位成交
-    （价位就是可成交一侧的价格，半个点差已含其中）。
- 6. 跳空：入场之后的 bar 若开盘已越过止损 → 按开盘价成交（stop_gap，比止损价
-    更差）；开盘已越过止盈 → 按止盈价位成交（保守，不计跳空收益）。
- 7. 同一根 bar 内止损止盈都触及 → 止损优先。入场当根同样适用盘中止损止盈。
- 8. 时间止损：持有满 time_stop 根 → 该根**收盘价**出。
- 9. 保护性出场后信号仍指向同向 → 下一根开盘重入（immediate，与 MaCrossATR 缺省一致）。
-10. 数据末尾仍持仓 → 末根收盘价强平（end_of_data）。
-11. 定仓：units = 资金 × risk_frac / 风险距离（价格单位），名义敞口 ≤ max_leverage
-    × 资金（触顶的入场单独计数 capped_entries；缺省 1 倍 = 不加杠杆，止损距离
-    小于 risk_frac × 价格的入场会被压低手数；敏感性用 3 倍）；资金 = 初始资金
-    （不复利，basis=initial，与 sizing.RiskSizing 缺省一致；不取整到步长——研究用
-    连续手数）。sizing="full"（买入持有参照）按名义 = 资金。
-12. 成本**只有点差**：不计隔夜费、不计佣金。滑点只作敏感性：每条成交腿
-    slippage_fraction × 该小时点差（与 mt5quant.costs.slippage.SlippageModel 的
-    缺省同式：0.1 × p90），不进决策口径。
-13. bar 内处理顺序：开盘调仓（同 bar 反向先平后开）→ 开盘跳空 → 盘中止损 →
-    盘中止盈 → 时间止损 → 收盘估值（多头按 close − s/2、空头按 close + s/2）。
+成本口径（``build_costs``）：
+- **点差**：bar 价即 Bid；多头 Ask 入、Bid 出，空头 Bid 入、Ask 出；Ask 那条腿按
+  **该腿成交 bar 的纽约小时**取完整相对点差 p90 × 成交基准价（引擎 A 的
+  ``costs.spread_p90(symbol, hour_ny, price=...)``）。bar 内所有成交（含按收盘价
+  出场的腿）用该 bar 开盘时刻所在的纽约小时，与引擎 A 一致。
+- **隔夜费 0、佣金 0、额外滑点 0**（SlippageModel 显式双零）。
+- 压力档：``scaled(costs, 1.5)`` / ``scaled(costs, 2.0)`` 用现有 ScaledCosts——
+  四个分量里只有点差非零，所以就是点差 ×1.5 / ×2。滑点敏感性：
+  ``build_costs(model, slippage_fraction=0.1)``（每侧 0.1 × p90）。
+- 缺桶：``entry_policy`` 把点差模型缺统计（覆盖不足 sessions.toml
+  min_days_per_hour）的纽约小时并入禁入——缺桶禁开仓；平仓按引擎 A 的
+  spread_p90 回退取有效小时的最大 p90。
 
-收益口径：每根 bar 的收益 = 该根权益变动 / 初始资金（非复利），权益 = 1 + 已实现
-+ 浮动盈亏。spread_cost / turnover 同为占初始资金的比例（成本为正数）。
+手数：``make_spec(volume_lots=...)`` 固定手数（首轮统一 0.01 手），或引擎的
+RiskSizing 模式（走 mt5quant.sizing.lots_for_risk，需要品种手数上下限）。
 """
 from __future__ import annotations
-
-from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 
-NY_TZ = "America/New_York"
-EVALUATOR_VERSION = "B2E-1"
-SPREAD_STATS = ("median", "p90", "p99")
-LEVEL_REASONS = ("stop", "take_profit", "take_profit_gap")
+from mt5quant.backtest.engine_a import ENGINE_VERSION
+from mt5quant.costs import CommissionModel, Costs, SlippageModel
+from mt5quant.costs.swap import SwapModel, SwapRule
+from mt5quant.validation.robustness import BacktestSpec, FixedSignals, ScaledCosts, run_engine
+
+COST_BASIS = "spread-only(ask-leg full p90 by fill NY hour);swap=0;commission=0;extra_slippage=0"
+EVALUATOR_VERSION = f"engine-a:{ENGINE_VERSION}"   # 本线的成交语义就是 A 层引擎的版本
+PRESSURE_SCALES = (1.5, 2.0)        # ×1.5 有正式否决力；×2 只报告（裁决四）
+SLIPPAGE_SENSITIVITY = 0.1          # 每侧 0.1 × p90，只作敏感性
 
 
-@dataclass
-class SimResult:
-    time: np.ndarray
-    equity: np.ndarray          # 1 + 已实现 + 浮动（占初始资金）
-    ret: np.ndarray             # equity 的一阶差分（首根 = equity − 1）
-    spread_cost: np.ndarray     # 每根 bar 成交腿的点差成本（正数，占初始资金）
-    turnover: np.ndarray        # 每根 bar 成交名义额 / 初始资金
-    position: np.ndarray        # 每根 bar 收盘时的持仓（units，带符号）
-    exposure: np.ndarray        # |units| × close / 初始资金
-    trades: pd.DataFrame
-    blocked_entries: int        # 禁入窗 / 缺统计小时而推迟的开仓次数
-    unsized_entries: int        # 风险距离不可得（预热不足）而跳过的开仓次数
-    capped_entries: int         # 名义敞口触顶 max_leverage、被压低手数的开仓次数
-
-    def frame(self) -> pd.DataFrame:
-        return pd.DataFrame({
-            "time": self.time, "ret": self.ret, "equity": self.equity,
-            "spread_cost": self.spread_cost, "turnover": self.turnover,
-            "position": self.position, "exposure": self.exposure})
+def build_costs(spread_model, symbol: str, *, slippage_fraction: float = 0.0) -> Costs:
+    """只算点差的成本装配（现有模块组合，不改 costs/ 的语义）。"""
+    if slippage_fraction < 0:
+        raise ValueError("slippage_fraction 须非负")
+    slip = SlippageModel(spread_model, spread_fraction=float(slippage_fraction),
+                         fixed_price=0.0)
+    return Costs(spread=spread_model, slippage_model=slip,
+                 commission=CommissionModel(default_per_lot=0.0),
+                 swap=SwapModel({symbol: SwapRule(long_per_day=0.0, short_per_day=0.0)}),
+                 overshoot_model=None)
 
 
-def spread_table(bars: pd.DataFrame, spread_model, symbol: str, *,
-                 stat: str = "p90", min_days_per_hour: int = 20) -> np.ndarray:
-    """每根 bar 成交小时的相对点差（model 的 mode 须为 relative）；缺统计小时取
-    全天最大值（出场/估值口径；入场侧由 entry_mask 禁掉）。"""
-    if stat not in SPREAD_STATS:
-        raise ValueError(f"stat 须为 {SPREAD_STATS} 之一，收到 {stat!r}")
-    if spread_model.mode != "relative":
-        raise ValueError(f"点差模型口径须为 relative，收到 {spread_model.mode!r}")
-    missing = set(spread_model.missing_hours(
-        symbol, min_days_per_hour=int(min_days_per_hour)))
-    avail = {h: float(getattr(spread_model.stat(h, symbol=symbol), stat))
-             for h in range(24) if h not in missing}
-    if not avail:
-        raise ValueError(f"{symbol} 的点差模型没有任何覆盖达标的小时")
-    fallback = max(avail.values())
-    hours = (pd.to_datetime(bars["time"]).dt.tz_localize("UTC")
-             .dt.tz_convert(NY_TZ).dt.hour.to_numpy(dtype="int64"))
-    return np.array([avail.get(int(h), fallback) for h in hours], dtype="float64")
+def scaled(costs: Costs, factor: float) -> ScaledCosts:
+    """点差压力（×1.5 / ×2）：四个分量里只有点差非零。"""
+    return ScaledCosts(costs, float(factor))
 
 
-def entry_mask(bars: pd.DataFrame, symbol: str, policy, spread_model) -> np.ndarray:
-    """每根 bar 的开盘时刻是否允许开仓：换日禁入窗 ∪ 点差缺统计小时（同源：
-    sessions.toml + SessionPolicy.with_forbidden_hours）。"""
-    if policy.missing_hour_policy == "forbid":
-        missing = spread_model.missing_hours(
-            symbol, min_days_per_hour=int(policy.min_days_per_hour))
-        if missing:
-            policy = policy.with_forbidden_hours({symbol: missing})
-    return np.array([bool(policy.entry_allowed(symbol, t.to_pydatetime()))
-                     for t in pd.to_datetime(bars["time"])], dtype=bool)
+def cost_version(model_sha256: str, *, spread_scale: float = 1.0,
+                 slippage_fraction: float = 0.0) -> str:
+    return (f"{COST_BASIS};spread_sha={model_sha256[:16]};scale={spread_scale};"
+            f"slip={slippage_fraction}")
 
 
-def _per_bar(value, n: int, default: float) -> np.ndarray:
-    if value is None:
-        return np.full(n, default, dtype="float64")
-    arr = np.asarray(value, dtype="float64")
-    if arr.ndim == 0:
-        return np.full(n, float(arr), dtype="float64")
-    if arr.shape != (n,):
-        raise ValueError(f"逐 bar 参数长度 {arr.shape} 与 bar 数 {n} 不符")
-    return arr
+def entry_policy(policy, symbol: str, spread_model):
+    """换日禁入窗 ∪ 点差缺桶小时（与 scripts/run_backtest.py 的 entry_policy_for
+    同逻辑：missing_hour_policy=forbid 时才并入；min_days 取 policy 的值）。"""
+    if policy is None or policy.missing_hour_policy != "forbid":
+        return policy
+    missing = spread_model.missing_hours(
+        symbol, min_days_per_hour=int(policy.min_days_per_hour))
+    return policy.with_forbidden_hours({symbol: missing}) if missing else policy
 
 
-def simulate(*, time, open_, high, low, close, desired, size_dist, atr14,
-             spread_rel, entry_ok, sizing: str = "atr", stop_k=None,
-             take_k=None, time_stop=None, risk_frac: float = 0.005,
-             max_leverage: float = 1.0, slippage_fraction: float = 0.0,
-             spread_scale: float = 1.0) -> SimResult:
-    """按模块 docstring 的成交规则逐 bar 模拟（单进程、纯 Python 循环）。
+def make_spec(strategy, *, symbol: str, timeframe: str, contract_size: float,
+              volume_lots: float | None, initial_capital: float,
+              session_policy=None, sizing=None, vol_min: float | None = None,
+              vol_step: float | None = None, vol_max: float | None = None) -> BacktestSpec:
+    """固定手数（volume_lots）或按风险定手数（sizing + 手数上下限）二选一，由
+    BacktestSpec 构造时校验——与 A 层引擎同一互斥规则。"""
+    return BacktestSpec(strategy=strategy, symbol=symbol, timeframe=timeframe,
+                        contract_size=float(contract_size), volume_lots=volume_lots,
+                        initial_capital=float(initial_capital),
+                        session_policy=session_policy, sizing=sizing, vol_min=vol_min,
+                        vol_step=vol_step, vol_max=vol_max)
 
-    desired[i] / size_dist[i] 是 bar i 收盘的目标方向 / 定仓风险距离（价格单位）；
-    atr14[i] 是 bar i 的 ATR14（止损止盈价位用它）。stop_k/take_k/time_stop 可为
-    标量或与 bar 等长的数组，按**信号 bar** 取值。切片起点空仓：首根 bar 的开盘
-    不执行任何决定。
-    """
-    if not (0.0 < risk_frac <= 1.0):
-        raise ValueError(f"risk_frac 须在 (0, 1]，收到 {risk_frac!r}")
-    if max_leverage <= 0:
-        raise ValueError(f"max_leverage 须为正，收到 {max_leverage!r}")
-    if slippage_fraction < 0 or spread_scale <= 0:
-        raise ValueError("slippage_fraction 须非负、spread_scale 须为正")
-    if sizing not in ("atr", "vol", "full"):
-        raise ValueError(f"sizing 须为 atr|vol|full，收到 {sizing!r}")
-    o = np.asarray(open_, dtype="float64")
-    h = np.asarray(high, dtype="float64")
-    l = np.asarray(low, dtype="float64")
-    c = np.asarray(close, dtype="float64")
-    n = len(o)
-    desired = np.asarray(desired)
-    size_dist = _per_bar(size_dist, n, np.nan)
-    atr = _per_bar(atr14, n, np.nan)
-    spread_rel = np.asarray(spread_rel, dtype="float64")
-    entry_ok = np.asarray(entry_ok, dtype=bool)
-    stop_arr = _per_bar(stop_k, n, np.nan)
-    take_arr = _per_bar(take_k, n, np.nan)
-    ts_arr = _per_bar(time_stop, n, 0.0)
-    for name, arr in (("spread_rel", spread_rel), ("entry_ok", entry_ok),
-                      ("desired", desired), ("atr14", atr)):
-        if arr.shape != (n,):
-            raise ValueError(f"{name} 长度 {arr.shape} 与 bar 数 {n} 不符")
 
-    equity = np.ones(n)
-    scost = np.zeros(n)
+def run(spec: BacktestSpec, bars: pd.DataFrame, costs, params: dict | None = None, *,
+        strategy=None):
+    """跑一次 A 层。params 是策略的冻结规格（路由的阈值等；缺省空字典），不搜参数。"""
+    return run_engine(spec, bars, costs, dict(params or {}), strategy=strategy)
+
+
+def fixed_signals(values, exit_rules) -> FixedSignals:
+    """预生成目标仓位的策略替身（状态掩码、路由合成、延迟一根都用它）。"""
+    return FixedSignals(np.asarray(values, dtype="int64"), exit_rules=exit_rules)
+
+
+def bar_frame(result) -> pd.DataFrame:
+    """把 A 层结果摊成逐 bar 表（收益与成本都按"占初始资金的比例"）：
+    time / ret / equity / position（手数，带符号）/ exposure / turnover /
+    spread_cost（记在 Ask 腿成交的那根 bar）/ slippage_cost（记在出场 bar）。"""
+    bars = result.bars
+    n = len(bars)
+    times = pd.to_datetime(bars["time"]).to_numpy()
+    cap = float(result.initial_capital)
+    cs = float(result.contract_size)
+    eq = result.equity.astype("float64").to_numpy()
+    ret = np.diff(np.concatenate(([cap], eq))) / cap
+    pos = np.zeros(n)
     turn = np.zeros(n)
-    pos_rec = np.zeros(n)
-    expo = np.zeros(n)
-    trades: list[dict] = []
-    counts = {"blocked": 0, "unsized": 0, "capped": 0}
-    sh = 0.5 * spread_rel * float(spread_scale)     # 每根 bar 的半个点差（相对值）
-    sign = np.sign
-    isfinite = np.isfinite
-    pos = 0.0
-    entry_px = 0.0
-    sl = tp = np.nan
-    entry_j = -1
-    realized = 0.0
-    ts_entry = 0.0
-
-    def close(j: int, gross: float, reason: str) -> None:
-        """平仓。gross = 成交参考价：market 类（signal / stop_gap / time_stop /
-        end_of_data）传该 bar 的开盘价或收盘价（mid），按 卖出 − s/2、买入 + s/2
-        加滑点成交；level 类（stop / take_profit / take_profit_gap）传价位本身
-        （可成交一侧的价格），只加滑点。"""
-        nonlocal pos, sl, tp, realized
-        d = sign(pos)
-        hs = sh[j] * gross
-        sp = slippage_fraction * 2.0 * hs
-        if reason in LEVEL_REASONS:
-            fill = gross - d * sp
-        else:
-            fill = gross - d * (hs + sp)
-        pnl = (fill - entry_px) * pos
-        realized += pnl
-        scost[j] += abs(pos) * (hs + sp)
-        turn[j] += abs(pos) * gross
-        trades.append({"entry_i": entry_j, "exit_i": j,
-                       "side": "long" if d > 0 else "short", "units": abs(pos),
-                       "entry_px": entry_px, "exit_px": fill, "pnl": pnl,
-                       "reason": reason, "bars_held": j - entry_j})
-        pos, sl, tp = 0.0, np.nan, np.nan
-
-    slip_f = 2.0 * slippage_fraction
-    for j in range(n):
-        oj, hj, lj, cj = o[j], h[j], l[j], c[j]
-        shj = sh[j]
-        # 1) 开盘：执行上一根收盘的决定（同 bar 反向先平后开）
-        if j > 0:
-            dj = int(desired[j - 1])
-            if pos != 0.0 and (dj == 0 or dj * pos < 0):
-                close(j, oj, "signal")
-            if pos == 0.0 and dj != 0:
-                dist = float(size_dist[j - 1])
-                sized = sizing == "full" or (isfinite(dist) and dist > 0)
-                if not sized:
-                    counts["unsized"] += 1
-                elif not entry_ok[j]:
-                    counts["blocked"] += 1
-                else:
-                    units = (1.0 / oj) if sizing == "full" else (risk_frac / dist)
-                    if units * oj > max_leverage:
-                        units = max_leverage / oj
-                        counts["capped"] += 1
-                    px = oj + dj * (shj * oj * (1.0 + slip_f))
-                    pos, entry_px, entry_j = dj * units, px, j
-                    scost[j] += units * (shj * oj * (1.0 + slip_f))
-                    turn[j] += units * oj
-                    a_sig = float(atr[j - 1])
-                    sk, tk = float(stop_arr[j - 1]), float(take_arr[j - 1])
-                    if isfinite(a_sig) and sizing != "full":
-                        sl = px - dj * sk * a_sig if isfinite(sk) else np.nan
-                        tp = px + dj * tk * a_sig if isfinite(tk) else np.nan
-                    ts_entry = float(ts_arr[j - 1])
-        # 2) 盘中止损止盈（入场当根同样适用；跳空只看入场之后的 bar）
-        if pos != 0.0:
-            gap = j > entry_j
-            if pos > 0:
-                if gap and oj - shj * oj <= sl:              # 多头止损按 Bid 触发
-                    close(j, oj, "stop_gap")
-                elif gap and oj + shj * oj >= tp:
-                    close(j, tp, "take_profit_gap")
-                elif lj - shj * lj <= sl:
-                    close(j, sl, "stop")
-                elif hj + shj * hj >= tp:
-                    close(j, tp, "take_profit")
-            else:
-                if gap and oj + shj * oj >= sl:              # 空头止损按 Ask 触发
-                    close(j, oj, "stop_gap")
-                elif gap and oj - shj * oj <= tp:
-                    close(j, tp, "take_profit_gap")
-                elif hj + shj * hj >= sl:
-                    close(j, sl, "stop")
-                elif lj - shj * lj <= tp:
-                    close(j, tp, "take_profit")
-            # 3) 时间止损：持有满 time_stop 根，该根收盘价出
-            if pos != 0.0 and ts_entry > 0 and j - entry_j >= ts_entry:
-                close(j, cj, "time_stop")
-        # 4) 收盘估值
-        unreal = 0.0
-        if pos != 0.0:
-            unreal = (cj - sign(pos) * shj * cj - entry_px) * pos
-        equity[j] = 1.0 + realized + unreal
-        pos_rec[j] = pos
-        expo[j] = abs(pos) * cj
-
-    if pos != 0.0:   # 10) 末尾强平
-        close(n - 1, c[n - 1], "end_of_data")
-        equity[n - 1] = 1.0 + realized
-        pos_rec[n - 1] = 0.0
-        expo[n - 1] = 0.0
-    ret = np.diff(np.concatenate(([1.0], equity)))
-    trades_df = pd.DataFrame(trades, columns=[
-        "entry_i", "exit_i", "side", "units", "entry_px", "exit_px", "pnl",
-        "reason", "bars_held"])
-    return SimResult(time=np.asarray(time), equity=equity, ret=ret,
-                     spread_cost=scost, turnover=turn, position=pos_rec,
-                     exposure=expo, trades=trades_df,
-                     blocked_entries=counts["blocked"],
-                     unsized_entries=counts["unsized"],
-                     capped_entries=counts["capped"])
+    scost = np.zeros(n)
+    slip = np.zeros(n)
+    trades = result.trades
+    if len(trades):
+        i_all = np.searchsorted(times, pd.to_datetime(trades["entry_time"]).to_numpy())
+        j_all = np.searchsorted(times, pd.to_datetime(trades["exit_time"]).to_numpy())
+        lots_all = trades["volume_lots"].to_numpy(dtype="float64")
+        long_all = (trades["side"] == "long").to_numpy()
+        entry_all = trades["entry_price"].to_numpy(dtype="float64")
+        exit_all = trades["exit_price"].to_numpy(dtype="float64")
+        sc_all = trades["spread_cost"].to_numpy(dtype="float64")
+        sl_all = trades["slippage_cost"].to_numpy(dtype="float64")
+        for k in range(len(trades)):
+            i, j = int(i_all[k]), int(j_all[k])
+            lots = lots_all[k]
+            d = 1.0 if long_all[k] else -1.0
+            pos[i:j] += d * lots
+            turn[i] += lots * cs * entry_all[k] / cap
+            turn[j] += lots * cs * exit_all[k] / cap
+            scost[i if d > 0 else j] += sc_all[k] / cap
+            slip[j] += sl_all[k] / cap
+    close = bars["close"].astype("float64").to_numpy()
+    return pd.DataFrame({
+        "time": times, "ret": ret, "equity": eq / cap, "position": pos,
+        "exposure": np.abs(pos) * cs * close / cap, "turnover": turn,
+        "spread_cost": scost, "slippage_cost": slip})

@@ -8,19 +8,22 @@
         [--summary docs/research/b2/round1-lev3-2026-11-30.json ...]
 
 输出 Markdown 到 stdout：数据与窗口、状态画像、单一策略、状态策略、逐年收益、
-多重检验、成本影响、按汇总文件顺序的变体对照。开发段上的一切数字都是样本内。
+多重检验、成本影响、按汇总文件顺序的变体对照。
+
+**这些数字只是既往探索的记录，不是证据**（研究线裁决三、四）：探索轮用的点差模型的
+tick 水位在锁箱期之后，成本口径是"中间价两边各半"，都与裁决不符；全部数字是样本内的
+既往暴露（披露见 docs/research/b2-exposure-disclosure-2026-11-30.md）。本脚本只读台账与
+汇总 JSON，不碰行情，不算任何新数字。
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from collections import OrderedDict
 
 BASELINE = "single:ma_cross(fast=5,slow=15)"
 BUYHOLD = "single:buy_hold()[full]"
-S0 = "policy:S0_none:best_sharpe"
 
 
 def read_ledger(path: str) -> list[dict]:
@@ -93,7 +96,7 @@ def main(argv=None) -> int:
         print(f"  - 测试 {w['year']}：训练 {w['train'][0][:10]} → {w['train'][1][:10]}"
               f"（{w['train_bars']} 根），测试 {w['test'][0][:10]} → {w['test'][1][:10]}"
               f"（{w['test_bars']} 根）")
-    print(f"- OOS 跨度：{first['oos_span'][0][:10]} → {first['oos_span'][1][:10]}")
+    print(f"- 滚动测试跨度（开发段内；样本内）：{first['oos_span'][0][:10]} → {first['oos_span'][1][:10]}")
     print(f"- 试次行数（按 variant）："
           + "，".join(f"{v}={sum(1 for r in trials_all if r.get('variant', 'main') == v)}"
                       for v in variants))
@@ -126,10 +129,10 @@ def main(argv=None) -> int:
     singles = [k for k in main_trials if k.startswith("single:")]
     policies = [k for k in main_trials if k.startswith("policy:")]
     table(main_trials, [BASELINE, BUYHOLD] + [k for k in singles if k not in (BASELINE, BUYHOLD)],
-          "单一策略一直跑（OOS 跨度；p90 点差；右侧三列为敏感性）", True)
-    table(main_trials, policies, "状态 → 策略（同一 OOS 跨度、同一成本口径）", True)
+          "单一策略一直跑（开发段内的滚动测试跨度；探索口径：中间价各半、p90；右侧三列为敏感性）", True)
+    table(main_trials, policies, "状态 → 策略（同一滚动测试跨度、同一探索口径）", True)
 
-    print("\n**逐年收益（同一 OOS 跨度；2023 年到 10-23）**\n")
+    print("\n**逐年收益（同一滚动测试跨度；2023 年到 10-23；样本内）**\n")
     keys = [BASELINE, BUYHOLD] + singles[:0] + [
         k for k in singles if k not in (BASELINE, BUYHOLD)] + policies
     years = list(next(iter(main_trials.values()))["metrics"]["yearly"])
@@ -146,7 +149,7 @@ def main(argv=None) -> int:
             s = json.load(f)
         mt = s["multiple_testing"]
         print(f"\n**多重检验（variant = {s.get('variant', 'main')}；N = {mt['n_trials']}，"
-              f"N_eff = {mt['n_eff']:.1f}，OOS {mt['n_oos_bars']} 根）**\n")
+              f"N_eff = {mt['n_eff']:.1f}，滚动测试 {mt['n_oos_bars']} 根）——诊断，不是判决**\n")
         print("| 试次 | 每 bar 夏普 | PSR(0) | DSR(N, V₀) | DSR(N, V_emp) | DSR(N_eff, V_emp) |")
         print("|---|---|---|---|---|---|")
         order = sorted(mt["per_trial"].items(), key=lambda kv: -(kv[1]["psr0"] or 0))
@@ -158,7 +161,7 @@ def main(argv=None) -> int:
             print(f"\n（其余 {len(rest)} 个试次的 PSR(0) 均低于上表最后一行；最大值 "
                   f"{max((v['psr0'] or 0) for _, v in order[12:]):.3f}）")
 
-    print("\n**成本影响（按族；OOS 跨度）**\n")
+    print("\n**成本影响（按族；开发段内的滚动测试跨度；探索口径）**\n")
     print("| 族 | 配置数 | 费前收益均值 | 点差合计均值 | 点差/费前 | 换手/年均值 | 净值均值 | ×1.5 点差后净值均值 |")
     print("|---|---|---|---|---|---|---|---|")
     fams: dict[str, list] = {}

@@ -1,29 +1,26 @@
-"""B2 迭代线的策略库：每族自带止损止盈与仓位规则，输出"收盘时的目标方向"。
+"""B2 迭代线的策略库：若干信号族，每个配置封装成 A 层引擎可执行的 BaseStrategy。
 
-约定：策略只输出 t 收盘时的目标方向 desired[t] ∈ {−1, 0, +1}（只用 t 及之前
-已收盘 bar），以及"按 t 收盘决策入场时"的定仓风险距离（价格单位）；成交、
-止损止盈的 bar 内规则、成本全部在 evaluator.py（同一套成交语义）。所以这里的
-"止损/止盈/时间止损"是交给评估器执行的参数，不是策略自己模拟的成交。
+约定：策略只输出 t 收盘时的目标方向 ∈ {−1, 0, +1}（只用 t 及之前已收盘 bar）；
+成交、止损止盈、成本全部由 A 层引擎（backtest.engine_a）执行。这里的"止损/
+止盈/时间止损"是交给引擎的 ExitRules，不是策略自己模拟的成交。手数由运行
+参数给（首轮统一 0.01 手），不在策略里。
 
-各族（参数网格在看任何结果之前定死；共 6 族 25 组，另有 1 个只作参照的买入持有）：
-
-- ma_cross   趋势跟随：SMA 快慢线交叉（与 backtest.reference.MaCrossATR 同式，
-             tests 里逐位对账）；硬止损 2.0×ATR、硬止盈 3.0×ATR；
-             (5,15) 就是现有第二基线搬到 H1 的参数；
+**探索阶段的族（既往暴露：aee36de 的第一轮在真实历史上跑过其中 25 组）**——保留
+只为复现那份探索与做因果性回归，未预注册不得在真实历史上再跑：
+- ma_cross   趋势跟随：SMA 快慢线交叉（与 backtest.reference.MaCrossATR 同式）；
 - donchian   趋势跟随：N 根通道突破入场、较短通道出场、信号层 720 根时间止损
-             （与 strategies.library.b1 同式，tests 里逐位对账）；硬止损 3.0×ATR；
-- bb_mr      均值回归：收盘跌破布林带下轨做多 / 升破上轨做空，回到中轨出场；
-             硬止损 2.0×ATR；时间止损 96 根；
-- rsi_mr     均值回归：Wilder RSI 低于 lo 做多 / 高于 hi 做空，回到 50 出场；
-             硬止损 2.0×ATR；时间止损 96 根；(2, 10, 90) 是高换手对照；
-- breakout_atr 突破加 ATR 止损：N 根通道突破入场，信号层吊灯止损（收盘价跌破
-             入场后最高价 − k×ATR → 目标归零，次根开盘出）；硬止损 3.0×ATR 兜底；
-- voltrend   波动定仓：趋势过滤的多头（close > SMA 才持多），仓位按波动定
-             （风险距离 = vol_k × 日波动）；以及 ma_cross 信号 + 波动定仓的变体。
+             （与 strategies.library.b1 同式）；
+- bb_mr      均值回归：收盘偏离均线 ±kσ 入、回均值出；
+- rsi_mr     均值回归：Wilder RSI 低于 lo 做多 / 高于 hi 做空，回到 50 出；
+- breakout_atr 突破加 ATR 止损：N 根通道突破入场，信号层吊灯止损；
+- voltrend_long 趋势过滤的多头（close > SMA 才持多）。
 
-定仓（evaluator 执行）：units = 资金 × risk_frac / 风险距离；sizing="atr" 时
-风险距离 = 止损倍数 × ATR14（无硬止损 → 1.0×ATR14），sizing="vol" 时风险
-距离 = vol_k × σ_day，σ_day = 单根对数收益在 vol_window 根内的标准差 × √24 × close。
+首轮预注册的两个交易族在 strategies.py（唐奇安 20/4 名义日、H1 20 根均值 2σ
+均值回归），复用这里的信号函数。
+
+窗口不变性（G0）：每个配置声明 lookback_bars——任一时刻的信号只依赖至多这么
+多根之前的 bar。有信号层时间止损的状态机取 entry_n + max_hold + 24；没有硬
+时限的状态机（bb_mr 不带时间止损、breakout_atr 的吊灯状态）声明 UNBOUNDED_STATE_LOOKBACK。
 """
 from __future__ import annotations
 
@@ -34,9 +31,11 @@ import pandas as pd
 
 from mt5quant.backtest.engine_a import atr_series
 from mt5quant.research.iterate.features import wilder
+from mt5quant.strategies.base import BaseStrategy, ExitRules, RequiredData
 
 BARS_PER_DAY = 24
 DONCHIAN_MAX_HOLD = 24 * 30     # 信号层时间止损（与 B1 相同：30 天）
+UNBOUNDED_STATE_LOOKBACK = 2000  # 无硬时限的状态机声明的回看（约 8 个月的 H1）
 
 
 @dataclass(frozen=True)
@@ -45,38 +44,66 @@ class StrategyConfig:
     params: dict = field(default_factory=dict)
     stop_k: float | None = None       # 硬止损（倍数 × 信号 bar 的 ATR14）
     take_k: float | None = None       # 硬止盈
-    time_stop: int | None = None      # 持有满 N 根按收盘价出
-    sizing: str = "atr"               # atr | vol | full
-    vol_k: float | None = None
-    vol_window: int = 20
+    time_stop: int | None = None      # 持有满 N 根按收盘价出（None = 无时间止损）
     selectable: bool = True
     role: str = ""                    # "baseline" / "reference" 标注
 
     @property
     def key(self) -> str:
         p = ",".join(f"{k}={v}" for k, v in sorted(self.params.items()))
-        tag = ""
-        if self.sizing == "vol":
-            tag = f"[vol k={self.vol_k} w={self.vol_window}]"
-        elif self.sizing == "full":
-            tag = "[full]"
-        return f"{self.family}({p}){tag}"
+        return f"{self.family}({p})"
+
+    @property
+    def lookback(self) -> int:
+        return family_lookback(self)
 
     def describe(self) -> dict:
         return {"family": self.family, "params": dict(self.params),
                 "stop_k": self.stop_k, "take_k": self.take_k,
-                "time_stop": self.time_stop, "sizing": self.sizing,
-                "vol_k": self.vol_k, "vol_window": self.vol_window,
+                "time_stop": self.time_stop, "lookback_bars": self.lookback,
                 "selectable": self.selectable, "role": self.role}
 
+    def exit_rules(self) -> ExitRules:
+        return ExitRules(stop_loss_atr=self.stop_k, take_profit_atr=self.take_k,
+                         time_stop_bars=self.time_stop)
 
-@dataclass(frozen=True)
-class StrategySeries:
-    """目标方向与定仓风险距离（与 bars 行对齐）。"""
+    def strategy(self) -> "FamilyStrategy":
+        return FamilyStrategy(self)
 
-    desired: np.ndarray            # int8 ∈ {−1, 0, +1}
-    size_dist: np.ndarray          # 价格单位；NaN = 无法定仓（ATR 预热不足）→ 不开仓
 
+class FamilyStrategy(BaseStrategy):
+    """把一个 StrategyConfig 交给 A 层引擎：信号 = direction()，出场 = 配置的规则。"""
+
+    def __init__(self, cfg: StrategyConfig):
+        self.cfg = cfg
+        self.exit_rules = cfg.exit_rules()
+        self.required_data = RequiredData(symbols=("XAUUSD",), timeframe="H1",
+                                          lookback_bars=cfg.lookback)
+
+    def generate_signals(self, bars: pd.DataFrame, params: dict) -> pd.Series:
+        self.validate_params(dict(params))
+        return pd.Series(direction(self.cfg, bars), index=bars.index, dtype="int64")
+
+
+def family_lookback(cfg: StrategyConfig) -> int:
+    p, fam = cfg.params, cfg.family
+    if fam == "ma_cross":
+        return int(p["slow"]) + 2
+    if fam == "donchian":
+        return int(p["entry_days"]) * BARS_PER_DAY + DONCHIAN_MAX_HOLD + 24
+    if fam in ("bb_mr", "rsi_mr"):
+        return (int(p["n"]) + (cfg.time_stop or 0) + 24
+                if cfg.time_stop else UNBOUNDED_STATE_LOOKBACK)
+    if fam == "breakout_atr":
+        return UNBOUNDED_STATE_LOOKBACK
+    if fam == "voltrend_long":
+        return int(p["sma_n"]) + 2
+    if fam == "buy_hold":
+        return 2
+    raise ValueError(f"未知策略族：{fam!r}")
+
+
+# ---------------------------------------------------------------- 信号函数
 
 def _ma_cross(close: pd.Series, fast: int, slow: int) -> np.ndarray:
     if fast >= slow:
@@ -129,15 +156,18 @@ def _rsi(close: pd.Series, n: int) -> pd.Series:
 
 
 def _mean_reversion(entry_long, entry_short, exit_long, exit_short,
-                    max_hold: int) -> np.ndarray:
-    """先判出场、再判入场的状态机（反向入场条件蕴含同向出场条件）。"""
+                    max_hold: int | None) -> np.ndarray:
+    """先判出场、再判入场的状态机（反向入场条件蕴含同向出场条件）；max_hold=None
+    表示没有时间止损。"""
     n = len(entry_long)
     sig = np.zeros(n, dtype="int8")
     state, entry_i = 0, -1
     for i in range(n):
-        if state == 1 and (exit_long[i] or i - entry_i >= max_hold):
+        if state == 1 and (exit_long[i] or (max_hold is not None
+                                            and i - entry_i >= max_hold)):
             state = 0
-        elif state == -1 and (exit_short[i] or i - entry_i >= max_hold):
+        elif state == -1 and (exit_short[i] or (max_hold is not None
+                                                and i - entry_i >= max_hold)):
             state = 0
         if state == 0 and entry_long[i]:
             state, entry_i = 1, i
@@ -147,7 +177,7 @@ def _mean_reversion(entry_long, entry_short, exit_long, exit_short,
     return sig
 
 
-def _bb_mr(close: pd.Series, n: int, k: float, max_hold: int = 96) -> np.ndarray:
+def _bb_mr(close: pd.Series, n: int, k: float, max_hold: int | None = 96) -> np.ndarray:
     mid = close.rolling(n).mean()
     sd = close.rolling(n).std()
     z = ((close - mid) / sd).to_numpy()
@@ -157,7 +187,7 @@ def _bb_mr(close: pd.Series, n: int, k: float, max_hold: int = 96) -> np.ndarray
     return _mean_reversion(e_long, e_short, x_long, x_short, max_hold)
 
 
-def _rsi_mr(close: pd.Series, n: int, lo: float, hi: float, max_hold: int = 96) -> np.ndarray:
+def _rsi_mr(close: pd.Series, n: int, lo: float, hi: float, max_hold: int | None = 96) -> np.ndarray:
     r = _rsi(close, n).to_numpy()
     with np.errstate(invalid="ignore"):
         e_long, e_short = r < lo, r > hi
@@ -173,7 +203,7 @@ def _breakout_atr(bars: pd.DataFrame, entry_n: int, atr_k: float) -> np.ndarray:
     ent_lo = low.rolling(entry_n).min().shift(1).to_numpy()
     c, h, l = close.to_numpy(), high.to_numpy(), low.to_numpy()
     sig = np.zeros(len(bars), dtype="int8")
-    state, entry_i, extreme = 0, -1, np.nan
+    state, extreme = 0, np.nan
     for i in range(len(bars)):
         if state == 1:
             extreme = max(extreme, h[i])
@@ -185,9 +215,9 @@ def _breakout_atr(bars: pd.DataFrame, entry_n: int, atr_k: float) -> np.ndarray:
                 state = 0
         if state == 0:
             if c[i] > ent_hi[i]:
-                state, entry_i, extreme = 1, i, h[i]
+                state, extreme = 1, h[i]
             elif c[i] < ent_lo[i]:
-                state, entry_i, extreme = -1, i, l[i]
+                state, extreme = -1, l[i]
         sig[i] = state
     return sig
 
@@ -195,6 +225,11 @@ def _breakout_atr(bars: pd.DataFrame, entry_n: int, atr_k: float) -> np.ndarray:
 def _voltrend_long(close: pd.Series, sma_n: int) -> np.ndarray:
     above = (close > close.rolling(sma_n).mean()).to_numpy()
     return above.astype("int8")
+
+
+# 公开别名：首轮预注册策略（strategies.py）复用这两个信号函数
+donchian_signal = _donchian
+bb_mr_signal = _bb_mr
 
 
 def direction(cfg: StrategyConfig, bars: pd.DataFrame) -> np.ndarray:
@@ -208,9 +243,9 @@ def direction(cfg: StrategyConfig, bars: pd.DataFrame) -> np.ndarray:
         return _donchian(bars, int(p["entry_days"]) * BARS_PER_DAY,
                          int(p["exit_days"]) * BARS_PER_DAY)
     if fam == "bb_mr":
-        return _bb_mr(close, int(p["n"]), float(p["k"]))
+        return _bb_mr(close, int(p["n"]), float(p["k"]), cfg.time_stop)
     if fam == "rsi_mr":
-        return _rsi_mr(close, int(p["n"]), float(p["lo"]), float(p["hi"]))
+        return _rsi_mr(close, int(p["n"]), float(p["lo"]), float(p["hi"]), cfg.time_stop)
     if fam == "breakout_atr":
         return _breakout_atr(bars, int(p["entry_n"]), float(p["atr_k"]))
     if fam == "voltrend_long":
@@ -218,28 +253,6 @@ def direction(cfg: StrategyConfig, bars: pd.DataFrame) -> np.ndarray:
     if fam == "buy_hold":
         return np.ones(len(bars), dtype="int8")
     raise ValueError(f"未知策略族：{fam!r}")
-
-
-def size_distance(cfg: StrategyConfig, bars: pd.DataFrame) -> np.ndarray:
-    """定仓风险距离（价格单位）：atr → 止损倍数×ATR14（无硬止损 1.0×ATR14）；
-    vol → vol_k × 日波动；full → NaN（评估器按"名义 = 资金"处理）。"""
-    if cfg.sizing == "full":
-        return np.full(len(bars), np.nan)
-    if cfg.sizing == "atr":
-        k = cfg.stop_k if cfg.stop_k else 1.0
-        return (atr_series(bars) * k).to_numpy()
-    if cfg.sizing == "vol":
-        if cfg.vol_k is None:
-            raise ValueError("sizing=vol 需要 vol_k")
-        close = bars["close"].astype("float64")
-        vol = np.log(close).diff().rolling(int(cfg.vol_window)).std()
-        return (vol * np.sqrt(BARS_PER_DAY) * close * float(cfg.vol_k)).to_numpy()
-    raise ValueError(f"未知 sizing：{cfg.sizing!r}")
-
-
-def build_series(cfg: StrategyConfig, bars: pd.DataFrame) -> StrategySeries:
-    return StrategySeries(desired=direction(cfg, bars),
-                          size_dist=size_distance(cfg, bars))
 
 
 def _lib() -> tuple[StrategyConfig, ...]:
@@ -259,14 +272,9 @@ def _lib() -> tuple[StrategyConfig, ...]:
     for entry_n, k in ((24, 2.5), (48, 3.0), (96, 3.5)):
         rows.append(StrategyConfig("breakout_atr", {"entry_n": entry_n, "atr_k": k},
                                    stop_k=3.0))
-    for sma_n, vol_k, vw in ((100, 2.0, 20), (200, 2.0, 20), (200, 3.0, 60)):
-        rows.append(StrategyConfig("voltrend_long", {"sma_n": sma_n}, sizing="vol",
-                                   vol_k=vol_k, vol_window=vw))
-    for fast, slow, vol_k in ((10, 30, 2.0), (20, 50, 3.0)):
-        rows.append(StrategyConfig("ma_cross", {"fast": fast, "slow": slow},
-                                   stop_k=2.0, take_k=3.0, sizing="vol", vol_k=vol_k))
-    rows.append(StrategyConfig("buy_hold", {}, sizing="full", selectable=False,
-                               role="reference"))
+    for sma_n in (100, 200):
+        rows.append(StrategyConfig("voltrend_long", {"sma_n": sma_n}))
+    rows.append(StrategyConfig("buy_hold", {}, selectable=False, role="reference"))
     return tuple(rows)
 
 

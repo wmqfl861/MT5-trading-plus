@@ -1,29 +1,21 @@
 """B2 迭代线的状态特征：只用已收盘 bar，每个特征在 t 时刻的值只依赖 t 及之前的 bar。
 
 全部是滚动窗或递推量，没有全史统计量，所以"在整段历史上算"与"截到 t 为止算"
-逐位相同——tests/test_iterate_features.py 用两条途径证明无未来函数：
-把 t 之后的 bar 改掉，t 及之前的特征不变；把数据截断在 t，结果相同。
+逐位相同——tests/test_iterate_features.py 用两条途径证明无未来函数：把 t 之后的
+bar 改掉，t 及之前的特征不变；把数据截断在 t，结果相同。
 
-特征（列名 → 定义；ATR 为 Wilder 口径，与 backtest.engine_a.atr_series 同函数，
-保证止损止盈距离与状态特征用同一个波动尺度）：
+路由特征（裁决三 G；``route_features`` 只算这三个，路由策略用）：
 
-- atr14 / atr100：Wilder ATR（价格单位）；
-- atr_pct = atr14 / close；vol_rank = atr_pct 在 trailing rank_window 根内的
-  百分位排名（含当前值，取值 (0, 1]）——"波动高低"的慢变量；
-- atr_ratio = atr14 / atr100——短期波动相对自身的尖峰（快变量）；
-- adx14：Wilder ADX（+DM/−DM/TR 同为 Wilder 平滑）——趋势强度，无方向；
-- er48：Kaufman 效率比 |c_t − c_{t−48}| / Σ_{48}|Δc|，∈ [0, 1]，越接近 1 越单向；
-- vr24：方差比 Var(24 根收益)/(24·Var(单根收益))，在 trailing stat_window 根
-  内估计；> 1 偏趋势、< 1 偏均值回归；
-- acf1：单根对数收益的滞后 1 阶自相关（trailing stat_window 根内）；
-- hurst_impl = 0.5 + 0.5·log2(vr24)：分数高斯噪声近似下 Hurst 指数的代理
-  （不是 Hurst 的直接估计，报告里按代理写）；
-- sma50 / sma200：收盘简单均线；slope24 = (sma50_t − sma50_{t−24}) / atr14
-  ——均线斜率，单位是"每天多少个 ATR"；
-- dist_sma200 = close / sma200 − 1；ret100 = close / close_{t−100} − 1
-  （约一个交易周）。
+- er24：最近 24 根收盘的效率比 = |c_t − c_{t−24}| ÷ Σ_{24 根}|Δc|（趋势强度，0–1）；
+- chg24：c_t − c_{t−24}（方向取它的符号）；
+- vol_ratio：24 根与 120 根小时（收盘对收盘）收益波动率之比（样本标准差）；
+  预热不足或分母为零时为 NaN（路由按"空仓"处理）。
 
-预热不足处为 NaN，状态模型在那里不出标签。
+其余特征（探索阶段的规则式状态模型 S1/S2/S3 用；ATR 为 Wilder 口径，与
+backtest.engine_a.atr_series 同函数）：atr14 / atr100 / atr_pct / vol_rank（atr_pct
+在 trailing rank_window 根内的百分位）/ atr_ratio / adx14 / er48 / vr24 / acf1 /
+hurst_impl（0.5 + 0.5·log2 vr24，Hurst 的代理而非估计）/ sma50 / sma200 /
+slope24（SMA50 的 24 根斜率 ÷ ATR14）/ dist_sma200 / ret100。
 """
 from __future__ import annotations
 
@@ -32,9 +24,10 @@ import pandas as pd
 
 from mt5quant.backtest.engine_a import atr_series
 
+ROUTE_COLUMNS = ("er24", "chg24", "vol_ratio")
 FEATURE_COLUMNS = ("atr14", "atr100", "atr_pct", "vol_rank", "atr_ratio", "adx14",
                    "er48", "vr24", "acf1", "hurst_impl", "sma50", "sma200",
-                   "slope24", "dist_sma200", "ret100")
+                   "slope24", "dist_sma200", "ret100") + ROUTE_COLUMNS
 
 
 def wilder(values: pd.Series, period: int) -> pd.Series:
@@ -75,6 +68,22 @@ def adx_series(bars: pd.DataFrame, period: int = 14) -> pd.Series:
     return wilder(dx, period)
 
 
+def route_features(bars: pd.DataFrame, *, er_n: int = 24, vol_fast: int = 24,
+                   vol_slow: int = 120) -> pd.DataFrame:
+    """裁决三 G 的路由特征：er24、chg24、vol_ratio（只用已收盘 bar）。"""
+    close = bars["close"].astype("float64")
+    chg = close - close.shift(er_n)
+    path = close.diff().abs().rolling(er_n).sum()
+    ret = close.pct_change()
+    vol_f = ret.rolling(vol_fast).std()
+    vol_s = ret.rolling(vol_slow).std()
+    return pd.DataFrame({
+        "er24": (chg.abs() / path).where(path > 0),
+        "chg24": chg,
+        "vol_ratio": (vol_f / vol_s).where(vol_s > 0),
+    }, index=bars.index)[list(ROUTE_COLUMNS)]
+
+
 def compute_features(bars: pd.DataFrame, *, er_n: int = 48, vr_q: int = 24,
                      stat_window: int = 1500, rank_window: int = 4000) -> pd.DataFrame:
     """全部状态特征（index 与 bars 相同）。参数是窗口长度，均为因果量。"""
@@ -108,4 +117,6 @@ def compute_features(bars: pd.DataFrame, *, er_n: int = 48, vr_q: int = 24,
         "ret100": close / close.shift(100) - 1.0,
     }, index=bars.index)
     feats["hurst_impl"] = 0.5 + 0.5 * np.log2(vr.where(vr > 0))
+    for col, values in route_features(bars).items():
+        feats[col] = values
     return feats[list(FEATURE_COLUMNS)]

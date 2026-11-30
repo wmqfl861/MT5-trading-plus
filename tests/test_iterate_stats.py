@@ -1,51 +1,82 @@
-"""B2 迭代线：绩效指标与多重检验扣减（PSR/DSR 三口径、有效试次数）。"""
+"""B2 迭代线：绩效指标（逐 bar 表口径）、日净夏普差（裁决三 E 的开发段标准）、
+多重检验扣减（PSR / DSR 四口径、有效试次数）。"""
 import numpy as np
 import pandas as pd
 import pytest
 
-from mt5quant.research.iterate import evaluator, stats
+from mt5quant.research.iterate import stats
 from mt5quant.validation import stats as vstats
 
 
-def _res(seed, n=4000, drift=0.0):
+def _frame(seed, n=4000, drift=0.0, start="2020-01-01", freq="h") -> pd.DataFrame:
     rng = np.random.default_rng(seed)
     r = rng.normal(drift, 0.001, n)
     eq = 1.0 + np.cumsum(r)
-    return evaluator.SimResult(
-        time=pd.date_range("2020-01-01", periods=n, freq="h").to_numpy(), equity=eq,
-        ret=r, spread_cost=np.full(n, 1e-5), turnover=np.full(n, 2e-3),
-        position=np.ones(n), exposure=np.ones(n),
-        trades=pd.DataFrame({"pnl": [0.1, -0.05], "bars_held": [3, 5]}),
-        blocked_entries=0, unsized_entries=0, capped_entries=0)
+    times = pd.date_range(start, periods=n, freq=freq)
+    return pd.DataFrame({"time": times.to_numpy(), "ret": r, "equity": eq,
+                         "position": np.ones(n), "exposure": np.full(n, 0.5),
+                         "turnover": np.where(np.arange(n) % 100 == 0, 1.0, 0.0),
+                         "spread_cost": np.where(np.arange(n) % 100 == 0, 1e-4, 0.0),
+                         "slippage_cost": np.zeros(n)})
+
+
+def _trades(nets) -> pd.DataFrame:
+    return pd.DataFrame({"side": ["long"] * len(nets), "net": np.asarray(nets, dtype="float64"),
+                         "bars_held": [3] * len(nets)})
 
 
 def test_performance_totals_and_yearly_split():
-    res = _res(1)
-    p = stats.performance(res, bpy=6000.0)
-    assert p["total_return"] == pytest.approx(res.ret.sum())
-    assert p["gross_return_before_cost"] == pytest.approx(
-        res.ret.sum() + res.spread_cost.sum())
-    assert p["spread_cost_total"] == pytest.approx(4000e-5)
-    assert p["max_drawdown"] <= 0.0
-    assert p["trades"] == 2 and p["win_rate"] == 0.5 and p["avg_bars_held"] == 4.0
-    assert p["sharpe"] == pytest.approx(stats.annualized_sharpe(res.ret, 6000.0))
-    years = pd.to_datetime(pd.Series(res.time)).dt.year
-    assert sum(p["yearly"].values()) == pytest.approx(res.ret.sum())
+    f = _frame(1)
+    p = stats.performance(f, trades=_trades([0.1, -0.05]))
+    assert p["total_return"] == pytest.approx(f["ret"].sum())
+    assert p["gross_return_before_cost"] == pytest.approx(f["ret"].sum() + f["spread_cost"].sum())
+    assert p["spread_cost_total"] == pytest.approx(f["spread_cost"].sum())
+    assert p["max_drawdown"] <= 0.0 and p["mean_exposure"] == 0.5
+    assert p["sharpe"] == pytest.approx(stats.annualized_sharpe(f["ret"], p["bars_per_year"]))
+    assert p["daily_sharpe"] == pytest.approx(stats.daily_sharpe(stats.daily_returns(f)))
+    years = pd.to_datetime(pd.Series(f["time"])).dt.year
     assert set(p["yearly"]) == {str(y) for y in sorted(set(years))}
-    assert p["mean_exposure"] == 1.0 and p["turnover_annual"] > 0
-    assert p["capped_entries"] == 0 and p["capped_share"] == 0.0
+    assert sum(p["yearly"].values()) == pytest.approx(f["ret"].sum())
+    assert p["trades"] == 2 and p["win_rate"] == 0.5 and p["avg_bars_held"] == 3.0
+    assert p["expectancy_per_trade"] == pytest.approx(0.025)      # 账户货币 / 笔
+    assert p["profit_factor"] == pytest.approx(2.0)
+    assert p["turnover_annual"] > 0 and p["years"] > 0
+
+
+def test_performance_without_trades():
+    p = stats.performance(_frame(2))
+    assert p["trades"] == 0 and p["win_rate"] is None and p["net_total"] == 0.0
 
 
 def test_max_drawdown_counts_initial_equity_as_first_peak():
-    res = _res(2)
-    res.ret[:] = 0.0
-    res.ret[:3] = [-0.01, -0.01, 0.005]
-    res.equity = 1.0 + np.cumsum(res.ret)
-    p = stats.performance(res, bpy=6000.0)
-    assert p["max_drawdown"] == pytest.approx(-0.02)
+    f = _frame(3)
+    f["ret"] = 0.0
+    f.loc[:2, "ret"] = [-0.01, -0.01, 0.005]
+    f["equity"] = 1.0 + np.cumsum(f["ret"].to_numpy())
+    assert stats.performance(f)["max_drawdown"] == pytest.approx(-0.02)
 
 
-def test_annualized_sharpe_edge_cases():
+def test_daily_returns_sum_bars_per_calendar_day():
+    f = _frame(4, n=72, freq="h")
+    d = stats.daily_returns(f)
+    assert len(d) == 3 and d.index[0] == pd.Timestamp("2020-01-01")
+    np.testing.assert_allclose(d.to_numpy(), f["ret"].to_numpy().reshape(3, 24).sum(axis=1))
+
+
+def test_sharpe_difference_is_paired_on_a_common_calendar():
+    a = _frame(10, drift=0.0002)
+    b = _frame(11, drift=-0.0001)
+    d = stats.sharpe_difference(a, b)
+    assert d["days"] == len(stats.daily_returns(a))
+    assert d["difference"] == pytest.approx(d["sharpe_a"] - d["sharpe_b"]) and d["positive"]
+    assert stats.sharpe_difference(b, a)["positive"] is False
+    assert stats.sharpe_difference(a, a)["difference"] == pytest.approx(0.0)
+    short = _frame(12, n=1000)
+    d2 = stats.sharpe_difference(a, short)                       # 日历不同：取并集，缺的日子按 0
+    assert d2["days"] == len(stats.daily_returns(a).index.union(stats.daily_returns(short).index))
+
+
+def test_annualized_sharpe_and_bars_per_year_edge_cases():
     assert stats.annualized_sharpe([0.0, 0.0, 0.0], 6000.0) is None
     assert stats.annualized_sharpe([0.1], 6000.0) is None
     assert stats.bars_per_year(pd.date_range("2020-01-01", periods=5, freq="h")) is None
@@ -53,11 +84,11 @@ def test_annualized_sharpe_edge_cases():
         pytest.approx(3999 / (3999 / 24 / 365.25))
 
 
-def test_multiple_testing_reports_three_variants():
+def test_multiple_testing_reports_four_variants():
     rng = np.random.default_rng(0)
     rets = {f"a{i}": rng.normal(0.00002, 0.001, 5000) for i in range(4)}
     mt = stats.multiple_testing(rets, n_trials=4)
-    assert mt["n_trials"] == 4 and mt["n_oos_bars"] == 5000
+    assert mt["n_trials"] == 4 and mt["n_oos_bars"] == 5000 and "expected_max_sharpe_v0" not in mt
     for name, row in mt["per_trial"].items():
         r = rets[name]
         assert row["psr0"] == pytest.approx(vstats.deflated_sharpe_probability(
@@ -68,8 +99,7 @@ def test_multiple_testing_reports_three_variants():
         emp = [vstats.sharpe_per_interval(v) for v in rets.values()]
         assert row["dsr_emp"] == pytest.approx(vstats.deflated_sharpe_probability(
             r, n_trials=4, trial_sharpes=emp))
-        assert row["sharpe_per_bar"] == pytest.approx(vstats.sharpe_per_interval(r))
-        assert row["dsr_v0"] <= row["psr0"] and row["dsr_emp"] <= row["psr0"]  # 门槛抬高
+        assert row["dsr_v0"] <= row["psr0"] and row["dsr_emp"] <= row["psr0"]   # 门槛抬高
     assert mt["expected_max_sharpe_emp"] == pytest.approx(
         vstats.expected_max_sharpe(4, float(np.var(emp, ddof=1))))
 
