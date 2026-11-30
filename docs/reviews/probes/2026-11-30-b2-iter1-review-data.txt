@@ -1,0 +1,86 @@
+// B2 迭代线第一轮基础设施 独立评审 —— 探针输出：data
+// 内容：探针 A：合成库上对三段硬切的证伪尝试（A1–A7）+ 真实研究库的元数据核对与缺省装载（R，只读开发段）
+// 命令：python -B probe_data.py <评审临时目录> <研究库>
+// 解释器：<工作区>\.venv\Scripts\python.exe -B（PYTHONUTF8=1，工作目录 <工作树>）；输出文件最后写入 2026-11-30 12:26:13 UTC
+// 脱敏：研究库、评审临时目录、工作区、工作树的路径一律以占位符代替；meta.json 的值不打印。
+// 被评审对象：分支 b2-iteration @ aee36de（评审时工作树干净）
+
+B2 iter1 review — probe A (data-layer), synthetic store rows 26304 dev 7104 / holdout 17544 / lockbox 1656
+
+=== A1 缺省装载：只返回开发段，谓词下推发生在 Arrow 层 ===
+[PASS] 缺省 load_segments：行数 = 开发段、holdout=None
+[PASS] 开发段最后一根 = 留出起点前一根（恰在起点的 bar 被排除） —— 2023-10-23 23:00:00
+[PASS] pyarrow.read_table 返回的表（落成 DataFrame 之前）只有开发段的行 —— filters=[('time', '<', datetime.datetime(2023, 10, 24, 0, 0))], rows=7104, max(time)=2023-10-23 23:00:00
+[PASS] cutoff / holdout_start / 声明来源 —— ('bars:source_cutoff',)
+
+=== A2 绕过尝试一：直接调 load_frame(read_bound=cutoff)，不带台账 ===
+[发现 A-1] load_frame(read_bound=cutoff) 不要求 ledger/purpose：返回 24648 行，最后一根 2025-10-23 23:00:00——留出段（17544 行）被读出且没有任何留痕
+[PASS] 即使这样，锁箱段（≥ cutoff）的行仍一行不返回
+[PASS] read_bound 越过声明上界 1 小时 → LockboxError —— LockboxError: 请求读上界 2025-10-24T01:00:00 越过 XAUUSD/H1 的研究上界 2025-10-24T00:00:00——显式请求不做静默截断
+[PASS] read_bound 早于首根 bar → 读上界内没有 bar → 拒绝 —— ValueError: XAUUSD/H1 装载结果：读上界内没有 bar
+
+=== A3 绕过尝试二：改 meta.source_cutoff（唯一声明边界），库内无 lockbox.json ===
+[发现 A-2] meta.source_cutoff 被改成 2026-01-01 后：缺省装载不报错，holdout_start 随之变成 2024-01-01 00:00:00，开发段最后一根 2023-12-31 23:00:00，其中落在真实留出段 [2023-10-24, 2025-10-24) 的行 = 1656
+[PASS] （代码只认声明边界；单一声明被改写时无法自证）
+[发现 A-2] 同一篡改库 + 合法开关（带台账）：返回的留出段 17544 行里有 1656 行 在真实锁箱段（≥ 2025-10-24）
+[PASS] 两份声明并存且不一致（meta 2026-01-01 vs lockbox.json 2025-10-24）→ 拒绝 —— LockboxError: XAUUSD/H1 的声明研究上界冲突（fail-closed）：bars:source_cutoff=2026-01-01T00:00:00；lockbox=2025-10-24T00:00:00——分不清哪条是真边界，请先对齐 lockbox/source_cutoff/ext research_cutoff
+[PASS] 只有 lockbox.json 声明：同样只回开发段 —— ok
+[PASS] 没有任何声明边界 → 拒绝（X-03） —— LockboxError: XAUUSD/H1 未初始化：库内没有任何已声明的研究上界（lockbox cutoff / 导出 meta source_cutoff / ext manifest resear
+
+=== A4 绕过尝试三：time 列的类型 / 时区 / 单位 ===
+[已拒] tz-aware UTC, ns: 缺省装载抛 TypeError: Cannot compare tz-naive and tz-aware timestamps
+[已拒] tz-aware Asia/Tokyo, ns: 缺省装载抛 TypeError: Cannot compare tz-naive and tz-aware timestamps
+[已拒] tz-aware UTC, us: 缺省装载抛 TypeError: Cannot compare tz-naive and tz-aware timestamps
+[PASS] naive us: 缺省装载按 UTC 语义只回开发段 —— rows 7104
+[PASS] naive ms: 缺省装载按 UTC 语义只回开发段 —— rows 7104
+[已拒] int64 epoch ns: 缺省装载抛 LockboxError: XAUUSD/H1 meta.last_closed_time 不可解析：'1767222000000000'（fail-closed）
+[已拒] string: 缺省装载抛 ArrowNotImplementedError: Function 'less' has no kernel matching input types (large_string, timestamp[s])
+
+=== A5 数据形态：重复时间 / 乱序 / NaT / 页脚行数 ===
+[PASS] 重复时间 → 拒绝 —— ValueError: XAUUSD/H1 装载结果：time 须严格升序且无重复
+[PASS] 乱序时间 → 拒绝（不静默排序） —— ValueError: XAUUSD/H1 装载结果：time 须严格升序且无重复
+[观察 A-3] time = NaT 的行被谓词静默丢弃（缺省装载返回 7104 行 = 开发段行数，不报错；页脚行数 26304 与 meta.rows 一致所以撕裂检查也不响）
+[PASS] 页脚行数 ≠ meta.rows → 拒绝 —— StoreConsistencyError
+[PASS] 多行组文件（每 100 行一组）：仍只回开发段 —— ok
+[PASS] holdout_years 过大 → 开发段为空 → 拒绝 —— ValueError: XAUUSD/H1 装载结果：读上界内没有 bar
+[PASS] holdout_years=0 → 拒绝 —— ValueError
+[PASS] holdout_years=-1 → 拒绝 —— ValueError
+[PASS] holdout_years=True → 拒绝 —— ValueError
+[PASS] holdout_years=1.5 → 拒绝 —— ValueError
+[PASS] holdout_years='2' → 拒绝 —— ValueError
+
+=== A6 留出段开关：留痕顺序与 ledger 的强度 ===
+[PASS] holdout_access 记录在 load_frame 被调用之前已落盘 —— [('load_frame', Timestamp('2025-10-24 00:00:00'), True, 1)]
+[PASS] 开关打开：开发段 + 留出段 = cutoff 之前的全部行；锁箱段不返回
+[发现 A-4] include_holdout 只检查 ledger 有没有 append 方法：一个内存里的哑对象就能过闸，留出段照样返回；'带台账'是纪律约束，不是代码约束
+[PASS] 开关缺 ['ledger', 'purpose', 'reader'] → 拒绝 —— HoldoutAccessError
+[PASS] 开关缺 ['purpose', 'reader'] → 拒绝 —— HoldoutAccessError
+[PASS] 开关缺 ['reader'] → 拒绝 —— HoldoutAccessError
+[PASS] 开关缺 ['purpose'] → 拒绝 —— HoldoutAccessError
+[PASS] 开关缺 ['ledger'] → 拒绝 —— HoldoutAccessError
+[PASS] 给了真 ledger 但缺 purpose/reader → 拒绝，且不留半条记录 —— HoldoutAccessError
+[PASS] 失败的尝试没有在台账里留下记录 —— 1
+[PASS] 小写周期名（内部转大写） —— ok
+
+=== A7 qualified_start 之后 ===
+[PASS] 资格起点筛选只能减少行；max(time) 仍早于留出起点 —— start 2023-01-01 00:00:00
+[读码] run_round 里 load_segments 之后不再有任何行情读取（只有 sessions.toml、costs/spread_model.json、点差模型是 tick 统计不是 bar）；qualified_start 只看行数，不看价格
+
+=== R 真实研究库：只做元数据核对与缺省装载（开发段） ===
+   resolve_bound: 2025-10-24 00:00:00 ('bars:source_cutoff', 'ext:histdata')
+   meta.json 的键: ['data_sha256', 'exported_at_utc', 'first_time', 'last_closed_time', 'login', 'rows', 'server', 'source_cutoff', 'source_root', 'symbol', 'timeframe', 'updated_at_utc'] （值不打印）
+   time 列类型: timestamp[ns] | 列: ['time', 'open', 'high', 'low', 'close', 'tick_volume', 'spread', 'real_volume']
+   页脚行数: 52146 | 行组数: 1 | meta.rows: 52146
+[PASS] 页脚行数 = meta.rows
+   meta.source_cutoff: 2025-10-24T00:00:00 | last_closed_time: 2025-10-23T23:00:00 | first_time: 2014-01-14T00:00:00
+   全库各序列 meta.source_cutoff 的取值: {'2025-10-24T00:00:00': 84, '<缺>': 2}
+   声明不是 2025-10-24T00:00:00 的序列（'<缺>'）: ['USDJPY/D1', 'USDJPY/H1']
+[PASS] 没有任何序列声明更晚的 source_cutoff（缺声明的序列在 effective_research_bound 处被拒，读不出来） —— later=[]
+[PASS] 缺 source_cutoff 的序列 USDJPY/D1 → resolve_bound 拒绝 —— LockboxError: USDJPY/D1 未初始化：库内没有任何已声明的研究上界（lockbox cutoff / 导出 meta source_cutoff /
+   lockbox.json 存在: False
+   ext/<来源>/XAUUSD/H1 目录: [('histdata', ['data.parquet', 'manifest.json'])]
+   缺省装载：40302 行，首根 2014-01-14 00:00:00，末根 2023-10-23 23:00:00；holdout=None
+[PASS] 真实库缺省装载：末根早于留出起点，留出段未读 —— holdout_start 2023-10-24 00:00:00
+   逐年 bar 数: {2014: 302, 2015: 312, 2016: 310, 2017: 4988, 2018: 5834, 2019: 5937, 2020: 5973, 2021: 5940, 2022: 5912, 2023: 4794} 剔除 [2014, 2015, 2016]
+
+SUMMARY: fail=0

@@ -1,0 +1,51 @@
+// B2 迭代线第一轮基础设施 独立评审 —— 探针输出：mutants
+// 内容：16 处内存变异（被评审模块导入时做字符串替换，不写文件；每个变异对相关测试文件逐个起进程，第一个杀掉它的文件之后不再跑其余文件）
+// 命令：python -B mutations.py <评审临时目录>
+// 解释器：<工作区>\.venv\Scripts\python.exe -B（PYTHONUTF8=1，工作目录 <工作树>）；输出文件最后写入 2026-11-30 12:47:28 UTC
+// 脱敏：研究库、评审临时目录、工作区、工作树的路径一律以占位符代替；meta.json 的值不打印。
+// 被评审对象：分支 b2-iteration @ aee36de（评审时工作树干净）
+
+B2 iter1 review — mutations（内存里改被评审模块的源码，不改文件；一次一个 pytest 进程）
+M01 [评估器] 信号 bar 改成成交 bar 自己的信号（同根收盘信号同根开盘成交 = 未来函数）
+   KILLED by test_iterate_evaluator.py: 11 failed, 8 passed in 2.39s (3.9s)
+      变红的用例：test_entry_banned_bar_defers_entry_and_exits_are_never_blocked、test_entry_bar_is_subject_to_intrabar_stop_but_not_gap_check、test_gap_through_stop_fills_at_open_and_gap_through_tp_at_level、test_immediate_reentry_after_protective_exit、test_long_stop_triggers_on_bid_low_and_fills_at_level、test_long_take_profit_triggers_on_bid_high、test_position_sizing_risk_fraction_and_leverage_cap、test_reversal_closes_then_opens_in_the_same_open…
+M02 [评估器] 多头同根止损止盈都及时改成止盈优先
+   KILLED by test_iterate_evaluator.py: 1 failed, 18 passed in 2.42s (4.1s)
+      变红的用例：test_same_bar_stop_and_tp_gives_stop_priority
+M03 [评估器] 跳空穿止损按止损价位成交（不再按更差的开盘价）
+   KILLED by test_iterate_evaluator.py: 1 failed, 18 passed in 2.29s (3.8s)
+      变红的用例：test_gap_through_stop_fills_at_open_and_gap_through_tp_at_level
+M04 [评估器] 盘中止损止盈的触发判定去掉 ± 半点差（不再按 Bid/Ask 触发）
+   SURVIVED —— 相关文件全部通过：test_iterate_evaluator.py 19 passed in 2.56s (4.0s)；test_iterate_walkforward.py 7 passed in 9.42s (11.0s)；test_iterate_runner.py 3 passed in 9.10s (10.8s)；test_iterate_stats.py 6 passed in 2.44s (4.1s)
+M05 [评估器] 收盘估值不计半个点差（持仓按中间价估值，不是可变现价）
+   SURVIVED —— 相关文件全部通过：test_iterate_evaluator.py 19 passed in 2.58s (4.1s)；test_iterate_walkforward.py 7 passed in 9.29s (10.9s)；test_iterate_runner.py 3 passed in 8.84s (10.5s)；test_iterate_stats.py 6 passed in 2.24s (3.8s)
+M06 [评估器] 出场腿不计点差成本
+   KILLED by test_iterate_evaluator.py: 4 failed, 15 passed in 2.38s (3.9s)
+      变红的用例：test_long_stop_triggers_on_bid_low_and_fills_at_level、test_round_trip_spread_cost_matches_engine_a_on_flat_prices、test_signal_fills_at_next_open_with_half_spread_on_each_leg、test_slippage_is_an_adverse_addon_per_leg
+M07 [评估器] 点差按 UTC 小时取，不按纽约本地小时
+   KILLED by test_iterate_evaluator.py: 1 failed, 18 passed in 2.55s (4.1s)
+      变红的用例：test_spread_table_uses_new_york_hour_with_max_fallback
+M08 [评估器] 止损止盈价位改用成交 bar 的 ATR14（用到成交 bar 的高低收 = 未来函数）
+   SURVIVED —— 相关文件全部通过：test_iterate_evaluator.py 19 passed in 2.42s (4.0s)；test_iterate_walkforward.py 7 passed in 10.36s (12.0s)；test_iterate_runner.py 3 passed in 9.54s (11.1s)；test_iterate_stats.py 6 passed in 2.28s (3.7s)
+M09 [评估器] 定仓风险距离改用成交 bar 的（用到成交 bar 的收盘 = 未来函数）
+   SURVIVED —— 相关文件全部通过：test_iterate_evaluator.py 19 passed in 2.45s (4.0s)；test_iterate_walkforward.py 7 passed in 9.32s (10.9s)；test_iterate_runner.py 3 passed in 8.97s (10.5s)；test_iterate_stats.py 6 passed in 2.40s (3.9s)
+M10 [评估器] spread_table 忽略 stat 参数，median 口径也返回 p90
+   SURVIVED —— 相关文件全部通过：test_iterate_evaluator.py 19 passed in 2.38s (3.9s)；test_iterate_walkforward.py 7 passed in 9.68s (11.4s)；test_iterate_runner.py 3 passed in 9.11s (10.8s)；test_iterate_stats.py 6 passed in 2.45s (4.0s)
+M11 [滚动评估] 打分窗口整体后移 500 根：训练窗最后 500 根换成测试窗最前 500 根（泄漏）
+   SURVIVED —— 相关文件全部通过：test_iterate_walkforward.py 7 passed in 10.03s (11.6s)；test_iterate_runner.py 3 passed in 9.32s (10.9s)
+M12 [滚动评估] 拼接时用下一根 bar 的状态（未来函数）
+   KILLED by test_iterate_walkforward.py: 1 failed, 6 passed in 9.61s (11.2s)
+      变红的用例：test_static_map_is_fixed_and_oos_uses_mapped_strategies
+M13 [编排] '中位点差'敏感性其实跑的是 p90
+   SURVIVED —— 相关文件全部通过：test_iterate_runner.py 3 passed in 9.07s (10.8s)
+M14 [特征] 距均线位置改用下一根 bar 的收盘（未来函数）
+   KILLED by test_iterate_features.py: 3 failed, 38 passed in 4.86s (6.4s)
+      变红的用例：test_features_are_truncation_invariant、test_features_do_not_depend_on_future_bars、test_regime_codes_follow_documented_rules
+M15 [数据] 去掉谓词下推，全表读进来（只剩读后断言这一道防线）
+   KILLED by test_iterate_data.py: 6 failed, 9 passed in 3.48s (5.1s)
+      变红的用例：test_default_load_returns_only_dev_segment、test_explicit_read_bound_beyond_declared_is_refused、test_holdout_access_is_logged_before_data_is_returned、test_loaded_dev_frame_is_identical_to_source_dev_rows、test_lockbox_json_alone_bounds_the_store、test_rows_at_or_after_cutoff_never_leak_even_with_holdout_switch
+M16 [台账] 预算差一（允许 max_trials + 1 条）
+   KILLED by test_iterate_ledger.py: 1 failed, 5 passed in 2.45s (4.3s)
+      变红的用例：test_trial_budget_is_enforced_but_other_kinds_still_append
+
+合计 16 处：被杀 9，存活 7（M04, M05, M08, M09, M10, M11, M13）

@@ -1,0 +1,56 @@
+// B2 迭代线第一轮基础设施 独立评审 —— 探针输出：ledger
+// 内容：探针 D：台账哈希链的篡改实验（在副本上）、预算、留痕顺序 + 卫生扫描（研究库 meta.json 的 server/login/source_root 真实值到提交文件里找，只印命中数）
+// 命令：python -B probe_ledger.py <评审临时目录> <研究库>
+// 解释器：<工作区>\.venv\Scripts\python.exe -B（PYTHONUTF8=1，工作目录 <工作树>）；输出文件最后写入 2026-11-30 13:00:23 UTC
+// 脱敏：研究库、评审临时目录、工作区、工作树的路径一律以占位符代替；meta.json 的值不打印。
+// 被评审对象：分支 b2-iteration @ aee36de（评审时工作树干净）
+
+B2 iter1 review — probe D (ledger + hygiene)
+已提交台账：77 行，sha256(文件) = cd809b1d19f6e9ecbf7b2eb9eeea81bb749d572230cbaaeb54b958b0e02737a1
+  kinds = {'observed_in_sample': 3, 'trial': 74}；链头（seq 77 的 row_hash）= 6c717bdc38374642cbba39c69bb23e25c97a34570f27a37745d7832af0ceb9ab
+[PASS] 独立实现核对哈希链：77 行、3 + 74
+[PASS] TrialLedger 打开已提交台账即核对通过；缺省预算 200 下剩 126 —— ok: 126
+[PASS] 打开已提交台账没有改动文件（只读核对）
+
+=== D2 篡改实验（副本）===
+[检出] a 改写第 10 行的一个指标值（保留旧哈希）：LedgerTamperedError
+[未检出] b 删掉最后 1 行（seq 77）：打开成功，verify()=76，trial 行数 74
+[未检出] c 删掉最后 38 行（seq 40–77：3 倍口径的全部试次与复现记录）：打开成功，verify()=39，trial 行数 37
+[检出] d 删掉中间一行（seq 21）：LedgerTamperedError
+[检出] e 交换相邻两行（seq 31、32）：LedgerTamperedError
+[未检出] f 改第 10 行的指标值，并从该行起重算哈希链：打开成功，verify()=77，trial 行数 74
+[未检出] g 把 seq 40–76 的 kind 由 trial 改成 observed_in_sample 并重算链：打开成功，verify()=77，trial 行数 37
+[未检出] h 整份换成一本全新的、自洽的 2 行台账：打开成功，verify()=2，trial 行数 1
+[发现 D-1] g 之后 verify()=77，count('trial')=37，缺省预算下 remaining()=163——预算按 kind 计数，改 kind 就能腾出预算
+[结论] 哈希链能抓住'局部改动'（a、d、e），抓不住'尾部截断'（b、c）和'知道算法的人整段重算'（f、g、h）。后三类只能靠链外的锚发现：本记录写下已提交台账的链头哈希与文件 sha256（见上），之后核对 verify() 的行数与链头即可
+
+=== D3 预算 ===
+[观察 D-2] max_trials 是构造参数，台账文件里不存上限：传 10**6 就有 10**6 的额度（remaining()=1000000）；脚本有 --max-trials 开关。'硬上限'是调用方给的，不是台账自己的
+[观察 D-3] max_trials=2.7 → ok，上限被 int() 成 2
+[观察 D-3] max_trials=True → ok，上限被 int() 成 1
+[PASS] max_trials=0：第一条 trial 即拒绝 —— TrialBudgetExceededError
+[PASS] 预算为 0 时 observed_in_sample 仍可写（看过就算看过）
+[PASS] 第 4 条被拒且台账里只有 3 条 trial（没有半行） —— TrialBudgetExceededError
+[PASS] 指标里有 NaN → 拒绝写入（allow_nan=False） —— ValueError
+[观察 D-4] 台账不清洗记录内容：调用方把路径放进 note/config/metrics 就会原样落盘（现在的 runner 没有这么做；靠 test_ledger_never_stores_caller_paths 这类断言守）
+[PASS] 半行（撕裂写）→ 重新打开即抛 —— JSONDecodeError
+
+=== D4 已提交台账的留痕顺序 ===
+   seq  1 2026-11-30T11:42:02+00:00 code_version={'branch': 'b2-iteration', 'commit': '8f6781b2b68840b86586548a0bd13da4ac87b660', 'dirty': False} metrics_seen=['oos_total_return', 'oos_ann_return']… note=b2-iter1：开发段内的滚动样本外结果一律视为样本内…
+   seq 39 2026-11-30T11:47:17+00:00 code_version={'branch': 'b2-iteration', 'commit': 'f5295c81cf3e3029d5e48ad0e9e5e25b2d6301ea', 'dirty': True} metrics_seen=['oos_total_return', 'oos_ann_return']… note=b2-iter1/max_leverage_3：开发段内…
+   seq 77 2026-11-30T11:49:50+00:00 code_version={'branch': 'b2-iteration', 'commit': 'f5295c81cf3e3029d5e48ad0e9e5e25b2d6301ea', 'dirty': True} metrics_seen=['reproducibility_check', 'capped_entry_share']… note=复现检查：用同一配置（名义敞口上限 1 倍）在工作树外的…
+[PASS] 两轮各有一条 observed_in_sample 在该轮第一条 trial 之前（seq 1 < 2…38；seq 39 < 40…76）
+[观察 D-5] 复现重看有记（seq 77，metrics_seen=['reproducibility_check', 'capped_entry_share']），但写在全部 trial 之后：最后一条 3 倍口径 trial 是 seq 76（2026-11-30T11:48:34+00:00），seq 77 是 2026-11-30T11:49:50+00:00，相隔 76 秒——主台账里这条是事后补记（复现那次跑的是临时台账，先写后算发生在临时台账里，已删）
+[观察 D-6] code_version.dirty：[(1, '8f6781b', False), (39, 'f5295c8', True), (77, 'f5295c8', True)]。seq 39 与 seq 77 是 dirty=True——git_version 用 git status --porcelain，未跟踪的输出文件也算脏；当时未跟踪的是 docs/research/b2/ 下的台账与汇总（源码 mtime 都早于提交），但台账本身分不出'有未跟踪输出'和'改了源码'
+
+=== H 卫生：账号 / 服务器 / 本机路径有没有进提交的文件 ===
+   研究库 meta.json 里参与比对的字段： ['login', 'login:digits', 'server', 'source_root', 'source_root:tail'] （值与长度都不打印）
+   扫描文件数 23（分支新增的全部文件）+ 3 条提交说明；命中合计 0
+[PASS] server / login / source_root 的真实值与通用路径模式在提交的文件和提交说明里都是 0 命中
+   报告提到 '主库' 2 次
+   报告提到 '主工作区' 0 次
+   报告提到 'data_research' 2 次
+   报告提到 'spread_model.json' 1 次
+   报告提到 'lockbox.json' 3 次
+
+SUMMARY: fail=0
