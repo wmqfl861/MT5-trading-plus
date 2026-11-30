@@ -1,0 +1,25 @@
+# T223 独立评审：被评审分支上相关测试文件的原始输出（评审记录：docs/reviews/2026-11-30-t223-review.md §1）
+# 工作树：<被评审工作树>（分支 t223-startup-anomalies，HEAD e0ac7ee）。
+# 每个文件单独一个 pytest 进程，四个文件串行（一次只有一个 pytest 进程）。
+# 命令（cd <被评审工作树>；环境变量 PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1）：
+#   <主工作区>\.venv\Scripts\python.exe -m pytest <下面的文件名> -q -p no:cacheprovider --tb=short
+# 每段以 "#####" 行开始，写着文件名和 pytest 的起止时刻（UTC，取自系统时钟）、退出码；
+# 段内是 stdout 与 stderr 合并后的原文，未动（这些输出里没有本机路径）。
+##### tests/test_formal_alert_classification_guard.py  start 2026-11-30T01:46:36Z  end 2026-11-30T01:46:40Z  rc=0
+......                                                                   [100%]
+6 passed in 2.87s
+
+##### tests/test_t180_formal_evidence.py  start 2026-11-30T01:46:40Z  end 2026-11-30T01:47:03Z  rc=0
+..........                                                               [100%]
+10 passed in 21.45s
+
+##### tests/test_demo_check.py  start 2026-11-30T01:47:03Z  end 2026-11-30T01:47:11Z  rc=0
+...........................................                              [100%]
+43 passed in 6.31s
+
+##### tests/test_demo_formal_window.py  start 2026-11-30T01:47:11Z  end 2026-11-30T01:54:16Z  rc=0
+........................................................................ [ 40%]
+........................................................................ [ 81%]
+.................................                                        [100%]
+177 passed in 422.32s (0:07:02)
+

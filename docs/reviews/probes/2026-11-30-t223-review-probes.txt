@@ -1,0 +1,30 @@
+# T223 独立评审：两个只读探针的输出（评审记录：docs/reviews/2026-11-30-t223-review.md §4 的 R1、S1）
+# 做法：不是 pytest。一个小脚本经 importlib 加载被评审工作树的 tests/test_demo_formal_window.py，
+#   用它自己的夹具（build_evidence、stagger_role_starts、deploy_today、formal）在 <评审临时目录> 下合成证据，
+#   再由 formal() 起子进程跑 <工作树> 里真实的 scripts/demo_check.py（--accept --formal-window 加四个显式路径）。
+#   只打印退出码和含"启动期异常""invalid_evidence""窗口内异常""mechanical_checks"的行。
+#   脚本开头装了一个元路径守卫，对 MetaTrader5 的 import 在找到模块之前就拒绝并计数；结尾打印的次数是 0。
+# P1 部署当天（完成时刻挪到现在、日历只留今天），三种 alerts.log：
+#   A 文件在、没有启动期异常；B 文件删掉（还没有写过任何告警的形态）；C 文件在、内容为空。
+# P2 日中完成（完成时刻 C = 窗口第一天的 10:00），在 C−5 秒、恰好 C、C+1 小时各放一条 RISK_HEALTH：
+#   看每一条在整份输出里出现几次（"启动期异常"一行逐条列出的只有算作启动期异常的那几条）。
+# 运行时刻：见 P1 输出里区间的终点（那一次的观测时刻，系统时钟 UTC）。输出原文，未动。
+--- P1-A deployment day, alerts.log present, no startup anomaly: rc=2
+    mechanical_checks_passed=false
+    invalid_evidence=calendar.window_not_started
+    [满足] 启动期异常（最早角色启动时刻 → 部署完成时刻）：[2026-11-11T23:59:40Z, 2026-11-30T02:11:28.699035Z) 内无启动期异常类告警（读到但不计：2026-11-12 01:00:00 RISK_HALT；2026-11-12 02:00:00 HEARTBEAT_TIMEOUT；2026-11-12 03:00:00 RECONCILE_MISMATCH；2026-11-12 04:00:00 RISK_REJECT）
+--- P1-B deployment day, alerts.log absent: rc=2
+    mechanical_checks_passed=false
+    invalid_evidence=alerts.unreadable
+--- P1-C deployment day, alerts.log present but empty: rc=2
+    mechanical_checks_passed=false
+    invalid_evidence=calendar.window_not_started
+    [满足] 启动期异常（最早角色启动时刻 → 部署完成时刻）：[2026-11-11T23:59:40Z, 2026-11-30T02:11:28.699035Z) 内无启动期异常类告警
+--- P2 completion mid-day; RISK_HEALTH at C-5s, C, C+1h: rc=1
+    mechanical_checks_passed=false
+    [不满足] 启动期异常（最早角色启动时刻 → 部署完成时刻）：[2026-11-11T23:59:55Z, 2026-11-12T10:00:00Z) 内 1 条：2026-11-12 09:59:55 RISK_HEALTH
+    listings of the alert at C-5s (09:59:55) in the whole output: 1
+    listings of the alert at C (10:00:00) in the whole output: 0
+    listings of the alert at C+1h (11:00:00) in the whole output: 0
+    lines with 窗口内异常 in the output: 0
+MetaTrader5 import attempts: 0
