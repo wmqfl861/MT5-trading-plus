@@ -1,0 +1,88 @@
+.........FFF                                                             [100%]
+================================== FAILURES ===================================
+_ test_t223_reject_counts_only_when_risk_health_is_the_reason_code[risk_gate_error: KeyError: 'risk_health'] _
+tests\test_demo_formal_window.py:1604: in test_t223_reject_counts_only_when_risk_health_is_the_reason_code
+    out = assert_result(formal(tmp_path), 3)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T02:41:15.042313Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [不满足] 启动期异常（最早角色启动时刻 → 部署完成时刻）：[2026-11-11T23:59:40Z, 2026-11-12T00:00:00Z) 内 1 条：2026-11-11 23:59:51 RISK_REJECT
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 1 == 3
+E    +  where 1 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_t223_reject_counts_only_when_risk_health_is_the_reason_code[forbidden_session \u6362\u65e5\u7a97\u7981\u6b62\u5f00\u4ed3\uff08\u63a2\u9488\u5907\u6ce8 risk_health\uff09] _
+tests\test_demo_formal_window.py:1604: in test_t223_reject_counts_only_when_risk_health_is_the_reason_code
+    out = assert_result(formal(tmp_path), 3)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     正式窗口机械预检 [S,T]=[2026-11-12T00:00:00Z,2026-11-30T02:41:17.936729Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [不满足] 启动期异常（最早角色启动时刻 → 部署完成时刻）：[2026-11-11T23:59:40Z, 2026-11-12T00:00:00Z) 内 1 条：2026-11-11 23:59:51 RISK_REJECT
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-12 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-12 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-12 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-12 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 1 == 3
+E    +  where 1 = CompletedProcess(args=['<主工作区>\\.venv\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-26 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_t223_real_gate_risk_health_rejection_is_recognized_by_its_reason_code __
+tests\test_demo_formal_window.py:1648: in test_t223_real_gate_risk_health_rejection_is_recognized_by_its_reason_code
+    assert mod._startup_anomaly(Alert(now, "RISK_REJECT", elsewhere)) is False
+E   assert True is False
+E    +  where True = <function _startup_anomaly at 0x000002CB996EE340>(Alert(time=datetime.datetime(2026, 11, 30, 0, 0, 52), kind='RISK_REJECT', message="magic 902601 XAUUSD|H1|2026-11-30T00:00:00：risk_gate_error: KeyError: 'risk_health'"))
+E    +    where <function _startup_anomaly at 0x000002CB996EE340> = <module 'formal_checker' from '<工作树>\\scripts\\demo_check.py'>._startup_anomaly
+E    +    and   Alert(time=datetime.datetime(2026, 11, 30, 0, 0, 52), kind='RISK_REJECT', message="magic 902601 XAUUSD|H1|2026-11-30T00:00:00：risk_gate_error: KeyError: 'risk_health'") = <class 'mt5live.monitor.Alert'>(datetime.datetime(2026, 11, 30, 0, 0, 52), 'RISK_REJECT', "magic 902601 XAUUSD|H1|2026-11-30T00:00:00：risk_gate_error: KeyError: 'risk_health'")
+=========================== short test summary info ===========================
+FAILED tests/test_demo_formal_window.py::test_t223_reject_counts_only_when_risk_health_is_the_reason_code[risk_gate_error: KeyError: 'risk_health']
+FAILED tests/test_demo_formal_window.py::test_t223_reject_counts_only_when_risk_health_is_the_reason_code[forbidden_session \u6362\u65e5\u7a97\u7981\u6b62\u5f00\u4ed3\uff08\u63a2\u9488\u5907\u6ce8 risk_health\uff09]
+FAILED tests/test_demo_formal_window.py::test_t223_real_gate_risk_health_rejection_is_recognized_by_its_reason_code
+3 failed, 9 passed, 177 deselected in 17.23s

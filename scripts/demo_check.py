@@ -1302,8 +1302,23 @@ def formal_recorded_degradation(ctx):
 # 启动段里的 RISK_REJECT 按原因归属：闸门因独立风控不可用而拒单（原因码
 # risk_health，RISK_HEALTH 的下游记录）算启动期异常；换日禁入 forbidden_session
 # 等 D97 的口径照旧不算，也不计演练次数。
-STARTUP_REJECT_ANOMALY_MARK = "risk_health"
+# 评审 S5：原因码要认位置，不做子串匹配。执行器 alert_reject 写的 RISK_REJECT 是
+# "magic <n> <decision_id>：<原因>"，gate.py 写的这条原因是
+# "risk_health: <原因>; independent monitor unavailable"——原因码是 decision_id
+# 后面那个全角冒号之后的第一个词（decision_id 由 runner.py 拼成
+# "{symbol}|{TF}|{bar_close_iso}"，里面没有全角冒号）。只认这个位置上的
+# risk_health；消息别处出现这个词（risk_gate_error 的异常文本、备注）不算。
+# tests/test_demo_formal_window.py 里有驱动真实 RiskGate 和 alert_reject 的格式守卫。
+STARTUP_REJECT_ANOMALY_CODE = "risk_health"
 STARTUP_CHECK_NAME = "启动期异常（最早角色启动时刻 → 部署完成时刻）"
+_REJECT_REASON_CODE_RE = re.compile(r"[^：]*：\s*([A-Za-z_][A-Za-z_0-9]*)")
+
+
+def _reject_reason_code(message):
+    """RISK_REJECT 消息里的原因码（alert_reject：magic <n> <decision_id>：<原因码>: …）；
+    消息里没有"…：<词>"这个形态的返回空串。"""
+    match = _REJECT_REASON_CODE_RE.match(message)
+    return match[1] if match else ""
 
 
 def _startup_anomaly(alert, restarts=(), non_trading_days=frozenset()):
@@ -1312,11 +1327,11 @@ def _startup_anomaly(alert, restarts=(), non_trading_days=frozenset()):
 
     - FORMAL_ANOMALY_ALERTS 里的种类、退出类 DISCONNECTED 算；按消息与日历改判
       为记录类的照旧不算（同"窗口内异常"的口径）；
-    - RISK_REJECT 列在演练类不足以证明发生过演练：原因是 risk_health 的算；
+    - RISK_REJECT 列在演练类不足以证明发生过演练：原因码是 risk_health 的算；
      其余原因不算，也不计演练次数；
     - 其余演练类、记录类不算。"""
     if alert.kind == "RISK_REJECT":
-        return STARTUP_REJECT_ANOMALY_MARK in alert.message
+        return _reject_reason_code(alert.message) == STARTUP_REJECT_ANOMALY_CODE
     return ((alert.kind in FORMAL_ANOMALY_ALERTS
              or (alert.kind == "DISCONNECTED" and DISCONNECT_EXIT_MARK in alert.message))
             and not _alert_is_recorded_class(alert, restarts, non_trading_days))

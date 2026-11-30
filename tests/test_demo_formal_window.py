@@ -1521,3 +1521,128 @@ def test_t223_unverifiable_evidence_on_deployment_day_is_still_two(tmp_path, vic
         with (f.live / "alerts.log").open("a", encoding="utf-8") as out:
             out.write("not a row\n")
     assert_result(formal(tmp_path), 2, code)
+
+
+# ---- T223 独立评审（docs/reviews/2026-11-30-t223-review.md）之后补的用例：R1、S2、S5 ----
+
+
+@pytest.mark.parametrize("state, code", [("missing", "alerts.unreadable"),
+                                        ("empty", "calendar.window_not_started")])
+def test_t223_alerts_log_absent_on_deployment_day_is_unreadable_not_satisfied(tmp_path, state, code):
+    """评审 R1。alerts.log 只在写第一条告警时创建（monitor.append_alert 以追加方式打开，
+    没有别的创建点）。部署当天它还不存在时，严格读取器报 alerts.unreadable、退出 2：
+    既没有"窗口未开始"那一行，也看不到启动期这一项。行为保留（fail-closed），这里钉住。
+    对照：文件在而内容为空，才按"没有告警"输出这一项。"""
+    f = build_evidence(tmp_path)
+    deploy_today(f)
+    if state == "missing":
+        (f.live / "alerts.log").unlink()
+    else:
+        (f.live / "alerts.log").write_text("", encoding="utf-8")
+    out = assert_result(formal(tmp_path), 2, code)
+    assert ("启动期异常" in out) is (state == "empty"), out
+    assert ("calendar.window_not_started" in out) is (state == "empty"), out
+
+
+@pytest.mark.parametrize("error, anomaly", [
+    ("NotConnectedError", False),     # 连接类：按消息改判为记录类
+    ("TimeoutError", True),           # 非连接类：照旧是异常
+])
+def test_t223_recorded_class_broker_unavailable_at_startup_is_not_anomaly(tmp_path, error, anomaly):
+    """评审 S2（变异 M12）。"按消息改判为记录类的不算"在启动段同样成立：连接类
+    BROKER_UNAVAILABLE 读到但不计；非连接类的照旧算启动期异常。"""
+    f = build_evidence(tmp_path)
+    stagger_role_starts(f, T223_LEAD)
+    when = f.start - timedelta(seconds=9)
+    prepend_alerts(f, [(when, "BROKER_UNAVAILABLE",
+                        f"magic {MAGICS[0]} 券商持仓查询失败（{error}: synthetic）"
+                        "——fail-closed：本轮不开新仓、不清空未决出场，状态原样保留")])
+    out = assert_result(formal(tmp_path), 1 if anomaly else 3)
+    assert ("[不满足] 启动期异常" in out) is anomaly, out
+    assert f"{when} BROKER_UNAVAILABLE" in startup_line(out), out
+
+
+@pytest.mark.parametrize("restart, non_trading, anomaly", [
+    (None, False, True), ("risk", False, True), (None, True, True),
+    ("reconcile", True, True), ("risk", True, False)])
+def test_t223_rc78_exit_alert_in_startup_segment_follows_calendar_and_restart(restart, non_trading, anomaly):
+    """评审 S2 的后半（变异 M12）。rc=78 退出告警落在启动段：交易日，或非交易日但没有
+    同组件 600 秒内的 supervisor 重启行 → 算启动期异常；非交易日且有 → 记录类，不算。
+    这形态在真实部署里几乎凑不出来（退出前要先连续断线 15 分钟，启动段只有几十秒），
+    夹具里也凑不出"完成时刻在非交易日"，所以不经 CLI，直接给启动期这一项一份带重启行
+    和日历的窗口。"""
+    from mt5live.monitor import Alert
+    mod = checker()
+    saturday = datetime(2026, 11, 28, 23, 59, 50)             # 周六，完成时刻前 10 秒
+    completed = datetime(2026, 11, 29, 0, 0, 0)
+    rows = () if restart is None else (dict(
+        utc=iso(completed + timedelta(seconds=5)), component=restart, reason_code="process_missing",
+        old_pid=100, new_pid=300, deployment_sha=SHA),)
+    window = mod.FormalWindow(
+        SHA, {}, completed, completed + timedelta(hours=1), (), (), {}, restart_rows=rows,
+        non_trading_days=frozenset({saturday.date()}) if non_trading else frozenset(),
+        startup_bounds=(saturday - timedelta(seconds=10), completed))
+    ctx = dict(formal_window=window, startup_alerts=[Alert(saturday, "DISCONNECTED", EXIT_78_MSG)])
+    check = mod.formal_startup_anomalies(ctx)
+    assert check.ok is (not anomaly), check.detail
+
+
+@pytest.mark.parametrize("reason", [
+    "risk_gate_error: KeyError: 'risk_health'",                 # 执行器的 risk_gate_error: <异常类型>: <异常文本>
+    "forbidden_session 换日窗禁止开仓（探针备注 risk_health）",
+])
+def test_t223_reject_counts_only_when_risk_health_is_the_reason_code(tmp_path, reason):
+    """评审 S5 的父提交红测。执行器 alert_reject 写的 RISK_REJECT 是
+    "magic <n> <decision_id>：<原因>"，原因码是 decision_id 后面那个全角冒号之后的第一个词。
+    risk_health 出现在消息别处——别的例外的异常文本、备注里——不算启动期异常；
+    上一版是子串匹配，这两种都误判成 1。"""
+    f = build_evidence(tmp_path)
+    stagger_role_starts(f, T223_LEAD)
+    when = f.start - timedelta(seconds=9)
+    prepend_alerts(f, [(when, "RISK_REJECT",
+                        f"magic {MAGICS[0]} XAUUSD|M15|{when:%Y-%m-%dT%H:%M:%S}：{reason}")])
+    out = assert_result(formal(tmp_path), 3)
+    assert startup_line(out).startswith("[满足]"), out
+    assert "RISK_REJECT" in startup_line(out), out        # 读到但不计
+
+
+T223_RISK_TEXT = '''version = 1
+symbols = ["XAUUSD"]
+max_lots_per_order = 0.50
+max_positions_per_symbol = 3
+max_usd_exposure = 100000.0
+max_orders_per_minute = 6
+daily_loss_cap_usd = 500.0
+'''
+
+
+def test_t223_real_gate_risk_health_rejection_is_recognized_by_its_reason_code(tmp_path):
+    """评审 S5 的格式守卫：驱动真的 RiskGate（独立风控的心跳还没有）拒单，再由真的
+    alert_reject 写 RISK_REJECT，检查器读回去必须认得出——原因码锚定不能漏掉生产端的
+    真实字形，生产端一变这条就红。闸门在这一步之前不碰账户和行情，两者给 None。"""
+    from mt5live.gate import RiskGate, alert_reject
+    from mt5live.monitor import Alert, read_alerts
+    from mt5live.riskproc import RiskProcess, load_risk_config
+    from mt5data.sessions import load_session_policy
+    live = tmp_path / "live"
+    live.mkdir()
+    (tmp_path / "sessions.toml").write_text(SESSIONS_TEXT, encoding="utf-8")
+    (tmp_path / "risk.toml").write_text(T223_RISK_TEXT, encoding="utf-8")
+    now = datetime(2026, 11, 30, 0, 0, 52)
+    policy = load_session_policy(str(tmp_path / "sessions.toml"))
+    process = RiskProcess(load_risk_config(str(tmp_path / "risk.toml")),
+                          live_dir=str(live), session_policy=policy)
+    gate = RiskGate(process, account=None, market=None, specs_path=str(tmp_path / "specs.json"),
+                    live_dir=str(live), session_policy=policy, clock=lambda: now)
+    verdict = gate.check_open("XAUUSD", "buy", 0.01, MAGICS[0], now=now)
+    assert verdict.allowed is False and verdict.reason.startswith("risk_health: ")
+    # 运行器的 decision_id 形态是 "{symbol}|{TF}|{bar_close_iso}"（runner.py）
+    decision_id = f"XAUUSD|H1|{datetime(2026, 11, 30):%Y-%m-%dT%H:%M:%S}"
+    alert_reject(str(live), MAGICS[0], decision_id, verdict.reason, now)
+    alerts = read_alerts(str(live))
+    assert [a.kind for a in alerts] == ["RISK_HEALTH", "RISK_REJECT"]
+    mod = checker()
+    assert [mod._startup_anomaly(a) for a in alerts] == [True, True]
+    # 同一条消息，原因码换成 risk_gate_error、risk_health 只留在异常文本里 → 不算
+    elsewhere = alerts[1].message.replace(verdict.reason, "risk_gate_error: KeyError: 'risk_health'")
+    assert mod._startup_anomaly(Alert(now, "RISK_REJECT", elsewhere)) is False
