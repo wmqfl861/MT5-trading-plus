@@ -27,8 +27,8 @@
      的 T142 注释块（supervisor/取证统一汇总）。
 
 风控心跳的本轮字段（T222）：成功读取账户并完成本轮检查之后写的心跳带
-risk_cycle_ok=True 和 account_checked_utc（本轮读取账户的时刻）；断线降级轮显式写
-risk_cycle_ok=False；等终端、账户取数失败、文件访问失败的轮次写的心跳不带这两个
+risk_cycle_ok=True 和 account_checked_utc（这一轮开始的时刻，取在读账户之前）；断线降级轮
+显式写 risk_cycle_ok=False；等终端、账户取数失败、文件访问失败的轮次写的心跳不带这两个
 字段。冷启动的运行器（scripts/live_runner.py）只凭前一种心跳放行第一次策略决策，
 见 mt5live.startup。
 
@@ -144,9 +144,10 @@ def run_one_cycle(risk: RiskProcess, gw, *,
     照常，角色心跳照写（supervisor 判活不受降级影响）。
 
     T222：这份心跳告诉冷启动的运行器"独立风控就绪了没有"。成功读取账户并完成
-    本轮检查之后写的带 risk_cycle_ok=True 和 account_checked_utc；降级轮把
-    risk_cycle_ok 显式写成 False。等终端、账户取数失败、文件访问失败的轮次在别处
-    写心跳，不带这两个字段（心跳整文件重写，上一轮的值不会留下来）。
+    本轮检查之后写的带 risk_cycle_ok=True 和 account_checked_utc——后者是这一轮
+    **开始**的时刻（下面第一行取的 now，在读账户之前；读账户的耗时不计在内，只会偏早，
+    评审 S4）；降级轮把 risk_cycle_ok 显式写成 False。等终端、账户取数失败、文件访问
+    失败的轮次在别处写心跳，不带这两个字段（心跳整文件重写，上一轮的值不会留下来）。
     """
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     snap = None if degraded_reason else build_snapshot(gw, now)

@@ -632,6 +632,12 @@ class LiveExecutor:
         self._rej_streak = 0
         self._state = self._load_state()
 
+    @property
+    def gate(self) -> RiskGate | None:
+        """装配时给进来的风控闸门（只读引用；None = 没有闸门）。T222（评审 R2）起运行器
+        经它往闸门上挂冷启动的附加判活（RiskGate.set_extra_health）。"""
+        return self._gate
+
     # ---- 主入口 ----
 
     def poll(self, decision, now: datetime | None = None) -> RoundReport:

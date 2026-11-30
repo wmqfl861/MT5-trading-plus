@@ -48,12 +48,14 @@
     状态），再风控（fail-closed：风控先于运行器启动会把心跳缺失写成
     halt.json），最后对账。顺序不变，固定的等待换成逐个核对（T222）：起完
     运行器，本次配置里的每个 magic 都完成一轮才起风控——心跳新鲜、
-    runner_alive 为真、时刻不早于登记的启动时刻、写心跳的 pid 属于登记的
+    runner_alive 为真、不是还在等交易终端的那种心跳（last_error 不是
+    waiting_for_terminal）、时刻不早于登记的启动时刻、写心跳的 pid 属于登记的
     启动器的进程树；起完风控，等它的心跳带上 risk_cycle_ok（本轮已成功读取
-    账户并完成风控检查）才起对账。每秒查一次，各有上限（缺省 60 秒）。任一
-    超时就报启动失败：输出里点名没有就绪的 magic 或角色，非零退出，不停任何
-    进程（保留现场），这次启动不写运行窗、不算成功。全新启动的运行器自己也会
-    在第一次策略决策之前等风控完成一轮账户检查（scripts/live_runner.py）。
+    账户并完成风控检查）才起对账。每秒查一次，各有上限（缺省 45 秒，见
+    -ReadinessTimeoutSec）。任一超时就报启动失败：输出里点名没有就绪的 magic
+    或角色，非零退出，不停任何进程（保留现场），这次启动不写运行窗、不算成功。
+    全新启动的运行器自己也会在第一次策略决策之前等风控完成一轮账户检查，最多
+    60 秒；到期之后风控就绪之前，开仓一律被风控闸门拒（scripts/live_runner.py）。
     以往全新部署的第一个网格点就是这样被风控闸门拒掉的（运维日志 11-30 条 §4）。
 
     检查（蓝图 §7）用 scripts/demo_check.py 两档口径：
@@ -110,8 +112,13 @@
 .PARAMETER MinFreeGB
     磁盘剩余空间下限 GB（缺省 5）。
 .PARAMETER ReadinessTimeoutSec
-    等角色完成一轮的上限（秒，缺省 60；T222）。到上限仍没有就绪就报启动
-    失败。只能把它调短（更早报失败），调长或调短都不会跳过核对；最小 1。
+    等角色完成一轮的上限（秒，缺省 45；T222）。到上限仍没有就绪就报启动失败。
+    缺省取 45 而不是 60：全新启动的运行器自己只等独立风控 60 秒，运行器那一段要是
+    拖到接近 60 秒才齐，风控再起来、再完成第一轮，第一个运行器自己的 60 秒已经到了
+    ——它走"到期"，在那之后风控就绪之前的开仓被风控闸门拒掉（手册 §1）。这 45 秒
+    是全部运行器合计的（脚本依次拉起运行器，最早的那个已经用掉一部分时间），风控
+    那一段另行计时；所以 15 秒只是名义上的余量。调小只是更早报失败；调大不会跳过
+    核对，但调到 50 秒以上余量就更小甚至没有，要知道自己在做什么。最小 1。
 #>
 [CmdletBinding()]
 param(
@@ -130,7 +137,7 @@ param(
     [string]$SessionsConfig = "config/sessions.toml",
     [string]$DeploymentSha = "",
     [double]$MinFreeGB = 5,
-    [int]$ReadinessTimeoutSec = 60
+    [int]$ReadinessTimeoutSec = 45
 )
 
 # ---- 模式/开关校验（先于一切副作用；R8-I4 拒绝裸跑；T51 防后门） ----
@@ -270,7 +277,10 @@ function Get-UtcStamp {
 # （启动器 pid 及其全部子孙——登记的是 venv 启动器，心跳是它起的解释器写的；子进程的
 # 创建时刻早于父进程的链接是父 PID 被复用之前留下的，不算）。风控另要求心跳带
 # risk_cycle_ok = true：本轮已成功读取账户并完成风控检查（等终端、断线降级、取数失败的
-# 轮次写出来的心跳也新鲜，但不算就绪）。进程表读不出来就是核对不了，按未就绪处理。
+# 轮次写出来的心跳也新鲜，但不算就绪）。运行器另要求不是还在等交易终端时写的心跳
+# （scripts/live_runner.py 的 wait_for_gateway 每轮也写 runner_alive 为真的心跳，只是
+# last_error 是 waiting_for_terminal——那一轮没有走完）。进程表读不出来就是核对不了，
+# 按未就绪处理。上限缺省 45 秒，比运行器自己的 60 秒短（见 -ReadinessTimeoutSec）。
 
 function Get-RegistryEntry([string]$Kind, $MagicVal) {
     foreach ($e in $script:RegistryKept) {
@@ -333,6 +343,8 @@ function Get-RoleReadiness([string]$Kind, $Entry, [string]$LiveDir, [ref]$Table)
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return "heartbeat missing" }
     try { $doc = Get-Content -Raw -Encoding UTF8 -LiteralPath $path | ConvertFrom-Json } catch { return "heartbeat unreadable" }
     if (-not ($doc.runner_alive -is [bool] -and $doc.runner_alive)) { return "runner_alive is not true" }
+    # 运行器还在等交易终端时写的心跳也是 runner_alive 为真、很新，可那一轮没有走完，不算完成一轮
+    if ($Kind -eq "runner" -and [string]$doc.last_error -eq "waiting_for_terminal") { return "runner still waiting for the terminal" }
     $ts = [DateTimeOffset]::MinValue
     if (-not [DateTimeOffset]::TryParse([string]$doc.ts, [Globalization.CultureInfo]::InvariantCulture,
             [Globalization.DateTimeStyles]::None, [ref]$ts)) { return "heartbeat ts unreadable" }

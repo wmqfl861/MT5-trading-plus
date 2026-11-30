@@ -783,12 +783,13 @@ def _launchers(data: Path) -> list[int]:
 
 
 @contextlib.contextmanager
-def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid=""):
+def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting_terminal=""):
     """demo_run.ps1 启动的角色换成假角色（tests/fake_roles）：真解释器、真 argv、真的
     Start-Process 和登记，脚本不跑——每个进程每秒往 <DataDir>/live 写自己角色的心跳。
 
-    stall / degraded / foreign_pid：不起来的、心跳不带本轮字段的风控、心跳里的 pid 不在
-    启动器进程树里的角色键（``runner:<magic>`` 或 ``risk``），逗号分隔。
+    stall / degraded / foreign_pid / waiting_terminal：不起来的、心跳不带本轮字段的风控、
+    心跳里的 pid 不在启动器进程树里的、心跳像"还在等交易终端"的运行器（last_error 是
+    waiting_for_terminal）的角色键（``runner:<magic>`` 或 ``risk``），逗号分隔。
     退出时写停机文件，等这次启动登记过的启动器都走了；等不走的（用例自己失败时）按 PID
     结束整棵树——只结束这次启动登记过的那些。假角色自己也有寿命上限（T222_FAKE_LIFETIME）。
     """
@@ -797,7 +798,7 @@ def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid=""):
     env.update(PYTHONPATH=str(FAKE_ROLES), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
                T222_FAKE_ROLES="1", T222_FAKE_STOP=str(stop), T222_FAKE_LIFETIME="240",
                T222_FAKE_STALL=stall, T222_FAKE_DEGRADED=degraded,
-               T222_FAKE_FOREIGN_PID=foreign_pid)
+               T222_FAKE_FOREIGN_PID=foreign_pid, T222_FAKE_WAITING_TERMINAL=waiting_terminal)
     try:
         yield SimpleNamespace(env=env, stop=stop)
     finally:
@@ -920,6 +921,33 @@ def test_t222_launcher_refuses_a_readiness_timeout_below_one_second(tmp_path):
     proc = run_ps1("-Mode", "PaperSoak", "-ReadinessTimeoutSec", "0")
     assert proc.returncode == 1, _diag(proc)
     assert "-ReadinessTimeoutSec" in out_text(proc)
+
+
+def test_t222_launcher_does_not_count_a_runner_still_waiting_for_the_terminal(tmp_path):
+    """【3303b29 上红】（评审 S2）运行器还在等交易终端时写的心跳也是 runner_alive 为真、很新，
+    但它的 last_error 是 waiting_for_terminal——没有完成一轮，不算就绪：到上限报启动失败并
+    点名；另一个 magic 照常算就绪；风控没起。"""
+    data = _data_dir(tmp_path)
+    with fake_roles(tmp_path, data, waiting_terminal=f"runner:{MAGIC_B}") as roles:
+        proc = launch(tmp_path, roles, "-ReadinessTimeoutSec", "6")
+        out = out_text(proc)
+        assert proc.returncode != 0, _diag(proc)
+        assert f"role-not-ready runner {MAGIC_B}" in flat(out), out
+        assert "still waiting for the terminal" in flat(out), out
+        assert ready_labels(out) == [f"runner {MAGIC}"], out
+        assert sorted(e["kind"] for e in read_instances(data)["instances"]) == ["runner", "runner"]
+        assert not (data / "live" / "run-manifest.json").exists()
+
+
+def test_t222_runner_stage_limit_defaults_below_the_runner_s_own_limit():
+    """【3303b29 上红】（评审 S3）等待上限的缺省是 45 秒，比运行器自己的 60 秒短：运行器那一
+    段要是拖到接近 60 秒才齐，风控再起来，第一个运行器自己的 60 秒已经到了。调大它的这个
+    后果要写在脚本的参数说明里。"""
+    src = SCRIPT.read_text(encoding="utf-8-sig")
+    assert re.search(r"^\s*\[int\]\$ReadinessTimeoutSec = 45\s*$", src, re.M), \
+        "-ReadinessTimeoutSec 的缺省不是 45"
+    assert "运行器自己的 60 秒" in src                       # 为什么短：写在参数说明里
+    assert re.search(r"调到\s+50 秒以上", src)               # 调大的后果也写在参数说明里
 
 
 # ------------------------------------------------ 生命周期（R8-I6 → T55）

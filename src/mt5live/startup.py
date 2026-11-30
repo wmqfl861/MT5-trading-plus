@@ -9,21 +9,36 @@ halt.json。
 做法：冷启动的常驻运行器（LiveExecutor.is_cold：本 magic 零持仓、零挂单，执行日志里没有
 待恢复的未决项）在第一次 decide() 之前，每轮开头核对一次独立风控就绪了没有
 （risk_ready），就绪才放行；上限 STARTUP_WAIT_LIMIT_S 秒，按单调钟计。等待期间每轮照常
-走执行器的无决策轮、写自己的心跳，所以风控能正常启动，两边不会互等。到期仍未就绪就不等
-了：运行器此后的行为和没有这段等待时一样（决策照常过风控闸门，被拒只消费一次）。
+走执行器的无决策轮、写自己的心跳，所以风控能正常启动，两边不会互等。
+
+到期（裁决第 1 节第 3 条；T222 评审 R2 的解读）："到期"结束的只是"不消费网格点的等待"，
+不是对独立风控的要求。到期之后运行器照常评估网格点（每个照常只消费一次），但独立风控
+真的就绪之前，开仓腿一律被风控闸门按"独立监控不可用"拒掉——StartupWait 把
+gate_requirement 挂在 RiskGate 上（RiskGate.extra_health），走的是原来那一套机制：闸门写
+RISK_HEALTH、执行器写 RISK_REJECT、这个决策算处置过一次、不重投。平仓腿照旧不受限。
+risk_ready() 变成真的那一刻 StartupWait 自己把附加判活摘掉，之后闸门和没有这段等待时
+一样（只看存活和时间）；已消费的网格不补投。普通轮询和不需要开仓的 hold 不问闸门，
+没有这对告警。没有登记的手工运行的常驻运行器因此一直开不了仓：登记读不到就一直
+不就绪，到期之后每个需要开仓的决策都被拒、只消费一次，直到条件成立（有登记、风控完成
+一轮）才从下一次有效决策继续。这是有意的 fail-closed；它是发送前的闸门拒绝，不增加
+券商拒单计数，不会"连续三次后自动暂停"——手册 §6.8 第 7 步写明。
 
 放行的四条（全部成立才放行，缺哪一条都说出是哪一条）：
 
 1. 风控心跳存活且新鲜——沿用 monitor.risk_health 的判活和超时；
 2. 心跳带 RISK_CYCLE_OK 和 ACCOUNT_CHECKED_UTC（风控成功读取账户并完成本轮检查之后
-   才写），且那一轮不早于本运行器的启动时刻（容差 STARTUP_TIME_TOLERANCE_S，和
-   scripts/live_supervisor.py 的 LOG_AGE_TOLERANCE_S 是同一个口径）；
+   才写；后者记的是这一轮开始的时刻，取在读账户之前，只会偏早），且那一轮不早于本运行器
+   的启动时刻（容差 STARTUP_TIME_TOLERANCE_S，和 scripts/live_supervisor.py 的
+   LOG_AGE_TOLERANCE_S 是同一个口径）；
 3. 写这份心跳的 pid 属于登记里风控那一项的进程树——登记的是启动器，心跳是解释器写的；
 4. 登记里的 deployment_sha 非空（Demo 部署）时，心跳里的、风控登记项的、本运行器登记项的
    SHA 三者一致；PaperSoak 的登记里 SHA 是空的，不要求。
 
 进程表在本进程里用 ctypes 读（process_table），不起任何子进程：supervisor 拒绝带着它不
-认识的子进程的运行器。非 Windows 或读不出来都返回 None，按核对不了处理，不放行。
+认识的子进程的运行器。非 Windows 或读不出来都返回 None，按核对不了处理，不放行。进程
+创建时刻由 FILETIME 换算，要减的数只有一个定义（monitor.FILETIME_EPOCH_OFFSET_S），
+和 scripts/live_supervisor.py 共用——T222 评审 B1：这里手写的一份少了一位，第 3 条在
+真的系统上永远不成立。
 """
 from __future__ import annotations
 
@@ -35,6 +50,7 @@ from datetime import datetime, timedelta, timezone
 
 from mt5live.monitor import (
     ACCOUNT_CHECKED_UTC,
+    FILETIME_EPOCH_OFFSET_S,
     RISK_CYCLE_OK,
     naive_utc,
     parse_iso,
@@ -147,7 +163,9 @@ def _process_created(kernel, wintypes, pid: int) -> float | None:
                                       ctypes.byref(system), ctypes.byref(user)):
             return None
         ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
-        return ticks / 10_000_000 - 11_644_736_00     # 1601 起的 100 纳秒 → 1970 起的秒
+        # FILETIME：1601-01-01 起的 100 纳秒 → 1970 起的秒。要减的数只从 monitor 拿
+        # （上一版在这里手写了一个少一位的数，评审 B1）。
+        return ticks / 10_000_000 - FILETIME_EPOCH_OFFSET_S
     finally:
         kernel.CloseHandle(handle)
 
@@ -203,7 +221,10 @@ def pid_in_tree(table, *, root: int, root_started: datetime, pid: int) -> bool:
 # ---- 放行条件 ----
 
 def _cycle_done(beat, *, started: datetime) -> tuple[bool, str, str | None]:
-    """第 2 条：心跳带本轮字段，且那一轮不早于本运行器的启动时刻。"""
+    """第 2 条：心跳带本轮字段，且那一轮不早于本运行器的启动时刻。
+
+    ACCOUNT_CHECKED_UTC 记的是那一轮开始的时刻（取在读账户之前，只会偏早）。
+    """
     if not isinstance(beat, dict) or beat.get(RISK_CYCLE_OK) is not True:
         return False, "本轮未完成账户检查", None
     checked = beat.get(ACCOUNT_CHECKED_UTC)
@@ -284,13 +305,18 @@ def risk_ready(live_dir: str, *, magic: int, started_at: datetime, now: datetime
 # ---- 等待的状态机 ----
 
 class StartupWait:
-    """冷启动等待：等（waiting）→ 放行（released）或到期（expired）。
+    """冷启动等待：等（waiting）→ 放行（released），或者先到期（expired）、之后才放行。
 
     blocking(now, log) 在每个决策轮的开头调一次：True = 这一轮还在等，调用方不调
-    decide()；False = 这一轮照常决策（放行或到期之后一直是 False）。等待开始、放行、
-    到期各记一行日志（log 收到不带时刻的正文）。上限按单调钟计（mono，缺省
-    time.monotonic）——墙钟回拨不会让等待变长或提前到期。processes 是进程表的来源
-    （缺省 process_table），测试用。
+    decide()；False = 这一轮照常决策。等待期间是 True；到期之后和放行之后一直是 False
+    ——但到期之后每轮仍核对一次独立风控就绪了没有：就绪了就摘掉闸门上的附加判活、记一行
+    日志（所以到期之后主循环要照常调它，直到 state 变成 released）。等待开始、到期、放行
+    各记一行日志（log 收到不带时刻的正文）。上限按单调钟计（mono，缺省 time.monotonic）
+    ——墙钟回拨不会让等待变长或提前到期。processes 是进程表的来源（缺省 process_table），
+    测试用。
+
+    attach(gate) 把 gate_requirement 挂到风控闸门上（RiskGate.set_extra_health）：它只在
+    到期之后、独立风控就绪之前拦开仓腿；放行的那一刻自己摘掉。
     """
 
     def __init__(self, *, live_dir: str, magic: int, started_at: datetime,
@@ -301,6 +327,7 @@ class StartupWait:
         self._limit_s = float(limit_s)
         self._mono = mono if mono is not None else _mono
         self._processes = processes
+        self._gate = None
         self._t0 = self._mono()
         self._state = "waiting"
         self._begun = False
@@ -313,8 +340,50 @@ class StartupWait:
     def elapsed_s(self) -> float:
         return self._mono() - self._t0
 
+    def _ready(self, now: datetime) -> Readiness:
+        return risk_ready(self._live_dir, magic=self._magic,
+                          started_at=self._started_at, now=now,
+                          processes=self._processes)
+
+    def attach(self, gate) -> None:
+        """把附加判活挂到风控闸门上；放行时自己摘掉。"""
+        self._gate = gate
+        gate.set_extra_health(self.gate_requirement)
+
+    def gate_requirement(self, now: datetime) -> str | None:
+        """风控闸门的附加判活（RiskGate.extra_health 的形状）：None = 不拦，否则是没就绪的原因。
+
+        只在到期之后起作用。到期结束的只是"不消费网格点的等待"，不是对独立风控的要求
+        （裁决第 1 节第 3 条）：到期之后、risk_ready() 变成真之前，开仓腿不放——哪怕风控
+        的心跳很新，只要它不带本轮字段、或者不是登记里那个进程写的。还没到期时不拦（等待
+        期间主循环根本不决策）；放行之后不拦。这里绝不抛异常：核对自己出了错按没就绪处理。
+        """
+        if self._state != "expired":
+            return None
+        try:
+            verdict = self._ready(now)
+        except Exception as exc:
+            return f"独立风控就绪核对失败（{type(exc).__name__}）"
+        return None if verdict.ok else verdict.reason
+
+    def _release(self, verdict: Readiness, log, *, after_expiry: bool) -> None:
+        self._state = "released"
+        if self._gate is not None:             # 稳态下闸门只看存活和时间，和没有这段等待时一样
+            self._gate.set_extra_health(None)
+            self._gate = None
+        log(f"冷启动等待结束 magic={self._magic}：独立风控已完成一轮（本轮开始于 "
+            f"{verdict.account_checked_utc}，pid={verdict.pid}）"
+            + ("——到期之后才就绪；此后开仓照常过风控闸门" if after_expiry else
+               "——按当前网格和报价决策，等待期间越过的网格不追补"))
+
     def blocking(self, now: datetime, log) -> bool:
-        if self._state != "waiting":
+        if self._state == "released":
+            return False
+        if self._state == "expired":
+            # 到期之后：不再等，但每轮仍看一眼——独立风控真的就绪了就摘掉附加判活、记一行
+            verdict = self._ready(now)
+            if verdict.ok:
+                self._release(verdict, log, after_expiry=True)
             return False
         if not self._begun:
             self._begun = True
@@ -323,19 +392,15 @@ class StartupWait:
                 "完成一轮账户检查"
                 f"（上限 {self._limit_s:.0f} 秒；等待期间每轮照常轮询执行器、写心跳，"
                 "不消费网格点）")
-        verdict = risk_ready(self._live_dir, magic=self._magic,
-                             started_at=self._started_at, now=now,
-                             processes=self._processes)
+        verdict = self._ready(now)
         if verdict.ok:
-            self._state = "released"
-            log(f"冷启动等待结束 magic={self._magic}：独立风控已就绪（账户检查完成于 "
-                f"{verdict.account_checked_utc}，pid={verdict.pid}）——按当前网格和报价"
-                "决策，等待期间越过的网格不追补")
+            self._release(verdict, log, after_expiry=False)
             return False
         if self.elapsed_s >= self._limit_s:
             self._state = "expired"
             log(f"冷启动等待到期 magic={self._magic}：{self._limit_s:.0f} 秒内独立风控"
-                f"未就绪（{verdict.reason}）——此后走原来的路径：需要开仓的决策照常过"
-                "风控闸门，被拒的决策只消费一次")
+                f"未就绪（{verdict.reason}）——不再等：网格点照常评估，独立风控"
+                "就绪之前开仓腿一律被风控闸门拒绝（告警 RISK_HEALTH、RISK_REJECT），"
+                "被拒的决策只消费一次；平仓不受影响")
             return False
         return True

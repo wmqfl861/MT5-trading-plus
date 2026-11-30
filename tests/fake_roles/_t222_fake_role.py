@@ -8,7 +8,10 @@
 - T222_FAKE_LIFETIME：最长寿命（秒，缺省 180）——测试没来得及收尾也不会留下进程；
 - T222_FAKE_STALL：这些角色不写心跳（一直起不来）；
 - T222_FAKE_DEGRADED：这些风控心跳不带本轮字段（等终端、断线降级那种）；
-- T222_FAKE_FOREIGN_PID：这些角色在心跳里写一个不属于启动器进程树的 pid（上一个实例那种）。
+- T222_FAKE_FOREIGN_PID：这些角色在心跳里写一个不属于启动器进程树的 pid（上一个实例那种）；
+- T222_FAKE_WAITING_TERMINAL：这些运行器的心跳像"还在等交易终端"（scripts/live_runner.py 的
+  wait_for_gateway 每轮写的那种：last_error 是 waiting_for_terminal）——心跳新鲜、runner_alive
+  为真，可没有完成一轮。
 
 角色键：运行器是 ``runner:<magic>``，风控是 ``risk``，对账是 ``reconcile``。
 """
@@ -24,6 +27,7 @@ ROLE_BY_SCRIPT = {"live_runner.py": "runner", "risk_process.py": "risk",
 TICK_S = 0.25                 # 多久看一次停机文件
 BEAT_S = 1.0                  # 多久写一次心跳
 FOREIGN_PID = 999_999         # 系统里不会有这个 pid
+WAITING_FOR_TERMINAL = "waiting_for_terminal"   # scripts/live_runner.py 等终端时写进 last_error 的原值
 
 
 def _flag(name):
@@ -62,6 +66,7 @@ def run():
     path = os.path.join(live, name)
     stall = key in _flag("T222_FAKE_STALL")
     degraded = role == "risk" and key in _flag("T222_FAKE_DEGRADED")
+    waiting = role == "runner" and key in _flag("T222_FAKE_WAITING_TERMINAL")
     stop = os.environ.get("T222_FAKE_STOP", "")
     deadline = time.monotonic() + float(os.environ.get("T222_FAKE_LIFETIME", "180"))
     last = None
@@ -72,6 +77,8 @@ def run():
                 # 成功轮：带上本轮字段（scripts/risk_process.py::run_one_cycle 写的那两个）
                 doc["risk_cycle_ok"] = True
                 doc["account_checked_utc"] = doc["ts"]
+            if waiting:
+                doc["last_error"] = WAITING_FOR_TERMINAL
             _write_atomic(path, doc)
             last = time.monotonic()
         time.sleep(TICK_S)
