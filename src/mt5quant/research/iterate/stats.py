@@ -79,6 +79,9 @@ def performance(res, *, bpy: float) -> dict:
         "avg_bars_held": float(trades["bars_held"].mean()) if len(trades) else None,
         "blocked_entries": int(res.blocked_entries),
         "unsized_entries": int(res.unsized_entries),
+        "capped_entries": int(res.capped_entries),
+        "capped_share": (float(res.capped_entries / len(trades))
+                         if len(trades) else None),
         "yearly": {str(k): float(v) for k, v in yearly.items()},
         "yearly_spread_cost": {str(k): float(v) for k, v in yearly_cost.items()},
     }

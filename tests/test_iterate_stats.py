@@ -33,6 +33,7 @@ def test_performance_totals_and_yearly_split():
     assert sum(p["yearly"].values()) == pytest.approx(res.ret.sum())
     assert set(p["yearly"]) == {str(y) for y in sorted(set(years))}
     assert p["mean_exposure"] == 1.0 and p["turnover_annual"] > 0
+    assert p["capped_entries"] == 0 and p["capped_share"] == 0.0
 
 
 def test_max_drawdown_counts_initial_equity_as_first_peak():

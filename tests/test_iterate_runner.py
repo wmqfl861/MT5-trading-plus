@@ -98,7 +98,8 @@ def test_round_writes_ledger_and_summary(tmp_path, small_round):
     assert ids[4:] == ["policy:S3_ma_slope:static_map", "policy:S3_ma_slope:best_sharpe"]
     assert len({t["config_hash"] for t in trials}) == 6
     for t in trials:
-        assert t["all_dev_numbers_are_in_sample"] is True
+        assert t["all_dev_numbers_are_in_sample"] is True and t["variant"] == "main"
+        assert "capped_share" in t["metrics"]
         assert t["cost"]["components"] == ["spread_only"]
         assert t["cost"]["swap"] == "none" and t["cost"]["commission"] == "none"
         assert t["cost"]["missing_hours_ny"] == [17]

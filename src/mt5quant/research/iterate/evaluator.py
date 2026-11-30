@@ -24,9 +24,10 @@
  9. 保护性出场后信号仍指向同向 → 下一根开盘重入（immediate，与 MaCrossATR 缺省一致）。
 10. 数据末尾仍持仓 → 末根收盘价强平（end_of_data）。
 11. 定仓：units = 资金 × risk_frac / 风险距离（价格单位），名义敞口 ≤ max_leverage
-    × 资金（触顶的入场单独计数；缺省 3 倍，只在极静的 H1 时段才触到）；资金 =
-    初始资金（不复利，basis=initial，与 sizing.RiskSizing 缺省一致；不取整到步长
-    ——研究用连续手数）。sizing="full"（买入持有参照）按名义 = 资金。
+    × 资金（触顶的入场单独计数 capped_entries；缺省 1 倍 = 不加杠杆，止损距离
+    小于 risk_frac × 价格的入场会被压低手数；敏感性用 3 倍）；资金 = 初始资金
+    （不复利，basis=initial，与 sizing.RiskSizing 缺省一致；不取整到步长——研究用
+    连续手数）。sizing="full"（买入持有参照）按名义 = 资金。
 12. 成本**只有点差**：不计隔夜费、不计佣金。滑点只作敏感性：每条成交腿
     slippage_fraction × 该小时点差（与 mt5quant.costs.slippage.SlippageModel 的
     缺省同式：0.1 × p90），不进决策口径。
@@ -116,7 +117,7 @@ def _per_bar(value, n: int, default: float) -> np.ndarray:
 def simulate(*, time, open_, high, low, close, desired, size_dist, atr14,
              spread_rel, entry_ok, sizing: str = "atr", stop_k=None,
              take_k=None, time_stop=None, risk_frac: float = 0.005,
-             max_leverage: float = 3.0, slippage_fraction: float = 0.0,
+             max_leverage: float = 1.0, slippage_fraction: float = 0.0,
              spread_scale: float = 1.0) -> SimResult:
     """按模块 docstring 的成交规则逐 bar 模拟（单进程、纯 Python 循环）。
 

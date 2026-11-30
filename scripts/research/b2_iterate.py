@@ -46,8 +46,11 @@ def main(argv=None) -> int:
     ap.add_argument("--timeframe", default="H1")
     ap.add_argument("--train-years", type=int, default=3)
     ap.add_argument("--risk-frac", type=float, default=0.005)
-    ap.add_argument("--max-leverage", type=float, default=1.0)
+    ap.add_argument("--max-leverage", type=float, default=1.0,
+                    help="名义敞口上限（倍）；敏感性用 3")
     ap.add_argument("--max-trials", type=int, default=200)
+    ap.add_argument("--variant", default="main",
+                    help="行标签：main 或敏感性名（如 max_leverage_3）")
     args = ap.parse_args(argv)
     from mt5quant.research.iterate.runner import run_round
 
@@ -57,7 +60,7 @@ def main(argv=None) -> int:
         git=git_version(REPO_ROOT), who=WHO, symbol=args.symbol,
         timeframe=args.timeframe, train_years=args.train_years,
         risk_frac=args.risk_frac, max_leverage=args.max_leverage,
-        max_trials=args.max_trials, out_path=args.out)
+        max_trials=args.max_trials, out_path=args.out, variant=args.variant)
     return 0
 
 

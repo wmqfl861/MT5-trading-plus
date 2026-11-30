@@ -134,7 +134,7 @@ def run_round(*, data_root: str, ledger_path: str, sessions_path: str,
               holdout_years: int = 2, train_years: int = 3,
               risk_frac: float = 0.005, max_leverage: float = 1.0,
               max_trials: int = 200, out_path: str | None = None,
-              log=print) -> dict:
+              log=print, variant: str = "main") -> dict:
     ledger = TrialLedger(ledger_path, max_trials=max_trials)
     cutoff, sources = resolve_bound(data_root, symbol, timeframe)
     holdout_start = holdout_start_of(cutoff, holdout_years)
@@ -148,8 +148,9 @@ def run_round(*, data_root: str, ledger_path: str, sessions_path: str,
         who=who, version=_code_version(git), symbol=symbol,
         segment=f"dev [{times.iloc[0].isoformat()} → {holdout_start.isoformat()})",
         metrics=OBSERVED_METRICS,
-        note=f"{ROUND_ID}：开发段内的滚动样本外结果一律视为样本内；留出段与锁箱段未读；"
-             f"开发段 {q_info['excluded_years']} 年 bar 数不足 H1 资格、已剔除")
+        note=f"{ROUND_ID}/{variant}：开发段内的滚动样本外结果一律视为样本内；留出段与"
+             f"锁箱段未读；开发段 {q_info['excluded_years']} 年 bar 数不足 H1 资格、已剔除；"
+             f"名义敞口上限 {max_leverage} 倍")
 
     feats = compute_features(bars)
     policy = load_session_policy(sessions_path)
@@ -188,7 +189,8 @@ def run_round(*, data_root: str, ledger_path: str, sessions_path: str,
                     "test": [w["test_start"].isoformat(), w["test_end"].isoformat()],
                     "train_bars": w["t1"] - w["t0"], "test_bars": w["t2"] - w["t1"]}
                    for w in windows]
-    common = {"round_id": ROUND_ID, "symbol": symbol, "timeframe": timeframe,
+    common = {"round_id": ROUND_ID, "variant": variant, "symbol": symbol,
+              "timeframe": timeframe,
               "evaluator_version": EVALUATOR_VERSION, "cost": cost_desc,
               "train_years": train_years, "windows": window_desc,
               "oos_span": [times.iloc[oos_slice.start].isoformat(),
@@ -245,7 +247,8 @@ def run_round(*, data_root: str, ledger_path: str, sessions_path: str,
             wf_by[trial_id] = wf["windows"]
 
     mt = multiple_testing(oos_returns, n_trials=len(oos_returns))
-    summary = {"round_id": ROUND_ID, "code_version": _code_version(git),
+    summary = {"round_id": ROUND_ID, "variant": variant,
+               "code_version": _code_version(git),
                "data": {**segs.describe(), "dev_sha256": dev_sha,
                         "declared_by": list(sources),
                         "data_qualification": q_info,
