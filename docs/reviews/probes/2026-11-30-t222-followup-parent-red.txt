@@ -1,0 +1,177 @@
+# T222 闭环提交的父提交红测（主会话代跑，2026-11-30 09:11 UTC）：父提交 5a9c986 的游离工作树（实盘代码同 3303b29），只换入分支上最终版的三个测试文件
+# 换入的三个文件：tests/test_t222_startup_readiness.py、tests/test_demo_run_ps1.py、tests/fake_roles/_t222_fake_role.py
+# 命令：python -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider --tb=line
+..F.FFFFF.........................................F...............FFFFFF [ 93%]
+FF..F                                                                    [100%]
+================================== FAILURES ===================================
+E   assert (datetime.datetime(2026, 11, 30, 0, 0) == datetime.datetime(2026, 11, 30, 0, 0) and 1 == 0)
+     +  where datetime.datetime(2026, 11, 30, 0, 0) = T(0, 0, 0)
+<父提交工作树>\tests\test_t222_startup_readiness.py:467: assert (datetime.datetime(2026, 11, 30, 0, 0) == datetime.datetime(2026, 11, 30, 0, 0) and 1 == 0)
+E   assert (datetime.datetime(2026, 11, 30, 0, 0) == datetime.datetime(2026, 11, 30, 0, 0) and 1 == 0)
+     +  where datetime.datetime(2026, 11, 30, 0, 0) = T(0, 0, 0)
+<父提交工作树>\tests\test_t222_startup_readiness.py:519: assert (datetime.datetime(2026, 11, 30, 0, 0) == datetime.datetime(2026, 11, 30, 0, 0) and 1 == 0)
+E   AssertionError: assert [('buy', 'XAU...5_1130_0030')] == [('buy', 'XAU...5_1130_0030')]
+      
+      At index 0 diff: ('buy', 'XAUUSD_M15_1130_0000') != ('buy', 'XAUUSD_M15_1130_0015')
+      Use -v to get more diff
+<父提交工作树>\tests\test_t222_startup_readiness.py:560: AssertionError: assert [('buy', 'XAU...5_1130_0030')] == [('buy', 'XAU...5_1130_0030')]
+E   AssertionError: assert [('buy', 'XAU...5_1130_0030')] == [('buy', 'XAU...5_1130_0030')]
+      
+      At index 0 diff: ('buy', 'XAUUSD_M15_1130_0000') != ('buy', 'XAUUSD_M15_1130_0015')
+      Use -v to get more diff
+<父提交工作树>\tests\test_t222_startup_readiness.py:560: AssertionError: assert [('buy', 'XAU...5_1130_0030')] == [('buy', 'XAU...5_1130_0030')]
+E   AssertionError: assert [('buy', 'XAU...5_1130_0030')] == [('buy', 'XAU...5_1130_0030')]
+      
+      At index 0 diff: ('buy', 'XAUUSD_M15_1130_0000') != ('buy', 'XAUUSD_M15_1130_0015')
+      Use -v to get more diff
+<父提交工作树>\tests\test_t222_startup_readiness.py:560: AssertionError: assert [('buy', 'XAU...5_1130_0030')] == [('buy', 'XAU...5_1130_0030')]
+E   assert 1 == 0
+<父提交工作树>\tests\test_t222_startup_readiness.py:592: assert 1 == 0
+E   AttributeError: 'StartupWait' object has no attribute 'gate_requirement'
+<父提交工作树>\tests\test_t222_startup_readiness.py:1105: AttributeError: 'StartupWait' object has no attribute 'gate_requirement'
+E   AttributeError: 'RiskGate' object has no attribute 'extra_health'
+<父提交工作树>\tests\test_t222_startup_readiness.py:1351: AttributeError: 'RiskGate' object has no attribute 'extra_health'
+E   AttributeError: 'RiskGate' object has no attribute 'set_extra_health'
+<父提交工作树>\tests\test_t222_startup_readiness.py:1389: AttributeError: 'RiskGate' object has no attribute 'set_extra_health'
+E   AttributeError: 'StartupWait' object has no attribute 'attach'
+<父提交工作树>\tests\test_t222_startup_readiness.py:1415: AttributeError: 'StartupWait' object has no attribute 'attach'
+E   AttributeError: module 'mt5live.monitor' has no attribute 'FILETIME_EPOCH_OFFSET_S'
+<父提交工作树>\tests\test_t222_startup_readiness.py:1440: AttributeError: module 'mt5live.monitor' has no attribute 'FILETIME_EPOCH_OFFSET_S'
+E   AssertionError: datetime.datetime(2359, 1, 5, 16, 16, 22, 68111, tzinfo=datetime.timezone.utc)
+    assert 12276029782.068111 <= (1796029823.2054179 + 2)
+     +  where 1796029823.2054179 = <built-in function time>()
+     +    where <built-in function time> = time.time
+<父提交工作树>\tests\test_t222_startup_readiness.py:1463: AssertionError: datetime.datetime(2359, 1, 5, 16, 16, 22, 68111, tzinfo=datetime.timezone.utc)
+E   AssertionError: assert (1 == 1 and False)
+     +  where 1 = len(['[2026-11-30T00:01:52] 决策 XAUUSD|M15|2026-11-30T00:00:00：signal=1 target=1 volume=0.02 bid=100.0 ask=100.2 atr=2.0 sl=None tp=None'])
+     +  and   False = <built-in method startswith of str object at 0x00000240BA297D70>('[2026-11-30T00:01:00] ')
+     +    where <built-in method startswith of str object at 0x00000240BA297D70> = '[2026-11-30T00:01:52] 决策 XAUUSD|M15|2026-11-30T00:00:00：signal=1 target=1 volume=0.02 bid=100.0 ask=100.2 atr=2.0 sl=None tp=None'.startswith
+<父提交工作树>\tests\test_t222_startup_readiness.py:1491: AssertionError: assert (1 == 1 and False)
+E   assert (datetime.datetime(2026, 11, 30, 0, 0) == datetime.datetime(2026, 11, 30, 0, 0) and 1 == 0)
+     +  where datetime.datetime(2026, 11, 30, 0, 0) = T(0, 0, 0)
+<父提交工作树>\tests\test_t222_startup_readiness.py:1517: assert (datetime.datetime(2026, 11, 30, 0, 0) == datetime.datetime(2026, 11, 30, 0, 0) and 1 == 0)
+E   AssertionError: datetime.datetime(2359, 1, 5, 16, 17, 5, 891554, tzinfo=datetime.timezone.utc)
+    assert 12276029825.891554 <= (1796029825.8938217 + 1)
+<父提交工作树>\tests\test_t222_startup_readiness.py:1547: AssertionError: datetime.datetime(2359, 1, 5, 16, 17, 5, 891554, tzinfo=datetime.timezone.utc)
+E   AssertionError: assert 2 == 3
+     +  where 2 = len(['[2026-11-30T00:00:52] 冷启动等待独立风控就绪 magic=222610：账户上本 magic 零持仓、零挂单，执行日志没有待恢复的未决项——第一次策略决策之前先等独立风控完成一轮账户检查（上限 60 秒；等待期...，不消费网格点）', '[2026-11-30T00:01:52] 冷启动等待到期 magic=222610：60 秒内独立风控未就绪（风控心跳 missing）——此后走原来的路径：需要开仓的决策照常过风控闸门，被拒的决策只消费一次'])
+<父提交工作树>\tests\test_t222_startup_readiness.py:1587: AssertionError: assert 2 == 3
+=========================== short test summary info ===========================
+FAILED tests/test_t222_startup_readiness.py::test_degraded_risk_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_old_instance_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u4e0d\u5e26\u672c\u8f6e\u5b57\u6bb5]
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u663e\u5f0f\u4e3a\u5047]
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u65e7\u5b9e\u4f8b\u7684\u8fdb\u7a0b\u5199\u7684]
+FAILED tests/test_t222_startup_readiness.py::test_rejections_while_risk_is_unready_never_count_as_broker_rejections
+FAILED tests/test_t222_startup_readiness.py::test_wait_logs_begin_release_and_expiry_once_each
+FAILED tests/test_t222_startup_readiness.py::test_gate_extra_health_rejects_opens_like_an_unavailable_risk_monitor
+FAILED tests/test_t222_startup_readiness.py::test_while_risk_is_unready_only_open_legs_are_rejected
+FAILED tests/test_t222_startup_readiness.py::test_the_startup_requirement_is_attached_to_the_gate_and_removed_once_risk_is_ready
+FAILED tests/test_t222_startup_readiness.py::test_filetime_epoch_offset_is_defined_once_and_used_by_both_readers
+FAILED tests/test_t222_startup_readiness.py::test_the_real_process_table_sees_this_process_and_its_launcher
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_is_released_against_the_real_process_table
+FAILED tests/test_t222_startup_readiness.py::test_against_the_real_process_table_a_registry_that_does_not_match_never_releases
+FAILED tests/test_t222_startup_readiness.py::test_a_real_short_lived_process_is_released_by_risk_ready_through_the_real_process_table
+FAILED tests/test_t222_startup_readiness.py::test_wait_lines_are_timestamped_runner_lines[released-after-expiry]
+16 failed, 61 passed in 49.41s
+
+# 命令：python -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider --tb=line
+.............................FF......                                    [100%]
+================================== FAILURES ===================================
+E   AssertionError: rc=0
+      == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==
+
+        [OK] Python 
+
+      解释器可用：<工作区>\.venv\Scripts\python.exe
+
+        [OK] 点差模型缓存存在：<用户目录>\AppData\Local\Temp\pytest-of-<user>\pytest-2948\test_t222_launcher_does_n
+
+      ot_co0\precheck-spread.json
+
+        [OK] 研究库缓存存在：<用户目录>\AppData\Local\Temp\pytest-of-<user>\pytest-2948\test_t222_launcher_does_no
+
+      t_co0\precheck-research.json
+
+        [OK] 合约快照存在：<用户目录>\AppData\Local\Temp\pytest-of-<user>\pytest-2948\test_t222_launcher_does_not
+
+      _co0\precheck-data\specs\latest.json
+
+        [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+
+        [OK] 风控配置存在：config/risk.toml
+
+        [OK] 磁盘剩余 72.53 GB ≥ 5 GB（盘 C:）
+
+        [OK] 配置目录 
+
+      <用户目录>\AppData\Local\Temp\pytest-of-<user>\pytest-2948\test_t222_launcher_does_not_co0\configs 
+
+      有 2 个 .toml
+
+        [OK] a.toml magic=902601
+
+        [OK] b.toml magic=902602
+
+      
+
+      == 启动模拟盘进程（PaperSoak：--paper 影子券商，绝不连真实下单通道） ==
+
+      启动 runner 902601 -> runner-902601-20261130-171155.log
+
+      启动 runner 902602 -> runner-902602-20261130-171155.log
+
+      等待运行器完成一轮（每秒核对一次，上限 6 秒）……
+
+        [OK] role-ready runner 902601
+
+        [OK] role-ready runner 902602
+
+      启动 risk account -> risk-account-20261130-171155.log
+
+      等待风控完成一轮（每秒核对一次，上限 6 秒）……
+
+        [OK] role-ready risk
+
+      启动 reconcile all -> reconcile-all-20261130-171155.log
+
+      
+
+      模式 PaperSoak：本次新启动 4 个进程（登记表：<用户目录>\AppData\Local\Temp\pytest-of-<user>\pytest-2948\test_t222_la
+
+      uncher_does_not_co0\precheck-data\live\instances.json；PID 历史日志（追加式）：<用户目录>\AppData\Local\Temp\pytest-of
+
+      -<user>\pytest-2948\test_t222_launcher_does_not_co0\demo\pids.txt；运行清单：<用户目录>\AppData\Local\Temp
+
+      \pytest-of-<user>\pytest-2948\test_t222_launcher_does_not_co0\demo\demo-run-PaperSoak-20261130-171155.json；运行窗：C
+
+      :\Users\<user>\AppData\Local\Temp\pytest-of-<user>\pytest-2948\test_t222_launcher_does_not_co0\precheck-d
+
+      ata\live\run-manifest.json）
+
+      停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+
+      停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+
+      日常检查        ：<工作区>\.venv\Scripts\python.exe 
+
+      scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+
+      阶段 F 验收     ：<工作区>\.venv\Scripts\python.exe 
+
+      scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+
+      
+    assert 0 != 0
+     +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...xb7\xe6\x9c\xac/\xe6\x9c\xaa\xe8\xa6\x86\xe7\x9b\x96=\xe6\x9c\xaa\xe9\xaa\x8c\xe6\x94\xb6\xef\xbc\x89\r\n', stderr=b'').returncode
+<父提交工作树>\tests\test_demo_run_ps1.py:934: AssertionError: rc=0
+E   AssertionError: -ReadinessTimeoutSec 的缺省不是 45
+    assert None
+     +  where None = <function search at 0x000001A27E723E20>('^\\s*\\[int\\]\\$ReadinessTimeoutSec = 45\\s*$', '<#\n.SYNOPSIS\n    阶段 F 演练启动（T45/T49 + T51/T52/T55，蓝图 §5 F 行与 §7）——两种互斥模式。\n\n.DESCRIPTION\n    -Mode PaperSoak（影子盘延长...cesLockHandle) {\n        $script:InstancesLockHandle.Close()\n        $script:InstancesLockHandle = $null\n    }\n}\n', re.MULTILINE)
+     +    where <function search at 0x000001A27E723E20> = re.search
+     +    and   re.MULTILINE = re.M
+<父提交工作树>\tests\test_demo_run_ps1.py:947: AssertionError: -ReadinessTimeoutSec 的缺省不是 45
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t222_launcher_does_not_count_a_runner_still_waiting_for_the_terminal
+FAILED tests/test_demo_run_ps1.py::test_t222_runner_stage_limit_defaults_below_the_runner_s_own_limit
+2 failed, 35 passed in 90.82s (0:01:30)

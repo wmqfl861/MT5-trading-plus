@@ -38,7 +38,8 @@ from mt5live.terminal_guard import (ALERT_ALGO_TRADING_DISABLED, ALERT_ALGO_TRAD
 from mt5live.monitor import DISCONNECT_EXIT_RC, DISCONNECT_LIMIT_S, read_alerts, write_role_heartbeat
 
 from tests.fakes import FakeMT5, TerminalInfo
-from tests.fakes_live import FakeBroker, bars_from_df, boundary_open, grid_bars
+from tests.fakes_live import FakeBroker, bars_from_df, boundary_open, grid_bars, \
+    risk_is_ready
 from tests.test_t141_disconnect import (MAGIC, RISK_TOML, SESSIONS_TOML, VirtClock, _DownGateway,
                                         _fake_datetime, _keep_runner_alive, _real_mode_env, _write,
                                         virt0)
@@ -678,6 +679,9 @@ def test_runner_neither_decides_nor_opens_while_the_terminal_forbids_algo_tradin
     env = _real_mode_env(tmp_path)
     live = Path(env["live_dir"])
     write_role_heartbeat(str(live), "risk", interval=600.0, now=t1)
+    # T222：全新启动的常驻运行器第一次决策之前要等独立风控完成一轮有效检查——
+    # 终端恢复后的下一轮就要开仓，先把"已就绪"的现场搭好（tests/fakes_live.risk_is_ready）
+    risk_is_ready(monkeypatch, str(live), now=t1, magic=MAGIC)
     real_sleep, step = time.sleep, {"n": 0}
     t2 = t1 + timedelta(seconds=80)
 

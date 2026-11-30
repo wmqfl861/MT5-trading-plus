@@ -61,7 +61,7 @@ from mt5live.runner import (
     terminal_bars_loader,
     write_heartbeat,
 )
-from tests.fakes_live import ClosingSignal, FakeBroker, mk_bars
+from tests.fakes_live import ClosingSignal, FakeBroker, mk_bars, risk_is_ready
 from tests.test_t141_disconnect import RISK_TOML, _DownGateway, _write
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -342,6 +342,10 @@ def run_runner(monkeypatch, world, env, *, dry_run=False):
     monkeypatch.setattr("mt5gw.MT5Gateway.from_config_file",
                         staticmethod(lambda p: world.gateway))
     monkeypatch.setattr(mod.time, "sleep", world.sleep)
+    # T222：全新启动的常驻运行器第一次策略决策之前要等独立风控完成一轮有效检查。
+    # 这些重放里的运行器从启动的第一轮起就照常评估网格，所以先把"已就绪"的现场搭好
+    # （tests/fakes_live.risk_is_ready）；之后 World._other_roles 照旧每 30 秒写风控心跳。
+    risk_is_ready(monkeypatch, world.live_dir, now=world.wall, magic=world.magic, sha=SHA)
     rc = mod.main(["--config", env["config"], "--loop", "--no-spread-gate",
                    "--risk-config", env["risk"],
                    "--sessions-config", env["sessions"],

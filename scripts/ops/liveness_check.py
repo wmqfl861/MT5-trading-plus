@@ -98,6 +98,9 @@ def process_started_utc(pid: int) -> str | None:
         if exited.dwHighDateTime or exited.dwLowDateTime:
             return None                                   # exited, handle still held by someone
         ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+        # 11644473600 = 1601-01-01 到 1970-01-01 的秒数（FILETIME → epoch）。这个数在仓库里的
+        # 权威定义是 src/mt5live/monitor.py 的 FILETIME_EPOCH_OFFSET_S（T222 评审 B1）；本脚本
+        # 故意不依赖 src（独立的计划任务），所以只在这里照抄数值，不 import。
         return datetime.fromtimestamp(ticks / 1e7 - 11644473600, timezone.utc).isoformat()
     finally:
         kernel.CloseHandle(handle)

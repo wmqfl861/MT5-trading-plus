@@ -1,0 +1,88 @@
+T222 独立评审：内存里的变异（不改文件）——放宽实现的某一处，看 tests/test_t222_startup_readiness.py 会不会红
+============================
+日期：2026-11-30
+被测代码：分支 t222-startup-readiness 的工作树 <工作树>（提交 3303b29）。
+做法：一个 pytest 插件（<评审临时目录>\t222mut.py，经 PYTHONPATH 和 -p t222mut 加载）在 pytest_configure 里按环境变量
+T222_MUT 把实现的某一处换成放宽的版本（只改内存里的对象，工作树的文件不动；每次运行之后 git status --short 都是空的）。
+命令（在 <工作树> 根目录，每个变异一个进程，串行）：
+  T222_MUT=<名字> PYTHONPATH=<评审临时目录> <工作区>\.venv\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider -p t222mut
+下面每个变异抄的是：作用、pytest 输出里的 FAILED 行和最后一行（长回溯里有 pytest 临时目录的本机路径，没有抄）。
+测试编号里的非 ASCII 字符是 pytest 自己转义的。
+
+[FILETIME_CONSTANT] 对照：把 src/mt5live/startup.py:150 的换算常数在内存里改正（减去 10,480,000,000）
+[t222mut] applied FILETIME_CONSTANT
+62 passed in 22.32s
+
+[WAIT_ALWAYS] is_cold 恒为 True：不看持仓、挂单、执行日志，一律当冷启动
+[t222mut] applied WAIT_ALWAYS
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed
+FAILED tests/test_t222_startup_readiness.py::test_a_runner_with_a_position_does_not_wait_and_closes_at_once
+FAILED tests/test_t222_startup_readiness.py::test_a_runner_with_a_pending_order_does_not_wait
+FAILED tests/test_t222_startup_readiness.py::test_a_runner_with_an_unsettled_execution_does_not_wait
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[position]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[pending_order]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[pending]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[sent]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[unknown]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[torn]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_never_true_when_it_cannot_be_verified[position]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_never_true_when_it_cannot_be_verified[pending_order]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_never_true_when_it_cannot_be_verified[unreadable_journal]
+13 failed, 49 passed in 24.42s
+
+[NEVER_EXPIRE] elapsed_s 恒为 0：等待没有上限
+[t222mut] applied NEVER_EXPIRE
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_gives_up_after_60s_and_takes_the_old_path_once
+FAILED tests/test_t222_startup_readiness.py::test_degraded_risk_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_old_instance_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_wait_logs_begin_release_and_expiry_once_each
+FAILED tests/test_t222_startup_readiness.py::test_wait_lines_are_timestamped_runner_lines[expired]
+5 failed, 57 passed in 21.78s
+
+[SKIP_CYCLE] _cycle_done 恒放行：不看本轮字段和账户检查时刻
+[t222mut] applied SKIP_CYCLE
+FAILED tests/test_t222_startup_readiness.py::test_degraded_risk_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_degraded_risk_heartbeats_until_the_first_good_cycle_releases
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5fc3\u8df3\u4e0d\u5e26\u672c\u8f6e\u5b57\u6bb5]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u672c\u8f6e\u5b57\u6bb5\u663e\u5f0f\u4e3a\u5047]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u672c\u8f6e\u5b57\u6bb5\u662f\u5b57\u7b26\u4e32]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u7f3a\u8d26\u6237\u68c0\u67e5\u65f6\u523b]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65f6\u523b\u8bfb\u4e0d\u51fa]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65e9\u4e8e\u542f\u52a8 3 \u79d2]
+8 failed, 54 passed in 21.76s
+
+[SKIP_TREE] pid_in_tree 恒为 True：放行不核对进程树
+[t222mut] applied SKIP_TREE
+FAILED tests/test_t222_startup_readiness.py::test_old_instance_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5199\u5fc3\u8df3\u7684 pid \u4e0d\u5728\u767b\u8bb0\u7684\u98ce\u63a7\u8fdb\u7a0b\u6811\u91cc]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[PID \u590d\u7528\u7559\u4e0b\u7684\u65e7\u7236\u94fe\u63a5\u4e0d\u7b97\u5b50\u8fdb\u7a0b]
+FAILED tests/test_t222_startup_readiness.py::test_pid_in_tree_is_a_pure_function_of_the_table
+FAILED tests/test_t222_startup_readiness.py::test_the_real_process_table_sees_this_process_and_its_launcher
+5 failed, 57 passed in 21.53s
+
+[NO_POLL_IN_WAIT] 等待期间不走执行器的无决策轮（decision 为 None 时 poll 直接返回空回报）
+[t222mut] applied NO_POLL_IN_WAIT
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed
+FAILED tests/test_t222_startup_readiness.py::test_flatten_command_is_consumed_while_waiting
+2 failed, 60 passed in 16.41s
+
+[NO_HEARTBEAT_IN_WAIT] 等待期间不写运行器自己的心跳
+[t222mut] applied NO_HEARTBEAT_IN_WAIT
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_gives_up_after_60s_and_takes_the_old_path_once
+FAILED tests/test_t222_startup_readiness.py::test_flatten_command_is_consumed_while_waiting
+3 failed, 59 passed in 16.62s
+
+[CYCLE_NOT_PUBLISHED] 风控写心跳时丢掉本轮字段（成功轮不公布）
+[t222mut] applied CYCLE_NOT_PUBLISHED
+FAILED tests/test_t222_startup_readiness.py::test_a_completed_risk_cycle_publishes_its_cycle_in_the_heartbeat
+1 failed, 61 passed in 21.22s
+
+[BEGIN_EVERY_ROUND] 等待开始的日志每轮都记
+[t222mut] applied BEGIN_EVERY_ROUND
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_gives_up_after_60s_and_takes_the_old_path_once
+FAILED tests/test_t222_startup_readiness.py::test_wait_logs_begin_release_and_expiry_once_each
+FAILED tests/test_t222_startup_readiness.py::test_wait_lines_are_timestamped_runner_lines[released]
+FAILED tests/test_t222_startup_readiness.py::test_wait_lines_are_timestamped_runner_lines[expired]
+5 failed, 57 passed in 19.99s

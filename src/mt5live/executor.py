@@ -632,6 +632,12 @@ class LiveExecutor:
         self._rej_streak = 0
         self._state = self._load_state()
 
+    @property
+    def gate(self) -> RiskGate | None:
+        """装配时给进来的风控闸门（只读引用；None = 没有闸门）。T222（评审 R2）起运行器
+        经它往闸门上挂冷启动的附加判活（RiskGate.set_extra_health）。"""
+        return self._gate
+
     # ---- 主入口 ----
 
     def poll(self, decision, now: datetime | None = None) -> RoundReport:
@@ -662,6 +668,23 @@ class LiveExecutor:
             return self._order_rejected(decision, exc, None, n)
         except NotConnectedError as exc:
             return self._broker_disconnected(decision, exc, n)
+
+    def is_cold(self, now: datetime | None = None) -> bool | None:
+        """T222：是不是"全新启动"——本 magic 零持仓、零挂单，且 execution journal 里没有
+        待恢复的未决项（pending/sent/unknown/torn）。
+
+        True / False 是核实过的结论。券商查询抛错时返回 None：核实不了不算冷启动，
+        调用方按原来的路径走。journal 读不出按"有未决项"处理（和 poll 一样，合成的
+        torn@unreadable 挡着），所以那是 False。只读：不查成交历史，不下单，不写意图。
+        """
+        n = naive_utc(now if now is not None else datetime.now(timezone.utc))
+        try:
+            self._journal_refresh(n)
+            cold = not self._undecided
+            cold = cold and not self._adapter.positions()
+            return bool(cold and not self._adapter.pending_orders())
+        except Exception:
+            return None        # 账户读不出等：核实不了，不算冷启动
 
     def _poll(self, decision, n: datetime) -> RoundReport:
         # R10/T58（C-2）：deals 证据行的 decision_bar——当轮决策的信号 bar

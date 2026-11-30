@@ -23,15 +23,16 @@
 
 不在测试里跑的路径（会连接终端或启动真实进程）：Demo 模式不带
 -SkipGatewayCheck 的网关预检（真终端只读 dry 检查）、任何真实运行器/
-风控/对账的启动。**唯一例外**：C-1 追加测试用 where.exe 顶替
--PythonExe 走完整启动分支——where.exe 对任意参数立即退出，不连任何
-终端、不产生任何交易路径副作用，但 Start-Process/登记/manifest 追加
-全是真实代码路径。
+风控/对账的启动。走完整启动分支的只有假角色（T222）：tests/fake_roles 经
+PYTHONPATH 放进 demo_run.ps1 起的每个 python，三个入口脚本一被执行就换成
+"每秒写自己角色的心跳、别的不做"的替身——真解释器、真 argv、真的
+Start-Process/登记/manifest 追加，不连任何终端、不产生任何交易路径副作用。
 """
 from __future__ import annotations
 
 import ast
 import contextlib
+import ctypes
 import hashlib
 import json
 import os
@@ -42,14 +43,17 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "scripts" / "demo_run.ps1"
 CONFIG_CHECK = REPO_ROOT / "scripts" / "config_check.py"
+FAKE_ROLES = REPO_ROOT / "tests" / "fake_roles"
 
 MAGIC = 902601
+MAGIC_B = 902602
 
 # 完整可装载的 LiveConfig 基底（T52 起判定走真解析器，反例必须能被
 # LiveConfig 成功装载、只输在手数口径上——否则拒绝原因不对号）。
@@ -127,7 +131,7 @@ broken = [1, 2
 '''
 
 
-def run_ps1(*args: str, timeout: float = 120.0) -> subprocess.CompletedProcess:
+def run_ps1(*args: str, timeout: float = 120.0, env: dict | None = None) -> subprocess.CompletedProcess:
     """powershell 跑脚本（拒绝路径/PrecheckOnly，均无副作用）。
 
     经 -Command 包一层设置 [Console]::OutputEncoding=UTF-8：PS 5.1 管道
@@ -137,6 +141,9 @@ def run_ps1(*args: str, timeout: float = 120.0) -> subprocess.CompletedProcess:
     标记（PaperSoak/Demo/-Mode/runner/<magic>/risk_fraction/mode conflict/
     instances.lock/run-manifest 等），任何代码页下都可读。参数名（-Xxx
     形式）不加引号（-Command 上下文里带引号的 '-Mode' 会被当作位置实参）。
+    env 给了就整个替换子进程的环境（假角色夹具靠它传 PYTHONPATH）。env 里带
+    T222_FAKE_ROLES 时（demo_run.ps1 会起常驻的假角色），PowerShell 的 stdout/stderr
+    落临时文件再读回来：假角色会继承 PowerShell 的标准句柄，用管道收集要等它们都退出。
     """
     def _q(s: str) -> str:
         if s.startswith("-") and all(c.isalnum() or c == "-" for c in s):
@@ -148,7 +155,15 @@ def run_ps1(*args: str, timeout: float = 120.0) -> subprocess.CompletedProcess:
              + " 6>&1 2>&1")
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
            "-Command", inner]
-    return subprocess.run(cmd, capture_output=True, timeout=timeout)
+    if env is not None and env.get("T222_FAKE_ROLES") == "1":
+        import tempfile
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            proc = subprocess.run(cmd, stdout=out, stderr=err, timeout=timeout, env=env)
+            out.seek(0)
+            err.seek(0)
+            return subprocess.CompletedProcess(proc.args, proc.returncode,
+                                               stdout=out.read(), stderr=err.read())
+    return subprocess.run(cmd, capture_output=True, timeout=timeout, env=env)
 
 
 def out_text(proc: subprocess.CompletedProcess) -> str:
@@ -691,18 +706,16 @@ def test_c1_corrupt_run_manifest_refuses(tmp_path):
 
 def test_c1_initial_manifest_retained_when_legacy_restart_refused(tmp_path):
     """首次启动追加运行窗与完整参数；未核验的旧身份重启保留全部历史。"""
-    where = shutil.which("where.exe")
-    if not where:
-        pytest.skip("无 where.exe")
     cfg_dir = tmp_path / "configs"
     cfg_dir.mkdir()
     (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
     data = _data_dir(tmp_path)
     args = precheck_artifact_args(tmp_path)
     log1 = tmp_path / "logs-1"
-    proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
-                   "-LogDir", str(log1), "-PythonExe", where, *args,
-                   timeout=180)
+    with fake_roles(tmp_path, data) as roles:      # T222 起完整启动分支要等角色完成一轮
+        proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
+                       "-LogDir", str(log1), "-PythonExe", sys.executable, *args,
+                       timeout=180, env=roles.env)
     assert proc.returncode == 0, _diag(proc)
 
     mf = read_run_manifest(data)
@@ -733,12 +746,208 @@ def test_c1_initial_manifest_retained_when_legacy_restart_refused(tmp_path):
                                               MAGIC, started)])
         log2 = tmp_path / "logs-2"
         proc2 = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
-                        "-LogDir", str(log2), "-PythonExe", where, *args,
+                        "-LogDir", str(log2), "-PythonExe", sys.executable, *args,
                         timeout=180)
         assert proc2.returncode == 1, _diag(proc2)
         assert "verified-tree-required" in out_text(proc2)
         assert read_run_manifest(data) == mf
         assert _pid_exists(pid)
+
+
+# ------------------------------------------------ T222：逐个核对角色完成一轮
+# 以往起完运行器固定等 8 秒、起完风控固定等 2 秒。全新部署时运行器第一轮就决策，风控的心跳
+# 还不存在，第一个网格点的开仓被风控闸门拒掉（运维日志 11-30 条 §4）。现在顺序不变
+# （运行器 → 风控 → 对账），固定等待换成逐个核对；任一角色到上限还没完成一轮就报启动失败。
+
+def _process_alive(pid: int) -> bool:
+    """这个 pid 上还有没有进程（只打开、只问，不结束）。"""
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x00100000, False, pid)        # SYNCHRONIZE
+    if not handle:
+        return False
+    try:
+        return kernel.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT：还在
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _launchers(data: Path) -> list[int]:
+    if not (data / "live" / "instances.json").exists():
+        return []
+    return sorted({int(entry["pid"]) for entry in read_instances(data)["instances"]})
+
+
+@contextlib.contextmanager
+def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting_terminal=""):
+    """demo_run.ps1 启动的角色换成假角色（tests/fake_roles）：真解释器、真 argv、真的
+    Start-Process 和登记，脚本不跑——每个进程每秒往 <DataDir>/live 写自己角色的心跳。
+
+    stall / degraded / foreign_pid / waiting_terminal：不起来的、心跳不带本轮字段的风控、
+    心跳里的 pid 不在启动器进程树里的、心跳像"还在等交易终端"的运行器（last_error 是
+    waiting_for_terminal）的角色键（``runner:<magic>`` 或 ``risk``），逗号分隔。
+    退出时写停机文件，等这次启动登记过的启动器都走了；等不走的（用例自己失败时）按 PID
+    结束整棵树——只结束这次启动登记过的那些。假角色自己也有寿命上限（T222_FAKE_LIFETIME）。
+    """
+    stop = tmp_path / "stop-roles"
+    env = dict(os.environ)
+    env.update(PYTHONPATH=str(FAKE_ROLES), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
+               T222_FAKE_ROLES="1", T222_FAKE_STOP=str(stop), T222_FAKE_LIFETIME="240",
+               T222_FAKE_STALL=stall, T222_FAKE_DEGRADED=degraded,
+               T222_FAKE_FOREIGN_PID=foreign_pid, T222_FAKE_WAITING_TERMINAL=waiting_terminal)
+    try:
+        yield SimpleNamespace(env=env, stop=stop)
+    finally:
+        stop.write_text("stop", encoding="utf-8")
+        launchers = _launchers(data)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and any(_process_alive(p) for p in launchers):
+            time.sleep(0.2)
+        for pid in launchers:
+            if _process_alive(pid):
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                               capture_output=True)
+
+
+def two_magics(tmp_path) -> Path:
+    cfg_dir = tmp_path / "configs"
+    cfg_dir.mkdir()
+    (cfg_dir / "a.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
+    (cfg_dir / "b.toml").write_text(
+        CONFIG_VOLUME_001.replace(f"magic = {MAGIC}", f"magic = {MAGIC_B}"),
+        encoding="utf-8")
+    return cfg_dir
+
+
+def launch(tmp_path, roles, *extra) -> subprocess.CompletedProcess:
+    """PaperSoak 模式走完整启动分支（假角色），数据目录是 precheck_artifact_args 的那一个。"""
+    return run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(two_magics(tmp_path)),
+                   "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
+                   *precheck_artifact_args(tmp_path), *extra,
+                   timeout=180, env=roles.env)
+
+
+def ready_labels(out: str) -> list[str]:
+    return [ln.split("role-ready ", 1)[1].strip()
+            for ln in out.splitlines() if "[OK] role-ready " in ln]
+
+
+def flat(text: str) -> str:
+    """去掉换行：PowerShell 的输出按控制台宽度折行，一句话可能断在两行上。"""
+    return re.sub(r"[\r\n]+", "", text)
+
+
+def test_t222_fixed_sleeps_are_gone_and_the_order_is_unchanged():
+    """静态钉：固定的 8 秒 / 2 秒没有了，换成逐个核对；顺序仍是运行器 → 风控 → 对账。"""
+    src = SCRIPT.read_text(encoding="utf-8-sig")
+    assert "Start-Sleep -Seconds 8" not in src and "Start-Sleep -Seconds 2" not in src
+    assert 'Wait-RolesReady "运行器"' in src and 'Wait-RolesReady "风控"' in src
+    assert "risk_cycle_ok" in src and "role-not-ready" in src
+    assert (src.index('Wait-RolesReady "运行器"') < src.index('Wait-RolesReady "风控"')
+            < src.index('Start-DemoProcess "reconcile"'))
+    assert "exit 1" in src.split('Wait-RolesReady "风控"', 1)[1].split('Start-DemoProcess "reconcile"', 1)[0]
+
+
+def test_t222_launcher_waits_for_each_magic_and_then_for_risk(tmp_path):
+    """两个 magic 各自完成一轮才起风控，风控的心跳带上本轮字段才起对账；全部就绪才算启动
+    成功（运行窗追加一条 start，登记里四个角色齐全）。"""
+    data = _data_dir(tmp_path)
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles)
+        out = out_text(proc)
+        assert proc.returncode == 0, _diag(proc)
+        assert ready_labels(out) == [f"runner {MAGIC}", f"runner {MAGIC_B}", "risk"], out
+        assert "role-not-ready" not in out
+        assert out.index("[OK] role-ready risk") < out.index("reconcile all ->")
+    assert read_run_manifest(data)["runs"][-1]["kind"] == "start"
+    assert sorted(e["kind"] for e in read_instances(data)["instances"]) == [
+        "reconcile", "risk", "runner", "runner"]
+    assert sorted(e["magic"] for e in read_instances(data)["instances"] if e["kind"] == "runner") == [MAGIC, MAGIC_B]
+
+
+def test_t222_launcher_fails_when_only_one_of_two_magics_completes_a_round(tmp_path):
+    """两个 magic 只有一个就绪：到上限报启动失败、点名那个 magic、非零退出；不起风控和
+    对账；运行窗和本次清单都没有写（这次启动不算成功）；两个假运行器都还在（保留现场）。"""
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    with fake_roles(tmp_path, data, stall=f"runner:{MAGIC_B}") as roles:
+        proc = launch(tmp_path, roles, "-ReadinessTimeoutSec", "6")
+        out = out_text(proc)
+        assert proc.returncode != 0, _diag(proc)
+        assert f"role-not-ready runner {MAGIC_B}" in flat(out), out
+        assert "heartbeat missing" in flat(out)
+        assert ready_labels(out) == [f"runner {MAGIC}"], out
+        assert sorted(e["kind"] for e in read_instances(data)["instances"]) == ["runner", "runner"]
+        assert not (data / "live" / "run-manifest.json").exists()
+        assert not list(log_dir.glob("demo-run-*.json"))
+        launchers = _launchers(data)
+        assert len(launchers) == 2 and all(_process_alive(p) for p in launchers)
+
+
+def test_t222_launcher_fails_when_risk_never_completes_a_cycle(tmp_path):
+    """风控的心跳一直很新但都是降级轮（不带 risk_cycle_ok）：到上限报启动失败、点名风控；
+    对账没起；运行窗没写。"""
+    data = _data_dir(tmp_path)
+    with fake_roles(tmp_path, data, degraded="risk") as roles:
+        proc = launch(tmp_path, roles, "-ReadinessTimeoutSec", "6")
+        out = out_text(proc)
+        assert proc.returncode != 0, _diag(proc)
+        assert "role-not-ready risk" in flat(out) and "risk cycle not completed" in flat(out), out
+        assert ready_labels(out) == [f"runner {MAGIC}", f"runner {MAGIC_B}"], out
+        assert sorted(e["kind"] for e in read_instances(data)["instances"]) == ["risk", "runner", "runner"]
+        assert not (data / "live" / "run-manifest.json").exists()
+
+
+def test_t222_launcher_fails_when_the_heartbeat_writer_is_not_in_the_launcher_tree(tmp_path):
+    """心跳新鲜、runner_alive 为真，但写它的 pid 不属于登记的启动器的进程树（上一个实例那种）：
+    不算完成一轮，到上限报启动失败并说出原因。"""
+    data = _data_dir(tmp_path)
+    with fake_roles(tmp_path, data, foreign_pid=f"runner:{MAGIC}") as roles:
+        proc = launch(tmp_path, roles, "-ReadinessTimeoutSec", "6")
+        out = out_text(proc)
+        assert proc.returncode != 0, _diag(proc)
+        assert f"role-not-ready runner {MAGIC}" in flat(out), out
+        assert "not in the launcher process tree" in flat(out)
+        assert ready_labels(out) == [f"runner {MAGIC_B}"], out
+        assert sorted(e["kind"] for e in read_instances(data)["instances"]) == ["runner", "runner"]
+
+
+def test_t222_launcher_refuses_a_readiness_timeout_below_one_second(tmp_path):
+    """等待上限只能是不小于 1 的整数：它只能让启动更早报失败，不能用来跳过核对。"""
+    proc = run_ps1("-Mode", "PaperSoak", "-ReadinessTimeoutSec", "0")
+    assert proc.returncode == 1, _diag(proc)
+    assert "-ReadinessTimeoutSec" in out_text(proc)
+
+
+def test_t222_launcher_does_not_count_a_runner_still_waiting_for_the_terminal(tmp_path):
+    """【3303b29 上红】（评审 S2）运行器还在等交易终端时写的心跳也是 runner_alive 为真、很新，
+    但它的 last_error 是 waiting_for_terminal——没有完成一轮，不算就绪：到上限报启动失败并
+    点名；另一个 magic 照常算就绪；风控没起。"""
+    data = _data_dir(tmp_path)
+    with fake_roles(tmp_path, data, waiting_terminal=f"runner:{MAGIC_B}") as roles:
+        proc = launch(tmp_path, roles, "-ReadinessTimeoutSec", "6")
+        out = out_text(proc)
+        assert proc.returncode != 0, _diag(proc)
+        assert f"role-not-ready runner {MAGIC_B}" in flat(out), out
+        assert "still waiting for the terminal" in flat(out), out
+        assert ready_labels(out) == [f"runner {MAGIC}"], out
+        assert sorted(e["kind"] for e in read_instances(data)["instances"]) == ["runner", "runner"]
+        assert not (data / "live" / "run-manifest.json").exists()
+
+
+def test_t222_runner_stage_limit_defaults_below_the_runner_s_own_limit():
+    """【3303b29 上红】（评审 S3）等待上限的缺省是 45 秒，比运行器自己的 60 秒短：运行器那一
+    段要是拖到接近 60 秒才齐，风控再起来，第一个运行器自己的 60 秒已经到了。调大它的这个
+    后果要写在脚本的参数说明里。"""
+    src = SCRIPT.read_text(encoding="utf-8-sig")
+    assert re.search(r"^\s*\[int\]\$ReadinessTimeoutSec = 45\s*$", src, re.M), \
+        "-ReadinessTimeoutSec 的缺省不是 45"
+    assert "运行器自己的 60 秒" in src                       # 为什么短：写在参数说明里
+    assert re.search(r"调到\s+50 秒以上", src)               # 调大的后果也写在参数说明里
 
 
 # ------------------------------------------------ 生命周期（R8-I6 → T55）

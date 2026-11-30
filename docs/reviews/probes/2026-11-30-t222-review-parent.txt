@@ -1,0 +1,458 @@
+T222 独立评审：反事实（D118）——被评审的测试文件在父提交 0387a1f 的代码上
+============================
+日期：2026-11-30
+评审者：独立评审子代理（没有参与实现）。记录见 docs/reviews/2026-11-30-t222-review.md 第 1 节。
+
+被测代码：父提交 0387a1f（0387a1f9a3f804e9c456f93428acb6e230dd3fe1）的临时工作树 <父提交工作树>
+（git worktree add <父提交工作树> 0387a1f --detach；评审结束前已 git worktree remove）。
+换入的文件只有一个：tests/test_t222_startup_readiness.py（git show 3303b29:<路径> > <父提交工作树>\<路径>）。
+  换入后它的 blob 是 6ba3f60065625b71a085e85f5a36acc333910c86，与分支提交 3303b29 里的相同；
+  git status --short 只有 ?? tests/test_t222_startup_readiness.py；
+  git diff --quiet 0387a1f HEAD -- src scripts 为空（src 和 scripts 全是父提交的版本，src/mt5live/startup.py 不存在）；
+  tests/fakes_live.py、tests/fake_roles/ 没有换入：这个测试文件从 tests.fakes_live 和 tests.test_t141_disconnect
+  导入的名字（FakeBroker、FakeGateway、bars_from_df、boundary_open、grid_bars、RISK_TOML、SESSIONS_TOML、_DownGateway、_write）
+  父提交上都有，所以只换测试文件就能原样运行。
+环境：Windows 10.0.22624 x64，Python 3.12，环境变量 PYTHONUTF8=1；解释器是 <工作区>\.venv\Scripts\python.exe（只执行，未改动）；
+-B 不写字节码，-p no:cacheprovider 不写缓存；一次只跑一个进程，串行。
+
+命令（在 <父提交工作树> 根目录）：
+  <工作区>\.venv\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider --tb=short
+
+结果：56 failed, 6 passed in 27.60s（02:22:32–02:23:01 UTC）。
+  通过的 6 条都标着【改前改后都绿】。
+  红的 56 条分两类（逐条分类见评审记录第 1 节的表）：
+  - 行为红 9 条：主循环重放，红在"等待期间网格点已经被消费"（第 318、366、402、423、446、464、495、520、597 行的
+    AssertionError，_last_close 是 2026-11-30 00:00，不是 None）；
+  - 存在性红 47 条：mt5live.startup 不存在、LiveExecutor.is_cold 不存在、风控心跳没有 risk_cycle_ok 字段（KeyError）、
+    没有等待的日志行。
+下面是 pytest 的输出原样（--tb=short 的输出里没有本机路径；测试编号里的非 ASCII 字符是 pytest 自己转义的）。
+
+FFFFFFFF...F.FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..FFF           [100%]
+================================== FAILURES ===================================
+_____ test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed ______
+tests\test_t222_startup_readiness.py:318: in test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed
+    assert first["last_close"] is None, "00:00 的网格点在风控就绪之前就被消费了"
+E   AssertionError: 00:00 的网格点在风控就绪之前就被消费了
+E   assert datetime.datetime(2026, 11, 30, 0, 0) is None
+_______ test_cold_runner_gives_up_after_60s_and_takes_the_old_path_once _______
+tests\test_t222_startup_readiness.py:366: in test_cold_runner_gives_up_after_60s_and_takes_the_old_path_once
+    assert before["last_close"] is None and before["orders"] == 0
+E   assert (datetime.datetime(2026, 11, 30, 0, 0) is None)
+____________ test_degraded_risk_heartbeats_do_not_release_the_wait ____________
+tests\test_t222_startup_readiness.py:402: in test_degraded_risk_heartbeats_do_not_release_the_wait
+    assert before["last_close"] is None and before["orders"] == 0
+E   assert (datetime.datetime(2026, 11, 30, 0, 0) is None)
+______ test_degraded_risk_heartbeats_until_the_first_good_cycle_releases ______
+tests\test_t222_startup_readiness.py:423: in test_degraded_risk_heartbeats_until_the_first_good_cycle_releases
+    assert world.snapshots[0]["last_close"] is None
+E   assert datetime.datetime(2026, 11, 30, 0, 0) is None
+____________ test_old_instance_heartbeats_do_not_release_the_wait _____________
+tests\test_t222_startup_readiness.py:446: in test_old_instance_heartbeats_do_not_release_the_wait
+    assert before["last_close"] is None and before["orders"] == 0
+E   assert (datetime.datetime(2026, 11, 30, 0, 0) is None)
+_______ test_wait_that_crosses_a_grid_boundary_decides_the_current_grid _______
+tests\test_t222_startup_readiness.py:464: in test_wait_that_crosses_a_grid_boundary_decides_the_current_grid
+    assert world.snapshots[0]["last_close"] is None
+E   assert datetime.datetime(2026, 11, 30, 0, 0) is None
+_______________ test_flatten_command_is_consumed_while_waiting ________________
+tests\test_t222_startup_readiness.py:495: in test_flatten_command_is_consumed_while_waiting
+    assert first["last_close"] is None, "全平指令在途时也不消费网格点"
+E   AssertionError: 全平指令在途时也不消费网格点
+E   assert datetime.datetime(2026, 11, 30, 0, 0) is None
+___________ test_paper_runner_waits_too_and_opens_in_the_paper_book ___________
+tests\test_t222_startup_readiness.py:520: in test_paper_runner_waits_too_and_opens_in_the_paper_book
+    assert world.snapshots[0]["last_close"] is None
+E   assert datetime.datetime(2026, 11, 30, 0, 0) is None
+___________ test_a_settled_execution_journal_is_still_a_cold_start ____________
+tests\test_t222_startup_readiness.py:597: in test_a_settled_execution_journal_is_still_a_cold_start
+    assert world.snapshots[0]["last_close"] is None
+E   assert datetime.datetime(2026, 11, 30, 0, 0) is None
+_____ test_risk_ready_requires_every_condition[\u5168\u90e8\u6210\u7acb] ______
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u7f3a\u5931] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u8bfb\u4e0d\u51fa] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u8fc7\u671f] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u6765\u81ea\u672a\u6765] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u98ce\u63a7\u81ea\u62a5\u505c\u6b62] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u5fc3\u8df3\u4e0d\u5e26\u672c\u8f6e\u5b57\u6bb5] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u672c\u8f6e\u5b57\u6bb5\u663e\u5f0f\u4e3a\u5047] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u672c\u8f6e\u5b57\u6bb5\u662f\u5b57\u7b26\u4e32] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u7f3a\u8d26\u6237\u68c0\u67e5\u65f6\u523b] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65f6\u523b\u8bfb\u4e0d\u51fa] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65e9\u4e8e\u542f\u52a8 3 \u79d2] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65e9\u4e8e\u542f\u52a8\u6070\u597d 2 \u79d2\uff08\u5bb9\u5dee\u5185\uff09] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_____ test_risk_ready_requires_every_condition[\u767b\u8bb0\u7f3a\u5931] ______
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_____ test_risk_ready_requires_every_condition[\u767b\u8bb0\u635f\u574f] ______
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u767b\u8bb0\u91cc\u6ca1\u6709\u98ce\u63a7\u9879] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u5fc3\u8df3\u7684 SHA \u548c\u767b\u8bb0\u4e0d\u4e00\u81f4] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u672c\u8fd0\u884c\u5668\u767b\u8bb0\u9879\u7684 SHA \u4e0d\u4e00\u81f4] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u767b\u8bb0\u91cc\u6ca1\u6709\u672c\u8fd0\u884c\u5668\u7684\u9879] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[PaperSoak \u767b\u8bb0 SHA \u4e3a\u7a7a\uff1a\u4e0d\u8981\u6c42] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u5199\u5fc3\u8df3\u7684 pid \u4e0d\u5728\u767b\u8bb0\u7684\u98ce\u63a7\u8fdb\u7a0b\u6811\u91cc] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+___ test_risk_ready_requires_every_condition[\u5fc3\u8df3\u6ca1\u6709 pid] ____
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u5fc3\u8df3\u7684 pid \u4e0d\u662f\u6574\u6570] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u8fdb\u7a0b\u8868\u8bfb\u4e0d\u51fa] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u767b\u8bb0\u7684\u542f\u52a8\u5668\u5df2\u4e0d\u5728] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[\u542f\u52a8\u5668\u7684 PID \u5df2\u88ab\u590d\u7528] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_ test_risk_ready_requires_every_condition[PID \u590d\u7528\u7559\u4e0b\u7684\u65e7\u7236\u94fe\u63a5\u4e0d\u7b97\u5b50\u8fdb\u7a0b] _
+tests\test_t222_startup_readiness.py:786: in test_risk_ready_requires_every_condition
+    verdict = startup_module().risk_ready(**scene)
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+______ test_risk_ready_accepts_the_launcher_itself_and_deep_descendants _______
+tests\test_t222_startup_readiness.py:797: in test_risk_ready_accepts_the_launcher_itself_and_deep_descendants
+    startup = startup_module()
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+______________ test_pid_in_tree_is_a_pure_function_of_the_table _______________
+tests\test_t222_startup_readiness.py:813: in test_pid_in_tree_is_a_pure_function_of_the_table
+    startup = startup_module()
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_______ test_start_time_tolerance_is_the_supervisor_s_log_age_tolerance _______
+tests\test_t222_startup_readiness.py:842: in test_start_time_tolerance_is_the_supervisor_s_log_age_tolerance
+    startup = startup_module()
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+______________ test_wait_logs_begin_release_and_expiry_once_each ______________
+tests\test_t222_startup_readiness.py:876: in test_wait_logs_begin_release_and_expiry_once_each
+    wait, logs = wait_in(live, clock)                 # t0 = 1000
+                 ^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:864: in wait_in
+    wait = startup_module().StartupWait(live_dir=str(live), magic=MAGIC,
+           ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_______ test_wait_start_line_is_written_even_when_risk_is_already_ready _______
+tests\test_t222_startup_readiness.py:914: in test_wait_start_line_is_written_even_when_risk_is_already_ready
+    wait, logs = wait_in(live, Clock())
+                 ^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:864: in wait_in
+    wait = startup_module().StartupWait(live_dir=str(live), magic=MAGIC,
+           ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+_________________ test_is_cold_is_true_when_flat_and_settled __________________
+tests\test_t222_startup_readiness.py:943: in test_is_cold_is_true_when_flat_and_settled
+    assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is True
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:83: in is_cold
+    pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E   Failed: LiveExecutor.is_cold 不存在：T222 未实现
+_________________ test_is_cold_ignores_other_magics_positions _________________
+tests\test_t222_startup_readiness.py:955: in test_is_cold_ignores_other_magics_positions
+    assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is True
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:83: in is_cold
+    pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E   Failed: LiveExecutor.is_cold 不存在：T222 未实现
+__________ test_is_cold_is_false_with_anything_to_recover[position] ___________
+tests\test_t222_startup_readiness.py:975: in test_is_cold_is_false_with_anything_to_recover
+    assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is False
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:83: in is_cold
+    pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E   Failed: LiveExecutor.is_cold 不存在：T222 未实现
+________ test_is_cold_is_false_with_anything_to_recover[pending_order] ________
+tests\test_t222_startup_readiness.py:975: in test_is_cold_is_false_with_anything_to_recover
+    assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is False
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:83: in is_cold
+    pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E   Failed: LiveExecutor.is_cold 不存在：T222 未实现
+___________ test_is_cold_is_false_with_anything_to_recover[pending] ___________
+tests\test_t222_startup_readiness.py:975: in test_is_cold_is_false_with_anything_to_recover
+    assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is False
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:83: in is_cold
+    pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E   Failed: LiveExecutor.is_cold 不存在：T222 未实现
+____________ test_is_cold_is_false_with_anything_to_recover[sent] _____________
+tests\test_t222_startup_readiness.py:975: in test_is_cold_is_false_with_anything_to_recover
+    assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is False
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:83: in is_cold
+    pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E   Failed: LiveExecutor.is_cold 不存在：T222 未实现
+___________ test_is_cold_is_false_with_anything_to_recover[unknown] ___________
+tests\test_t222_startup_readiness.py:975: in test_is_cold_is_false_with_anything_to_recover
+    assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is False
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:83: in is_cold
+    pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E   Failed: LiveExecutor.is_cold 不存在：T222 未实现
+____________ test_is_cold_is_false_with_anything_to_recover[torn] _____________
+tests\test_t222_startup_readiness.py:975: in test_is_cold_is_false_with_anything_to_recover
+    assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is False
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:83: in is_cold
+    pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E   Failed: LiveExecutor.is_cold 不存在：T222 未实现
+_______ test_is_cold_is_never_true_when_it_cannot_be_verified[position] _______
+tests\test_t222_startup_readiness.py:991: in test_is_cold_is_never_true_when_it_cannot_be_verified
+    assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is expected
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:83: in is_cold
+    pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E   Failed: LiveExecutor.is_cold 不存在：T222 未实现
+____ test_is_cold_is_never_true_when_it_cannot_be_verified[pending_order] _____
+tests\test_t222_startup_readiness.py:991: in test_is_cold_is_never_true_when_it_cannot_be_verified
+    assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is expected
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:83: in is_cold
+    pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E   Failed: LiveExecutor.is_cold 不存在：T222 未实现
+__ test_is_cold_is_never_true_when_it_cannot_be_verified[unreadable_journal] __
+tests\test_t222_startup_readiness.py:991: in test_is_cold_is_never_true_when_it_cannot_be_verified
+    assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is expected
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:83: in is_cold
+    pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E   Failed: LiveExecutor.is_cold 不存在：T222 未实现
+______ test_a_completed_risk_cycle_publishes_its_cycle_in_the_heartbeat _______
+tests\test_t222_startup_readiness.py:1016: in test_a_completed_risk_cycle_publishes_its_cycle_in_the_heartbeat
+    assert doc["risk_cycle_ok"] is True
+           ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'risk_cycle_ok'
+---------------------------- Captured stdout call -----------------------------
+· 2026-11-30 02:22:57 UTC [live] 心跳=missing halt=是 flatten=— 日亏触发=否
+_______ test_the_real_process_table_sees_this_process_and_its_launcher ________
+tests\test_t222_startup_readiness.py:1116: in test_the_real_process_table_sees_this_process_and_its_launcher
+    startup = startup_module()
+              ^^^^^^^^^^^^^^^^
+tests\test_t222_startup_readiness.py:75: in startup_module
+    pytest.fail("mt5live.startup 不存在：T222 未实现")
+E   Failed: mt5live.startup 不存在：T222 未实现
+___________ test_wait_lines_are_timestamped_runner_lines[released] ____________
+tests\test_t222_startup_readiness.py:1151: in test_wait_lines_are_timestamped_runner_lines
+    assert len(lines) == 2 and WAIT_BEGIN in lines[0]
+E   assert (0 == 2)
+E    +  where 0 = len([])
+____________ test_wait_lines_are_timestamped_runner_lines[expired] ____________
+tests\test_t222_startup_readiness.py:1151: in test_wait_lines_are_timestamped_runner_lines
+    assert len(lines) == 2 and WAIT_BEGIN in lines[0]
+E   assert (0 == 2)
+E    +  where 0 = len([])
+=========================== short test summary info ===========================
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_gives_up_after_60s_and_takes_the_old_path_once
+FAILED tests/test_t222_startup_readiness.py::test_degraded_risk_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_degraded_risk_heartbeats_until_the_first_good_cycle_releases
+FAILED tests/test_t222_startup_readiness.py::test_old_instance_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_wait_that_crosses_a_grid_boundary_decides_the_current_grid
+FAILED tests/test_t222_startup_readiness.py::test_flatten_command_is_consumed_while_waiting
+FAILED tests/test_t222_startup_readiness.py::test_paper_runner_waits_too_and_opens_in_the_paper_book
+FAILED tests/test_t222_startup_readiness.py::test_a_settled_execution_journal_is_still_a_cold_start
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5168\u90e8\u6210\u7acb]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u7f3a\u5931]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u8bfb\u4e0d\u51fa]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u8fc7\u671f]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u6765\u81ea\u672a\u6765]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u98ce\u63a7\u81ea\u62a5\u505c\u6b62]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5fc3\u8df3\u4e0d\u5e26\u672c\u8f6e\u5b57\u6bb5]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u672c\u8f6e\u5b57\u6bb5\u663e\u5f0f\u4e3a\u5047]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u672c\u8f6e\u5b57\u6bb5\u662f\u5b57\u7b26\u4e32]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u7f3a\u8d26\u6237\u68c0\u67e5\u65f6\u523b]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65f6\u523b\u8bfb\u4e0d\u51fa]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65e9\u4e8e\u542f\u52a8 3 \u79d2]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65e9\u4e8e\u542f\u52a8\u6070\u597d 2 \u79d2\uff08\u5bb9\u5dee\u5185\uff09]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u767b\u8bb0\u7f3a\u5931]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u767b\u8bb0\u635f\u574f]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u767b\u8bb0\u91cc\u6ca1\u6709\u98ce\u63a7\u9879]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5fc3\u8df3\u7684 SHA \u548c\u767b\u8bb0\u4e0d\u4e00\u81f4]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u672c\u8fd0\u884c\u5668\u767b\u8bb0\u9879\u7684 SHA \u4e0d\u4e00\u81f4]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u767b\u8bb0\u91cc\u6ca1\u6709\u672c\u8fd0\u884c\u5668\u7684\u9879]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[PaperSoak \u767b\u8bb0 SHA \u4e3a\u7a7a\uff1a\u4e0d\u8981\u6c42]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5199\u5fc3\u8df3\u7684 pid \u4e0d\u5728\u767b\u8bb0\u7684\u98ce\u63a7\u8fdb\u7a0b\u6811\u91cc]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5fc3\u8df3\u6ca1\u6709 pid]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5fc3\u8df3\u7684 pid \u4e0d\u662f\u6574\u6570]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u8fdb\u7a0b\u8868\u8bfb\u4e0d\u51fa]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u767b\u8bb0\u7684\u542f\u52a8\u5668\u5df2\u4e0d\u5728]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u542f\u52a8\u5668\u7684 PID \u5df2\u88ab\u590d\u7528]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[PID \u590d\u7528\u7559\u4e0b\u7684\u65e7\u7236\u94fe\u63a5\u4e0d\u7b97\u5b50\u8fdb\u7a0b]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_accepts_the_launcher_itself_and_deep_descendants
+FAILED tests/test_t222_startup_readiness.py::test_pid_in_tree_is_a_pure_function_of_the_table
+FAILED tests/test_t222_startup_readiness.py::test_start_time_tolerance_is_the_supervisor_s_log_age_tolerance
+FAILED tests/test_t222_startup_readiness.py::test_wait_logs_begin_release_and_expiry_once_each
+FAILED tests/test_t222_startup_readiness.py::test_wait_start_line_is_written_even_when_risk_is_already_ready
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_true_when_flat_and_settled
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_ignores_other_magics_positions
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[position]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[pending_order]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[pending]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[sent]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[unknown]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[torn]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_never_true_when_it_cannot_be_verified[position]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_never_true_when_it_cannot_be_verified[pending_order]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_never_true_when_it_cannot_be_verified[unreadable_journal]
+FAILED tests/test_t222_startup_readiness.py::test_a_completed_risk_cycle_publishes_its_cycle_in_the_heartbeat
+FAILED tests/test_t222_startup_readiness.py::test_the_real_process_table_sees_this_process_and_its_launcher
+FAILED tests/test_t222_startup_readiness.py::test_wait_lines_are_timestamped_runner_lines[released]
+FAILED tests/test_t222_startup_readiness.py::test_wait_lines_are_timestamped_runner_lines[expired]
+56 failed, 6 passed in 27.60s

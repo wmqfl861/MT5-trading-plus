@@ -41,6 +41,19 @@ ALERT_HEARTBEAT_WRITE_ERROR = "HEARTBEAT_WRITE_ERROR"  # 心跳写入连续失�
 
 DEFAULT_HEARTBEAT_TIMEOUT_S = 120.0
 
+# T222（2026-11-30 设计裁决 §1）：风控心跳里的"本轮已完成"字段。
+# risk_health() 只看存活和时间：等终端、断线降级、账户取数失败的轮次也会写出新鲜的心跳。
+# 冷启动的运行器放行第一次决策之前要的是"这一轮已成功读取账户并完成风控检查"——
+# scripts/risk_process.py 的 run_one_cycle 在成功轮带上这两个字段，降级轮把
+# risk_cycle_ok 显式写成 False，其余写心跳的地方（等终端、取数失败、文件访问失败）不带。
+# 心跳每次整文件重写，上一轮的值不会留下来。读的人是 mt5live.startup.risk_ready。
+RISK_CYCLE_OK = "risk_cycle_ok"                # 本轮已成功读取账户并完成风控检查（True 才算）
+# ACCOUNT_CHECKED_UTC 记的是这一轮**开始**的时刻：scripts/risk_process.py 的 run_one_cycle
+# 在读账户之前取 now，读完、查完才把同一个 now 写进心跳。读账户的耗时不计在内，值只会
+# 偏早不会偏晚——拿它判"这一轮不早于运行器启动"只会更严，不会放早。字段名沿用第一版
+# （评审 S4 指出名字略不准；改名会动心跳的线上格式，T226 等后续任务按这个名字读）。
+ACCOUNT_CHECKED_UTC = "account_checked_utc"    # 本轮开始的时刻（ISO-8601，带 +00:00），见上
+
 # T141（第十六轮计划 §2，O16-3）：断线容忍与专用退出。
 # - 风控/对账进程对断线降级继续（文件级检查照常、角色心跳照写），连续
 #   DISCONNECT_LIMIT_S 连不上才以专用退出码 DISCONNECT_EXIT_RC 退出，
@@ -125,6 +138,16 @@ def parse_iso(text: str) -> datetime:
     """读文件用：ISO → naive UTC；带时区则换算，naive 视为 UTC 标签。"""
     ts = datetime.fromisoformat(text)
     return naive_utc(ts)
+
+
+# Windows FILETIME（1601-01-01 起的 100 纳秒计数）换算成 1970 起的 epoch 秒要减的数：
+# 1601-01-01 到 1970-01-01 的秒数。读进程创建时刻的两处共用这一个定义——
+# mt5live.startup.process_table() 和 scripts/live_supervisor.py 的 WindowsProcesses.terminate()。
+# 仓库里别再写这个数的字面量：T222 评审（B1）查出 startup.py 里手写的一个少了一位
+# （1,164,473,600），每个进程的创建时刻因此大了 10,480,000,000 秒，在真的系统上
+# "写心跳的 pid 属于登记的启动器的进程树"永远不成立。值由
+# tests/test_t222_startup_readiness.py 用 datetime 从 1601-01-01 起步独立算出来对。
+FILETIME_EPOCH_OFFSET_S = 11_644_473_600
 
 
 # ---- 心跳 ----
@@ -251,6 +274,12 @@ def health_timeout(interval: float) -> float:
 
 def write_role_heartbeat(live_dir: str, component: str, *, interval: float,
                          now: datetime | None = None, **details) -> None:
+    """角色心跳，整文件重写。
+
+    details 是各角色自己的字段（风控的 RISK_CYCLE_OK / ACCOUNT_CHECKED_UTC，对账的
+    reconcile_clean）：调用方这一轮没给的，文件里就没有——一次重写就是这一轮的完整状态，
+    不会把上一轮的值带过去。
+    """
     health_timeout(interval)
     write_json_atomic(os.path.join(live_dir, f"heartbeat-{component}.json"), {
         **details, "component": component, "runner_alive": True,

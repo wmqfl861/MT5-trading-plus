@@ -42,6 +42,7 @@ from mt5gw.config import load as load_gateway
 from mt5live.config import load as load_live
 from mt5live.fileio import append_jsonl, file_lock, write_json_atomic
 from mt5live.monitor import (DISCONNECT_EXIT_FILE_FMT, DISCONNECT_EXIT_RC, DISCONNECT_LIMIT_S,
+                             FILETIME_EPOCH_OFFSET_S,
                              append_alert, health_timeout, heartbeat_status,
                              iso_utc, naive_utc, parse_iso, read_heartbeat_path,
                              read_json_retry, write_halt_once)
@@ -1192,7 +1193,9 @@ class WindowsProcesses:
             created, exited, kern, user = (w.FILETIME() for _ in range(4))
             if not kernel.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kern), ctypes.byref(user)):
                 raise RuntimeError("cannot verify process creation")
-            seconds = ((created.dwHighDateTime << 32) | created.dwLowDateTime) / 10000000 - 11644473600
+            # FILETIME → epoch 秒。要减的数只从 mt5live.monitor 拿（T222 评审 B1：
+            # mt5live.startup 里手写的一份少了一位），这里不再写字面量。
+            seconds = ((created.dwHighDateTime << 32) | created.dwLowDateTime) / 10000000 - FILETIME_EPOCH_OFFSET_S
             expected = parse_iso(process["started_utc"]).replace(tzinfo=timezone.utc).timestamp()
             if abs(seconds - expected) > 0.01:
                 raise RuntimeError("PID reused before terminate")

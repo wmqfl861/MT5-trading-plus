@@ -1,0 +1,198 @@
+T222 独立评审：探针的输出
+============================
+日期：2026-11-30
+被测代码：分支 t222-startup-readiness 的工作树 <工作树>（提交 3303b29），只读；探针脚本和它们的输出、临时数据都在
+<评审临时目录>（系统临时目录下评审者自己建的目录，评审结束前删除）。每个探针开头装一个元路径守卫，对 MetaTrader5 的
+import 在找到模块之前就拒绝并计数，每次运行结束打印的次数都是 0。探针用 tests/fakes_live.py 的假网关和
+tests/test_t222_startup_readiness.py 里主循环重放的装配（经 scripts/live_runner.py 的真实 main()），不连终端、不下真实的单。
+被测的源码一个字节都没有改：需要"改正之后再看"的地方只在内存里替换（见 P3）。输出里本测试进程的 pid 换成了占位符，其余原样。
+
+探针一览
+  P1  到期之后，风控心跳"新鲜但降级"或"新鲜但来自旧实例"时，原来的风控闸门怎么判（直接装配闸门和执行器；再经真实主循环）
+  P2  进程表：PROCESSENTRY32W 的布局、句柄、FILETIME 换算常数、真的进程表、PowerShell 的 o 格式、读不出来的时候
+  P3  用真的进程表核对放行条件（登记的启动时刻取两个独立来源）；只在内存里把常数改正之后再看
+  P4  risk_ready 对 12 种读不出来的输入的处理；主循环遇到畸形的风控心跳
+  P5  等待的上限是不是只看单调钟；墙钟在等待期间跳变时放行条件怎么判
+
+------------------------------------------------------------------------------
+P1（python -B p1_gate.py <工作树>）
+------------------------------------------------------------------------------
+=== A. 直接调用：风控心跳 → RiskGate.check_open → 执行器 poll(开仓决策) ===
+核对时刻 2026-11-30T00:01:52（风控心跳的 ts 与它相同，即'很新'）
+- 没有风控心跳
+    action=risk_rejected orders=0 error='risk_rejected: risk_health: missing; independent monitor unavailable'
+    订单请求 0 笔；告警 ['RISK_HEALTH', 'RISK_REJECT']
+- 心跳新鲜、不带本轮字段（等终端 / 取数失败那种）
+    action=open orders=1 error=None
+    订单请求 1 笔；告警 []
+- 心跳新鲜、risk_cycle_ok=False（断线降级轮）
+    action=open orders=1 error=None
+    订单请求 1 笔；告警 []
+- 心跳新鲜、带本轮字段，但 pid 不在登记的风控进程树里（旧实例）
+    action=open orders=1 error=None
+    订单请求 1 笔；告警 []
+- 心跳新鲜、不带本轮字段；运行器自己读持仓抛 DataUnavailableError
+    action=blocked_broker_unavailable orders=0 error='broker_unavailable: DataUnavailableError: 数据不可用：评审探针：读不出'
+    订单请求 0 笔；告警 ['BROKER_UNAVAILABLE']
+- 心跳新鲜、不带本轮字段；运行器自己读持仓抛 NotConnectedError
+    action=blocked_broker_unavailable orders=0 error='broker_unavailable: NotConnectedError: 评审探针：断线'
+    订单请求 0 笔；告警 ['BROKER_UNAVAILABLE']
+- 心跳新鲜、不带本轮字段；运行器读当日成交抛 DataUnavailableError
+    action=risk_rejected orders=0 error='risk_rejected: risk_gate_error: DataUnavailableError: 数据不可用：评审探针：读不出'
+    订单请求 0 笔；告警 ['RISK_REJECT']
+- 心跳新鲜、不带本轮字段；运行器读报价抛 DataUnavailableError
+    action=risk_rejected orders=0 error='risk_rejected: risk_gate_error: DataUnavailableError: 数据不可用：评审探针：读不出'
+    订单请求 0 笔；告警 ['RISK_REJECT']
+读码对照：闸门放行之前读没读账户——RiskGate.check_open 在 risk_health 通过后自己调 account.positions() / account.deals() / market.quote() 组装 RiskState（src/mt5live/gate.py:313-358），与风控进程那一轮读没读账户无关。
+
+=== B. 经 scripts/live_runner.py 的真实 main()：冷启动等待 60 秒到期 ===
+- 风控进程活着，心跳每 10 秒一份、都很新，但都不带本轮字段
+    rc=0；到期前（00:01:51）网格点已消费=False，订单 0 笔
+    到期那一轮之后（00:01:53）网格点已消费=True，订单 1 笔，持仓 1 张
+    心跳 last_error=None；告警 []
+    执行器输出：无决策轮 63 行；其余 ['执行 open：net 0.0 → 0.02，1 笔请求']
+    等待日志：开始 1 行，结束 0 行，到期 1 行
+- 风控心跳很新、risk_cycle_ok=False（降级轮）
+    rc=0；到期前（00:01:51）网格点已消费=False，订单 0 笔
+    到期那一轮之后（00:01:53）网格点已消费=True，订单 1 笔，持仓 1 张
+    心跳 last_error=None；告警 []
+    执行器输出：无决策轮 63 行；其余 ['执行 open：net 0.0 → 0.02，1 笔请求']
+    等待日志：开始 1 行，结束 0 行，到期 1 行
+- 风控心跳很新、带本轮字段，但写它的进程不属于登记的风控进程树（旧实例）
+    rc=0；到期前（00:01:51）网格点已消费=False，订单 0 笔
+    到期那一轮之后（00:01:53）网格点已消费=True，订单 1 笔，持仓 1 张
+    心跳 last_error=None；告警 []
+    执行器输出：无决策轮 63 行；其余 ['执行 open：net 0.0 → 0.02，1 笔请求']
+    等待日志：开始 1 行，结束 0 行，到期 1 行
+[guard] MetaTrader5 import attempts: 0
+done
+
+------------------------------------------------------------------------------
+P2（python -B p2_proctable.py <工作树>）
+------------------------------------------------------------------------------
+=== 1. PROCESSENTRY32W 的布局（与 startup._process_rows 里的内部类逐字相同）===
+sizeof=568（Windows SDK 文档：x64 是 568，x86 是 556）；指针 64 位
+字段偏移：dwSize=0, cntUsage=4, th32ProcessID=8, th32DefaultHeapID=16, th32ModuleID=24, cntThreads=28, th32ParentProcessID=32, pcPriClassBase=36, dwFlags=40, szExeFile=44
+WCHAR=2 字节；sizeof(FILETIME)=8
+INVALID_HANDLE_VALUE：wintypes.HANDLE(-1).value = 18446744073709551615
+
+=== 2. 进程创建时刻的换算常数 ===
+2026-11-30T00:00:41Z 的 FILETIME = 134,404,704,410,000,000
+  用对的常数 11,644,473,600（live_supervisor.py:1195）：1795996841.0 → 2026-11-30T00:00:41+00:00
+  用 startup.py:150 的常数（源码字面 '11_644_736_00'，Python 读作 1,164,473,600）：12275996841.0 → 2359-01-05T07:07:21+00:00
+  两者相差 10,480,000,000 秒
+
+=== 3. 真读一次进程表 ===
+process_table() → 313 行，用时 18 毫秒；本进程句柄数 调用前 255 / 调用后 255
+连调 20 次之后句柄数 255（调用前 255）
+创建时刻读不出的进程 1 个：[0]
+pid 唯一：True；pid 0 在表里：True
+
+=== 4. 本进程（探针由 <venv>\Scripts\python.exe 起：venv 启动器 → 解释器，和生产的进程树同形）===
+本进程 pid=<本解释器的 pid>：父 pid=<venv 启动器的 pid>（os.getppid() 与它相同）
+  startup 报的创建时刻 12276008101.396421 → 2359-01-05T10:15:01.396421+00:00
+  独立算的创建时刻     1796008101.3964214 → 2026-11-30T03:08:21.396421+00:00（解释器第一条语句在它之后 0.077 秒）
+  两者相差 10,480,000,000.000 秒
+  启动器 pid=<venv 启动器的 pid>：在表里=True；启动器创建 ≤ 解释器创建：True（相差 0.021 秒）
+  pid_in_tree(root=启动器, 登记时刻=启动器真实的创建时刻, pid=本进程) = False
+  登记时刻偏 +1.0 秒 → False；偏 +0.9 秒 → False；偏 −0.9 秒 → False
+  启动器的父进程（shell）不算启动器的子孙：True
+  进程表里以启动器为父的进程：[<本解释器的 pid>]（应只有本解释器）
+
+=== 5. PowerShell 的 o 格式（登记里的 started_utc 就是这个写法）能不能被 parse_iso 读出来 ===
+  '2026-11-30T00:00:41.1234567Z' → 2026-11-30T00:00:41.123456
+  '2026-11-30T00:00:41.0000000Z' → 2026-11-30T00:00:41
+  '2026-11-30T00:00:41Z' → 2026-11-30T00:00:41
+
+=== 6. 读不出来的时候 ===
+  os.name 改成 'posix'：process_table() = None
+  快照失败：process_table() = None
+
+=== 7. startup 模块 import 了什么（有没有起子进程的东西）===
+  import 行：from __future__ import annotations | import ctypes | import os | import time | from dataclasses import dataclass | from datetime import datetime, timedelta, timezone | from mt5live.monitor import (
+  源码里出现 subprocess / os.popen / os.system / os.spawn / CreateProcess：False
+[guard] MetaTrader5 import attempts: 0
+done
+
+------------------------------------------------------------------------------
+P3（python -B p3_created.py <工作树>）
+------------------------------------------------------------------------------
+=== 1. 启动器（本解释器的父进程）的创建时刻 ===
+startup.process_table() 报的：12276006019.67332 → 2359-01-05T09:40:19.673321+00:00
+独立算的（supervisor 的式子）：1796006019.6733208 → 2026-11-30T02:33:39.673321+00:00
+PowerShell (Get-Process).StartTime：'2026-11-30T02:33:39.6733214Z'
+探针第一条语句的时刻：1796006019.8352182；距独立算的创建时刻 0.162 秒
+相差：reported − truth = 10,480,000,000.000 秒
+源码里的常数：'11_644_736_00' → 1,164,473,600；supervisor 用的是 11644473600；差 10,480,000,000 秒
+
+=== 2. risk_ready()，真的进程表，其余全部成立（心跳新鲜、带本轮字段、pid 是启动器的子进程、SHA 一致）===
+提交里的实现：ok=False reason='登记的风控启动时刻与进程不符'
+内存里把常数改正之后：ok=True reason='ready' pid=<本解释器的 pid>（本解释器）
+
+=== 3. 经 scripts/live_runner.py 的真实 main()：只替换单调钟，进程表用真的 ===
+rc=0；00:01:02（风控已'就绪' 2 秒后）网格点已消费=False，订单 0 笔
+    00:01:54：网格点已消费=True，订单 1 笔；告警 []
+    决策行：['[2026-11-30T00:01:52] 决策 XAUUSD|M15|2026-11-30T00:00:00：sign']
+    等待日志：
+      [2026-11-30T00:00:52] 冷启动等待独立风控就绪 magic=222610：账户上本 magic 零持仓、零挂单，执行日志没有待恢复的未决项——第一次策略决策之前先等独立风控完成一轮账户检查（上限 60 秒；等待期间每轮照常轮询执行器、写心跳，不消费网格点）
+      [2026-11-30T00:01:52] 冷启动等待到期 magic=222610：60 秒内独立风控未就绪（登记的风控启动时刻与进程不符）——此后走原来的路径：需要开仓的决策照常过风控闸门，被拒的决策只消费一次
+[guard] MetaTrader5 import attempts: 0
+done
+
+------------------------------------------------------------------------------
+P4（python -B p4_malformed.py <工作树>）
+------------------------------------------------------------------------------
+=== A. risk_ready() 直接调用（进程表用手写的、全部成立的那一张）===
+- 心跳 ts 是数字：ok=False reason='风控心跳 unreadable'
+- 心跳 ts 是 null：ok=False reason='风控心跳 unreadable'
+- 心跳 ts 是列表：ok=False reason='风控心跳 unreadable'
+- 心跳 runner_alive 是字符串：ok=False reason='风控心跳 unreadable'
+- 心跳 risk_cycle_ok 是布尔、account_checked_utc 是数字：ok=False reason='本轮未完成账户检查'
+- 心跳 pid 是布尔：ok=False reason='风控心跳里没有可用的 pid'
+- 登记里风控项的 pid 是布尔：ok=False reason='登记里的风控启动器不可用'
+- 登记里风控项的 started_utc 是数字：ok=False reason='登记里的风控启动器不可用'
+- 登记里风控项不是对象：ok=False reason='登记读不到'
+- 登记 schema_version 是字符串：ok=False reason='登记读不到'
+- 风控心跳文件是数组：ok=False reason='风控心跳 unreadable'
+- 风控心跳文件是空文件：ok=False reason='风控心跳 unreadable'
+
+=== B. 经真实 main()：00:00:54 起 heartbeat-risk.json 的 ts 是数字 ===
+- 一直这样到结束
+    rc=0；00:03:58 时网格点已消费=True，订单 0 笔；运行器自己的心跳 {'runner_alive': True, 'ts': '2026-11-30T00:03:56.000+00:00', 'pid': <本测试进程的 pid>, 'deployment_sha': 'cccccccccccccccccccccccccccccccccccccccc', 'updated_at_utc': '2026-11-30T00:03:56.000+00:00', 'symbol': 'XAUUSD', 'timeframe': 'M15', 'strategy': 'mt5quant.strategies.library.buy_hold:BuyHold', 'magic': 222610, 'risk_check_enabled': True, 'dry_run': False, 'last_decision': None, 'last_error': None}
+    日志：决策异常 0 行，loop_completed 94 行，冷启动等待开始 1 / 结束 0 / 到期 1 行
+    00:00:54 那一轮的输出：['loop_completed magic=22261']
+- 00:01:00 风控写出一份正常的心跳
+    rc=0；00:03:58 时网格点已消费=True，订单 1 笔；运行器自己的心跳 {'runner_alive': True, 'ts': '2026-11-30T00:03:56.000+00:00', 'pid': <本测试进程的 pid>, 'deployment_sha': 'cccccccccccccccccccccccccccccccccccccccc', 'updated_at_utc': '2026-11-30T00:03:56.000+00:00', 'symbol': 'XAUUSD', 'timeframe': 'M15', 'strategy': 'mt5quant.strategies.library.buy_hold:BuyHold', 'magic': 222610, 'risk_check_enabled': True, 'dry_run': False, 'last_decision': None, 'last_error': None}
+    日志：决策异常 0 行，loop_completed 94 行，冷启动等待开始 1 / 结束 1 / 到期 0 行
+    00:00:54 那一轮的输出：['loop_completed magic=22261']
+[guard] MetaTrader5 import attempts: 0
+done
+
+------------------------------------------------------------------------------
+P5（python -B p5_monotonic.py <工作树>）
+------------------------------------------------------------------------------
+=== 单调钟：等待期间把墙钟拨一小时（风控一直没就绪）===
+- 对照：墙钟不动
+    到期之前的等待轮数 30（单调钟每轮 +2 秒；只看单调钟就应当在第 30 轮之后到期）
+    结束行：[2026-11-30T00:01:52] 冷启动等待到期 magic=222610：60 秒内独立风控未就绪（风控心跳 missing）——此后走原来的路径：需要开仓的决策照常过风控闸门，被拒的决策只消费一次
+    决策行：['[2026-11-30T00:01:52] 决策 XAUUSD|M15|2026-11-30T00:00:00：sign']；订单 0 笔；rc=0
+- 00:01:00 把墙钟往回拨 1 小时
+    到期之前的等待轮数 30（单调钟每轮 +2 秒；只看单调钟就应当在第 30 轮之后到期）
+    结束行：[2026-11-29T23:01:52] 冷启动等待到期 magic=222610：60 秒内独立风控未就绪（风控心跳 missing）——此后走原来的路径：需要开仓的决策照常过风控闸门，被拒的决策只消费一次
+    决策行：['[2026-11-29T23:01:52] 决策 XAUUSD|M15|2026-11-29T23:00:00：sign', '[2026-11-29T23:15:06] 决策 XAUUSD|M15|2026-11-29T23:15:00：sign', '[2026-11-29T23:30:06] 决策 XAUUSD|M15|2026-11-29T23:30:00：sign', '[2026-11-29T23:45:06] 决策 XAUUSD|M15|2026-11-29T23:45:00：sign', '[2026-11-30T00:00:06] 决策 XAUUSD|M15|2026-11-30T00:00:00：sign']；订单 0 笔；rc=0
+- 00:01:00 把墙钟往前拨 1 小时
+    到期之前的等待轮数 30（单调钟每轮 +2 秒；只看单调钟就应当在第 30 轮之后到期）
+    结束行：[2026-11-30T01:01:52] 冷启动等待到期 magic=222610：60 秒内独立风控未就绪（风控心跳 missing）——此后走原来的路径：需要开仓的决策照常过风控闸门，被拒的决策只消费一次
+    决策行：['[2026-11-30T01:01:52] 决策 XAUUSD|M15|2026-11-30T01:00:00：sign']；订单 0 笔；rc=0
+
+=== 放行条件第 2 条用的是墙钟时间戳：墙钟跳变之后风控才完成一轮 ===
+- 00:01:00 把墙钟往回拨 1 小时，紧接着风控完成一轮（心跳时刻是拨过之后的墙钟）
+    到期之前的等待轮数 30（单调钟每轮 +2 秒；只看单调钟就应当在第 30 轮之后到期）
+    结束行：[2026-11-29T23:01:52] 冷启动等待到期 magic=222610：60 秒内独立风控未就绪（本轮账户检查早于本运行器启动）——此后走原来的路径：需要开仓的决策照常过风控闸门，被拒的决策只消费一次
+    决策行：['[2026-11-29T23:01:52] 决策 XAUUSD|M15|2026-11-29T23:00:00：sign', '[2026-11-29T23:15:06] 决策 XAUUSD|M15|2026-11-29T23:15:00：sign', '[2026-11-29T23:30:06] 决策 XAUUSD|M15|2026-11-29T23:30:00：sign', '[2026-11-29T23:45:06] 决策 XAUUSD|M15|2026-11-29T23:45:00：sign', '[2026-11-30T00:00:06] 决策 XAUUSD|M15|2026-11-30T00:00:00：sign']；订单 1 笔；rc=0
+- 00:01:00 把墙钟往前拨 1 小时，紧接着风控完成一轮
+    放行之前的等待轮数 4（单调钟每轮 +2 秒；只看单调钟就应当在第 30 轮之后到期）
+    结束行：[2026-11-30T01:01:00] 冷启动等待结束 magic=222610：独立风控已就绪（账户检查完成于 2026-11-30T01:01:00+00:00，pid=700002）——按当前网格和报价决策，等待期间越过的网格不追补
+    决策行：['[2026-11-30T01:01:00] 决策 XAUUSD|M15|2026-11-30T01:00:00：sign']；订单 1 笔；rc=0
+[guard] MetaTrader5 import attempts: 0
+done

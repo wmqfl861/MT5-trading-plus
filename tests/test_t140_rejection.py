@@ -336,7 +336,7 @@ def test_t140_runner_survives_10021_and_decides_next_bar(tmp_path, monkeypatch,
     并成交。"""
     from mt5live.monitor import write_role_heartbeat
     from tests.fakes_live import FakeBroker, bars_from_df, boundary_open, \
-        grid_bars
+        grid_bars, risk_is_ready
 
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "lockshome"))
     mod = _load_live_runner()
@@ -357,6 +357,9 @@ def test_t140_runner_survives_10021_and_decides_next_bar(tmp_path, monkeypatch,
     env = _real_mode_env(tmp_path)
     write_role_heartbeat(env["live_dir"], "risk", interval=10.0,
                          now=clock["now"])
+    # T222：全新启动的常驻运行器第一次决策之前要等独立风控完成一轮有效检查——
+    # 第 1 轮就要决策的用例先把"已就绪"的现场搭好（tests/fakes_live.risk_is_ready）
+    risk_is_ready(monkeypatch, env["live_dir"], now=clock["now"], magic=MAGIC)
 
     real_sleep = time.sleep
 
