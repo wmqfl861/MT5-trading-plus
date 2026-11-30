@@ -46,8 +46,9 @@ def git_version(repo_root: str) -> dict:
             "dirty": bool(run("status", "--porcelain", "--untracked-files=no"))}
 
 
-def precheck(args) -> None:
-    """打开任何台账、读任何数据之前的入口检查（真实入口的三项拒绝在这里先挡住）。"""
+def precheck(args, data_root: str | None = None) -> None:
+    """打开任何台账、读任何数据之前的入口检查（真实入口的三项拒绝与库标记在这里先挡住）。
+    data_root 给出时连合成标记一起核对，使彩排入口对无标记的库在打开台账之前就拒绝。"""
     if bool(args.official_ledger) == bool(args.shadow_ledger):
         raise SystemExit("必须且只能给一个台账：--official-ledger <path> 或 --shadow-ledger <path>")
     if args.mode == "real":
@@ -59,6 +60,13 @@ def precheck(args) -> None:
             raise SystemExit("真实入口必须给 --card-map（名额→卡号/版本）")
     if args.probes < 100:
         raise SystemExit("G0 窗口探针数不得少于 100（裁决三 E）")
+    if data_root is not None:
+        from mt5quant.research.iterate.data import is_synthetic
+        marked = is_synthetic(data_root)
+        if args.mode == "real" and marked:
+            raise SystemExit("真实入口拒绝带 synthetic.json 标记的合成库")
+        if args.mode == "rehearsal" and not marked:
+            raise SystemExit("彩排模式只接受带 synthetic.json 标记的合成库——拒绝")
 
 
 def open_ledger(args):
@@ -89,7 +97,7 @@ def main(argv=None) -> int:
     ap.add_argument("--symbol", default="XAUUSD")
     ap.add_argument("--timeframe", default="H1")
     args = ap.parse_args(argv)
-    precheck(args)
+    precheck(args, data_root=args.data_root)
     from mt5quant.research.iterate.runner import SESSIONS_PATH, run_round1
 
     card_map = None

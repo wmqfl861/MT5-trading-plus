@@ -545,6 +545,47 @@ def test_synthetic_generators_produce_valid_bars_markers_and_sentinels(tmp_path)
         assert hours["4"]["n_days"] == 210
 
 
+def _cli():
+    import importlib.util
+    from pathlib import Path as _P
+    spec = importlib.util.spec_from_file_location(
+        "b2_iterate_cli", _P(runner.REPO_ROOT) / "scripts" / "research" / "b2_iterate.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_cli_precheck_refuses_before_opening_any_ledger(tmp_path):
+    """目标命令的入口检查：真实入口的三项拒绝、彩排入口对无标记库的拒绝，都发生在打开台账之前。"""
+    import argparse
+    cli = _cli()
+    marked = make_store(tmp_path / "marked")
+    unmarked = make_store(tmp_path / "unmarked")
+    (tmp_path / "unmarked" / "synthetic.json").unlink()
+    base = dict(official_ledger=None, shadow_ledger="s.jsonl", card_map=None, probes=100,
+                rehearse_all_slots=False, mode="rehearsal", data_root=marked)
+    cli.precheck(argparse.Namespace(**base), data_root=marked)                     # 合法：彩排 + 带标记
+    cli.precheck(argparse.Namespace(**{**base, "mode": "real", "shadow_ledger": None,
+                                       "official_ledger": "o.sqlite", "card_map": "c.json",
+                                       "data_root": unmarked}), data_root=unmarked)   # 合法：真实 + 无标记
+    cases = [
+        ({**base, "mode": "real"}, "影子台账"),                                    # 真实 + 影子台账
+        ({**base, "mode": "real", "shadow_ledger": None, "official_ledger": "o.sqlite",
+          "card_map": "c.json", "rehearse_all_slots": True}, "强制全槽"),           # 真实 + 强制全槽
+        ({**base, "mode": "real", "shadow_ledger": None, "official_ledger": "o.sqlite",
+          "card_map": "c.json"}, "合成库"),                                        # 真实 + 带标记的库
+        ({**base, "mode": "real", "shadow_ledger": None, "official_ledger": "o.sqlite"}, "card-map"),
+        ({**base, "data_root": unmarked}, "synthetic.json"),                       # 彩排 + 无标记
+        ({**base, "probes": 50}, "探针"),
+        ({**base, "shadow_ledger": None}, "只能给一个"),
+        ({**base, "official_ledger": "o.sqlite"}, "只能给一个"),
+    ]
+    for over, word in cases:
+        with pytest.raises(SystemExit, match=word):
+            cli.precheck(argparse.Namespace(**over), data_root=over["data_root"])
+    assert not (tmp_path / "s.jsonl").exists() and not (tmp_path / "o.sqlite").exists()   # 什么都没打开
+
+
 def test_slots_table_matches_the_ruling():
     assert len(proto.SLOTS) == 8 and proto.TRIAL_BUDGET == 8
     assert [s.slot_id for s in proto.SLOTS] == ["route_er035", "route_er050", "trend_only", "range_only",
