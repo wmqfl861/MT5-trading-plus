@@ -384,7 +384,7 @@ def stage_verify(sb: Path, log: dict) -> dict:
     n = shadow.verify()
     anchor = shadow.chain_anchor()                      # 评审 S2：链外锚
     log["shadow_anchor"] = anchor
-    out = {"shadow_rows": n, "official": {}}
+    log["official"] = {}
     ok = True
     for name, path, rid, used_expect in (("continue", "official.sqlite", ROUND_CONTINUE, 7),
                                          ("sealed", "official-sealed.sqlite", ROUND_SEALED, 6)):
