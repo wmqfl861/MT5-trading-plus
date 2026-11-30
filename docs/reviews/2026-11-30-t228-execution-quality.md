@@ -249,5 +249,5 @@
 ## 7. 范围
 
 - 只新增三个文件：本文、`docs/reviews/probes/2026-11-30-t228-probes.py`、`docs/reviews/probes/2026-11-30-t228-output.txt`。没有改 `src/`、`scripts/`、`config/`、`tests/`，没有改 `docs/` 里已有的文件。
-- 数据只读。探针只打开订单、成交、执行日志、告警、运行器日志及其 `.err`、点差模型、品种快照，和最后一个月的 XAUUSD tick；不打开载体输出、登记、网关配置、进程表。没有联网，没有连终端，没有 `import MetaTrader5`，没有跑测试套件，没有操作计划任务或终端进程。
+- 数据只读。探针只打开订单、成交、执行日志、告警、运行器日志及其 `.err`、点差模型、品种快照，和最后一个月的 XAUUSD tick；不打开载体输出、登记、网关配置、进程表。没有联网，没有连终端，没有 `import MetaTrader5`，没有操作计划任务或终端进程。没有跑测试套件；推送分支时，仓库的 `pre-push` 钩子按 D106 跑了 `tests/test_repo_hygiene.py`（11 项通过，约 6 秒）。
 - 探针除第 7 节用仓库 `requirements.txt` 里声明的 pyarrow 和 numpy 读一个月的 tick 之外，只依赖标准库；运行约 30 秒，顺序只读。
