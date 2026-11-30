@@ -1,0 +1,147 @@
+T222 第二轮复审：反事实（D118）——被评审提交 458200a 的三个测试文件在它的父提交 5a9c986 的代码上
+============================
+日期：2026-11-30
+评审者：独立评审子代理（没有参与实现）。记录见 docs/reviews/2026-11-30-t222-review.md 文末"复审（对 458200a）"一节。
+
+被测代码：父提交 5a9c986（5a9c9862913059f3709cd5ec0af4ef8bd376b051）的临时工作树 <父提交工作树>
+（git worktree add <父提交工作树> 5a9c986 --detach；复审结束前已 git worktree remove）。
+5a9c986 只比 3303b29 多评审记录，实盘代码相同：src/mt5live/startup.py 第 150 行还是 11_644_736_00，
+src/mt5live/monitor.py 没有 FILETIME_EPOCH_OFFSET_S，src/mt5live/gate.py 没有 extra_health。
+换入的文件只有三个（git show 458200a:<路径> > <父提交工作树>\<路径>）：
+  tests/test_t222_startup_readiness.py   blob 52d2c0906293…，与 458200a 里的相同
+  tests/test_demo_run_ps1.py             blob c66696fa6a81…
+  tests/fake_roles/_t222_fake_role.py    blob f86656ba530c…
+换入后 git status --short 只有这三个文件的 M；git diff --quiet 5a9c986 HEAD -- src scripts 为空。
+环境：Windows 10.0.22624 x64，Python 3.12，环境变量 PYTHONUTF8=1；解释器是 <工作区>\.venv\Scripts\python.exe（只执行，未改动）；
+-B 不写字节码，-p no:cacheprovider 不写缓存；一次只跑一个进程，串行；每条 pytest 命令都是显式写全的，没有经 shell 循环、没有空参数。
+
+一、tests/test_t222_startup_readiness.py（10:58:45–10:59:41 UTC）
+
+命令（在 <父提交工作树> 根目录）：
+  <工作区>\.venv\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider --tb=short
+
+结果：16 failed, 61 passed in 54.20s。与主会话代跑的存档（--tb=line）条数、用例、原因逐条相同。
+下面是 pytest 的输出原样（--tb=short 的输出里没有本机路径；测试编号里的非 ASCII 字符是 pytest 自己转义的）。
+
+..F.FFFFF.........................................F...............FFFFFF [ 93%]
+FF..F                                                                    [100%]
+================================== FAILURES ===================================
+____________ test_degraded_risk_heartbeats_do_not_release_the_wait ____________
+tests\test_t222_startup_readiness.py:467: in test_degraded_risk_heartbeats_do_not_release_the_wait
+    assert after["last_close"] == T(0, 0, 0) and after["orders"] == 0
+E   assert (datetime.datetime(2026, 11, 30, 0, 0) == datetime.datetime(2026, 11, 30, 0, 0) and 1 == 0)
+E    +  where datetime.datetime(2026, 11, 30, 0, 0) = T(0, 0, 0)
+____________ test_old_instance_heartbeats_do_not_release_the_wait _____________
+tests\test_t222_startup_readiness.py:519: in test_old_instance_heartbeats_do_not_release_the_wait
+    assert after["last_close"] == T(0, 0, 0) and after["orders"] == 0
+E   assert (datetime.datetime(2026, 11, 30, 0, 0) == datetime.datetime(2026, 11, 30, 0, 0) and 1 == 0)
+E    +  where datetime.datetime(2026, 11, 30, 0, 0) = T(0, 0, 0)
+_ test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u4e0d\u5e26\u672c\u8f6e\u5b57\u6bb5] _
+tests\test_t222_startup_readiness.py:560: in test_after_expiry_opens_stay_rejected_until_risk_is_really_ready
+    assert [(o["side"], o["comment"]) for o in broker.market_orders] == [
+E   AssertionError: assert [('buy', 'XAU...5_1130_0030')] == [('buy', 'XAU...5_1130_0030')]
+E     
+E     At index 0 diff: ('buy', 'XAUUSD_M15_1130_0000') != ('buy', 'XAUUSD_M15_1130_0015')
+E     Use -v to get more diff
+_ test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u663e\u5f0f\u4e3a\u5047] _
+tests\test_t222_startup_readiness.py:560: in test_after_expiry_opens_stay_rejected_until_risk_is_really_ready
+    assert [(o["side"], o["comment"]) for o in broker.market_orders] == [
+E   AssertionError: assert [('buy', 'XAU...5_1130_0030')] == [('buy', 'XAU...5_1130_0030')]
+E     
+E     At index 0 diff: ('buy', 'XAUUSD_M15_1130_0000') != ('buy', 'XAUUSD_M15_1130_0015')
+E     Use -v to get more diff
+_ test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u65e7\u5b9e\u4f8b\u7684\u8fdb\u7a0b\u5199\u7684] _
+tests\test_t222_startup_readiness.py:560: in test_after_expiry_opens_stay_rejected_until_risk_is_really_ready
+    assert [(o["side"], o["comment"]) for o in broker.market_orders] == [
+E   AssertionError: assert [('buy', 'XAU...5_1130_0030')] == [('buy', 'XAU...5_1130_0030')]
+E     
+E     At index 0 diff: ('buy', 'XAUUSD_M15_1130_0000') != ('buy', 'XAUUSD_M15_1130_0015')
+E     Use -v to get more diff
+___ test_rejections_while_risk_is_unready_never_count_as_broker_rejections ____
+tests\test_t222_startup_readiness.py:592: in test_rejections_while_risk_is_unready_never_count_as_broker_rejections
+    assert stuck["orders"] == 0
+E   assert 1 == 0
+______________ test_wait_logs_begin_release_and_expiry_once_each ______________
+tests\test_t222_startup_readiness.py:1105: in test_wait_logs_begin_release_and_expiry_once_each
+    assert wait.gate_requirement(T(0, 0, 52)) is None            # 还没到期：不拦
+           ^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'StartupWait' object has no attribute 'gate_requirement'
+____ test_gate_extra_health_rejects_opens_like_an_unavailable_risk_monitor ____
+tests\test_t222_startup_readiness.py:1351: in test_gate_extra_health_rejects_opens_like_an_unavailable_risk_monitor
+    assert gate.extra_health is None                        # 缺省没挂：原来的闸门
+           ^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RiskGate' object has no attribute 'extra_health'
+___________ test_while_risk_is_unready_only_open_legs_are_rejected ____________
+tests\test_t222_startup_readiness.py:1389: in test_while_risk_is_unready_only_open_legs_are_rejected
+    gate.set_extra_health(lambda n: "本轮未完成账户检查")
+    ^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'RiskGate' object has no attribute 'set_extra_health'
+_ test_the_startup_requirement_is_attached_to_the_gate_and_removed_once_risk_is_ready _
+tests\test_t222_startup_readiness.py:1415: in test_the_startup_requirement_is_attached_to_the_gate_and_removed_once_risk_is_ready
+    wait.attach(gate)
+    ^^^^^^^^^^^
+E   AttributeError: 'StartupWait' object has no attribute 'attach'
+_____ test_filetime_epoch_offset_is_defined_once_and_used_by_both_readers _____
+tests\test_t222_startup_readiness.py:1440: in test_filetime_epoch_offset_is_defined_once_and_used_by_both_readers
+    assert monitor.FILETIME_EPOCH_OFFSET_S == (
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 'mt5live.monitor' has no attribute 'FILETIME_EPOCH_OFFSET_S'
+_______ test_the_real_process_table_sees_this_process_and_its_launcher ________
+tests\test_t222_startup_readiness.py:1463: in test_the_real_process_table_sees_this_process_and_its_launcher
+    assert created <= time.time() + 2, datetime.fromtimestamp(created, timezone.utc)
+E   AssertionError: datetime.datetime(2359, 1, 5, 18, 5, 25, 472082, tzinfo=datetime.timezone.utc)
+E   assert 12276036325.472082 <= (1796036370.308043 + 2)
+E    +  where 1796036370.308043 = <built-in function time>()
+E    +    where <built-in function time> = time.time
+_________ test_cold_runner_is_released_against_the_real_process_table _________
+tests\test_t222_startup_readiness.py:1491: in test_cold_runner_is_released_against_the_real_process_table
+    assert len(decisions) == 1 and decisions[0].startswith("[2026-11-30T00:01:00] ")
+E   AssertionError: assert (1 == 1 and False)
+E    +  where 1 = len(['[2026-11-30T00:01:52] 决策 XAUUSD|M15|2026-11-30T00:00:00：signal=1 target=1 volume=0.02 bid=100.0 ask=100.2 atr=2.0 sl=None tp=None'])
+E    +  and   False = <built-in method startswith of str object at 0x0000024A09527EB0>('[2026-11-30T00:01:00] ')
+E    +    where <built-in method startswith of str object at 0x0000024A09527EB0> = '[2026-11-30T00:01:52] 决策 XAUUSD|M15|2026-11-30T00:00:00：signal=1 target=1 volume=0.02 bid=100.0 ask=100.2 atr=2.0 sl=None tp=None'.startswith
+_ test_against_the_real_process_table_a_registry_that_does_not_match_never_releases _
+tests\test_t222_startup_readiness.py:1517: in test_against_the_real_process_table_a_registry_that_does_not_match_never_releases
+    assert after["last_close"] == T(0, 0, 0) and after["orders"] == 0
+E   assert (datetime.datetime(2026, 11, 30, 0, 0) == datetime.datetime(2026, 11, 30, 0, 0) and 1 == 0)
+E    +  where datetime.datetime(2026, 11, 30, 0, 0) = T(0, 0, 0)
+_ test_a_real_short_lived_process_is_released_by_risk_ready_through_the_real_process_table _
+tests\test_t222_startup_readiness.py:1547: in test_a_real_short_lived_process_is_released_by_risk_ready_through_the_real_process_table
+    assert before - 1 <= created <= after + 1, datetime.fromtimestamp(created, timezone.utc)
+E   AssertionError: datetime.datetime(2359, 1, 5, 18, 6, 13, 433514, tzinfo=datetime.timezone.utc)
+E   assert 12276036373.433514 <= (1796036373.4386723 + 1)
+_____ test_wait_lines_are_timestamped_runner_lines[released-after-expiry] _____
+tests\test_t222_startup_readiness.py:1587: in test_wait_lines_are_timestamped_runner_lines
+    assert len(lines) == (3 if run == "released-after-expiry" else 2)
+E   AssertionError: assert 2 == 3
+E    +  where 2 = len(['[2026-11-30T00:00:52] 冷启动等待独立风控就绪 magic=222610：账户上本 magic 零持仓、零挂单，执行日志没有待恢复的未决项——第一次策略决策之前先等独立风控完成一轮账户检查（上限 60 秒；等待期...，不消费网格点）', '[2026-11-30T00:01:52] 冷启动等待到期 magic=222610：60 秒内独立风控未就绪（风控心跳 missing）——此后走原来的路径：需要开仓的决策照常过风控闸门，被拒的决策只消费一次'])
+=========================== short test summary info ===========================
+FAILED tests/test_t222_startup_readiness.py::test_degraded_risk_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_old_instance_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u4e0d\u5e26\u672c\u8f6e\u5b57\u6bb5]
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u663e\u5f0f\u4e3a\u5047]
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u65e7\u5b9e\u4f8b\u7684\u8fdb\u7a0b\u5199\u7684]
+FAILED tests/test_t222_startup_readiness.py::test_rejections_while_risk_is_unready_never_count_as_broker_rejections
+FAILED tests/test_t222_startup_readiness.py::test_wait_logs_begin_release_and_expiry_once_each
+FAILED tests/test_t222_startup_readiness.py::test_gate_extra_health_rejects_opens_like_an_unavailable_risk_monitor
+FAILED tests/test_t222_startup_readiness.py::test_while_risk_is_unready_only_open_legs_are_rejected
+FAILED tests/test_t222_startup_readiness.py::test_the_startup_requirement_is_attached_to_the_gate_and_removed_once_risk_is_ready
+FAILED tests/test_t222_startup_readiness.py::test_filetime_epoch_offset_is_defined_once_and_used_by_both_readers
+FAILED tests/test_t222_startup_readiness.py::test_the_real_process_table_sees_this_process_and_its_launcher
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_is_released_against_the_real_process_table
+FAILED tests/test_t222_startup_readiness.py::test_against_the_real_process_table_a_registry_that_does_not_match_never_releases
+FAILED tests/test_t222_startup_readiness.py::test_a_real_short_lived_process_is_released_by_risk_ready_through_the_real_process_table
+FAILED tests/test_t222_startup_readiness.py::test_wait_lines_are_timestamped_runner_lines[released-after-expiry]
+16 failed, 61 passed in 54.20s
+
+二、tests/test_demo_run_ps1.py（11:00:19–11:01:55 UTC）
+
+命令：同一条形式，文件名换成 tests/test_demo_run_ps1.py。
+
+结果：2 failed, 35 passed in 94.63s (0:01:34)。失败的两条：
+FAILED tests/test_demo_run_ps1.py::test_t222_launcher_does_not_count_a_runner_still_waiting_for_the_terminal
+FAILED tests/test_demo_run_ps1.py::test_t222_runner_stage_limit_defaults_below_the_runner_s_own_limit
+
+  第一条红在 tests/test_demo_run_ps1.py:934 的 assert proc.returncode != 0（父提交的脚本把"还在等终端"的假运行器
+  算作就绪，走完了整个启动，rc=0）；第二条红在 :947 的 assert re.search(...)（缺省不是 45）。
+  这一次的完整输出里有 pytest 临时目录和解释器的本机路径（失败诊断把脚本的输出整段打印了出来），所以只抄上面这几行。

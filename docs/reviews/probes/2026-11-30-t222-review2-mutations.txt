@@ -1,0 +1,80 @@
+T222 第二轮复审：内存里的变异（不改文件）——把 458200a 的实现某处放宽或改错，看 tests/test_t222_startup_readiness.py 会不会红
+============================
+日期：2026-11-30
+被测代码：分支 t222-startup-readiness 的工作树 <工作树>（提交 458200a）。
+做法：一个 pytest 插件（<评审临时目录>\t222mut2.py，经 PYTHONPATH 和 -p t222mut2 加载）在 pytest_configure 里按环境变量
+T222_MUT 只改内存里的对象，工作树的文件不动；每次运行之后 git status --short 都是空的。
+命令（在 <工作树> 根目录，每个变异一条显式的命令，串行）：
+  T222_MUT=<名字> PYTHONPATH=<评审临时目录> <工作区>\.venv\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider -p t222mut2
+下面每个变异抄的是：作用、pytest 输出里的 FAILED 行和最后一行（长回溯里有 pytest 临时目录的本机路径，没有抄）。
+
+[WRONG_CONST_STARTUP] 只把 mt5live.startup 读到的换算常数改成上一版那个错值 1,164,473,600（别的都是新代码）——对应裁决 B1 要的那条回归测试能不能单独抓住它
+[t222mut2] applied WRONG_CONST_STARTUP
+FAILED tests/test_t222_startup_readiness.py::test_the_real_process_table_sees_this_process_and_its_launcher
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_is_released_against_the_real_process_table
+FAILED tests/test_t222_startup_readiness.py::test_a_real_short_lived_process_is_released_by_risk_ready_through_the_real_process_table
+3 failed, 74 passed in 54.18s
+
+[WRONG_CONST_BOTH] 把权威定义 mt5live.monitor.FILETIME_EPOCH_OFFSET_S 改成错值（startup 和 supervisor 两个读的地方都跟着错）
+[t222mut2] applied WRONG_CONST_BOTH
+FAILED tests/test_t222_startup_readiness.py::test_filetime_epoch_offset_is_defined_once_and_used_by_both_readers
+FAILED tests/test_t222_startup_readiness.py::test_the_real_process_table_sees_this_process_and_its_launcher
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_is_released_against_the_real_process_table
+FAILED tests/test_t222_startup_readiness.py::test_a_real_short_lived_process_is_released_by_risk_ready_through_the_real_process_table
+4 failed, 73 passed in 53.72s
+
+[WALL_CLOCK_LIMIT] 等待的上限改成按墙钟算（不再是单调钟）
+[t222mut2] applied WALL_CLOCK_LIMIT
+FAILED tests/test_t222_startup_readiness.py::test_the_limit_runs_on_the_monotonic_clock_even_if_the_wall_clock_jumps[\u5f80\u524d\u62e8\u4e00\u5c0f\u65f6]
+FAILED tests/test_t222_startup_readiness.py::test_the_limit_runs_on_the_monotonic_clock_even_if_the_wall_clock_jumps[\u5f80\u56de\u62e8\u534a\u5c0f\u65f6]
+FAILED tests/test_t222_startup_readiness.py::test_the_startup_requirement_is_attached_to_the_gate_and_removed_once_risk_is_ready
+3 failed, 74 passed in 53.23s
+
+[NEVER_RELEASE_AFTER_EXPIRY] 到期之后不再核对独立风控，永远不会在到期后放行
+[t222mut2] applied NEVER_RELEASE_AFTER_EXPIRY
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u4e0d\u5e26\u672c\u8f6e\u5b57\u6bb5]
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u663e\u5f0f\u4e3a\u5047]
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u65e7\u5b9e\u4f8b\u7684\u8fdb\u7a0b\u5199\u7684]
+FAILED tests/test_t222_startup_readiness.py::test_rejections_while_risk_is_unready_never_count_as_broker_rejections
+FAILED tests/test_t222_startup_readiness.py::test_wait_logs_begin_release_and_expiry_once_each
+FAILED tests/test_t222_startup_readiness.py::test_the_startup_requirement_is_attached_to_the_gate_and_removed_once_risk_is_ready
+FAILED tests/test_t222_startup_readiness.py::test_wait_lines_are_timestamped_runner_lines[released-after-expiry]
+7 failed, 70 passed in 51.53s
+
+[NO_DETACH] 放行之后不摘闸门上的附加判活
+[t222mut2] applied NO_DETACH
+FAILED tests/test_t222_startup_readiness.py::test_the_startup_requirement_is_attached_to_the_gate_and_removed_once_risk_is_ready
+1 failed, 76 passed in 51.68s
+
+[GATE_IGNORES_EXTRA] 闸门不问附加判活
+[t222mut2] applied GATE_IGNORES_EXTRA
+FAILED tests/test_t222_startup_readiness.py::test_degraded_risk_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_old_instance_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u4e0d\u5e26\u672c\u8f6e\u5b57\u6bb5]
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u663e\u5f0f\u4e3a\u5047]
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u65e7\u5b9e\u4f8b\u7684\u8fdb\u7a0b\u5199\u7684]
+FAILED tests/test_t222_startup_readiness.py::test_rejections_while_risk_is_unready_never_count_as_broker_rejections
+FAILED tests/test_t222_startup_readiness.py::test_gate_extra_health_rejects_opens_like_an_unavailable_risk_monitor
+FAILED tests/test_t222_startup_readiness.py::test_while_risk_is_unready_only_open_legs_are_rejected
+FAILED tests/test_t222_startup_readiness.py::test_the_startup_requirement_is_attached_to_the_gate_and_removed_once_risk_is_ready
+FAILED tests/test_t222_startup_readiness.py::test_against_the_real_process_table_a_registry_that_does_not_match_never_releases
+10 failed, 67 passed in 53.58s
+
+[ATTACH_NEVER_SETS] attach 挂不上去
+[t222mut2] applied ATTACH_NEVER_SETS
+FAILED tests/test_t222_startup_readiness.py::test_degraded_risk_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_old_instance_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u4e0d\u5e26\u672c\u8f6e\u5b57\u6bb5]
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u663e\u5f0f\u4e3a\u5047]
+FAILED tests/test_t222_startup_readiness.py::test_after_expiry_opens_stay_rejected_until_risk_is_really_ready[\u65e7\u5b9e\u4f8b\u7684\u8fdb\u7a0b\u5199\u7684]
+FAILED tests/test_t222_startup_readiness.py::test_rejections_while_risk_is_unready_never_count_as_broker_rejections
+FAILED tests/test_t222_startup_readiness.py::test_gate_extra_health_rejects_opens_like_an_unavailable_risk_monitor
+FAILED tests/test_t222_startup_readiness.py::test_while_risk_is_unready_only_open_legs_are_rejected
+FAILED tests/test_t222_startup_readiness.py::test_the_startup_requirement_is_attached_to_the_gate_and_removed_once_risk_is_ready
+FAILED tests/test_t222_startup_readiness.py::test_against_the_real_process_table_a_registry_that_does_not_match_never_releases
+10 failed, 67 passed in 54.22s
+
+[REQUIREMENT_BLOCKS_BEFORE_EXPIRY] 附加判活没到期也拦
+[t222mut2] applied REQUIREMENT_BLOCKS_BEFORE_EXPIRY
+FAILED tests/test_t222_startup_readiness.py::test_wait_logs_begin_release_and_expiry_once_each
+1 failed, 76 passed in 52.68s

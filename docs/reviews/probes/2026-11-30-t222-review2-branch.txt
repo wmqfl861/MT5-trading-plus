@@ -1,0 +1,40 @@
+T222 第二轮复审：被评审的工作树（分支 t222-startup-readiness，提交 458200a）上的运行
+============================
+日期：2026-11-30
+被测代码：分支 t222-startup-readiness 的工作树 <工作树>，HEAD 是 458200a（458200ad68047fcf4dc7cee9780ec8b2f50008ce）。
+每次运行之前和之后 git status --short 都是空的（被忽略的字节码缓存目录是主会话代跑时留下的，本轮没有新增）。
+环境：Windows 10.0.22624 x64，Python 3.12，环境变量 PYTHONUTF8=1；解释器是 <工作区>\.venv\Scripts\python.exe（只执行，未改动）；
+-B 不写字节码，-p no:cacheprovider 不写缓存；一次只跑一个进程，串行；每条 pytest 命令都是显式写全的，没有经 shell 循环、没有空参数。
+
+一、tests/test_t222_startup_readiness.py（11:02:05–11:03:00 UTC）
+
+命令（在 <工作树> 根目录）：
+  <工作区>\.venv\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider --tb=short
+
+........................................................................ [ 93%]
+.....                                                                    [100%]
+77 passed in 53.74s
+
+二、tests/test_demo_run_ps1.py（11:03:07–11:04:45 UTC）
+
+.....................................                                    [100%]
+37 passed in 96.90s (0:01:36)
+
+三、主会话点名的其余文件（同一条命令的形式，每个文件单独一个进程，串行；每行抄的是该次运行 pytest 的最后一行）
+  tests/test_t141_disconnect.py → 15 passed in 5.10s
+  tests/test_t209_terminal_guard.py → 36 passed, 1 deselected in 8.21s（另加 -k "not test_the_real_terminal_package_cannot_be_loaded_by_a_test"）
+  tests/test_t220_gap_skip.py → 48 passed in 40.26s
+  tests/test_t140_rejection.py → 9 passed in 3.05s
+  tests/test_t183_presend_unavailable.py → 8 passed in 2.90s
+  tests/test_mt5live_riskproc.py → 61 passed in 3.92s
+  tests/test_mt5live_monitor.py → 16 passed in 2.18s
+
+  合计 307 通过、0 失败、1 条排除（排除的原因见评审记录）。tests/test_repo_hygiene.py 是在本节和存档 git add 之后、提交之前跑的，
+  结果记在评审记录里。
+
+四、ruff 0.17.6（系统临时目录里已有的 ruff.exe，check --no-cache，只查 458200a 改动的 11 个 .py 文件）：All checks passed!
+
+五、CI #469（经 GitHub 的公开 API 只读查的，不是本地跑的）
+  run 46388575299，workflow "tests"（.github/workflows/tests.yml），event workflow_dispatch，run_attempt 1，
+  head_sha 458200ad68047fcf4dc7cee9780ec8b2f50008ce，head_branch t222-startup-readiness，conclusion success；
+  2026-11-30T09:13:57Z 开始、09:26:55Z 结束；六个作业 lint、hygiene、pytest (0)–(3) 全部 success。
