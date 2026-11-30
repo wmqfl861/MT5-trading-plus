@@ -23,6 +23,13 @@ T153 审核残留修复（docs/reviews/2026-11-13-t153-review.md F-1..F-5）：
 bt.py 有未提交改动时 gate 阶段会被 fail-closed 拒绝；事件端到端用例
 因此在已提交的工作树上运行（与既有 tests/test_fomc_calendar_engine.py
 的端到端用例同一前提）。
+
+沙盒根相对路径（裁决二问题 3 第 24 项，2026-11-30）：CLI 缺省的
+--sandbox-root 是相对调用方 cwd 的 data/rehearse，而阶段子进程以沙盒为
+cwd——相对路径在子进程里被再解析一次（<沙盒>/data/rehearse/…），缺省
+调用在 round_open 必败；显式绝对路径才通过。既有用例全传绝对路径，所以
+没有暴露。run_rehearsal 在拼子进程参数前把沙盒根解析为绝对路径，两条
+回归用例钉住（省略参数、显式相对路径）。
 """
 import hashlib
 import importlib.util
@@ -592,3 +599,88 @@ def test_rehearse_mixed_mode_round_only_first_candidate(tmp_path, capsys):
     md = list(report_dir.glob("rehearse-R10-*.md"))[0].read_text("utf-8")
     assert "v1 只彩排首候选" in md
     assert report["pollution"]["unchanged"] is True
+
+
+# --------------------------------- 沙盒根相对路径（裁决二问题 3 第 24 项）
+
+def _assert_sandbox_args_absolute(report, sandbox_root: Path):
+    """各阶段子进程参数里落在沙盒内的路径必须是绝对路径、且在沙盒根
+    之下。子进程以沙盒为 cwd（_run_stage(cwd=sandbox)）：相对路径会在
+    子进程里被再解析一次（<沙盒>/data/rehearse/…），round_open 找不到
+    轮次文件——这正是缺省调用必败的机制。"""
+    assert report["stages"]
+    for stage in report["stages"]:
+        if stage.get("skipped"):
+            continue
+        argv = stage["argv"]
+        found = []
+        for flag in ("--rounds-dir", "--cards-dir", "--data-root",
+                     "--ledger"):
+            if flag in argv:
+                found.append((flag, Path(argv[argv.index(flag) + 1])))
+        assert found, stage["stage"]
+        for flag, value in found:
+            assert value.is_absolute(), (stage["stage"], flag, str(value))
+            assert sandbox_root.resolve() in value.resolve().parents, (
+                stage["stage"], flag, str(value))
+
+
+def _rehearse_under_cwd(mod, tmp_path, monkeypatch, capsys, *, relative_root):
+    """cwd 切到 tmp_path（相对沙盒根落在 tmp，不落仓库 data/）后跑一次
+    柱级彩排。relative_root=None → 不带 --sandbox-root（CLI 缺省
+    data/rehearse）；否则显式传该相对路径。返回 (rc, 输出, 正式台账,
+    期望的沙盒根)。"""
+    monkeypatch.chdir(tmp_path)
+    rounds_dir = write_round(tmp_path, ROUND_BAR, "R8")
+    formal = make_formal_ledger(tmp_path)
+    root_argv = ([] if relative_root is None
+                 else ["--sandbox-root", relative_root])
+    rc = mod.main(["round", "rehearse", "R8",
+                   "--rounds-dir", str(rounds_dir),
+                   *root_argv,
+                   "--formal-ledger", str(formal),
+                   "--report-dir", str(tmp_path / "reports"),
+                   "--bars", "300", "--keep-sandbox"])
+    out = capsys.readouterr().out
+    sandbox_root = tmp_path.joinpath(relative_root or "data/rehearse")
+    return rc, out, formal, sandbox_root
+
+
+def _assert_relative_root_rehearsal_passes(rc, out, formal, sandbox_root):
+    assert rc == 0, out
+    assert "彩排结论：pass" in out
+    report = _latest_report(sandbox_root, "R8")
+    assert report["verdict"] == "pass"
+    by = {s["stage"]: s for s in report["stages"]}
+    assert by["round_open"]["rc"] == 0
+    assert by["screen"]["rc"] == 0 and by["ledger_verify"]["rc"] == 0
+    # 沙盒建在调用方 cwd 下的相对根里（不是子进程 cwd=沙盒里的再一层）
+    sandbox = Path(report["sandbox"])
+    assert sandbox.resolve() == (sandbox_root / sandbox.name).resolve()
+    assert not (sandbox / "data").exists()
+    _assert_sandbox_args_absolute(report, sandbox_root)
+    assert report["pollution"]["unchanged"] is True
+    _, counts_now = _formal_state(formal)
+    assert counts_now["runs"] == 0 and counts_now["rounds"] == 0
+
+
+def test_rehearse_default_sandbox_root_omitted(tmp_path, monkeypatch, capsys):
+    """回归 1/2：缺省调用（不带 --sandbox-root）。CLI 缺省值是相对调用方
+    cwd 的 data/rehearse；修复前子进程在沙盒里再找一次 data/rehearse/…，
+    round_open 必败（F1 送审包 §6.1 的失败）；修复后端到端 pass。"""
+    mod = load_bt()
+    rc, out, formal, sandbox_root = _rehearse_under_cwd(
+        mod, tmp_path, monkeypatch, capsys, relative_root=None)
+    _assert_relative_root_rehearsal_passes(rc, out, formal, sandbox_root)
+    assert sandbox_root == tmp_path / "data" / "rehearse"
+
+
+def test_rehearse_explicit_relative_sandbox_root(tmp_path, monkeypatch,
+                                                 capsys):
+    """回归 2/2：显式给相对路径 --sandbox-root sb/relative（相对调用方
+    cwd）。与缺省调用同一缺陷、同一修法。"""
+    mod = load_bt()
+    rc, out, formal, sandbox_root = _rehearse_under_cwd(
+        mod, tmp_path, monkeypatch, capsys, relative_root="sb/relative")
+    _assert_relative_root_rehearsal_passes(rc, out, formal, sandbox_root)
+    assert sandbox_root == tmp_path / "sb" / "relative"

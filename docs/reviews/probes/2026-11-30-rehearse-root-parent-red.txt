@@ -1,0 +1,70 @@
+彩排工具 sandbox_root 相对路径缺陷：父提交红测存档（裁决二问题 3 第 24 项）
+=====================================================================
+日期：2026-11-30（UTC）
+被测代码：main c9950d97c123a4302df47ca58f2633d6fe2c415b——在系统临时目录里单独检出的一个游离工作树
+（用完即删），HEAD 就是它；src/mt5quant/research/rehearse.py 的工作副本经 git hash-object 核对，
+与 c9950d9 的 blob 相同（85d6b1461f4b94b7a564b557d0002830a65dca49）；
+git status --short 只有换入的一个测试文件：
+  M tests/test_rehearse.py
+换入的是本分支最终版的原样拷贝：
+  工作副本字节的 sha256（行尾 CRLF，按本机检出的写法）：
+    7b21a5965c3167405e28859206a4f8fea0beee635b46d7276fc3b7d25eda8177  tests/test_rehearse.py
+  行尾按 LF 计的 sha256（等于提交 bf18471 里 blob 0049d0f698492ee1bbf1d4ac180933aa104b2bf3 的 sha256）：
+    0a78bef324dd36433d31d1602a1cb5a6ed097fd4b937356ca8b936f946a488f6  tests/test_rehearse.py
+换入的理由：两条回归用例在这个文件里（省略 --sandbox-root；显式相对路径 --sandbox-root）。
+环境：Windows，Python 3.12.10，pytest 9.1.1，git 2.56.0.windows.2，环境变量 PYTHONUTF8=1、
+PYTHONDONTWRITEBYTECODE=1，解释器是主工作区的 .venv（只执行；本机路径略去）；
+一次只跑一个 pytest 进程，只给一个文件名；-B 不写字节码，-p no:cacheprovider 不写缓存。
+运行时段：2026-11-30T15:25:41Z–15:25:54Z。
+
+被测的是父提交的代码（除上面一个测试文件外，检出里没有任何改动）。命令（在游离工作树根目录）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_rehearse.py -k "sandbox_root" -q -p no:cacheprovider --tb=short
+退出码 1；pytest 的最后一行：2 failed, 15 deselected in 10.80s
+两条新用例都失败，失败点相同：round_open rc=1 → 彩排结论 fail → 命令退出码 1（断言 rc == 0 不成立）。
+（15 条既有用例被 -k 排除，没有运行。）
+
+一、失败机制（取自两次失败彩排留在沙盒里的 rehearsal-report.json 的 round_open 阶段）
+
+  用例 1（省略 --sandbox-root，CLI 缺省 data/rehearse）：
+    argv: <venv>\Scripts\python.exe <游离工作树>\scripts\bt.py round open R8 --rounds-dir data\rehearse\R8-20261130T152546Z\repo\rounds --ledger data\rehearse\R8-20261130T152546Z\ledger.sqlite
+    子进程输出尾部: ✗ 轮次预注册文件不存在：data\rehearse\R8-20261130T152546Z\repo\rounds\R8.toml
+  用例 2（显式相对路径 --sandbox-root sb/relative）：
+    argv: <venv>\Scripts\python.exe <游离工作树>\scripts\bt.py round open R8 --rounds-dir sb\relative\R8-20261130T152550Z\repo\rounds --ledger sb\relative\R8-20261130T152550Z\ledger.sqlite
+    子进程输出尾部: ✗ 轮次预注册文件不存在：sb\relative\R8-20261130T152550Z\repo\rounds\R8.toml
+  读法：阶段子进程以沙盒为 cwd（rehearse._run_stage(cwd=sandbox)），参数里的沙盒路径却是相对
+  **调用方 cwd** 的相对路径；子进程在沙盒里再解析一次，得到 <沙盒>\data\rehearse\…，必然找不到。
+  与 F1 送审包 §6.1 记录的失败（rehearse-R4-20261130-103931）同一机制。
+
+二、pytest 输出原样（本机路径换了写法：<venv>、<游离工作树>、<pytest 临时目录>）
+
+FF                                                                       [100%]
+================================== FAILURES ===================================
+_________________ test_rehearse_default_sandbox_root_omitted __________________
+<游离工作树>\tests\test_rehearse.py:674: in test_rehearse_default_sandbox_root_omitted
+    _assert_relative_root_rehearsal_passes(rc, out, formal, sandbox_root)
+<游离工作树>\tests\test_rehearse.py:650: in _assert_relative_root_rehearsal_passes
+    assert rc == 0, out
+E   AssertionError: — round_open：rc=1，耗时 2.608s
+E     — 正式台账无污染断言：一致（<pytest 临时目录>\test_rehearse_default_sandbox_0\formal.sqlite 只读快照前后对比）；影子台账 data\rehearse\R8-20261130T152546Z\ledger.sqlite
+E     — 沙盒保留：data\rehearse\R8-20261130T152546Z（事后删除该目录即清理）
+E     — 彩排报告（A1 材料）：<pytest 临时目录>\test_rehearse_default_sandbox_0\reports\rehearse-R8-20261130-152546.md；原始 JSON：data\rehearse\R8-20261130T152546Z\rehearsal-report.json
+E     ✗ 彩排结论：fail（T153/D67：未经彩排不开新研究轮次）
+E     
+E   assert 1 == 0
+________________ test_rehearse_explicit_relative_sandbox_root _________________
+<游离工作树>\tests\test_rehearse.py:685: in test_rehearse_explicit_relative_sandbox_root
+    _assert_relative_root_rehearsal_passes(rc, out, formal, sandbox_root)
+<游离工作树>\tests\test_rehearse.py:650: in _assert_relative_root_rehearsal_passes
+    assert rc == 0, out
+E   AssertionError: — round_open：rc=1，耗时 2.505s
+E     — 正式台账无污染断言：一致（<pytest 临时目录>\test_rehearse_explicit_relativ0\formal.sqlite 只读快照前后对比）；影子台账 sb\relative\R8-20261130T152550Z\ledger.sqlite
+E     — 沙盒保留：sb\relative\R8-20261130T152550Z（事后删除该目录即清理）
+E     — 彩排报告（A1 材料）：<pytest 临时目录>\test_rehearse_explicit_relativ0\reports\rehearse-R8-20261130-152550.md；原始 JSON：sb\relative\R8-20261130T152550Z\rehearsal-report.json
+E     ✗ 彩排结论：fail（T153/D67：未经彩排不开新研究轮次）
+E     
+E   assert 1 == 0
+=========================== short test summary info ===========================
+FAILED tests/test_rehearse.py::test_rehearse_default_sandbox_root_omitted - A...
+FAILED tests/test_rehearse.py::test_rehearse_explicit_relative_sandbox_root
+2 failed, 15 deselected in 10.80s
+pytest rc=1
