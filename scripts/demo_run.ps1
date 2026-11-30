@@ -18,10 +18,30 @@
         config_check.py 调 LiveConfig 真解析器按**实际加载值**比对
         （文本行匹配可被注释/多行字符串/表作用域欺骗，R9-I2）；
         启动前跑 **DEMO 保险丝与网关预检**（只读 dry 检查：连接终端、
-        读账户状态核对 trade_mode=0、逐配置品种读一笔报价——绝不下单；
+        读账户状态核对 trade_mode=0、按解析出的品种各读一笔报价——绝不下单；
         多行 Python 源码一律写临时 .py 文件后按文件路径调用——PS5.1
         原生传参会剥引号损坏内联源码，R9-I1）。风控/对账直连终端
         （--gw-config），不用 --paper-state。
+
+    配置身份（T224）：两种模式都先用 scripts/config_check.py（LiveConfig 真
+        解析器，和运行器读配置用的是同一个 mt5live.config.load）解析每一个
+        策略配置，magic、symbol、timeframe 取解析结果——magic 唯一性、报价
+        检查、角色参数、登记、就绪核对、运行窗都只用这一份。脚本不再自己从
+        TOML 文本里取值：正则读合法 TOML `magic = 902_501` 会读成 902，单引号
+        的 `symbol = 'XAUUSD'` 读不到品种，而角色进程读的是 902501 和 XAUUSD。
+        解析不了的配置（语法错、装载不了）→ 不启动任何进程。
+
+    风控配置的身份（T224）：拉起任何角色之前核对 -RiskConfig——它必须就是部署
+        树（脚本所在的仓库）里的 config\risk.toml，并且内容和部署树 HEAD 跟踪的
+        那一份一致：编号取 git ls-tree HEAD，工作副本按同一口径算（函数
+        Assert-RiskConfigIdentity）。工作副本是 blob 的字节，或者只是检出时把 LF
+        统一换成了 CRLF，才算同一份（口径同 scripts/t111b_prepare.py）。不一致
+        就拒绝启动：明确的错误、exit 1、零角色。-Mode PaperSoak 一样核对（整
+        交易日也要用对的那一份），-PrecheckOnly 照常跑到这一步。核对通过时打印
+        这份文件实际字节的 sha256 和 HEAD blob 的编号，部署记录照录。
+        config/risk-demo.toml 也合法，但日亏限额 0.5 美元（risk.toml 是 500
+        美元），拿它启动会在首轮触发 halt 和全平（O21-7）；现场给传入的文件
+        现算一个哈希，证明不了它就是发布时选定的那一份。
 
     无 -Mode 拒绝裸跑（-Stop 例外）——两种模式的成交路径、手数口径与
     验收边界完全不同，不允许缺省猜测。
@@ -40,8 +60,9 @@
     读取失败或 JSON 损坏 → fail-closed 拒绝启动。
 
     启动前检查：点差模型缓存存在、研究库缓存副本存在、合约快照存在、
-    会话配置存在、磁盘剩余空间足够、配置目录非空且 magic 唯一；Demo
-    模式另加：每配置实际加载 volume_lots=0.01 且无 risk_fraction、
+    会话配置存在、磁盘剩余空间足够、风控配置就是部署树 HEAD 跟踪的
+    config/risk.toml、配置目录非空且每个配置经真解析器装载、magic 唯一；
+    Demo 模式另加：每配置实际加载 volume_lots=0.01 且无 risk_fraction、
     DEMO 保险丝与网关预检。任一不满足 → 不启动任何进程（exit 1）。
 
     启动顺序：先全部运行器（写出 expected-<magic>.json / 心跳 / paper
@@ -85,8 +106,9 @@
     仅固定 Demo 部署：共用 supervisor 的完整树核验与停止；需要 killSwitch
     和完整固定部署路径参数，保留登记。不需要 -Mode。
 .PARAMETER PrecheckOnly
-    只做启动前检查 + 生命周期检测（含 Demo 模式的 DEMO 保险丝与网关
-    预检 dry 检查），不启动任何进程、不写 pids.txt、不改登记文件。
+    只做启动前检查 + 生命周期检测（含风控配置的身份核对、Demo 模式的
+    DEMO 保险丝与网关预检 dry 检查），不启动任何进程、不写 pids.txt、
+    不改登记文件。
 .PARAMETER SkipGatewayCheck
     跳过 Demo 网关连通预检（不连终端），只保留保险丝源码语法/字节
     完整性检查（到达"等待网关"边界）。**必须与 -PrecheckOnly 同用**——
@@ -102,7 +124,11 @@
     重启即新文件——demo_check 据此识别重启并要求上一份日志留有说明。
     pids.txt 在此目录，追加式历史日志）。
 .PARAMETER RiskConfig
-    风控配置 TOML（缺省 config/risk.toml）。
+    风控配置 TOML（缺省 config/risk.toml）。必须是部署树里的 config/risk.toml
+    本身（T224）：路径是 <部署树>\config\risk.toml，内容和部署树 HEAD 跟踪的
+    那一份一致；risk-demo.toml、树外的副本都被拒绝——明确的错误、exit 1、
+    零角色。PaperSoak 一样核对；-PrecheckOnly 也核对。核对通过时输出里打印
+    这份文件实际字节的 sha256，照录进部署记录。
 .PARAMETER SpreadModel
     点差模型缓存（缺省 data/costs/spread_model.json）。
 .PARAMETER ResearchCache
@@ -269,6 +295,122 @@ function Invoke-PythonFile([string]$source, [string[]]$pyArgs) {
 function Get-UtcStamp {
     return (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ",
         [Globalization.CultureInfo]::InvariantCulture)
+}
+
+# ---- T224：风控配置的身份 ----
+# 发布时选定的风控配置是部署树（脚本所在的仓库）里受跟踪的 config/risk.toml，日亏限额 500 美元；
+# config/risk-demo.toml 也合法，限额 0.5 美元，只用于全平演练，拿它启动会在首轮触发 halt 和全平
+# （O21-7）。现场给传入的文件现算一个哈希证明不了它是发布时选定的那一份——要和部署树 HEAD 里的
+# blob 对上。比对口径同 scripts/t111b_prepare.py 对三个入口脚本的做法：不调用 git 的 clean/smudge
+# 过滤器，结论不随 core.autocrlf 变。
+#   工作副本的字节就是 blob 的字节 —— 同一份；
+#   工作副本是不含 NUL 的合法 UTF-8、每一行都以 CRLF 结尾（检出时把 LF 统一换成 CRLF 的那一种），
+#   还原成 LF 之后就是 blob —— 同一份；
+#   内容有任何差别、混合行尾、单独的 CR —— 不是同一份。
+# HEAD 那一份只用 git ls-tree 取编号（ASCII，经 PowerShell 的文本管道无损；blob 的内容不经过
+# 管道，不受代码页影响）；工作副本的 git blob 编号在这里现算：sha1("blob " + 字节数 + NUL + 字节)。
+# 核对不了（git 不在、不是 git 仓库、HEAD 里没有跟踪它、文件读不出）一律按核对未通过处理。
+
+function Get-GitBlobId([byte[]]$bytes) {
+    $header = [Text.Encoding]::ASCII.GetBytes("blob " + $bytes.Length + [char]0)
+    $all = New-Object byte[] ($header.Length + $bytes.Length)
+    [Array]::Copy($header, 0, $all, 0, $header.Length)
+    [Array]::Copy($bytes, 0, $all, $header.Length, $bytes.Length)
+    $sha1 = [Security.Cryptography.SHA1]::Create()
+    try {
+        return ([BitConverter]::ToString($sha1.ComputeHash($all)) -replace "-", "").ToLowerInvariant()
+    } finally { $sha1.Dispose() }
+}
+
+function Get-Sha256Hex([byte[]]$bytes) {
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        return ([BitConverter]::ToString($sha256.ComputeHash($bytes)) -replace "-", "").ToLowerInvariant()
+    } finally { $sha256.Dispose() }
+}
+
+function Test-Utf8TextWithoutNul([byte[]]$raw) {
+    if ([Array]::IndexOf($raw, [byte]0) -ge 0) { return $false }
+    $strict = New-Object System.Text.UTF8Encoding($false, $true)
+    try { [void]$strict.GetString($raw); return $true } catch { return $false }
+}
+
+function ConvertTo-LfIfUniformCrlf([byte[]]$raw) {
+    # $raw 的每一行都以 CRLF 结尾（没有单独的 CR、也没有单独的 LF）时，返回把 CRLF 换成 LF
+    # 之后的字节；否则返回 $null。逐字节做，不经文本解码——BOM 和非 ASCII 的字节原样保留。
+    $lf = New-Object System.Collections.Generic.List[byte]
+    $sawCrlf = $false
+    for ($i = 0; $i -lt $raw.Length; $i++) {
+        $b = $raw[$i]
+        if ($b -eq 13) {
+            if ($i + 1 -ge $raw.Length -or $raw[$i + 1] -ne 10) { return $null }
+            $sawCrlf = $true
+        } elseif ($b -eq 10) {
+            if ($i -eq 0 -or $raw[$i - 1] -ne 13) { return $null }
+            $lf.Add($b)
+        } else {
+            $lf.Add($b)
+        }
+    }
+    if (-not $sawCrlf) { return $null }
+    return ,$lf.ToArray()
+}
+
+function Assert-RiskConfigIdentity([string]$givenPath) {
+    # $givenPath：-RiskConfig 解析后的绝对路径。核对通过：打印一行 [OK]（带文件 sha256 和 HEAD
+    # blob），返回 $true。核对不了或不一致：打印 [X] 并记入失败项（调用方随即以 1 退出、零角色），
+    # 返回 $false。
+    $publishedRel = "config/risk.toml"
+    $givenFull = $null
+    $publishedFull = $null
+    try {
+        $givenFull = [IO.Path]::GetFullPath($givenPath)
+        $publishedFull = [IO.Path]::GetFullPath((Join-Path $RepoRoot "config\risk.toml"))
+    } catch { }
+    if ([string]::IsNullOrWhiteSpace($givenFull) -or [string]::IsNullOrWhiteSpace($publishedFull)) {
+        Assert-Ok $false ("风控配置身份核对未通过（risk-config-identity unverifiable）：-RiskConfig 的路径（{0}）或部署树的路径算不出规范的绝对路径。" -f $givenPath)
+        return $false
+    }
+    if (-not [string]::Equals($givenFull, $publishedFull, [StringComparison]::OrdinalIgnoreCase)) {
+        Assert-Ok $false ("风控配置身份核对未通过（risk-config-identity path）：-RiskConfig 必须就是部署树里的 {0}——收到 '{1}'，应是 '{2}'。risk-demo.toml（日亏限额 0.5 美元，只用于全平演练）和树外的副本都不能拿来启动：正式的那一份日亏限额 500 美元，换成 0.5 美元的会在首轮触发 halt 和全平（O21-7）。拒绝启动，不启动任何进程。" -f $publishedRel, $givenFull, $publishedFull)
+        return $false
+    }
+    $raw = $null
+    try { $raw = [IO.File]::ReadAllBytes($givenFull) } catch { }
+    if ($null -eq $raw) {
+        Assert-Ok $false ("风控配置身份核对未通过（risk-config-identity unverifiable）：{0} 读不出来。" -f $givenFull)
+        return $false
+    }
+    $fileSha256 = Get-Sha256Hex $raw
+    $treeLines = $null
+    try {
+        $treeLines = @(& git -C $RepoRoot ls-tree HEAD -- $publishedRel)
+        if ($LASTEXITCODE -ne 0) { $treeLines = $null }
+    } catch { $treeLines = $null }
+    if ($null -eq $treeLines) {
+        Assert-Ok $false ("风控配置身份核对未通过（risk-config-identity unverifiable）：读不到部署树 HEAD 里跟踪的 {0}（git -C <部署树> ls-tree HEAD -- {0} 没有成功：git 不在 PATH 里，或者脚本所在的目录不是 git 仓库）。发布时选定的那一份核对不了，就不启动。" -f $publishedRel)
+        return $false
+    }
+    $headBlob = ""
+    if ($treeLines.Count -eq 1) {
+        $columns = ([string]$treeLines[0]).Split("`t")
+        $meta = $columns[0].Split(" ")
+        if ($columns.Length -eq 2 -and $meta.Length -eq 3 -and $meta[1] -eq "blob" -and
+            $meta[0] -in @("100644", "100755") -and $columns[1] -eq $publishedRel) { $headBlob = $meta[2] }
+    }
+    if ([string]::IsNullOrWhiteSpace($headBlob)) {
+        Assert-Ok $false ("风控配置身份核对未通过（risk-config-identity not-at-head）：部署树 HEAD 里没有把 {0} 当作普通文件跟踪（git ls-tree HEAD 的输出：{1}）。发布时选定的那一份核对不了，就不启动。" -f $publishedRel, ($treeLines -join " | "))
+        return $false
+    }
+    $candidates = @((Get-GitBlobId $raw))
+    $lf = ConvertTo-LfIfUniformCrlf $raw
+    if ($null -ne $lf -and (Test-Utf8TextWithoutNul $raw)) { $candidates += (Get-GitBlobId $lf) }
+    if ($candidates -contains $headBlob) {
+        Write-Host ("  [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 {0}，内容和 HEAD 跟踪的那一份一致（HEAD blob {1}；文件 sha256={2}）——这个 sha256 照录进部署记录" -f $publishedRel, $headBlob, $fileSha256)
+        return $true
+    }
+    Assert-Ok $false ("风控配置身份核对未通过（risk-config-identity content）：{0} 的工作副本和部署树 HEAD 跟踪的那一份不一致（文件 sha256={1}；HEAD blob {2}）。只有检出时的行尾转换（统一的 CRLF 对 LF 的 blob）算同一份，改过内容、混合行尾都不算。把它恢复成跟踪的那一份再来；拒绝启动，不启动任何进程。" -f $publishedRel, $fileSha256, $headBlob)
+    return $false
 }
 
 # ---- T222：逐个核对角色完成一轮（取代固定的 Start-Sleep） ----
@@ -467,9 +609,14 @@ Assert-Ok (Test-Path $SpecsAbs) "合约快照存在：$SpecsAbs"
 $SessionsAbs = Resolve-RepoPath $SessionsConfig
 Assert-Ok (Test-Path $SessionsAbs) "会话配置存在：$SessionsAbs"
 
-# 6) 风控配置
+# 6) 风控配置——存在，并且就是发布时选定的那一份（T224）：路径是部署树里的
+#    config/risk.toml，内容和部署树 HEAD 跟踪的那一份一致。两种模式、-PrecheckOnly
+#    都核对；排在连接终端和拉起任何角色之前。
 $RiskConfigAbs = Resolve-RepoPath $RiskConfig
 Assert-Ok (Test-Path $RiskConfigAbs) "风控配置存在：$RiskConfig"
+if (Test-Path $RiskConfigAbs) {
+    [void](Assert-RiskConfigIdentity $RiskConfigAbs)
+}
 
 # 7) 磁盘剩余空间
 $DataDirAbs = Resolve-RepoPath $DataDir
@@ -478,7 +625,11 @@ if ($null -eq $drive) { $drive = Get-PSDrive -Name ((Split-Path $DataDirAbs -Qua
 $freeGB = [math]::Round($drive.Free / 1GB, 2)
 Assert-Ok ($drive.Free / 1GB -ge $MinFreeGB) "磁盘剩余 ${freeGB} GB ≥ ${MinFreeGB} GB（盘 $($drive.Name):）"
 
-# 8) 配置目录与 magic 唯一性
+# 8) 配置目录：每个配置经真解析器装载，magic 唯一（T224）
+#    两种模式都做。magic、symbol、timeframe 只取 scripts/config_check.py 的结果——它调
+#    LiveConfig 真解析器（mt5live.config.load），和运行器读的是同一份；脚本自己不再从
+#    TOML 文本里取值（过去的正则把合法 TOML `magic = 902_501` 读成 902、读不到单引号的
+#    `symbol = 'XAUUSD'`）。装载不了的配置 fail-closed：不启动任何进程。
 $ConfigDirAbs = Resolve-RepoPath $ConfigDir
 $configs = @()
 if (Test-Path $ConfigDirAbs) {
@@ -486,48 +637,56 @@ if (Test-Path $ConfigDirAbs) {
 }
 Assert-Ok ($configs.Count -ge 1) "配置目录 $ConfigDir 有 $($configs.Count) 个 .toml"
 
-$magics = @{}
+$configCheckPy = Join-Path $PSScriptRoot "config_check.py"
+Assert-Ok (Test-Path $configCheckPy) "配置解析器存在：scripts/config_check.py"
+$magics = @{}                  # 解析出的 magic -> 配置文件名
+$parsedConfigs = @()           # 解析成功的配置：file / name / magic / symbol / timeframe / volume_lots / has_risk_fraction
 foreach ($c in $configs) {
-    $m = (Select-String -Path $c.FullName -Pattern '^\s*magic\s*=\s*(\d+)').Matches
-    if ($m.Count -eq 0) {
-        Assert-Ok $false "$($c.Name) 读不到 magic"
+    $raw = $null
+    $info = $null
+    $rc = 1
+    try {
+        $raw = & $PythonExeAbs $configCheckPy $c.FullName
+        $rc = $LASTEXITCODE
+    } catch { $rc = 1 }
+    try { $info = ($raw | Select-Object -First 1) | ConvertFrom-Json } catch { $info = $null }
+    if ($rc -ne 0 -or $null -eq $info -or -not $info.ok) {
+        $ec = "?"
+        if ($null -ne $info -and $info.error_code) { $ec = $info.error_code }
+        Assert-Ok $false "$($c.Name) 配置解析失败（config_check error_code=$ec；输出：$raw）——fail-closed 拒绝"
         continue
     }
-    $magic = [int]$m[0].Groups[1].Value
+    # magic、symbol 必须在解析结果里（config_check.py 的契约）：不在就是取不到值，同样拒绝
+    $parsedMagic = 0
+    $parsedSymbol = [string]$info.symbol
+    if ($null -eq $info.magic -or -not [int]::TryParse([string]$info.magic, [ref]$parsedMagic) -or
+        $parsedMagic -le 0 -or [string]::IsNullOrWhiteSpace($parsedSymbol)) {
+        Assert-Ok $false "$($c.Name) 的解析结果里没有可用的 magic / symbol（输出：$raw）——fail-closed 拒绝"
+        continue
+    }
+    $magic = $parsedMagic
     if ($magics.ContainsKey($magic)) {
         Assert-Ok $false "magic $magic 重复（$($magics[$magic]) 与 $($c.Name)）"
     } else {
         $magics[$magic] = $c.Name
-        Write-Host "  [OK] $($c.Name) magic=$magic"
+        $parsedConfigs += [pscustomobject]@{
+            file = $c; name = $c.Name; magic = $magic
+            symbol = $parsedSymbol; timeframe = [string]$info.timeframe
+            volume_lots = $info.volume_lots; has_risk_fraction = [bool]$info.has_risk_fraction
+        }
+        Write-Host "  [OK] $($c.Name) magic=$magic symbol=$parsedSymbol timeframe=$($info.timeframe)"
     }
 }
 
-# 9) Demo 模式专项：固定 0.01 手（T52/R9-I2）——判定走 scripts/
-#    config_check.py 的 LiveConfig 真解析器按实际加载值比对（单行 JSON、
-#    ASCII-only）；Select-String 不再承担判定（仅第 8 步 magic 提取保留）。
+# 9) Demo 模式专项：固定 0.01 手（T52/R9-I2）——按第 8 步真解析器装载的实际值比对
+#    （文本行匹配可被注释/多行字符串/表作用域欺骗）；装载不了的配置第 8 步已经拒绝。
 if ($Mode -eq "Demo") {
-    $configCheckPy = Join-Path $PSScriptRoot "config_check.py"
-    Assert-Ok (Test-Path $configCheckPy) "配置解析器存在：scripts/config_check.py"
-    foreach ($c in $configs) {
-        $raw = $null
-        $info = $null
-        $rc = 1
-        try {
-            $raw = & $PythonExeAbs $configCheckPy $c.FullName
-            $rc = $LASTEXITCODE
-        } catch { $rc = 1 }
-        try { $info = ($raw | Select-Object -First 1) | ConvertFrom-Json } catch { $info = $null }
-        if ($rc -ne 0 -or $null -eq $info -or -not $info.ok) {
-            $ec = "?"
-            if ($null -ne $info -and $info.error_code) { $ec = $info.error_code }
-            Assert-Ok $false "$($c.Name) 配置解析失败（config_check error_code=$ec；输出：$raw）——fail-closed 拒绝"
+    foreach ($p in $parsedConfigs) {
+        if ($p.has_risk_fraction) {
+            Assert-Ok $false "$($p.name) 使用 risk_fraction（按风险定手数）——Demo 模式必须固定 volume_lots=0.01"
             continue
         }
-        if ($info.has_risk_fraction) {
-            Assert-Ok $false "$($c.Name) 使用 risk_fraction（按风险定手数）——Demo 模式必须固定 volume_lots=0.01"
-            continue
-        }
-        Assert-Ok ($info.volume_lots -eq 0.01) "$($c.Name) 固定 volume_lots=0.01（实际加载值：$($info.volume_lots)；Demo 手数上限）"
+        Assert-Ok ($p.volume_lots -eq 0.01) "$($p.name) 固定 volume_lots=0.01（实际加载值：$($p.volume_lots)；Demo 手数上限）"
     }
 }
 
@@ -628,12 +787,8 @@ try {
     # ---- Demo 专项：DEMO 保险丝 + 网关预检（T51：源码走临时 .py 文件） ----
     if ($Mode -eq "Demo") {
         Write-Host ""
-        $symbols = @()
-        foreach ($c in $configs) {
-            $s = (Select-String -Path $c.FullName -Pattern '^\s*symbol\s*=\s*"([^"]+)"').Matches
-            if ($s.Count -gt 0) { $symbols += $s[0].Groups[1].Value }
-        }
-        $symbols = @($symbols | Select-Object -Unique)
+        # 报价检查查的是第 8 步解析出的品种（T224）：和运行器实际用的是同一份
+        $symbols = @($parsedConfigs | ForEach-Object { $_.symbol } | Select-Object -Unique)
         $demoFusePy = @'
 import sys
 from pathlib import Path
@@ -774,8 +929,9 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
 
     # 1) 每配置一个运行器（先启动：写出意图/心跳/paper 状态）；
     #    该 magic 已有存活运行器 → 跳过（R8-I6：绝不并行第二份）
-    foreach ($c in $configs) {
-        $magic = [int]((Select-String -Path $c.FullName -Pattern '^\s*magic\s*=\s*(\d+)').Matches[0].Groups[1].Value)
+    foreach ($p in $parsedConfigs) {
+        $c = $p.file
+        $magic = $p.magic
         if ($aliveRunners.ContainsKey($magic)) {
             Write-Host ("跳过策略 {0}（magic {1} 已有存活运行器 PID {2}——绝不并行第二份；" -f $c.Name, $magic, $aliveRunners[$magic]) -ForegroundColor Yellow
             Write-Host "       如确认旧进程已死，先核对旧日志尾部再人工清理 instances.json 该条目）" -ForegroundColor Yellow

@@ -1,0 +1,19 @@
+T224 独立评审：分支上同一条命令（原始输出）
+====================================================
+日期：2026-11-30（开始 13:08:09 UTC，结束 13:09:45 UTC，取自系统时钟）
+被测代码：分支 t224-config-identity 的工作树，HEAD 2348afbbc91c03de4866b45fb96d805ee1ab3ce5，跑之前和跑之后
+git status --short 都是 0 行。
+命令（在工作树根目录）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -k "t224 or test_t52_config_check" -q -p no:cacheprovider --tb=short
+环境变量 PYTHONUTF8=1、PYTHONDONTWRITEBYTECODE=1；一次只有一个 pytest 进程。
+结果：19 passed, 35 deselected in 95.13s (0:01:35)，退出码 0。
+脱敏：同父提交那一份的做法（这份输出里没有本机路径）。
+
+----- 以下为 pytest 输出原样 -----
+
+2348afbbc91c03de4866b45fb96d805ee1ab3ce5
+start 2026-11-30T13:08:09Z
+...................                                                      [100%]
+19 passed, 35 deselected in 95.13s (0:01:35)
+rc=0
+end 2026-11-30T13:09:45Z

@@ -1,0 +1,84 @@
+T224 分支上通过的输出存档
+============================
+日期：2026-11-30
+被测代码：分支 t224-config-identity 的工作树（基于 main 0fe47304083b408eb15aca3e52979fc83594ba06）；跑这些测试时 main 已经前进到 2f00bf64d781f0d6e8cf388abc0c2670b3579601，多出的提交只动文档，和本分支改的文件没有交集，本分支没有跟着变，提交之前、最后一次改动之后跑的；
+一次一个 pytest 进程，每次只给一个文件名。
+环境：Windows，Python 3.12.10，Windows PowerShell 5.1，git 2.56.0.windows.2，环境变量 PYTHONUTF8=1，解释器是主工作区的 .venv（本机路径略去）；
+-B 不写字节码，-p no:cacheprovider 不写缓存。
+命令的形式（在分支工作树根目录）：<venv>\Scripts\python.exe -B -m pytest <文件> [选择项] -q -p no:cacheprovider
+下面每节先列命令、退出码和 pytest 的最后一行，再附该次运行的输出原样（通过时只有进度点和最后一行）；
+本机路径换了写法。
+
+
+一、裁决 A 节第 (2) 行要求的两条父提交红测（连同其余新测试）在分支上通过——和父提交存档里是同一条命令
+
+  新测试全部（17 条）
+    命令：… -m pytest tests/test_demo_run_ps1.py -k t224 -q -p no:cacheprovider
+    退出码 0；17 passed, 37 deselected in 87.49s (0:01:27)
+  config_check.py 契约的两条直测
+    命令：… -m pytest tests/test_demo_run_ps1.py -k test_t52_config_check -q -p no:cacheprovider
+    退出码 0；2 passed, 52 deselected in 4.82s
+
+  输出原样：
+  ----- 新测试全部（17 条） -----
+  .................                                                        [100%]
+  17 passed, 37 deselected in 87.49s (0:01:27)
+  rc=0
+  ----- config_check.py 契约的两条直测 -----
+  ..                                                                       [100%]
+  2 passed, 52 deselected in 4.82s
+  rc=0
+
+二、tests/test_demo_run_ps1.py 整个文件
+
+  整个文件
+    命令：… -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider
+    退出码 0；54 passed in 231.00s (0:03:50)
+
+  输出原样：
+  ----- 整个文件 -----
+  ......................................................                   [100%]
+  54 passed in 231.00s (0:03:50)
+  rc=0
+
+三、逐个文件
+
+  T222 的就绪核对（不改，照跑一遍）
+    命令：… -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider
+    退出码 0；77 passed in 54.78s
+  文档字符串引用 demo_run.ps1（不改，照跑一遍）
+    命令：… -m pytest tests/test_t180_formal_evidence.py -q -p no:cacheprovider
+    退出码 0；10 passed in 22.97s
+  里面的 PowerShell 用例改了夹具：假部署树里发布 config/risk.toml
+    命令：… -m pytest tests/test_t110_supervisor.py -q -p no:cacheprovider
+    退出码 0；45 passed in 72.96s (0:01:12)
+  改了手册、新增了存档；git add 之后跑（它扫描 git ls-files）
+    命令：… -m pytest tests/test_repo_hygiene.py -q -p no:cacheprovider
+    退出码 0；11 passed in 6.49s
+  改了手册
+    命令：… -m pytest tests/test_p6_docs.py -q -p no:cacheprovider
+    退出码 0；75 passed in 1.73s
+
+  输出原样：
+  ----- T222 的就绪核对（不改，照跑一遍） -----
+  ........................................................................ [ 93%]
+  .....                                                                    [100%]
+  77 passed in 54.78s
+  rc=0
+  ----- 文档字符串引用 demo_run.ps1（不改，照跑一遍） -----
+  ..........                                                               [100%]
+  10 passed in 22.97s
+  rc=0
+  ----- 里面的 PowerShell 用例改了夹具：假部署树里发布 config/risk.toml -----
+  .............................................                            [100%]
+  45 passed in 72.96s (0:01:12)
+  rc=0
+  ----- 改了手册、新增了存档；git add 之后跑（它扫描 git ls-files） -----
+  ...........                                                              [100%]
+  11 passed in 6.49s
+  rc=0
+  ----- 改了手册 -----
+  ........................................................................ [ 96%]
+  ...                                                                      [100%]
+  75 passed in 1.73s
+  rc=0

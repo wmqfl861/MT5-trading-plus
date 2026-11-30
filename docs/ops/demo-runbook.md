@@ -630,7 +630,7 @@ $data = (Resolve-Path '.\data').Path
 $configs = (Resolve-Path '.\data\demo-configs').Path
 $python = (Resolve-Path '.\.venv\Scripts\python.exe').Path
 $gateway = (Resolve-Path '.\gateway.json').Path
-$risk = (Resolve-Path '.\config\risk.toml').Path   # 日常与正式窗口都用它；risk-demo.toml（日亏上限 0.5 USD）只用于全平演练
+$risk = (Resolve-Path '.\config\risk.toml').Path   # 日常与正式窗口都用它；risk-demo.toml（日亏上限 0.5 USD）只用于全平演练。demo_run.ps1 只接受部署树里的这一份：别的路径、内容对不上 HEAD 的，零角色退出（T224）
 $sessions = (Resolve-Path '.\config\sessions.toml').Path
 $spread = (Resolve-Path '.\data\costs\spread_model.json').Path
 $research = (Resolve-Path '.\data_research\costs\spread_model.json').Path
@@ -644,6 +644,20 @@ $sha = '<40-character-fixed-sha>'
   -GatewayConfig $gateway -RiskConfig $risk -SessionsConfig $sessions `
   -SpreadModel $spread -ResearchCache $research -LogDir $logs
 ```
+
+启动前检查里有两项对着代码本身核对（T224）。一是**配置身份**：`demo_run.ps1` 两种模式都先用
+`scripts/config_check.py`（和运行器同一个 `mt5live.config.load`）解析每一个策略配置，magic、
+symbol、timeframe 只取解析结果——magic 唯一性、报价检查、角色参数、登记、就绪核对、运行窗
+共用这一份。脚本不再用正则从 TOML 文本里取值（合法 TOML `magic = 902_501`、
+`symbol = 'XAUUSD'` 曾被读成 `902`、读不到品种，而角色进程读的是 `902501` 和 `XAUUSD`）。
+解析不了的配置不启动。二是**风控配置的身份**：拉起任何角色之前核对 `-RiskConfig` 就是部署
+树里的 `config\risk.toml`，并且内容和部署树 HEAD 跟踪的那一份一致——blob 的编号取自
+`git ls-tree HEAD`；工作副本是 blob 的字节，或者只是检出时把 LF 统一换成了 CRLF，才算
+同一份（口径同
+`scripts/t111b_prepare.py`，改过内容、混合行尾都不算）。不一致（传了 `risk-demo.toml`、树外
+的副本、工作副本被改过）就零角色退出 1，`-Mode PaperSoak` 一样，`-PrecheckOnly` 照常核对。
+核对通过时输出里有一行 `[OK] 风控配置身份核对（risk-config-identity）`，带这份文件实际字节
+的 `sha256` 和 HEAD blob；部署记录照录这个 `sha256`。
 
 Demo 启动会在锁内自动留存锚点证据（`evidence\run-<序号>\` 三副本，§4.1.1）
 并打印各 sha256；留存失败退出 1，本次启动不能作锚点。随后写进 phase-f-log
@@ -1418,9 +1432,9 @@ phase-f-log。
 | 终端路径 | `<终端安装目录>\terminal64.exe`。网关配置是 `{}`，取的是 `src\mt5gw\config.py` 里 `terminal_path` 的缺省值 | 不变 | 看护任务的 `-TerminalPath` 和这个缺省值逐字一致（装之前用 `-DryRun` 核对，§6.5）；运行中的终端映像路径也是这一种拼写 |
 | 点差模型缓存 | `<工作区>\data\costs\spread_model.json` | 复制到 `<生产根>\data\costs\` | sha256 和原来的一样 |
 | 合约快照 | `<工作区>\data\specs\latest.json` | 复制到 `<生产根>\data\specs\`（脚本按数据目录找它） | 同上 |
-| 两个策略的配置 | `<工作区>\data\demo-configs-consolidated\` 下的两个 `.toml` | 复制到 `<生产根>\data\demo-configs\` | sha256 写进部署记录。部署树里受跟踪的 `demo-configs\` 是同名的示例目录，别拿错。预检：每个配置 `volume_lots` 是 0.01、magic 唯一 |
+| 两个策略的配置 | `<工作区>\data\demo-configs-consolidated\` 下的两个 `.toml` | 复制到 `<生产根>\data\demo-configs\` | sha256 写进部署记录。部署树里受跟踪的 `demo-configs\` 是同名的示例目录，别拿错。预检：每个配置经真解析器装载（magic、品种、周期取解析结果，T224）、magic 唯一，Demo 另查 `volume_lots` 是 0.01 |
 | 研究库缓存副本 | `<工作区>\data_research\costs\spread_model.json` | 复制到 `<生产根>\research\costs\` | sha256 |
-| 风控、会话配置 | 部署树里的 `config\risk.toml`、`config\sessions.toml` | 直接用候选部署树里的 | `-RiskConfig` 是 `<部署树>\config\risk.toml`（`daily_loss_cap_usd = 500.0`）；`risk-demo.toml`（0.5 美元）只用于全平演练（O21-7）。两份的 sha256 和上限的值写进部署记录 |
+| 风控、会话配置 | 部署树里的 `config\risk.toml`、`config\sessions.toml` | 直接用候选部署树里的 | `-RiskConfig` 是 `<部署树>\config\risk.toml`（`daily_loss_cap_usd = 500.0`）；`risk-demo.toml`（0.5 美元）只用于全平演练（O21-7）。两份的 sha256 和上限的值写进部署记录。`demo_run.ps1` 自己也核对这一份（T224）：`-RiskConfig` 不是部署树里的 `config\risk.toml`，或内容和部署树 HEAD 跟踪的那一份不一致，就零角色退出，PaperSoak 同样；启动输出里 `[OK] 风控配置身份核对` 打印的 `sha256`（实际字节）照录进部署记录 |
 | 网关配置 | `<工作区>\gateway.json`（3 个字节） | 在 `<生产根>\` 里建同样的文件 | 内容是 `{}`；`allow_live_trading` 的缺省值是 False |
 | 日志 | `<工作区>\data\demo` | `<生产根>\data\demo` | supervisor 的包装脚本把输出落到 `<生产根>\data\ops-evidence\supervisor\supervisor.log`（§6.3） |
 | 数据目录 | `<工作区>\data`（观察运行在用） | 新的 `<生产根>\data\live`。旧的不搬，整体归档（第 3 步） | 新部署之前账户上两个 magic 零持仓、零挂单 |
@@ -1469,9 +1483,14 @@ phase-f-log。
      sha256，不执行它；临时文件写在 `%TEMP%` 下，用完就删。生命周期检测走 `live_supervisor.py --inspect`（带了
      `-DeploymentSha` 才做），那个脚本不 import MetaTrader5，只读。`--inspect` 顺带把部署树、九个路径、网关配置、风控和
      会话配置、策略配置整体验证一遍——网关配置文件就是在这一步被读到的。
+   - 策略配置和风控配置的身份也在这一步核对（T224）。策略配置由 `scripts/config_check.py` 真解析（和运行器同一个
+     `mt5live.config.load`）：magic、品种、周期取解析结果，装载不了的报 `配置解析失败`。`-RiskConfig` 必须就是
+     `<部署树>\config\risk.toml`，内容和部署树 HEAD 跟踪的那一份一致；`risk-demo.toml`、树外的副本、被改过的
+     工作副本都过不了，`[X]` 行带 `risk-config-identity`。
    - 磁盘：脚本的门槛缺省是 5 GB，看的是数据目录所在盘的剩余空间。传 `-MinFreeGB 40`，让它替你核"磁盘余量不低于
      40 GB"这一条起算前提。
-   - 核对：退出码 0，没有 `[X]` 行；最后一节是 `-PrecheckOnly：检查完成，不启动任何进程`，并且是"未发现存活实例"
+   - 核对：退出码 0，没有 `[X]` 行；有一行 `[OK] 风控配置身份核对（risk-config-identity）`，把它打印的 `sha256`
+     抄进部署记录；最后一节是 `-PrecheckOnly：检查完成，不启动任何进程`，并且是"未发现存活实例"
      （新的数据目录里还没有登记）。过了之后 `<生产根>\data\` 下会多出 `live\`、`demo\` 和一个锁文件，这是它建的，
      没有启动任何进程，也不碰观察运行的登记。
    - 出错了怎么办：按 `[X]` 行修，重跑到全过才往下走。
