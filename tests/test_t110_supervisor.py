@@ -436,8 +436,14 @@ def test_powershell_fixed_deployment_inspect_and_stop(tmp_path, monkeypatch):
     def git(*args):
         return subprocess.run(["git", "-C", str(dep), *args], check=True,
                               capture_output=True, text=True).stdout.strip()
+    # T224: demo_run.ps1 accepts only the deployment tree's own config/risk.toml, and -Stop has to
+    # be given the paths the role was registered with. So the fake deployment publishes its risk
+    # config in the tree, the registered risk role is rewritten to use it, and both PS1 calls pass it.
+    published = dep / "config" / "risk.toml"
+    published.parent.mkdir()
+    shutil.copy2(cfg.risk_config, published)
     git("init", "-q")
-    git("add", "src", "scripts")
+    git("add", "src", "scripts", "config")
     git("-c", "user.name=T110 fixture", "-c", "user.email=t110@example.invalid",
         "commit", "-qm", "offline fake deployment")
     sha = git("rev-parse", "HEAD")
@@ -446,6 +452,7 @@ def test_powershell_fixed_deployment_inspect_and_stop(tmp_path, monkeypatch):
     cfg = replace(cfg, sha=sha)
     entry = next(e for e in entries if e["kind"] == "risk")
     entry["deployment_sha"] = sha
+    entry["argv"] = [str(published) if arg == cfg.risk_config else arg for arg in entry["argv"]]
     (Path(cfg.data_dir) / "specs").mkdir()
     (Path(cfg.data_dir) / "specs" / "latest.json").write_text("{}")
     backend = mod.WindowsProcesses()
@@ -462,7 +469,7 @@ def test_powershell_fixed_deployment_inspect_and_stop(tmp_path, monkeypatch):
         monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
         args = ["-DataDir", cfg.data_dir, "-ConfigDir", cfg.config_dir,
                 "-PythonExe", cfg.python, "-GatewayConfig", cfg.gateway_config,
-                "-RiskConfig", cfg.risk_config, "-SessionsConfig", cfg.sessions_config,
+                "-RiskConfig", str(published), "-SessionsConfig", cfg.sessions_config,
                 "-SpreadModel", cfg.spread_model, "-ResearchCache", cfg.spread_model,
                 "-LogDir", cfg.log_dir, "-DeploymentSha", cfg.sha, "-MinFreeGB", "0"]
         checked = ps1.run_ps1("-Mode", "Demo", "-PrecheckOnly", "-SkipGatewayCheck", *args)
