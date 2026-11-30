@@ -279,3 +279,121 @@ def test_copy_failure_still_restarts_and_alerts(tmp_path):
     assert not (f.live / "evidence/instances/index.jsonl").exists()
     assert (f.live / "evidence/instances" / f"{stamp}-1-after.json").is_file()
     assert generate(tmp_path).returncode != 0  # incomplete evidence yields no descriptor
+
+
+# ---- T226: one deployment completion time, transcribed from the launcher's own line ----
+#
+# The launcher used to stamp the run manifest with a whole second and read the clock again, with fractions,
+# for its inventory. The deploy record transcribed the whole second, so the inventory -- later than that
+# second -- never passed the generator's filter, and a real deployment could not anchor a formal window.
+# Since T226 the launcher takes the time once after its final check, writes the same string into both files
+# and prints it as deploy_completed_utc=<that string> for the record (tests/test_demo_run_ps1.py runs the real
+# launcher with a controlled clock). What the generator and the checker do with each shape is pinned here on
+# the complete offline fixture; neither of them is changed by T226.
+#
+# The completion here is a second before the fixture's first day, with seven fractional digits
+# (stamps()). The window starts at the first trading-day midnight that is not before the completion
+# (demo_check.resolve_formal_window), which stays the fixture's first day: the completion still lies on it
+# being "not after midnight", so every piece of evidence of the fixture stays in place. A whole second at
+# midnight exactly would have counted the same midnight; a time a fraction after it does not -- that is the
+# checker's rule and it is not T226's to change.
+
+def stamps(f):
+    """The moment a second before the fixture's first day, twice: as the launcher used to stamp the run
+    manifest (whole second) and as it prints it since T226 (seven fractional digits)."""
+    moment = f.start - timedelta(seconds=1)
+    return iso(moment), iso(moment).replace("Z", ".1234567Z")
+
+
+def put(path, doc):
+    path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+
+
+def anchor_as_launched(f, tmp_path, *, run_ts, launcher_ts, record_ts):
+    """Rewrite run 0 the way a launcher leaves it: the run's started_utc in the run manifest (current and
+    retained copy), the launcher inventory's started_utc and the completion timestamp of the deploy record.
+    The calendar source gets the completion's day, which lies before the fixture's first day."""
+    manifest = get(f.live / "run-manifest.json")
+    manifest["runs"][0]["started_utc"] = run_ts
+    for path in (f.live / "run-manifest.json", f.live / "evidence/run-0/manifest.json"):
+        put(path, manifest)
+    launcher = get(f.live / "evidence/run-0/launcher.json")
+    launcher["started_utc"] = launcher_ts
+    put(f.live / "evidence/run-0/launcher.json", launcher)
+    record = tmp_path / "phase-f-log.md"
+    text = record.read_text(encoding="utf-8")
+    assert text.count("完成时刻 " + iso(f.start)) == 1
+    record.write_text(text.replace("完成时刻 " + iso(f.start), "完成时刻 " + record_ts), encoding="utf-8")
+    before = f.start - timedelta(days=1)
+    calendar = tmp_path / "calendar.txt"
+    calendar.write_text(f"{before:%Y-%m-%d} {'weekday' if before.weekday() < 5 else 'weekend'}\n"
+                        + calendar.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def test_one_completion_time_in_all_three_places_forms_one_anchor_and_the_check_returns_3(tmp_path):
+    """The launcher's string, with its fraction, in the run manifest, the launcher inventory and the record:
+    exactly one anchor (run 0), the claim carries that string, and the complete qualified fixture still returns 3."""
+    f = build(tmp_path)
+    two_restarts(f, tmp_path)
+    stamp = stamps(f)[1]
+    anchor_as_launched(f, tmp_path, run_ts=stamp, launcher_ts=stamp, record_ts=stamp)
+    gen = generate(tmp_path)
+    assert gen.returncode == 0, gen.stdout + gen.stderr
+    descriptor = get(tmp_path / "formal.json")
+    claim = descriptor["anchor"]["deployment_claim"]
+    assert descriptor["anchor"]["run_index"] == 0 and len(descriptor["run_bindings"]) == 0
+    assert claim["completed_utc"] == stamp
+    assert get(f.live / "run-manifest.json")["runs"][0]["started_utc"] == stamp
+    assert get(f.live / "evidence/run-0/launcher.json")["started_utc"] == stamp
+    result = check(tmp_path)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "mechanical_checks_passed=true" in result.stdout
+    assert f"[{f.start:%Y-%m-%d}T00:00:00Z," in result.stdout          # the window still starts on the fixture's first day
+
+
+def test_the_whole_second_transcription_leaves_no_anchor(tmp_path):
+    """What the launcher used to leave: the run manifest stamped with a whole second, the inventory read
+    the clock again and is later by a fraction. With the record transcribing the manifest's second, the only
+    fully launched run is later than the claimed completion and is excluded: no anchor; the descriptor file
+    is left as it was."""
+    f = build(tmp_path)
+    whole, stamp = stamps(f)
+    anchor_as_launched(f, tmp_path, run_ts=whole, launcher_ts=stamp, record_ts=whole)
+    before = (tmp_path / "formal.json").read_bytes()
+    gen = generate(tmp_path)
+    assert gen.returncode != 0
+    assert "expected exactly one fully-launched run" in gen.stdout + gen.stderr and "found 0" in gen.stdout + gen.stderr
+    assert (tmp_path / "formal.json").read_bytes() == before
+
+
+def test_tampering_with_the_completion_record_or_its_hash_is_still_refused(tmp_path):
+    """The record's completion line, the descriptor's copy of it, the excerpt hash and the hash of a retained
+    copy are bound together: changing any one of them after the descriptor was written fails the formal check
+    (exit 2), each by name."""
+    f = build(tmp_path)
+    two_restarts(f, tmp_path)
+    stamp = stamps(f)[1]
+    anchor_as_launched(f, tmp_path, run_ts=stamp, launcher_ts=stamp, record_ts=stamp)
+    assert generate(tmp_path).returncode == 0
+    record, descriptor_path = tmp_path / "phase-f-log.md", tmp_path / "formal.json"
+    record_bytes, descriptor_bytes = record.read_bytes(), descriptor_path.read_bytes()
+    assert check(tmp_path).returncode == 3
+    try:
+        record.write_bytes(record_bytes.replace(stamp.encode(), stamp.replace("7Z", "8Z").encode()))
+        result = check(tmp_path)
+        assert result.returncode == 2 and "invalid_evidence=deployment_claim.hash" in result.stdout
+        record.write_bytes(record_bytes)
+        for change, code in (
+                (lambda d: d["anchor"]["deployment_claim"].__setitem__(
+                    "completed_utc", stamp.replace("7Z", "8Z")), "deployment_claim.literal"),
+                (lambda d: d["anchor"]["deployment_claim"].__setitem__("excerpt_sha256", "0" * 64),
+                 "deployment_claim.excerpt_hash"),
+                (lambda d: d["anchor"]["manifest_snapshot"].__setitem__("sha256", "0" * 64), "manifest_snapshot.hash")):
+            descriptor = json.loads(descriptor_bytes.decode("utf-8"))
+            change(descriptor)
+            descriptor_path.write_text(json.dumps(descriptor, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            result = check(tmp_path)
+            assert result.returncode == 2 and f"invalid_evidence={code}" in result.stdout, (code, result.stdout)
+    finally:
+        record.write_bytes(record_bytes)
+        descriptor_path.write_bytes(descriptor_bytes)

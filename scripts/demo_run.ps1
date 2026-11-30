@@ -70,6 +70,39 @@
         任一不满足都是 exit 1、零角色。-PrecheckOnly 照常做这两项（它是正式启动的
         预演）。
 
+    宣布部署完成之前的最终核对（T226）：拿到 PID、登记成功、四个角色都能工作，是三个不同的
+        时刻。T222 逐个核对只保证"起下一个角色之前，前面的角色完成了那一轮"；最后一个角色
+        （对账）起来之后，过去就直接写运行窗。现在四个角色都起来之后，在 instances.lock 内对
+        登记的全部角色（本次新起的和因存活而跳过的）再核对一遍，每秒一次、上限同
+        -ReadinessTimeoutSec，口径同 scripts/live_supervisor.py 认角色身份的那一套：
+          · 进程树：启动器 PID 还在、创建时刻和登记的相差不超过 1 秒、命令行和登记的 argv
+            一致；它的后代里只有系统自己的 conhost 和 Python 解释器（解释器的命令行首项是
+            自己的映像、其余各项和登记的一致），别的东西（terminal64.exe 之类）一律算不对；
+          · 心跳：T222 的就绪核对原样再用（新鲜、runner_alive 为真、不早于登记的启动时刻、
+            写心跳的 pid 在登记的树里、运行器不是还在等终端的那一轮、风控带 risk_cycle_ok），
+            另外心跳里的 deployment_sha 必须就是本次部署的；
+          · 对账：心跳带 reconcile_clean=true（scripts/live_reconcile.py 的成功轮），并且本次
+            配置的每个 magic 的 expected-<magic>.json 都读得出——对账只对读到的意图判 clean，
+            少一个文件它不会报错；
+        到上限还有没通过的：逐个点名角色和那一条，启动失败（exit 1）。
+
+    启动阶段的失败怎么处置（T226；第一个角色启动之后的任何失败——运行器或风控没就绪、最终
+        核对没过、写登记失败、证据留存失败）：不停任何进程（现场保留）；登记不动，已启动的
+        角色按登记里的 PID 和创建时刻可追踪，输出里逐个列出；写 <DataDir>\live\killSwitch——风控
+        下一轮写 halt.json，开仓腿被拒，平仓、减仓、全平照常可用；运行窗（run-manifest.json）里
+        不留这次启动的记录（已经追加的那一条撤掉），它不能作正式窗口的锚点；退出码 1，输出写明
+        "现场已保留，按维护流程处置"。
+
+    登记（instances.json）和运行窗（run-manifest.json）原子替换（T226）：同一目录下先写唯一的
+        临时文件（名字带 PID 和随机后缀）、刷盘，再用 MoveFileEx 一步换上——任何时刻读它们的
+        人看到的要么是完整的旧内容、要么是完整的新内容，写到一半崩溃不留半截文件。目标正被
+        别人打开着时稍候重试（10 次 × 0.3 秒），重试耗尽按启动失败处置。
+
+    唯一的部署完成时刻（T226）：最终核对通过之后只取一次高精度 UTC（含小数秒），原串写进
+        运行窗这次启动的 started_utc 和启动器清单的 started_utc，最后打印一行
+        deploy_completed_utc=<原串> 供部署记录照录（两处不再是各取各的时钟；运行窗过去是整秒，
+        照录它的话启动器清单的时刻会晚于完成时刻，formal_descriptor.py 就筛不出锚点）。
+
     无 -Mode 拒绝裸跑（-Stop 例外）——两种模式的成交路径、手数口径与
     验收边界完全不同，不允许缺省猜测。
 
@@ -173,6 +206,7 @@
     是全部运行器合计的（脚本依次拉起运行器，最早的那个已经用掉一部分时间），风控
     那一段另行计时；所以 15 秒只是名义上的余量。调小只是更早报失败；调大不会跳过
     核对，但调到 50 秒以上余量就更小甚至没有，要知道自己在做什么。最小 1。
+    T226：四个角色都起来之后的最终核对（见 .DESCRIPTION）也是这个上限，另行计时。
 #>
 [CmdletBinding()]
 param(
@@ -260,6 +294,76 @@ function Assert-Ok([bool]$cond, [string]$message) {
 $script:Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $script:PyFileExit = 0
 
+# ---- T226：登记和运行窗的原子替换 ----
+# 登记是已启动角色身份的唯一记录，运行窗是验收运行的记录；两者都是整文件重写的。以往写到一半崩溃、
+# 磁盘满、进程被结束，留下的是半截文件（下一次启动读到的是 "instances.json invalid"），恰好在读的人
+# （supervisor、demo_check、人工）读到的也是半截。现在同一目录下先写一个唯一的临时文件（名字带 PID 和
+# 8 位随机，口径同 src/mt5gw/snapshot.py 的 write_json_atomic）、刷盘，再用 MoveFileEx(REPLACE_EXISTING)
+# 一步换上：任何时刻打开这两个文件，读到的要么是完整的旧内容、要么是完整的新内容。目标正被别人打开着
+# （没有共享删除的句柄）时这一步被拒，和 Python 那一侧一样稍候重试（10 次 × 0.3 秒）；重试耗尽就清掉
+# 自己的临时文件、上抛，调用方按启动失败处置。
+# MoveFileEx 和 CommandLineToArgvW 经一段 C# 声明调用：PS 5.1 的 [IO.File] 没有"原子地替换已存在的文件"
+# ——File.Replace 不接受空的备份名，File.Move 不覆盖已存在的目标。
+if (-not ("Mt5DemoNative" -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class Mt5DemoNative {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool MoveFileEx(string existingName, string newName, int flags);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr CommandLineToArgvW(string commandLine, out int count);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr handle);
+    // Split a command line into argv the way Windows itself does (the same function the
+    // supervisor's WindowsProcesses.snapshot uses).
+    public static string[] SplitCommandLine(string commandLine) {
+        int count;
+        IntPtr array = CommandLineToArgvW(commandLine, out count);
+        if (array == IntPtr.Zero) throw new ArgumentException("CommandLineToArgvW failed");
+        try {
+            string[] result = new string[count];
+            for (int i = 0; i < count; i++)
+                result[i] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(array, i * IntPtr.Size));
+            return result;
+        } finally { LocalFree(array); }
+    }
+}
+"@
+}
+
+function Write-TextAtomic([string]$path, [string]$text) {
+    # $text 以 UTF-8 无 BOM 原子地落到 $path（见上）。失败时临时文件已清掉，异常上抛。
+    $tmp = "{0}.{1}.{2}.tmp" -f $path, $PID, [guid]::NewGuid().ToString("N").Substring(0, 8)
+    try {
+        $bytes = $script:Utf8NoBom.GetBytes($text)
+        $stream = New-Object IO.FileStream($tmp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try {
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)                  # 落盘再替换：掉电不留半截
+        } finally { $stream.Close() }
+        $moved = $false
+        for ($attempt = 0; $attempt -lt 10 -and -not $moved; $attempt++) {
+            # 1 = MOVEFILE_REPLACE_EXISTING，8 = MOVEFILE_WRITE_THROUGH
+            $moved = [Mt5DemoNative]::MoveFileEx($tmp, $path, 9)
+            if (-not $moved -and $attempt -lt 9) { Start-Sleep -Milliseconds 300 }
+        }
+        if (-not $moved) {
+            throw ("原子替换失败（MoveFileEx，Win32 错误 {0}）：{1} 正被别的句柄占着，或者目标目录不可写。" -f [Runtime.InteropServices.Marshal]::GetLastWin32Error(), $path)
+        }
+    } catch {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        throw
+    }
+}
+
+function Write-InstancesFile([string]$path, [array]$entries) {
+    # 登记表整文件重写（调用方都在 instances.lock 临界区内；死项已被剔除），经原子替换落盘
+    # （T226，Write-TextAtomic）。UTF-8 无 BOM，便于 demo_check 等工具直接 json.load。
+    $obj = [ordered]@{ schema_version = 1; instances = @($entries) }
+    Write-TextAtomic $path (($obj | ConvertTo-Json -Depth 5) + "`n")
+}
+
 function Invoke-VerifiedLifecycle([string]$action) {
     if ($DeploymentSha -notmatch '^[0-9a-f]{40}$') {
         throw "verified-tree-required: fixed DeploymentSha and explicit paths are required; legacy PID-only stop/replacement is disabled"
@@ -296,13 +400,6 @@ function Invoke-VerifiedLifecycle([string]$action) {
     return $result
 }
 
-function Write-InstancesFile([string]$path, [array]$entries) {
-    # 登记表整文件重写（调用方都在 instances.lock 临界区内；死项已被
-    # 剔除）。UTF-8 无 BOM，便于 demo_check 等工具直接 json.load。
-    $obj = [ordered]@{ schema_version = 1; instances = @($entries) }
-    [IO.File]::WriteAllText($path, ($obj | ConvertTo-Json -Depth 5) + "`n", $script:Utf8NoBom)
-}
-
 function Invoke-PythonFile([string]$source, [string[]]$pyArgs) {
     # T51/R9-I1：多行 Python 源码绝不作内联参数传给原生进程（PS5.1
     # 原生传参剥双引号，源码必坏）；写 $env:TEMP 随机名 .py（UTF-8 无
@@ -318,11 +415,6 @@ function Invoke-PythonFile([string]$source, [string[]]$pyArgs) {
     } finally {
         Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
     }
-}
-
-function Get-UtcStamp {
-    return (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ",
-        [Globalization.CultureInfo]::InvariantCulture)
 }
 
 # ---- T224：风控配置的身份 ----
@@ -462,11 +554,13 @@ function Get-RegistryEntry([string]$Kind, $MagicVal) {
 }
 
 function Get-ProcessTable {
-    # 进程表：@{ <pid> = @{ parent = <父 pid>; created = <创建时刻> } }；取不出来返回 $null
+    # 进程表：@{ <pid> = @{ parent = <父 pid>; created = <创建时刻>; cmd = <命令行>; exe = <映像路径> } }；
+    # 取不出来返回 $null。T222 的 Test-PidInTree 只看 parent / created；cmd / exe 是 T226 最终核对用的。
     try {
         $table = @{}
         foreach ($row in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
-            $table[[int]$row.ProcessId] = @{ parent = [int]$row.ParentProcessId; created = $row.CreationDate }
+            $table[[int]$row.ProcessId] = @{ parent = [int]$row.ParentProcessId; created = $row.CreationDate;
+                cmd = [string]$row.CommandLine; exe = [string]$row.ExecutablePath }
         }
         return $table
     } catch { return $null }
@@ -565,6 +659,235 @@ function Wait-RolesReady([string]$Stage, $Roles, [string]$LiveDir) {
         $label = if ($role.kind -eq "runner") { "{0} {1}" -f $role.kind, $role.key } else { $role.kind }
         $reason = Get-RoleReadiness $role.kind $role.entry $LiveDir ([ref]$table)
         Write-Host ("× role-not-ready {0}：{1} 秒内没有完成一轮（{2}）——启动失败：不停止任何进程（保留现场），本次启动不计为成功。" -f $label, $limit, $reason) -ForegroundColor Red
+    }
+    return $false
+}
+
+# ---- T226：宣布部署完成之前的最终核对 ----
+# 拿到 PID、登记成功、四个角色都能工作，是三个不同的时刻。T222 的逐个核对只保证"起下一个角色之前，前面的
+# 角色完成了那一轮"；最后一个角色（对账）起来之后，过去就直接写运行窗。这里对登记的全部角色（本次新起的和
+# 因存活而跳过的）在 instances.lock 内再核对一遍，口径同 scripts/live_supervisor.py 的 verified_tree 和
+# supervise() 的健康判定——启动器宣布"完成"的状态，就是 supervisor 稍后认的状态：
+#   · 进程树：启动器 PID 还在，创建时刻和登记的相差不超过 1 秒（对不上就是 PID 已被别的进程复用），命令行
+#     和登记的 argv 一致；它的后代里，系统自己的 conhost（<SystemRoot>\System32\conhost.exe，下面没有别的
+#     进程）不算，其余每一个都必须是 Python 映像、命令行首项是自己的映像、其余各项和登记的一致（venv 启动器
+#     起的解释器就是这种形状）；别的东西（terminal64.exe 之类）一律算不对；子进程创建早于父进程的链接不算；
+#   · 心跳（T222 的 Get-RoleReadiness 原样再用）：读得出、runner_alive 为真、新鲜、不早于登记的启动时刻、
+#     写心跳的 pid 在登记的树里；运行器不是还在等终端的那一轮；风控带 risk_cycle_ok；另外心跳里的
+#     deployment_sha 必须就是本次部署的；
+#   · 对账：心跳带 reconcile_clean=true（scripts/live_reconcile.py 的成功轮），并且本次配置的每个 magic 的
+#     expected-<magic>.json 都读得出、magic 对得上——对账只对读到的意图判 clean，少一个文件它不会报错。
+# 每秒核对一次，上限同 -ReadinessTimeoutSec。到上限还有没通过的：逐个点名角色和那一条，启动失败。
+
+function Get-ChildMap($Table) {
+    # @{ <父 pid> = @(子 pid …) }。子进程的创建时刻早于父进程的链接不算：那是父 PID 被复用之前留下的
+    $map = @{}
+    foreach ($procId in @($Table.Keys)) {
+        $row = $Table[$procId]
+        $parentRow = $Table[[int]$row.parent]
+        if ($null -eq $parentRow -or $null -eq $row.created -or $null -eq $parentRow.created) { continue }
+        if (([DateTime]$row.created) -lt ([DateTime]$parentRow.created)) { continue }
+        $parent = [int]$row.parent
+        if (-not $map.ContainsKey($parent)) { $map[$parent] = New-Object System.Collections.ArrayList }
+        [void]$map[$parent].Add([int]$procId)
+    }
+    return $map
+}
+
+function Split-CommandLine([string]$commandLine) {
+    # 进程的命令行 → argv（string[]）；空的或拆不了的返回 $null
+    if ([string]::IsNullOrWhiteSpace($commandLine)) { return $null }
+    try { return ,([Mt5DemoNative]::SplitCommandLine($commandLine)) } catch { return $null }
+}
+
+function Test-SameArgv($actual, [object[]]$expected, [bool]$skipFirst) {
+    # 口径同 live_supervisor._argv_matches：各项要么逐字相等，要么都是绝对路径、规范之后相等（忽略大小写）。
+    # $skipFirst：解释器的命令行首项是它自己的映像路径，可以和登记的首项（启动器的路径）不同。
+    if ($null -eq $actual) { return $false }
+    $left = @($actual)
+    if ($left.Count -ne $expected.Count) { return $false }
+    for ($i = 0; $i -lt $expected.Count; $i++) {
+        if ($skipFirst -and $i -eq 0) { continue }
+        $a = [string]$left[$i]
+        $b = [string]$expected[$i]
+        if ($a -eq $b) { continue }
+        $samePath = $false
+        try {
+            if ([IO.Path]::IsPathRooted($a) -and [IO.Path]::IsPathRooted($b)) {
+                $samePath = [string]::Equals([IO.Path]::GetFullPath($a), [IO.Path]::GetFullPath($b),
+                    [StringComparison]::OrdinalIgnoreCase)
+            }
+        } catch { }
+        if (-not $samePath) { return $false }
+    }
+    return $true
+}
+
+function Test-ConsoleLeaf([int]$ProcId, $Row, $Table) {
+    # 系统自己的 conhost（映像是 <SystemRoot>\System32\conhost.exe）而且下面没有别的进程——supervisor 的
+    # _console_leaf。别的后代一律不算：一个不被核对的进程既不进结果，也不能被当成登记的角色
+    $root = [string]$env:SystemRoot
+    if ([string]::IsNullOrWhiteSpace($root) -or [string]::IsNullOrWhiteSpace([string]$Row.exe)) { return $false }
+    $same = $false
+    try {
+        $same = [string]::Equals([IO.Path]::GetFullPath([string]$Row.exe),
+            [IO.Path]::GetFullPath((Join-Path $root "System32\conhost.exe")), [StringComparison]::OrdinalIgnoreCase)
+    } catch { }
+    if (-not $same) { return $false }
+    foreach ($otherId in @($Table.Keys)) {
+        $other = $Table[$otherId]
+        if ([int]$other.parent -ne $ProcId -or $otherId -eq $ProcId -or
+            $null -eq $other.created -or $null -eq $Row.created) { continue }
+        if (([DateTime]$other.created) -ge ([DateTime]$Row.created)) { return $false }
+    }
+    return $true
+}
+
+function Get-RegisteredTree($Entry, $Table, [object[]]$Argv) {
+    # 登记项 $Entry（pid / started_utc）在进程表 $Table 里的进程树核对。返回
+    # @{ issues = @(没通过的各条)；pids = @(树里的启动器和解释器的 pid) }，issues 为空 = 树是完整的。
+    $issues = New-Object System.Collections.ArrayList
+    $pids = New-Object System.Collections.ArrayList
+    $launcher = [int]$Entry.pid
+    $started = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse([string]$Entry.started_utc, [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None, [ref]$started)) {
+        [void]$issues.Add("registry started_utc unreadable")
+        return @{ issues = $issues.ToArray(); pids = $pids.ToArray() }
+    }
+    $root = $Table[$launcher]
+    if ($null -eq $root -or $null -eq $root.created) {
+        [void]$issues.Add(("启动器 PID {0} 不在进程表里（整棵树已经退出）" -f $launcher))
+        return @{ issues = $issues.ToArray(); pids = $pids.ToArray() }
+    }
+    $rootCreated = ([DateTime]$root.created).ToUniversalTime()
+    if ([math]::Abs(($rootCreated - $started.UtcDateTime).TotalSeconds) -gt 1) {
+        [void]$issues.Add(("启动器 PID {0} 上已经是别的进程（创建时刻 {1}，登记的是 {2}）" -f
+            $launcher, $rootCreated.ToString("o"), $started.ToString("o")))
+        return @{ issues = $issues.ToArray(); pids = $pids.ToArray() }
+    }
+    if (-not (Test-SameArgv (Split-CommandLine $root.cmd) $Argv $false)) {
+        [void]$issues.Add(("启动器 PID {0} 的命令行和登记的不一致" -f $launcher))
+        return @{ issues = $issues.ToArray(); pids = $pids.ToArray() }
+    }
+    [void]$pids.Add($launcher)
+    $children = Get-ChildMap $Table
+    $seen = @($launcher)
+    $queue = New-Object System.Collections.Generic.Queue[int]
+    $queue.Enqueue($launcher)
+    while ($queue.Count -gt 0) {
+        $current = $queue.Dequeue()
+        if (-not $children.ContainsKey($current)) { continue }
+        foreach ($kid in @($children[$current])) {
+            if ($seen -contains $kid) { continue }
+            $seen += $kid
+            $queue.Enqueue([int]$kid)
+            $row = $Table[[int]$kid]
+            if (Test-ConsoleLeaf ([int]$kid) $row $Table) { continue }
+            $image = ""
+            try { $image = [IO.Path]::GetFileName([string]$row.exe).ToLowerInvariant() } catch { }
+            if ([string]::IsNullOrWhiteSpace($image) -or $image -notin @("python.exe", "pythonw.exe", "python", "python3")) {
+                [void]$issues.Add(("启动器 PID {0} 的进程树里有不是 Python 的进程：PID {1}（映像 {2}，父 PID {3}）" -f
+                    $launcher, $kid, [string]$row.exe, $current))
+                continue
+            }
+            $kidArgv = Split-CommandLine $row.cmd
+            if (-not (Test-SameArgv $kidArgv $Argv $true)) {
+                [void]$issues.Add(("解释器 PID {0} 的命令行和登记的不一致（启动器 PID {1}）" -f $kid, $launcher))
+                continue
+            }
+            $sameImage = $false
+            try {
+                $sameImage = [string]::Equals([IO.Path]::GetFullPath([string]$kidArgv[0]),
+                    [IO.Path]::GetFullPath([string]$row.exe), [StringComparison]::OrdinalIgnoreCase)
+            } catch { }
+            if (-not $sameImage) {
+                [void]$issues.Add(("解释器 PID {0} 的映像（{1}）和命令行首项（{2}）不一致" -f $kid, [string]$row.exe, [string]$kidArgv[0]))
+                continue
+            }
+            [void]$pids.Add([int]$kid)
+        }
+    }
+    return @{ issues = $issues.ToArray(); pids = $pids.ToArray() }
+}
+
+function Test-IntentFile([string]$Path, $Magic) {
+    # 目标意图 expected-<magic>.json：在、读得出、magic 是这个 magic 的（新格式；字段同 mt5live.reconcile 的 Intent）
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try { $doc = Get-Content -Raw -Encoding UTF8 -LiteralPath $Path | ConvertFrom-Json } catch { return $false }
+    if ($null -eq $doc -or $doc -is [array]) { return $false }
+    $magic = 0
+    return ([int]::TryParse([string]$doc.magic, [ref]$magic) -and $magic -eq [int]$Magic)
+}
+
+function Get-RoleDeployIssues([string]$Kind, $Entry, [string]$LiveDir, $Table, $Magics) {
+    # 最终核对里一个角色的各条：逐条输出没通过的（一条也没有 = 通过）。调用方用 @(...) 接。$Table 是
+    # Get-ProcessTable 的进程表。
+    if ($null -eq $Entry) { return "no registry entry" }
+    $key = if ($Kind -eq "runner") { [string]$Entry.magic } else { $Kind }
+    $issues = New-Object System.Collections.ArrayList
+    $tree = Get-RegisteredTree $Entry $Table @($Entry.argv)
+    foreach ($issue in @($tree.issues)) { [void]$issues.Add($issue) }
+    $reason = Get-RoleReadiness $Kind $Entry $LiveDir ([ref]$Table)
+    if ($reason -ne "") { [void]$issues.Add($reason) }
+    $doc = $null
+    try { $doc = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $LiveDir ("heartbeat-{0}.json" -f $key)) | ConvertFrom-Json } catch { }
+    if ($null -ne $doc -and [string]$doc.deployment_sha -ne $DeploymentSha) {
+        $mine = $(if ([string]::IsNullOrEmpty($DeploymentSha)) { "空" } else { $DeploymentSha })
+        [void]$issues.Add(("心跳里的 deployment_sha（{0}）不是本次部署的（{1}）" -f [string]$doc.deployment_sha, $mine))
+    }
+    if ($Kind -eq "reconcile") {
+        if ($null -eq $doc -or -not ($doc.reconcile_clean -is [bool] -and $doc.reconcile_clean)) {
+            [void]$issues.Add("对账还没有报告 reconcile_clean=true（没有完成一轮没有差分、意图都是 confirmed 的对账）")
+        }
+        foreach ($magic in @($Magics)) {
+            if (-not (Test-IntentFile (Join-Path $LiveDir ("expected-{0}.json" -f $magic)) $magic)) {
+                [void]$issues.Add(("对账还没见到 magic {0} 的目标意图：expected-{0}.json 不在或读不出" -f $magic))
+            }
+        }
+    }
+    return $issues.ToArray()
+}
+
+function Wait-DeploymentReady($Roles, [string]$LiveDir, $Magics) {
+    # $Roles：@( @{ kind = "runner" | "risk" | "reconcile"; key = <magic 或角色名>; entry = <登记项> } … )。
+    # 每秒查一次；全部通过返回 $true。到上限还没齐：逐个点名没通过的角色和那一条，返回 $false——
+    # 调用方按启动失败处置（不停任何进程、写 killSwitch、非零退出）。
+    $limit = $ReadinessTimeoutSec
+    $deadline = ((Get-Date).ToUniversalTime()).AddSeconds($limit)
+    Write-Host ("宣布部署完成之前的最终核对（逐个角色，每秒一次，上限 {0} 秒）……" -f $limit)
+    $pending = @($Roles)
+    $last = @{}
+    while ($pending.Count -gt 0) {
+        $table = Get-ProcessTable
+        $still = New-Object System.Collections.ArrayList
+        foreach ($role in $pending) {
+            $label = if ($role.kind -eq "runner") { "{0} {1}" -f $role.kind, $role.key } else { $role.kind }
+            if ($null -eq $table) { $reasons = @("process table unavailable") }
+            else { $reasons = @(Get-RoleDeployIssues $role.kind $role.entry $LiveDir $table $Magics) }
+            $last[$label] = $reasons
+            if ($reasons.Count -eq 0) {
+                $tree = Get-RegisteredTree $role.entry $table @($role.entry.argv)
+                $workers = @($tree.pids | Where-Object { $_ -ne [int]$role.entry.pid })
+                if ($workers.Count -gt 0) {
+                    Write-Host ("  [OK] deploy-ready {0}（启动器 PID {1}，解释器 PID {2}）" -f $label, $role.entry.pid, ($workers -join "、"))
+                } else {
+                    Write-Host ("  [OK] deploy-ready {0}（PID {1}）" -f $label, $role.entry.pid)
+                }
+            } else {
+                [void]$still.Add($role)
+            }
+        }
+        $pending = @($still)
+        if ($pending.Count -eq 0) { return $true }
+        if ((Get-Date).ToUniversalTime() -ge $deadline) { break }
+        Start-Sleep -Seconds 1
+    }
+    foreach ($role in $pending) {
+        $label = if ($role.kind -eq "runner") { "{0} {1}" -f $role.kind, $role.key } else { $role.kind }
+        $why = (@($last[$label]) | ForEach-Object { [string]$_ }) -join "；"
+        Write-Host ("× deploy-not-ready {0}：{1} 秒内没有通过最终核对（{2}）——启动失败：不停止任何进程（保留现场），本次启动不计为成功。" -f
+            $label, $limit, $why) -ForegroundColor Red
     }
     return $false
 }
@@ -874,6 +1197,8 @@ $InstanceRegistryFile = Join-Path $LiveDirAbs "instances.json"
 $RunManifestFile = Join-Path $LiveDirAbs "run-manifest.json"
 $accountHint = "paper"
 if ($Mode -eq "Demo") { $accountHint = "demo" }
+# T226：进入启动阶段（下面"---- 启动 ----"那一段）之后为 $true——从那里起的异常按部分启动失败处置
+$script:StartPhase = $false
 
 try {
     $script:InstancesLockHandle = [IO.File]::Open($InstanceLockPath,
@@ -1167,6 +1492,86 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
     # ---- 启动 ----
     $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
     $manifest = @()
+    $script:StartPhase = $true
+    # T226：启动阶段的任何失败都走 Invoke-PartialStartFailure（见函数）。下面几个变量记的是这次启动在失败时
+    # 要撤掉的东西：运行窗启动之前的字节（启动前没有这个文件就是 $null）、运行窗是否已经追加、本次清单是否
+    # 已经写出、留存目录是不是这次才建的。
+    $script:RunManifestBefore = $null
+    if (Test-Path -LiteralPath $RunManifestFile -PathType Leaf) {
+        $script:RunManifestBefore = [IO.File]::ReadAllBytes($RunManifestFile)
+    }
+    $script:ManifestAppended = $false
+    $script:LauncherManifestWritten = $false
+    $script:EvidenceDir = $null
+    $script:EvidenceDirExisted = $null
+
+    function Undo-RunRecord {
+        # 启动失败时撤掉这次启动在运行窗里留下的记录：运行窗回到启动之前的字节（启动前没有这个文件就删掉它），
+        # 本次清单删掉，留存目录是这次启动才建的一并删掉——失败了的启动在运行窗里不留记录、不作锚点。
+        # 撤的时候出错就报出来（人工核对），不再抛。
+        try {
+            if ($script:ManifestAppended) {
+                if ($null -eq $script:RunManifestBefore) {
+                    Remove-Item -LiteralPath $RunManifestFile -Force
+                } else {
+                    Write-TextAtomic $RunManifestFile ([Text.Encoding]::UTF8.GetString($script:RunManifestBefore))
+                }
+                $script:ManifestAppended = $false
+            }
+            if ($script:LauncherManifestWritten) {
+                Remove-Item -LiteralPath $manifestFile -Force -ErrorAction SilentlyContinue
+                $script:LauncherManifestWritten = $false
+            }
+            if ($null -ne $script:EvidenceDir -and $script:EvidenceDirExisted -eq $false -and
+                (Test-Path -LiteralPath $script:EvidenceDir)) {
+                Remove-Item -LiteralPath $script:EvidenceDir -Recurse -Force
+            }
+            $script:EvidenceDir = $null
+        } catch {
+            Write-Host ("× 撤掉这次启动在运行窗里的记录时出错（{0}）：人工核对 {1} 的最后一条和 {2}。" -f
+                $_.Exception.Message, $RunManifestFile, $manifestFile) -ForegroundColor Red
+        }
+    }
+
+    function Invoke-PartialStartFailure([string]$What) {
+        # T226：启动阶段失败的处置。$What 是失败的那一项（× 行已经打印过）。
+        #  · 不停任何进程：现场保留；
+        #  · 登记不动：已写进去的角色身份（启动器 PID、创建时刻）以 instances.json 为准；没写进去的
+        #    （写登记失败的那种）只在下面的输出和 PID 历史里；
+        #  · 写 killSwitch（开头"停止方式一"）：风控下一轮写 halt.json，开仓腿被拒；平仓、减仓、全平照常可用；
+        #  · 调用方撤掉运行窗里的记录（Undo-RunRecord）并以 1 退出。
+        Write-Host ""
+        Write-Host ("× 启动失败：{0}。" -f $What) -ForegroundColor Red
+        Write-Host "  本次已经启动的角色一个都不停：现场已保留，按维护流程处置（runbook §6.8 第 7 步的启动后核对、§6.3 的停机序列）。" -ForegroundColor Red
+        $onDisk = @{}
+        try {
+            $doc = Get-Content -Raw -Encoding UTF8 -LiteralPath $InstanceRegistryFile -ErrorAction Stop | ConvertFrom-Json
+            foreach ($e in @($doc.instances)) { if ($null -ne $e) { $onDisk[[int]$e.pid] = $true } }
+        } catch { }
+        $table = $null
+        if (@($script:RegistryKept).Count -gt 0) { $table = Get-ProcessTable }
+        Write-Host "  已启动的角色（身份以这几行、instances.json 和 PID 历史为准）："
+        foreach ($e in @($script:RegistryKept)) {
+            $label = if ([string]$e.kind -eq "runner") { "runner {0}" -f $e.magic } else { [string]$e.kind }
+            $written = if ($onDisk.ContainsKey([int]$e.pid)) { "已写入登记" } else { "未写进登记（本次写登记失败）" }
+            $state = "未知（进程表读不出来）"
+            if ($null -ne $table) {
+                $state = if ($null -ne $table[[int]$e.pid]) { "在" } else { "已退出" }
+            }
+            Write-Host ("    {0,-16} 启动器 PID {1}  创建时刻 {2}  {3}  进程：{4}" -f $label, $e.pid, $e.started_utc, $written, $state)
+        }
+        $killSwitch = Join-Path $LiveDirAbs "killSwitch"
+        try {
+            if (-not (Test-Path -LiteralPath $killSwitch)) {
+                $handle = [IO.File]::Open($killSwitch, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                $handle.Close()
+            }
+            Write-Host ("  已写 killSwitch：{0}——风控下一轮写 halt.json，开仓腿被拒；平仓、减仓、全平照常可用。处置完之后移除它（恢复=只移除停机信号；重启只针对已确认退出的进程）。" -f $killSwitch)
+        } catch {
+            Write-Host ("  × 写 killSwitch 失败（{0}）——已启动的角色还在运行、还可能开新仓，立即人工处置。" -f $_.Exception.Message) -ForegroundColor Red
+        }
+        Write-Host "  本次启动不计为成功：运行窗（run-manifest.json）里没有这次启动的记录，它不能作正式窗口的锚点。" -ForegroundColor Red
+    }
 
     function Append-PidLine([int]$procId, [string]$kind, [string]$name, [string]$log) {
         # pids.txt 追加式历史日志（R8-I6/T55：不参与存活检测）：pid<tab>
@@ -1251,7 +1656,10 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
     foreach ($magic in @($magics.Keys | Sort-Object)) {
         $runnerRoles += @{ kind = "runner"; key = [string]$magic; entry = (Get-RegistryEntry "runner" $magic) }
     }
-    if (-not (Wait-RolesReady "运行器" $runnerRoles $LiveDirAbs)) { exit 1 }
+    if (-not (Wait-RolesReady "运行器" $runnerRoles $LiveDirAbs)) {
+        Invoke-PartialStartFailure "运行器没有全部完成一轮（见上面的 role-not-ready）"
+        exit 1
+    }
 
     # 2) 一个风控 --loop（PaperSoak：--paper-state 聚合读全部 state-<magic>.json，
     #    不连终端；Demo：直连真实 demo 终端只读账户）；已有存活风控 → 跳过
@@ -1273,7 +1681,10 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
 
     # 风控完成一轮有效检查（心跳带 risk_cycle_ok）才起对账（T222）：只看心跳新鲜不够——
     # 等终端、断线降级、账户取数失败的轮次写出来的心跳也是新鲜的。固定 2 秒换成核对。
-    if (-not (Wait-RolesReady "风控" @(@{ kind = "risk"; key = "risk"; entry = (Get-RegistryEntry "risk" $null) }) $LiveDirAbs)) { exit 1 }
+    if (-not (Wait-RolesReady "风控" @(@{ kind = "risk"; key = "risk"; entry = (Get-RegistryEntry "risk" $null) }) $LiveDirAbs)) {
+        Invoke-PartialStartFailure "风控没有完成一轮（见上面的 role-not-ready）"
+        exit 1
+    }
 
     # 3) 一个对账 --loop（PaperSoak：--paper-state 同上；Demo：直连终端）；
     #    已有存活对账 → 跳过
@@ -1291,10 +1702,29 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
         Start-DemoProcess "reconcile" "all" $null $reconArgs | Out-Null
     }
 
+    # ---- T226：宣布部署完成之前的最终核对（四个角色都在、都能工作）----
+    # 登记里的全部角色：本次配置的每个 magic 的运行器、风控、对账——本次新起的和因存活而跳过的都核。
+    $deployRoles = @()
+    foreach ($magic in @($magics.Keys | Sort-Object)) {
+        $deployRoles += @{ kind = "runner"; key = [string]$magic; entry = (Get-RegistryEntry "runner" $magic) }
+    }
+    $deployRoles += @{ kind = "risk"; key = "risk"; entry = (Get-RegistryEntry "risk" $null) }
+    $deployRoles += @{ kind = "reconcile"; key = "reconcile"; entry = (Get-RegistryEntry "reconcile" $null) }
+    if (-not (Wait-DeploymentReady $deployRoles $LiveDirAbs @($magics.Keys))) {
+        Invoke-PartialStartFailure "四个角色没有全部通过最终核对（见上面的 deploy-not-ready）"
+        exit 1
+    }
+
+    # ---- T226：唯一的部署完成时刻 ----
+    # 最终核对通过之后只取一次，含小数秒；运行窗这次启动的 started_utc、启动器清单的 started_utc 写的都是
+    # 这一个原串，最后打印一行 deploy_completed_utc=<原串> 供部署记录照录。各角色自己的启动时刻另在各处。
+    $script:DeployCompletedUtc = (Get-Date).ToUniversalTime().ToString("o")
+
     # ---- C-1 run-manifest：锁临界区内追加（与实例登记同段，绝不覆盖 runs） ----
     # 本次有被跳过的存活实例 = 恢复重启（kind=restart）；全新拉起 = start。
     # 重建窗：runs 中当前 mode 最早 started_utc → now（重启不清窗，B 组
-    # demo_check --accept 据此判定运行窗）。
+    # demo_check --accept 据此判定运行窗）。经原子替换写入；之后任何一步失败都由
+    # Undo-RunRecord 撤掉这一条。
     $runKind = "start"
     if ($aliveRunners.Count -gt 0 -or $aliveRoles.Count -gt 0) { $runKind = "restart" }
     $runs = @()
@@ -1302,7 +1732,7 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
         $existing = Get-Content -Raw -Encoding UTF8 $RunManifestFile | ConvertFrom-Json
         $runs = @($existing.runs | Where-Object { $null -ne $_ })
     }
-    $runs += [ordered]@{ started_utc = Get-UtcStamp; log_dir = $LogDirAbs; kind = $runKind; mode = $Mode }
+    $runs += [ordered]@{ started_utc = $script:DeployCompletedUtc; log_dir = $LogDirAbs; kind = $runKind; mode = $Mode }
     $manifestObj = [ordered]@{
         schema_version = 1
         mode = $Mode
@@ -1310,42 +1740,57 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
         runs = @($runs)
         account_hint = $accountHint
     }
-    [IO.File]::WriteAllText($RunManifestFile, ($manifestObj | ConvertTo-Json -Depth 6) + "`n", $script:Utf8NoBom)
+    Write-TextAtomic $RunManifestFile (($manifestObj | ConvertTo-Json -Depth 6) + "`n")
+    $script:ManifestAppended = $true
 
     # ---- 本次运行清单（LogDir 内，运维浏览用） ----
     $manifestFile = Join-Path $LogDirAbs ("demo-run-{0}-{1}.json" -f $Mode, $stamp)
-    @{ started_utc = (Get-Date).ToUniversalTime().ToString("o")
+    @{ started_utc = $script:DeployCompletedUtc
        mode = $Mode
        repo_root = $RepoRoot
        config_dir = $ConfigDirAbs
        paper_state_dir = $PaperStateAbs
        skipped_alive_runners = @($aliveRunners.Keys | ForEach-Object { [int]$_ })
        processes = $manifest } | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 $manifestFile
+    $script:LauncherManifestWritten = $true
 
     # ---- T180：锚点证据留存（Demo 部署启动；锁内、原件原字节） ----
     # manifest/launcher/instances 三副本进 <DataDir>\live\evidence\run-<序号>\，
     # 各自 sha256 打印在启动输出里，供 phase-f-log 部署记录引用。留存失败
     # 退出 1：进程已启动，但本次启动不能作正式窗口锚点（fail-closed，见
-    # runbook §4.1/§6.3）。
+    # runbook §4.1/§6.3）。T226 起它和启动阶段的其他失败同一套处置：抛出去，
+    # 由外层的 catch 撤掉运行窗里的记录、写 killSwitch、列出已启动的角色。
     if ($Mode -eq "Demo") {
         Write-Host ""
         Write-Host "== 证据留存（T180；formal_descriptor.py 的锚点输入） =="
+        $script:EvidenceDir = Join-Path $LiveDirAbs ("evidence\run-" + ($runs.Count - 1))
+        $script:EvidenceDirExisted = (Test-Path -LiteralPath $script:EvidenceDir)
         & powershell -NoProfile -ExecutionPolicy Bypass -File `
             (Join-Path $PSScriptRoot "save_run_evidence.ps1") `
             -LiveDir $LiveDirAbs -RunIndex ($runs.Count - 1) `
             -Manifest $RunManifestFile -Launcher $manifestFile -Instances $InstanceRegistryFile
         if ($LASTEXITCODE -ne 0) {
             Write-Host "× 锚点证据留存不完整（run-$($runs.Count - 1)）——进程已启动，但正式窗口不能用本次启动作锚点；排查后重新部署再起算。" -ForegroundColor Red
-            exit 1
+            throw "锚点证据留存不完整（run-$($runs.Count - 1)）"
         }
     }
 
     Write-Host ""
     Write-Host ("模式 {0}：本次新启动 {1} 个进程（登记表：{2}；PID 历史日志（追加式）：{3}；运行清单：{4}；运行窗：{5}）" -f $Mode, $manifest.Count, $InstanceRegistryFile, $pidsFile, $manifestFile, $RunManifestFile)
+    # 部署记录照录的一行（T226）：运行窗这次启动的 started_utc、启动器清单的 started_utc 就是这个原串
+    Write-Host ("deploy_completed_utc=" + $script:DeployCompletedUtc)
     Write-Host "停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）"
     Write-Host "停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）"
     Write-Host "日常检查        ：$PythonExeAbs scripts/demo_check.py --day YYYY-MM-DD   或 --summary"
     Write-Host "阶段 F 验收     ：$PythonExeAbs scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）"
+} catch {
+    # T226：启动阶段（"---- 启动 ----"之后：已经有角色在跑——本次启动的，或因存活而跳过的）出的一切异常都按
+    # 部分启动失败处置：撤掉运行窗里的记录、写 killSwitch、列出已启动的角色、非零退出。启动之前的异常原样
+    # 上抛（和以前一样）。
+    if (-not $script:StartPhase) { throw }
+    Undo-RunRecord
+    Invoke-PartialStartFailure ("启动阶段出错：" + $_.Exception.Message)
+    exit 1
 } finally {
     if ($null -ne $script:InstancesLockHandle) {
         $script:InstancesLockHandle.Close()

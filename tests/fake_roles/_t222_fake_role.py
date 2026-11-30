@@ -13,6 +13,16 @@
   wait_for_gateway 每轮写的那种：last_error 是 waiting_for_terminal）——心跳新鲜、runner_alive
   为真，可没有完成一轮。
 
+T226（部署完成之前的最终核对）加的四项：
+- T222_FAKE_EXIT：这些角色一起来就退出（拿到 PID、登记之后进程就不在了），什么都不写；
+- T222_FAKE_RECONCILE_DIRTY：对账的心跳一直不带 reconcile_clean（scripts/live_reconcile.py 里
+  查不了持仓、意图读不出来的轮次写的就是这种：心跳照写、字段没有）；
+- T222_FAKE_NO_INTENT：这些运行器不写目标意图 expected-<magic>.json（真运行器第一轮就写出）；
+- T222_FAKE_WRONG_SHA：心跳里的 deployment_sha 写成一个固定的假 SHA（和本次部署的不一致）。
+
+真实角色第一轮留下的另外两样东西，假角色照样写（T226 的最终核对要看）：运行器每拍写一次
+expected-<magic>.json（confirmed 的意图，magic 取自配置），对账成功轮的心跳带 reconcile_clean=True。
+
 角色键：运行器是 ``runner:<magic>``，风控是 ``risk``，对账是 ``reconcile``。
 """
 import json
@@ -28,6 +38,7 @@ TICK_S = 0.25                 # 多久看一次停机文件
 BEAT_S = 1.0                  # 多久写一次心跳
 FOREIGN_PID = 999_999         # 系统里不会有这个 pid
 WAITING_FOR_TERMINAL = "waiting_for_terminal"   # scripts/live_runner.py 等终端时写进 last_error 的原值
+WRONG_SHA = "de" * 20         # T222_FAKE_WRONG_SHA：一个格式合法、但不是任何一次部署的 SHA
 
 
 def _flag(name):
@@ -45,6 +56,8 @@ def _beat(live, key, heartbeat_interval):
     now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     doc = {"runner_alive": True, "ts": now, "interval_s": heartbeat_interval, "component": key.split(":")[0],
            "deployment_sha": os.environ.get("MT5_DEPLOYMENT_SHA", "")}
+    if "T222_FAKE_WRONG_SHA" in os.environ:
+        doc["deployment_sha"] = WRONG_SHA
     if key in _flag("T222_FAKE_FOREIGN_PID"):
         doc["pid"] = FOREIGN_PID
     else:
@@ -63,10 +76,16 @@ def run():
         key, name = "runner:%d" % magic, "heartbeat-%d.json" % magic
     else:
         key, name = role, "heartbeat-%s.json" % role
+    if key in _flag("T222_FAKE_EXIT"):
+        # 一起来就退出：不留任何输出（sitecustomize 里抛 SystemExit 会被当成 site 模块导入失败）
+        os._exit(0)
     path = os.path.join(live, name)
+    intent_path = os.path.join(live, "expected-%d.json" % magic) if role == "runner" else None
     stall = key in _flag("T222_FAKE_STALL")
     degraded = role == "risk" and key in _flag("T222_FAKE_DEGRADED")
     waiting = role == "runner" and key in _flag("T222_FAKE_WAITING_TERMINAL")
+    dirty = role == "reconcile" and "T222_FAKE_RECONCILE_DIRTY" in os.environ
+    no_intent = role == "runner" and key in _flag("T222_FAKE_NO_INTENT")
     stop = os.environ.get("T222_FAKE_STOP", "")
     deadline = time.monotonic() + float(os.environ.get("T222_FAKE_LIFETIME", "180"))
     last = None
@@ -77,13 +96,19 @@ def run():
                 # 成功轮：带上本轮字段（scripts/risk_process.py::run_one_cycle 写的那两个）
                 doc["risk_cycle_ok"] = True
                 doc["account_checked_utc"] = doc["ts"]
+            if role == "reconcile" and not dirty:
+                # 成功轮（scripts/live_reconcile.py::run_once）：没有差分、意图都是 confirmed
+                doc["reconcile_clean"] = True
             if waiting:
                 doc["last_error"] = WAITING_FOR_TERMINAL
             _write_atomic(path, doc)
+            if intent_path and not no_intent:
+                # 目标意图（真运行器每轮经执行器写；这里是一张 confirmed 的空仓意图）
+                _write_atomic(intent_path, {
+                    "symbol": "XAUUSD", "magic": magic, "side": "buy", "volume": 0.0,
+                    "status": "confirmed", "cause": "fake role (T226)", "ts": doc["ts"]})
             last = time.monotonic()
         time.sleep(TICK_S)
     sys.stdout.flush()
     sys.stderr.flush()
-    # sitecustomize 里抛 SystemExit 会被当成"site 模块导入失败"（Fatal Python error），
-    # 所以直接退出，不留任何输出。
     os._exit(0)
