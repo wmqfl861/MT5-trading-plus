@@ -1,0 +1,51 @@
+// B2 迭代线第一轮基础设施 独立复审 —— 探针输出：probes-holdout
+// 内容：探针 H：留出段的闸能不能证伪（合成库；三段的行物理共存、价格为 NaN 哨兵）
+// 命令：python -B probe_holdout.py <评审临时目录>
+// 解释器：<工作区>\.venv\Scripts\python.exe -B（PYTHONUTF8=1，工作目录 <工作树>）；输出最后写入 2026-11-30 15:03:37 UTC
+// 脱敏：研究库、评审临时目录、工作区、工作树的路径一律以占位符代替；meta.json 的值不打印。
+// 被评审对象：分支 b2-iteration @ 97633ae（复审时的 HEAD；工作树干净）
+
+B2 复审 — 探针 H（留出段的闸）；合成库行数 25032 开发 11304 / 留出 12552 / 锁箱 1176
+
+=== H0 缺省路径（对照） ===
+[PASS] load_dev_view 缺省：只有开发段 —— 11304 行，末根 2023-10-23 23:00:00
+[PASS] 旧的无留痕读法已删（没有 load_frame / load_segments；没有 read_bound 参数）
+   load_dev_view 的公开参数： ['data_root', 'symbol', 'timeframe', 'expected_cutoff', 'holdout_years', 'start']
+   load_holdout 的公开参数： ['data_root', 'symbol', 'timeframe', 'ledger', 'claim', 'expected_cutoff', 'holdout_years']
+
+=== H1 证伪：load_dev_view(holdout_years=1)——不需要台账、不需要凭证 ===
+[发现 H-1] load_dev_view(root, sym, tf, holdout_years=1) 返回 17592 行，末根 2024-10-23 23:00:00，其中 6288 行在留出段 [2023-10-24, 2024-10-24)——留出段第一年整年被当作'开发视图'读出，没有台账、没有凭证、没有留痕（参数是公开的关键字参数，缺省 2）
+[PASS] 读出的是留出段第一年（不是锁箱段）
+
+=== H2 证伪：expected_cutoff 跟着被改写的声明走 ===
+[PASS] 声明被改成 2026-01-01、按缺省调用 → 拒绝（S1 的钉住有效） —— LockboxError
+[发现 H-2] 同一个被改写的库 + expected_cutoff=同样的值：不报错，'开发视图' 12481 行，末根 2024-01-01 00:00:00，留出段 1177 行、锁箱段 0 行都读出来了。钉住的上界是缺省参数，调用方能改；前提是库里的声明也一起被改（两处都要动，比上一轮的一处多一道）
+
+=== H3 证伪：自己构造凭证 + 哑台账 ===
+[发现 H-3] HoldoutClaim 是公开的 dataclass、身份是公开函数算得出的哈希：自己拼一个凭证 + 一个只会答 claimed 的对象，load_holdout 返回留出段 12552 行，没有任何台账留痕。实现者在测试里写明了这一点（'duck typing 下与真台账无从区分…靠正式台账的 UNIQUE 约束'）；它是纪律约束 + 正式台账的写权限，不是这层代码的约束
+[PASS] 读出的是留出段，锁箱段不返回
+
+=== H4 证伪：领一次之后再来领 / 失败后重来 / 结算后读 ===
+[PASS] 凭证未结算时第二次领取 → 拒绝 —— HoldoutAlreadyClaimedError
+[PASS] 观察 H-4：凭证未结算时可以反复读（读了两次都成功）——结算由保管方做，没有超时或读一次即结算的约束
+[PASS] 失败（failed）之后再来领 → 拒绝 —— HoldoutAlreadyClaimedError
+[PASS] 结算后的凭证不能再读 —— HoldoutAccessError
+[PASS] 没有凭证 → 拒绝 —— HoldoutAccessError
+
+=== H5 证伪：换一个台账文件重来 ===
+[发现 H-5] 换一个影子台账文件：同一身份第二次领取成功，留出段再次读出（12552 行）。'整项研究只能用一次'在影子台账里是'每个文件一次'；跨轮的原子防重只在正式台账的同库领取表上成立（official.py），前提是保管方用的是那一个库
+
+=== H6 证伪：改数据身份（同样的行，换一种落盘） ===
+[发现 H-6] 同一批行换个行组大小重新落盘：开发视图逐格相同（True），留出数据身份却不同（7207a6ddfe… → bc408734df…），同一本台账里第二次领取成功。身份钉的是文件字节，不是内容：任何一次重新导出/重排都会让'只能用一次'归零
+[发现 H-6] 只在 meta.json 里加一个无关的 note 字段：身份又变了（7fa5ebb106…）
+
+=== H7 证伪：把 A 台账已结算的凭证拿去 B 台账用（claim_id 相同） ===
+   A 的凭证 id=h2（已 revealed）；B 的凭证 id=h2（另一份数据，未结算）
+[发现 H-7] A 台账里已结算的凭证，配上 B 台账（恰有同号未结算凭证）就能读回 A 那份数据的留出段（12552 行）：load_holdout 只按 claim_id 问台账状态，不核对凭证是不是这本台账发的（claim.ledger 字段没有参与判断）。影子台账的凭证号是顺序号，容易撞号；正式台账是随机号，实际撞不上
+
+=== H8 对照：真实会用的那条路上还有没有读留出段的入口 ===
+[PASS] src/mt5quant/research/iterate/runner.py：不调用 load_holdout；对 load_dev_view 的调用不传 holdout_years / expected_cutoff —— [[]]
+[PASS] scripts/research/b2_iterate.py：不调用 load_holdout；对 load_dev_view 的调用不传 holdout_years / expected_cutoff —— []
+[PASS] 目标命令的全部开关： —— --data-root --round-id --official-ledger --shadow-ledger --card-map --out --probes --rehearse-all-slots --symbol --timeframe
+
+SUMMARY: fail=0

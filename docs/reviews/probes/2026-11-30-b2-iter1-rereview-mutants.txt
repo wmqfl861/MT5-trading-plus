@@ -1,0 +1,103 @@
+// B2 迭代线第一轮基础设施 独立复审 —— 探针输出：mutants
+// 内容：定向变异（内存里改被评审模块的源码，不改文件；每处按计划逐个（文件, -k）起 pytest 进程，第一个杀掉它的之后不再跑其余）。注意：这一份里 R3 一行作废——我的变异写法有缺陷（见 mutR3 一行与 -mutants-r3.txt）；R3 的有效结果以 -mutants-r3.txt 为准
+// 命令：python -B rr_mutations.py <评审临时目录>
+// 解释器：<工作区>\.venv\Scripts\python.exe -B（PYTHONUTF8=1，工作目录 <工作树>）；输出最后写入 2026-11-30 15:22:29 UTC
+// 脱敏：研究库、评审临时目录、工作区、工作树的路径一律以占位符代替；meta.json 的值不打印。
+// 被评审对象：分支 b2-iteration @ 97633ae（复审时的 HEAD；工作树干净）
+
+start 15:14:08
+B2 复审 — 定向变异（内存里改被评审模块的源码，不改文件；一次一个 pytest 进程，串行）
+A1 路由阈值用错：改进名额也用首规格的阈值（参数被忽略）
+   KILLED by test_iterate_features.py[router or er24 or route_feature or no_route]: 1 failed, 5 passed, 41 deselected in 3.05s (4.8s)；变红：test_router_routes_by_er24 - Assertion...
+A2 路由阈值边界：er ≥ 阈值 改成 er > 阈值
+   SURVIVED —— test_iterate_features.py[er24] 4 passed, 43 deselected in 2.75s (4.4s)
+A3 阈值比较的方向：er ≥ 阈值 改成 er ≤ 阈值（越阈的含义反了）
+   KILLED by test_iterate_features.py[er24 or router]: 1 failed, 3 passed, 43 deselected in 2.63s (4.2s)；变红：test_er24_regime_follows_the_ruling - ...
+B1 波动比的方向：vol_ratio ≥ 1.5 空仓 改成 ≤ 1.5 空仓
+   KILLED by test_iterate_features.py[er24]: 1 failed, 3 passed, 43 deselected in 2.52s (4.1s)；变红：test_er24_regime_follows_the_ruling - ...
+B2 波动比的方向：24/120 改成 120/24
+   KILLED by test_iterate_features.py[route_feature or er24]: 1 failed, 4 passed, 42 deselected in 2.62s (4.1s)；变红：test_route_feature_definitions - asser...
+C1 方向过滤：trend_long 与 trend_short 的 clip 互换
+   KILLED by test_iterate_features.py[router]: 1 failed, 1 passed, 45 deselected in 2.47s (4.0s)；变红：test_router_routes_by_er24 - Assertion...
+C2 方向过滤：去掉 clip，趋势状态里多空都做
+   KILLED by test_iterate_features.py[router]: 1 failed, 1 passed, 45 deselected in 2.57s (4.4s)；变红：test_router_routes_by_er24 - Assertion...
+C3 方向取反：chg > 0 归 trend_short
+   KILLED by test_iterate_features.py[er24 or router]: 1 failed, 3 passed, 43 deselected in 3.00s (4.8s)；变红：test_er24_regime_follows_the_ruling - ...
+D1 无路由对照：冲突时取趋势信号而不是空仓
+   KILLED by test_iterate_features.py[no_route]: 1 failed, 46 deselected in 2.32s (4.2s)；变红：test_no_route_merge_rules - assert 
+D2 无路由对照：冲突时取震荡信号而不是空仓
+   KILLED by test_iterate_features.py[no_route]: 1 failed, 46 deselected in 2.43s (4.1s)；变红：test_no_route_merge_rules - assert 
+D3 无路由对照：同向也当冲突（两信号都非零即空仓）
+   KILLED by test_iterate_features.py[no_route]: 1 failed, 46 deselected in 2.33s (4.0s)；变红：test_no_route_merge_rules - assert 
+D4 无路由对照：'冲突空仓'那一项删掉（等价变异：sign(1 + −1) 本来就是 0）
+   SURVIVED —— test_iterate_features.py[no_route] 1 passed, 46 deselected in 2.26s (3.8s)
+E1 改进规格在首规格达标时也被评估
+   KILLED by test_iterate_round1.py[order or improvement]: 1 failed, 1 passed, 6 deselected in 7.17s (8.9s)；变红：test_order_and_sealing_rule - AssertionE...
+E2 评估顺序：路由首规格排到无路由对照之前（判定时对照还没算）
+   KILLED by test_iterate_round1.py[order or improvement or slots]: 3 failed, 5 deselected in 6.98s (8.8s)；变红：test_improvement_spec_only_when_first_fails、test_order_and_sealing_rule - AssertionE...、test_slots_table_matches_the_ruling - As...
+F1 开发段标准：去掉'净收益 > 0'
+   SURVIVED —— test_iterate_round1.py[order or improvement or end_to_end_with_shadow] 3 passed, 5 deselected in 99.16s (0:01:39) (100.9s)
+F2 开发段标准：去掉'日净夏普差 > 0'
+   KILLED by test_iterate_round1.py[order or improvement]: 1 failed, 1 passed, 6 deselected in 6.53s (8.1s)；变红：test_improvement_spec_only_when_first_fails
+G1 封存：改进规格优先于首规格
+   SURVIVED —— test_iterate_round1.py[order or improvement] 2 passed, 6 deselected in 6.41s (8.0s)
+H1 历史均值基准：拟合用 time ≤ train_end（多含一根）
+   KILLED by test_iterate_features.py[hist_mean]: 1 failed, 46 deselected in 2.46s (3.9s)；变红：test_hist_mean_baseline_fits_only_on_training_window
+H2 历史均值基准：R_t 的锚点取成 t + 365 天（未来）
+   KILLED by test_iterate_features.py[hist_mean or ROUND1 or do_not_depend]: 2 failed, 34 passed, 11 deselected in 4.43s (6.3s)；变红：test_hist_mean_baseline_fits_only_on_training_window、test_round1_strategy_signals_do_not_depend_on_future
+J1 延迟一根：其实没延迟
+   KILLED by test_iterate_round1.py[fold_variants]: 1 failed, 7 deselected in 2.49s (4.2s)；变红：test_fold_variants_are_what_they_say - a...
+K1 ×2 压力其实跑的是 ×1.5
+   KILLED by test_iterate_round1.py[fold_variants]: 1 failed, 7 deselected in 2.54s (4.0s)；变红：test_fold_variants_are_what_they_say - a...
+K2 滑点敏感性其实没加滑点
+   KILLED by test_iterate_round1.py[fold_variants]: 1 failed, 7 deselected in 2.36s (3.8s)；变红：test_fold_variants_are_what_they_say - a...
+L1 点差水位：等于上界也放行
+   KILLED by test_iterate_spread_input.py: 1 failed, 8 passed in 2.09s (3.7s)；变红：test_watermark_at_or_after_bound_is_refused
+M1 NaT 行又被谓词静默丢弃
+   KILLED by test_iterate_data.py[nat]: 1 failed, 1 passed, 16 deselected in 2.55s (4.1s)；变红：test_nat_rows_are_refused_not_dropped - Fa...
+N1 研究上界不再钉住（声明什么都行）
+   KILLED by test_iterate_data.py[rewritten or early]: 1 failed, 17 deselected in 2.63s (4.3s)；变红：test_rewritten_declaration_is_refused - Fa...
+N2 开发视图的读上界挪后一年
+   KILLED by test_iterate_data.py[dev_view]: 2 failed, 16 deselected in 2.84s (4.4s)；变红：test_dev_view_only_contains_dev_rows - mt5...、test_dev_view_start_bound_is_inclusive_lower_only
+O1 影子台账：留出段可以重复领取
+   KILLED by test_iterate_ledger.py[holdout]: 1 failed, 9 deselected in 2.27s (3.9s)；变红：test_holdout_can_be_claimed_once_failure_counts
+P1 load_holdout：不再看凭证是否已结算
+   KILLED by test_iterate_data.py[holdout]: 1 failed, 3 passed, 14 deselected in 3.06s (4.8s)；变红：test_holdout_claim_once_and_failure_counts
+P2 load_holdout：不核对凭证身份
+   KILLED by test_iterate_data.py[holdout or other_data]: 1 failed, 4 passed, 13 deselected in 3.08s (4.8s)；变红：test_claim_for_other_data_is_refused - Fai...
+Q1 领取表去掉 UNIQUE 约束
+   KILLED by test_iterate_official.py[holdout]: 2 failed, 6 deselected in 3.40s (5.0s)；变红：test_holdout_claim_is_atomic_across_connections_and_counts_once、test_holdout_read_via_official_ledger_claim
+Q2 领取表：失败不结算也能再领（finish 不改状态）
+   KILLED by test_iterate_official.py[holdout]: 2 failed, 6 deselected in 3.19s (5.1s)；变红：test_holdout_claim_is_atomic_across_connections_and_counts_once、test_holdout_read_via_official_ledger_claim
+R1 试次身份：不含数据指纹
+   SURVIVED —— test_iterate_round1.py[slots or end_to_end_with_official] 2 passed, 6 deselected in 96.72s (0:01:36) (98.2s)
+R2 试次身份：不含代码指纹
+   KILLED by test_iterate_round1.py[slots]: 1 failed, 7 deselected in 2.54s (4.2s)；变红：test_slots_table_matches_the_ruling - As...
+R3 runner：先计算、后占位（占位挪到 reached_primary 之前一刻）
+   KILLED by test_iterate_round1.py[end_to_end_with_shadow]: 1 failed, 7 deselected in 3.60s (5.2s)；变红：test_round1_end_to_end_with_shadow_ledger
+S1 既往暴露的 74 不计入 N
+   KILLED by test_iterate_round1.py[end_to_end_with_shadow]: 1 failed, 7 deselected in 97.02s (0:01:37) (98.7s)；变红：test_round1_end_to_end_with_shadow_ledger
+T1 ER24：flat 不覆盖趋势/震荡（顺序反了）
+   KILLED by test_iterate_features.py[er24]: 1 failed, 3 passed, 43 deselected in 2.72s (4.2s)；变红：test_er24_regime_follows_the_ruling - ...
+T2 ER24：预热不足（NaN）不再空仓
+   KILLED by test_iterate_features.py[er24 or router]: 1 failed, 3 passed, 43 deselected in 2.51s (4.1s)；变红：test_er24_regime_follows_the_ruling - ...
+V1 缺桶小时的 min_days 不取 policy（薄桶小时放行开仓）
+   KILLED by test_iterate_evaluator.py[entry_policy or missing_bucket]: 1 failed, 1 passed, 11 deselected in 2.50s (4.0s)；变红：test_entry_policy_bans_missing_bucket_and_uses_policy_min_days
+W1 缺桶回退：按请求的统计量取最大值而不是最大 p90
+   KILLED by test_iterate_spread_input.py[hour_table]: 1 failed, 8 deselected in 2.39s (3.9s)；变红：test_hour_table_validates_stat_and_falls_back_to_max_p90
+X1 路由：震荡状态里跑的是趋势信号
+   KILLED by test_iterate_features.py[router]: 1 failed, 1 passed, 45 deselected in 2.62s (4.3s)；变红：test_router_routes_by_er24 - Assertion...
+X2 路由：flat 状态不空仓（跑震荡）
+   KILLED by test_iterate_features.py[router]: 1 failed, 1 passed, 45 deselected in 2.41s (3.9s)；变红：test_router_routes_by_er24 - Assertion...
+Y1 折的切片不带预热条
+   KILLED by test_iterate_walkforward.py[refit or pregenerated or fold_returns]: 1 failed, 2 passed, 3 deselected in 5.85s (7.4s)；变红：test_fold_returns_match_run_g3 - as...
+Y2 折的样本外收益多算一根预热条
+   KILLED by test_iterate_walkforward.py[fold_returns]: 1 failed, 5 deselected in 5.56s (7.0s)；变红：test_fold_returns_match_run_g3 - as...
+Z1 点差成本装配：滑点不是零（缺省 0.1）
+   KILLED by test_iterate_evaluator.py[spread_only or pressure]: 2 failed, 11 deselected in 2.21s (3.9s)；变红：test_costs_are_spread_only - Assertio...、test_pressure_scales_only_spread_and_slippage_is_a_sensitivity
+Z2 点差成本装配：佣金不是零
+   KILLED by test_iterate_evaluator.py[spread_only or long_round_trip or pipeline]: 2 failed, 1 passed, 10 deselected in 2.54s (4.0s)；变红：test_costs_are_spread_only - Assertio...、test_long_round_trip_full_p90_on_ask_entry_leg
+
+合计 45 处：生效 45，被杀 40，存活 5（A2, D4, F1, G1, R1），没有生效 0
+exit=0
+end 15:22:29

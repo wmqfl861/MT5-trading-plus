@@ -1,0 +1,20 @@
+// B2 迭代线第一轮基础设施 独立复审 —— 探针输出：probes-hygiene
+// 内容：卫生扫描：四个提交自己的 34 个交付文件与提交说明里找 server / login / source_root 的真实值与通用路径模式（只印命中数）；未使用导入的 AST 粗查
+// 命令：python -B probe_hygiene.py <研究库>
+// 解释器：<工作区>\.venv\Scripts\python.exe -B（PYTHONUTF8=1，工作目录 <工作树>）；输出最后写入 2026-11-30 15:34:08 UTC
+// 脱敏：研究库、评审临时目录、工作区、工作树的路径一律以占位符代替；meta.json 的值不打印。
+// 被评审对象：分支 b2-iteration @ 97633ae（复审时的 HEAD；工作树干净）
+
+B2 复审 — 卫生扫描：四个提交自己的文件 34 个；提交说明 4 条（含 merge）
+   merge 提交带进来的 main 文件不在扫描面内（它们是 main 的交付）
+   参与比对的字段（值不打印）： ['login', 'login 数字串', 'server', 'source_root', 'source_root 末两级目录']
+   source_root 的最后一级目录名是通用名（长 4 个字符，即隔离研究库的目录名，文档里合法地提到它），不作为敏感值比对；它作为完整绝对路径的一部分出现 0 次
+   通用模式的命中行：
+   提交说明里的通用模式命中： 0
+[PASS] server / login / source_root 的真实值在交付文件和提交说明里 0 命中 —— 文件 0，提交说明 0
+[PASS] 通用模式没有命中（或只命中 server_clock.json 这个文件名） —— 文件里的命中行 0；提交说明里 0
+
+=== 未使用导入（AST 粗查；等价于 ruff F401 的口径）===
+[PASS] B2 交付的 Python 文件里没有未使用的导入（R6） —— 0
+
+SUMMARY: fail=0
