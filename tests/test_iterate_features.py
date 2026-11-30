@@ -394,6 +394,25 @@ def test_state_machine_with_a_timer_has_no_finite_memory_bound():
     assert library._mean_reversion(sup1[300:400], ex[300:400], ex[300:400], ex[300:400], None)[-1] == 0
 
 
+def test_donchian_lookback_is_empirical_not_proven_on_a_strong_trend_path():
+    """如实记录（预注册草案 §4、§9-2）：唐奇安状态机声明的 1224 根回看是经验口径。在彩排用的
+    强趋势合成路径上（时间止损会生效），截窗重算与全历史在少数位置不一致；因果性（截断检查）
+    不受影响。这里只钉住"已知局限确实存在"，不是接受它——是否改成有限窗定义由裁决定。"""
+    from mt5quant.research.iterate import synthetic
+    from mt5quant.validation.lookahead import check_no_lookahead
+    times = synthetic.synth_times()
+    frame = synthetic.synth_bars_regimed(times, seed=synthetic.REHEARSAL_SEED)
+    frame = frame[(pd.to_datetime(frame["time"]) >= pd.Timestamp("2017-01-01"))
+                  & (pd.to_datetime(frame["time"]) < pd.Timestamp("2023-10-24"))].reset_index(drop=True)
+    strat = strategies.DonchianTrend()
+    L = strategies.DONCHIAN_LOOKBACK
+    full = strategies.donchian_trend_values(frame)
+    positions = list(range(L - 1, len(frame), 50))
+    mism = [t for t in positions if strategies.donchian_trend_values(frame.iloc[t - L + 1:t + 1])[-1] != full[t]]
+    assert 0 < len(mism) <= 0.05 * len(positions)                 # 少数位置不一致：回看声明不是可证明的上界
+    assert check_no_lookahead(strat, frame, params={}, probe_points=30) == []   # 因果性不受影响
+
+
 def test_g0_passes_for_all_three_users_of_the_mr_signal():
     from mt5quant.validation.lookahead import run_g0
     rng = np.random.default_rng(9)

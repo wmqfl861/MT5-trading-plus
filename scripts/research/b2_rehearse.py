@@ -169,9 +169,7 @@ def _official_footprint(path: Path, round_id: str) -> dict:
                 "lockbox_uses": conn.execute("SELECT COUNT(*) FROM lockbox_uses").fetchone()[0],
                 "stages": dict(conn.execute(
                     "SELECT stage, COUNT(*) FROM trial_reservations WHERE round_id=? GROUP BY stage",
-                    (round_id,)).fetchall()),
-                "reserved_slots": [r[0][:12] for r in conn.execute(
-                    "SELECT trial_key FROM trial_reservations WHERE round_id=?", (round_id,)).fetchall()]}
+                    (round_id,)).fetchall())}
     finally:
         conn.close()
 
@@ -202,8 +200,6 @@ def stage_sealed_official(sb: Path, probes: int, log: dict) -> dict:
     fp = _official_footprint(sb / "official-sealed.sqlite", ROUND_SEALED)
     s = res["summary"] or {}
     slots = s.get("slots", {})
-    keys = set(fp.pop("reserved_slots"))
-    improvement_key = (slots.get("route_er050") or {}).get("identity", {}).get("trial_key")
     log["footprint"] = fp
     _summarize_slots(res, log)
     first = (slots.get("route_er035") or {}).get("diagnostic", {}).get("dev_standard", {})
@@ -384,6 +380,7 @@ def stage_verify(sb: Path, log: dict) -> dict:
     n = shadow.verify()
     anchor = shadow.chain_anchor()                      # 评审 S2：链外锚
     log["shadow_anchor"] = anchor
+    log["shadow_rows"] = n
     log["official"] = {}
     ok = True
     for name, path, rid, used_expect in (("continue", "official.sqlite", ROUND_CONTINUE, 7),
