@@ -29,7 +29,7 @@ from mt5gw.errors import NotConnectedError
 
 from tests.fakes import FakeMT5
 from tests.fakes_live import FakeBroker, FakeTerminalInfo, bars_from_df, boundary_open, \
-    grid_bars, mk_decision
+    grid_bars, mk_decision, risk_is_ready
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MAGIC = 779
@@ -686,6 +686,9 @@ def test_t141_runner_3min_disconnect_survives_and_recovers(tmp_path,
     env = _real_mode_env(tmp_path)
     live = env["live_dir"]
     write_role_heartbeat(live, "risk", interval=10.0, now=t1)
+    # T222：全新启动的常驻运行器第一次决策之前要等独立风控完成一轮有效检查——
+    # 第 1 轮就要决策的用例先把"已就绪"的现场搭好（tests/fakes_live.risk_is_ready）
+    risk_is_ready(monkeypatch, live, now=t1, magic=MAGIC)
 
     hb_seen = {}
 

@@ -1,0 +1,77 @@
+T222 分支上通过的输出存档
+============================
+日期：2026-11-30
+被测代码：分支 t222-startup-readiness 的工作树（基于 main 0387a1f9a3f804e9c456f93428acb6e230dd3fe1），提交之前的最后一次改动之后跑的；
+逐个文件的日志没有入库，这里每行抄的是该文件那次运行的退出码和 pytest 的最后一行。
+环境：Windows，Python 3.12.10，环境变量 PYTHONUTF8=1，解释器是主工作区的 .venv（本机路径略去）；
+一次只跑一个 pytest 进程，每次只给一个文件名；-B 不写字节码，-p no:cacheprovider 不写缓存。
+
+一、父提交红测那一条在分支上通过
+
+命令（在分支工作树根目录；<venv> 是那个 .venv）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py::test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed -q -p no:cacheprovider
+
+结果：1 passed in 7.61s
+
+二、tests/test_t222_startup_readiness.py 整个文件
+
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider
+
+结果：62 passed in 26.23s
+下面是这两次运行的输出原样（只把 pytest 临时目录的本机路径换了写法）。
+
+===== 一 =====
+
+----------------------------------------------------------------------
+.                                                                        [100%]
+1 passed in 7.61s
+
+===== 二 =====
+
+..............................................................           [100%]
+62 passed in 26.23s
+
+
+===== 三、逐个文件 =====
+
+同一条命令（python -B -m pytest <文件> -q -p no:cacheprovider）逐个文件跑，一次一个进程；
+每行是：文件、退出码、用时、pytest 的最后一行。
+
+tests/test_t222_startup_readiness.py rc=0 (28s) :: 62 passed in 26.23s
+tests/test_demo_run_ps1.py rc=0 (97s) :: 35 passed in 95.44s (0:01:35)
+tests/test_t141_disconnect.py rc=0 (6s) :: 15 passed in 4.25s
+tests/test_t209_terminal_guard.py rc=0 (11s) :: 37 passed in 8.90s
+tests/test_t220_gap_skip.py rc=0 (44s) :: 48 passed in 43.05s
+tests/test_mt5live_riskproc.py rc=0 (4s) :: 61 passed in 2.92s
+tests/test_mt5live_monitor.py rc=0 (4s) :: 16 passed in 2.03s
+tests/test_t140_rejection.py rc=0 (4s) :: 9 passed in 2.96s
+tests/test_t183_presend_unavailable.py rc=0 (4s) :: 8 passed in 2.76s
+tests/test_t110_health.py rc=0 (5s) :: 21 passed in 3.25s
+tests/test_t142_loop_grading.py rc=0 (5s) :: 13 passed in 3.15s
+tests/test_t184_account_window.py rc=0 (6s) :: 14 passed in 5.09s
+tests/test_t78_joint_paper.py rc=0 (32s) :: 8 passed in 29.64s
+tests/test_t78_line_caps.py rc=0 (20s) :: 97 passed in 18.31s
+tests/test_t78_model_loading.py rc=0 (143s) :: 175 passed in 140.93s (0:02:20)
+tests/test_mt5live_integration.py rc=0 (17s) :: 53 passed in 15.10s
+tests/test_mt5live_paper.py rc=0 (7s) :: 39 passed in 5.57s
+tests/test_mt5live_runner.py rc=0 (6s) :: 37 passed in 4.11s
+tests/test_mt5live_executor.py rc=0 (10s) :: 73 passed in 7.96s
+tests/test_mt5live_gate.py rc=0 (6s) :: 10 passed in 4.00s
+tests/test_t201_reconnect_fix.py rc=0 (2s) :: 5 passed in 0.76s
+tests/test_t110_supervisor.py rc=0 (75s) :: 45 passed in 73.69s (0:01:13)
+tests/test_t211_supervisor_identity.py rc=0 (6s) :: 26 passed in 3.86s
+tests/test_t212_supervisor_deferred.py rc=0 (22s) :: 23 passed in 20.42s
+tests/test_t214_liveness_check.py rc=0 (14s) :: 49 passed in 12.18s
+tests/test_live_daily_report.py rc=0 (4s) :: 7 passed in 2.64s
+tests/test_demo_check.py rc=0 (15s) :: 43 passed in 14.15s
+tests/test_demo_formal_window.py rc=0 (363s) :: 150 passed in 361.76s (0:06:01)
+tests/test_formal_alert_classification_guard.py rc=0 (8s) :: 6 passed in 6.76s
+tests/test_t111b_prepare.py rc=0 (50s) :: 46 passed in 48.83s
+tests/test_gateway_backoff_reason.py rc=0 (2s) :: 4 passed in 0.61s
+tests/test_liveness_keeper.py rc=0 (2s) :: 11 passed in 0.89s
+tests/test_t188_verdict_fingerprint.py rc=0 (53s) :: 7 passed in 51.72s
+tests/test_p6_docs.py rc=0 (3s) :: 75 passed in 1.23s
+tests/test_t217_static_gate.py rc=0 (2s) :: 1 passed, 3 skipped in 0.58s
+tests/test_t205_drill_script.py rc=0 (2s) :: 12 passed in 0.45s
+tests/test_t220_restart_cap.py rc=0 (57s) :: 63 passed in 55.50s
+tests/test_repo_hygiene.py rc=0 (7s) :: 11 passed in 6.44s

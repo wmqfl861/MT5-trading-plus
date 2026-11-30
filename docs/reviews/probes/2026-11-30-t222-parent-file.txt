@@ -1,0 +1,1651 @@
+T222 父提交红测存档（D118）
+============================
+日期：2026-11-30
+被测代码：main 0387a1f9a3f804e9c456f93428acb6e230dd3fe1——在系统临时目录里单独检出的一个游离工作树（用完即删），HEAD 就是它；
+scripts/live_runner.py、scripts/risk_process.py、scripts/demo_run.ps1、src/mt5live/executor.py、src/mt5live/monitor.py、src/mt5live/gate.py 的 blob 与 0387a1f 逐个核对相同，src/mt5live/startup.py 不存在；git status --short 只有 ?? tests/test_t222_startup_readiness.py——那是本分支最终版的测试文件原样拷入（sha256 332aaec3…e45c），别的什么都没有。
+环境：Windows，Python 3.12.10，环境变量 PYTHONUTF8=1，解释器是主工作区的 .venv（本机路径略去）；
+一次只跑一个 pytest 进程，每次只给一个文件名；-B 不写字节码，-p no:cacheprovider 不写缓存。
+
+被测的是父提交的代码（除 tests/test_t222_startup_readiness.py 外，检出里没有任何改动）。
+
+命令（在检出根目录；<venv> 是那个 .venv）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider
+
+结果：56 failed, 6 passed in 29.15s。
+  - 通过的是标了【改前改后都绿】的反向回归：已有仓位、已有挂单、执行日志有未决项时不等待，
+    --once 不变，闸门只看存活和时间，等终端和账户取数失败的轮次不带本轮字段。
+  - 主循环用例红在行为上（父提交上运行器不等风控，第一轮就消费到期的网格点），都是
+    AssertionError：tests\test_t222_startup_readiness.py 第 318、366、402、423、446、464、495、520、597、1151 行。
+  - 其余红在父提交上还没有的名字上：mt5live.startup 不存在（Failed: mt5live.startup 不存在：
+    T222 未实现）、LiveExecutor.is_cold 不存在（Failed: LiveExecutor.is_cold 不存在：T222 未实现）、
+    风控心跳没有 risk_cycle_ok 字段（KeyError）、没有等待的日志行。
+下面是 pytest 的输出原样（-q 下只展开一部分失败段落），只把 pytest 临时目录的本机路径换了写法。
+
+----------------------------------------------------------------------
+FFFFFFFF...F.FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF..FFF           [100%]
+================================== FAILURES ===================================
+_____ test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed ______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_cold_runner_waits_for_ris0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001AC3B310F50>
+capsys = <_pytest.capture.CaptureFixture object at 0x000001AC5AEB46E0>
+
+    def test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed(
+            tmp_path, monkeypatch, capsys):
+        """【父提交上红】00:00:52 有开仓信号、独立风控尚未就绪；00:01:00 风控完成一轮有效检查。
+        等待期间运行器已经写了心跳、零笔订单请求、00:00 的网格点没有被消费；之后同一个网格
+        恰好一笔开仓请求；重启运行器之后仍然只有这一笔。"""
+        env = make_env(tmp_path)
+        broker = FakeBroker(SYMBOL)
+        world = World(env=env, broker=broker, start=T(0, 0, 52), stop_at=T(0, 3, 0))
+        use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+        world.at(T(0, 0, 59), World.snapshot)     # 四个等待轮之后、风控就绪之前
+        world.at(T(0, 1, 0), World.risk_cycle)
+        rc = run_runner(monkeypatch, world, env)
+        out = capsys.readouterr().out
+        assert rc == 0
+    
+        # ① 等待期间（00:00:52–00:00:58 四轮）。父提交上运行器第一轮就 decide()，这里
+        #    _last_close 已经是 00:00——D118 要的就是这一条红。
+        first = world.snapshots[0]
+>       assert first["last_close"] is None, "00:00 的网格点在风控就绪之前就被消费了"
+E       AssertionError: 00:00 的网格点在风控就绪之前就被消费了
+E       assert datetime.datetime(2026, 11, 30, 0, 0) is None
+
+tests\test_t222_startup_readiness.py:318: AssertionError
+_______ test_cold_runner_gives_up_after_60s_and_takes_the_old_path_once _______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_cold_runner_gives_up_afte0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001AC5AFF1880>
+capsys = <_pytest.capture.CaptureFixture object at 0x000001AC5AFF3B60>
+
+    def test_cold_runner_gives_up_after_60s_and_takes_the_old_path_once(
+            tmp_path, monkeypatch, capsys):
+        """【父提交上红】独立风控一直没起来（没有心跳）：启动后满 60 秒（单调钟）到期，
+        那一轮照旧决策、被风控闸门按原来的路径拒掉、留告警、只消费一次；没有订单；
+        之后的轮次不再决策。"""
+        env = make_env(tmp_path)
+        broker = FakeBroker(SYMBOL)
+        world = World(env=env, broker=broker, start=T(0, 0, 52), stop_at=T(0, 3, 0))
+        use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+        world.at(T(0, 1, 51), World.snapshot)     # 59 秒：还在等
+        world.at(T(0, 1, 53), World.snapshot)     # 61 秒：到期的那一轮已经走完
+        world.at(T(0, 2, 30), World.snapshot)
+        assert run_runner(monkeypatch, world, env) == 0
+        out = capsys.readouterr().out
+        before, after, later = world.snapshots
+>       assert before["last_close"] is None and before["orders"] == 0
+E       assert (datetime.datetime(2026, 11, 30, 0, 0) is None)
+
+tests\test_t222_startup_readiness.py:366: AssertionError
+____________ test_degraded_risk_heartbeats_do_not_release_the_wait ____________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_degraded_risk_heartbeats_0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001AC5B0030B0>
+capsys = <_pytest.capture.CaptureFixture object at 0x000001AC5B000800>
+
+    def test_degraded_risk_heartbeats_do_not_release_the_wait(
+            tmp_path, monkeypatch, capsys):
+        """【父提交上红】风控进程活着、心跳一直很新，但都是不带"本轮已完成"字段的心跳：
+        60 秒内不放行；到期走原来的路径——闸门只看存活和时间，这一次放行下单。"""
+        env = make_env(tmp_path)
+        broker = FakeBroker(SYMBOL)
+        world = World(env=env, broker=broker, start=T(0, 0, 52), stop_at=T(0, 3, 0))
+        use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+        for at in (T(0, 0, 54), T(0, 1, 4), T(0, 1, 14), T(0, 1, 24), T(0, 1, 34),
+                   T(0, 1, 44), T(0, 2, 4)):
+            world.at(at, World.risk_cycle, cycle=None)
+        world.at(T(0, 1, 51), World.snapshot)
+        world.at(T(0, 1, 53), World.snapshot)
+        assert run_runner(monkeypatch, world, env) == 0
+        out = capsys.readouterr().out
+        before, after = world.snapshots
+>       assert before["last_close"] is None and before["orders"] == 0
+E       assert (datetime.datetime(2026, 11, 30, 0, 0) is None)
+
+tests\test_t222_startup_readiness.py:402: AssertionError
+______ test_degraded_risk_heartbeats_until_the_first_good_cycle_releases ______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_degraded_risk_heartbeats_1')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001AC5AF5F560>
+capsys = <_pytest.capture.CaptureFixture object at 0x000001AC5AF5DD30>
+
+    def test_degraded_risk_heartbeats_until_the_first_good_cycle_releases(
+            tmp_path, monkeypatch, capsys):
+        """【父提交上红】00:00:54 一份不带本轮字段的心跳、00:01:00 一份显式为假的，都不放行；
+        00:01:04 的成功轮才放行：那一轮决策，之前零请求。"""
+        env = make_env(tmp_path)
+        broker = FakeBroker(SYMBOL)
+        world = World(env=env, broker=broker, start=T(0, 0, 52), stop_at=T(0, 3, 0))
+        use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+        world.at(T(0, 0, 54), World.risk_cycle, cycle=None)
+        world.at(T(0, 1, 0), World.risk_cycle, cycle=False)
+        world.at(T(0, 1, 2), World.snapshot)
+        world.at(T(0, 1, 4), World.risk_cycle)
+        assert run_runner(monkeypatch, world, env) == 0
+        out = capsys.readouterr().out
+>       assert world.snapshots[0]["last_close"] is None
+E       assert datetime.datetime(2026, 11, 30, 0, 0) is None
+
+tests\test_t222_startup_readiness.py:423: AssertionError
+____________ test_old_instance_heartbeats_do_not_release_the_wait _____________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_old_instance_heartbeats_d0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001AC5AF1D100>
+capsys = <_pytest.capture.CaptureFixture object at 0x000001AC5B0023F0>
+
+    def test_old_instance_heartbeats_do_not_release_the_wait(tmp_path, monkeypatch, capsys):
+        """【父提交上红】心跳很新、带本轮字段，但写它的进程不属于登记里风控那一项的进程树
+        （上一个实例留下的风控进程）：不放行；到期走原来的路径。"""
+        env = make_env(tmp_path)
+        broker = FakeBroker(SYMBOL)
+        world = World(env=env, broker=broker, start=T(0, 0, 52), stop_at=T(0, 3, 0))
+        old_instance = {**tree(), OUTSIDER: (1, epoch(CREATED) - 600)}
+        use_startup_seams(monkeypatch, table=old_instance, mono=world.mono_fn)
+        for at in (T(0, 0, 54), T(0, 1, 44), T(0, 1, 54)):
+            world.at(at, World.risk_cycle, pid=OUTSIDER)
+        world.at(T(0, 1, 51), World.snapshot)
+        world.at(T(0, 1, 53), World.snapshot)
+        assert run_runner(monkeypatch, world, env) == 0
+        out = capsys.readouterr().out
+        before, after = world.snapshots
+>       assert before["last_close"] is None and before["orders"] == 0
+E       assert (datetime.datetime(2026, 11, 30, 0, 0) is None)
+
+tests\test_t222_startup_readiness.py:446: AssertionError
+_______ test_wait_that_crosses_a_grid_boundary_decides_the_current_grid _______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_wait_that_crosses_a_grid_0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001AC5AF5BAA0>
+capsys = <_pytest.capture.CaptureFixture object at 0x000001AC5AF6D1C0>
+
+    def test_wait_that_crosses_a_grid_boundary_decides_the_current_grid(
+            tmp_path, monkeypatch, capsys):
+        """【父提交上红】00:14:52 启动时 00:00 的网格点到期（有开仓信号），等到 00:15:04 风控
+        才就绪：决策的是 00:15 这个网格（第一轮是 00:15:06，已过 5 秒的触发延迟），00:00 的
+        不追补。"""
+        env = make_env(tmp_path)
+        broker = FakeBroker(SYMBOL)
+        world = World(env=env, broker=broker, start=T(0, 14, 52), stop_at=T(0, 17, 0))
+        use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+        world.at(T(0, 15, 3), World.snapshot)
+        world.at(T(0, 15, 4), World.risk_cycle)
+        assert run_runner(monkeypatch, world, env) == 0
+        out = capsys.readouterr().out
+>       assert world.snapshots[0]["last_close"] is None
+E       assert datetime.datetime(2026, 11, 30, 0, 0) is None
+
+tests\test_t222_startup_readiness.py:464: AssertionError
+_______________ test_flatten_command_is_consumed_while_waiting ________________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_flatten_command_is_consum0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001AC5AF667B0>
+capsys = <_pytest.capture.CaptureFixture object at 0x000001AC5AF664B0>
+
+    def test_flatten_command_is_consumed_while_waiting(tmp_path, monkeypatch, capsys):
+        """【父提交上红】等待期间（00:00:54）来了全平指令：执行器照常消费、写完成确认；
+        网格点仍然没有被消费；风控就绪后照常开仓。"""
+        env = make_env(tmp_path)
+        broker = FakeBroker(SYMBOL)
+        world = World(env=env, broker=broker, start=T(0, 0, 52), stop_at=T(0, 3, 0))
+        use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+        live = world.live
+    
+        def flatten(world):
+            write_flatten(live, reason="drill", now=world.wall)
+    
+        def archive(world):                      # 风控进程核对确认之后归档指令
+            os.remove(flatten_path(live))
+    
+        world.at(T(0, 0, 54), flatten)
+        world.at(T(0, 0, 58), archive)
+        world.at(T(0, 0, 59), World.snapshot)
+        world.at(T(0, 1, 0), World.risk_cycle)
+        assert run_runner(monkeypatch, world, env) == 0
+        out = capsys.readouterr().out
+        first = world.snapshots[0]
+>       assert first["last_close"] is None, "全平指令在途时也不消费网格点"
+E       AssertionError: 全平指令在途时也不消费网格点
+E       assert datetime.datetime(2026, 11, 30, 0, 0) is None
+
+tests\test_t222_startup_readiness.py:495: AssertionError
+___________ test_paper_runner_waits_too_and_opens_in_the_paper_book ___________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_paper_runner_waits_too_an0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001AC5B009B20>
+capsys = <_pytest.capture.CaptureFixture object at 0x000001AC5B009550>
+
+    def test_paper_runner_waits_too_and_opens_in_the_paper_book(tmp_path, monkeypatch, capsys):
+        """【父提交上红】纸面模式（PaperSoak）：冷启动看纸面账户（零持仓），同样等风控完成
+        一轮；PaperSoak 的登记里 SHA 是空的，不要求 SHA。就绪后成交落在影子账本，
+        真实下单通道一次都没被调用。"""
+        env = make_env(tmp_path)
+        broker = FakeBroker(SYMBOL)
+        world = World(env=env, broker=broker, start=T(0, 0, 52), stop_at=T(0, 3, 0))
+        use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+        world.at(T(0, 0, 59), World.snapshot)
+    
+        def paper_risk_cycle(world):
+            write_registry(world.live, magic=world.magic, sha="", runner_sha="")
+            risk_beat(world.live, ts=world.wall, sha="")
+    
+        world.at(T(0, 1, 0), paper_risk_cycle)
+        assert run_runner(monkeypatch, world, env, extra=["--paper"]) == 0
+        out = capsys.readouterr().out
+>       assert world.snapshots[0]["last_close"] is None
+E       assert datetime.datetime(2026, 11, 30, 0, 0) is None
+
+tests\test_t222_startup_readiness.py:520: AssertionError
+___________ test_a_settled_execution_journal_is_still_a_cold_start ____________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_a_settled_execution_journ0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001AC5B05F980>
+capsys = <_pytest.capture.CaptureFixture object at 0x000001AC5B0015E0>
+
+    def test_a_settled_execution_journal_is_still_a_cold_start(tmp_path, monkeypatch, capsys):
+        """【父提交上红】执行日志里只有已经有终态的决策（上一次运行被拒的那一笔）：
+        没有待恢复的未决项，仍是冷启动——照样等风控。"""
+        env = make_env(tmp_path)
+        broker = FakeBroker(SYMBOL)
+        world = World(env=env, broker=broker, start=T(0, 0, 52), stop_at=T(0, 3, 0))
+        use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+        _write(env["data"] / "live" / f"execution-journal-{MAGIC}.jsonl",
+               "".join(json.dumps(row) + "\n" for row in (journal_row(), journal_row("rejected"))))
+        world.at(T(0, 0, 59), World.snapshot)
+        world.at(T(0, 1, 0), World.risk_cycle)
+        assert run_runner(monkeypatch, world, env) == 0
+        out = capsys.readouterr().out
+>       assert world.snapshots[0]["last_close"] is None
+E       assert datetime.datetime(2026, 11, 30, 0, 0) is None
+
+tests\test_t222_startup_readiness.py:597: AssertionError
+_____ test_risk_ready_requires_every_condition[\u5168\u90e8\u6210\u7acb] ______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every0')
+name = '全部成立', mutate = <function <lambda> at 0x000001AC5B045A80>, ok = True
+reason = ''
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u7f3a\u5931] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every1')
+name = '风控心跳缺失', mutate = <function drop_heartbeat at 0x000001AC5B044A40>
+ok = False, reason = '风控心跳 missing'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u8bfb\u4e0d\u51fa] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every2')
+name = '风控心跳读不出', mutate = <function corrupt_heartbeat at 0x000001AC5B044AE0>
+ok = False, reason = '风控心跳 unreadable'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u8fc7\u671f] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every3')
+name = '风控心跳过期', mutate = <function stale_heartbeat at 0x000001AC5B044B80>
+ok = False, reason = '风控心跳 timeout'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u6765\u81ea\u672a\u6765] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every4')
+name = '风控心跳来自未来', mutate = <function future_heartbeat at 0x000001AC5B044C20>
+ok = False, reason = '风控心跳 future'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u98ce\u63a7\u81ea\u62a5\u505c\u6b62] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every5')
+name = '风控自报停止', mutate = <function stopped_heartbeat at 0x000001AC5B044CC0>
+ok = False, reason = '风控心跳 runner_stopped'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u5fc3\u8df3\u4e0d\u5e26\u672c\u8f6e\u5b57\u6bb5] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every6')
+name = '心跳不带本轮字段', mutate = <function no_cycle_fields at 0x000001AC5B044D60>
+ok = False, reason = '本轮未完成账户检查'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u672c\u8f6e\u5b57\u6bb5\u663e\u5f0f\u4e3a\u5047] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every7')
+name = '本轮字段显式为假', mutate = <function false_cycle_field at 0x000001AC5B044E00>
+ok = False, reason = '本轮未完成账户检查'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u672c\u8f6e\u5b57\u6bb5\u662f\u5b57\u7b26\u4e32] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every8')
+name = '本轮字段是字符串', mutate = <function string_cycle_field at 0x000001AC5B044EA0>
+ok = False, reason = '本轮未完成账户检查'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u7f3a\u8d26\u6237\u68c0\u67e5\u65f6\u523b] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every9')
+name = '缺账户检查时刻', mutate = <function missing_checked_time at 0x000001AC5B044F40>
+ok = False, reason = '本轮未完成账户检查'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65f6\u523b\u8bfb\u4e0d\u51fa] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every10')
+name = '账户检查时刻读不出'
+mutate = <function unparsable_checked_time at 0x000001AC5B044FE0>, ok = False
+reason = '本轮未完成账户检查'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65e9\u4e8e\u542f\u52a8 3 \u79d2] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every11')
+name = '账户检查早于启动 3 秒'
+mutate = <function checked_3s_before_start at 0x000001AC5B045080>, ok = False
+reason = '早于本运行器启动'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65e9\u4e8e\u542f\u52a8\u6070\u597d 2 \u79d2\uff08\u5bb9\u5dee\u5185\uff09] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every12')
+name = '账户检查早于启动恰好 2 秒（容差内）'
+mutate = <function checked_2s_before_start at 0x000001AC5B045120>, ok = True
+reason = ''
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_____ test_risk_ready_requires_every_condition[\u767b\u8bb0\u7f3a\u5931] ______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every13')
+name = '登记缺失', mutate = <function drop_registry at 0x000001AC5B0451C0>
+ok = False, reason = '登记读不到'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_____ test_risk_ready_requires_every_condition[\u767b\u8bb0\u635f\u574f] ______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every14')
+name = '登记损坏', mutate = <function corrupt_registry at 0x000001AC5B045260>
+ok = False, reason = '登记读不到'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u767b\u8bb0\u91cc\u6ca1\u6709\u98ce\u63a7\u9879] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every15')
+name = '登记里没有风控项'
+mutate = <function registry_without_risk at 0x000001AC5B045300>, ok = False
+reason = '登记里没有风控项'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u5fc3\u8df3\u7684 SHA \u548c\u767b\u8bb0\u4e0d\u4e00\u81f4] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every16')
+name = '心跳的 SHA 和登记不一致'
+mutate = <function heartbeat_sha_mismatch at 0x000001AC5B045440>, ok = False
+reason = 'SHA'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u672c\u8fd0\u884c\u5668\u767b\u8bb0\u9879\u7684 SHA \u4e0d\u4e00\u81f4] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every17')
+name = '本运行器登记项的 SHA 不一致'
+mutate = <function runner_sha_mismatch at 0x000001AC5B0454E0>, ok = False
+reason = 'SHA'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u767b\u8bb0\u91cc\u6ca1\u6709\u672c\u8fd0\u884c\u5668\u7684\u9879] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every18')
+name = '登记里没有本运行器的项'
+mutate = <function registry_without_runner at 0x000001AC5B0453A0>, ok = False
+reason = 'SHA'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[PaperSoak \u767b\u8bb0 SHA \u4e3a\u7a7a\uff1a\u4e0d\u8981\u6c42] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every19')
+name = 'PaperSoak 登记 SHA 为空：不要求'
+mutate = <function paper_registry_without_sha at 0x000001AC5B045580>, ok = True
+reason = ''
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u5199\u5fc3\u8df3\u7684 pid \u4e0d\u5728\u767b\u8bb0\u7684\u98ce\u63a7\u8fdb\u7a0b\u6811\u91cc] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every20')
+name = '写心跳的 pid 不在登记的风控进程树里'
+mutate = <function heartbeat_pid_outside_tree at 0x000001AC5B045620>, ok = False
+reason = '进程树'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+___ test_risk_ready_requires_every_condition[\u5fc3\u8df3\u6ca1\u6709 pid] ____
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every21')
+name = '心跳没有 pid'
+mutate = <function heartbeat_pid_missing at 0x000001AC5B0456C0>, ok = False
+reason = 'pid'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u5fc3\u8df3\u7684 pid \u4e0d\u662f\u6574\u6570] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every22')
+name = '心跳的 pid 不是整数'
+mutate = <function heartbeat_pid_not_a_number at 0x000001AC5B045760>, ok = False
+reason = 'pid'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u8fdb\u7a0b\u8868\u8bfb\u4e0d\u51fa] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every23')
+name = '进程表读不出'
+mutate = <function process_table_unavailable at 0x000001AC5B045800>, ok = False
+reason = '进程表读不出'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u767b\u8bb0\u7684\u542f\u52a8\u5668\u5df2\u4e0d\u5728] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every24')
+name = '登记的启动器已不在', mutate = <function launcher_gone at 0x000001AC5B0458A0>
+ok = False, reason = '启动器'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[\u542f\u52a8\u5668\u7684 PID \u5df2\u88ab\u590d\u7528] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every25')
+name = '启动器的 PID 已被复用'
+mutate = <function launcher_pid_reused at 0x000001AC5B045940>, ok = False
+reason = '启动'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_ test_risk_ready_requires_every_condition[PID \u590d\u7528\u7559\u4e0b\u7684\u65e7\u7236\u94fe\u63a5\u4e0d\u7b97\u5b50\u8fdb\u7a0b] _
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_requires_every26')
+name = 'PID 复用留下的旧父链接不算子进程'
+mutate = <function old_worker_linked_to_a_reused_launcher_pid at 0x000001AC5B0459E0>
+ok = False, reason = '进程树'
+
+    @pytest.mark.parametrize("name, mutate, ok, reason", READINESS_CASES,
+                             ids=[case[0] for case in READINESS_CASES])
+    def test_risk_ready_requires_every_condition(tmp_path, name, mutate, ok, reason):
+        """【父提交上红】放行条件逐条：四条全部成立才放行，缺哪一条都说出是哪一条。"""
+        scene = ready_scene(tmp_path)
+        mutate(scene)
+>       verdict = startup_module().risk_ready(**scene)
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:786: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+______ test_risk_ready_accepts_the_launcher_itself_and_deep_descendants _______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_risk_ready_accepts_the_la0')
+
+    def test_risk_ready_accepts_the_launcher_itself_and_deep_descendants(tmp_path):
+        """【父提交上红】进程树：启动器自己、子进程、孙进程都算；写心跳的是哪一个都行。"""
+>       startup = startup_module()
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:797: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+______________ test_pid_in_tree_is_a_pure_function_of_the_table _______________
+
+    def test_pid_in_tree_is_a_pure_function_of_the_table():
+        """【父提交上红】pid_in_tree 只看给它的表：启动器和它的子孙算，别人不算；子进程的
+        创建时刻早于父进程的链接是 PID 复用留下的旧链接，不算；登记的启动时刻和启动器的
+        创建时刻对不上（超过 1 秒）就是 PID 上已经是别的进程。"""
+>       startup = startup_module()
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:813: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_______ test_start_time_tolerance_is_the_supervisor_s_log_age_tolerance _______
+
+    def test_start_time_tolerance_is_the_supervisor_s_log_age_tolerance():
+        """【父提交上红】"不早于本运行器启动时刻"的 2 秒容差和 live_supervisor.LOG_AGE_TOLERANCE_S
+        是同一个口径；等待上限是 60 秒。"""
+>       startup = startup_module()
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:842: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+______________ test_wait_logs_begin_release_and_expiry_once_each ______________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_wait_logs_begin_release_a0')
+
+    def test_wait_logs_begin_release_and_expiry_once_each(tmp_path):
+        """【父提交上红】等待开始、放行、到期各一行，各只记一次；单调钟计 60 秒；
+        放行之后不再等，也不再读风控心跳。"""
+        live = tmp_path / "live"
+        live.mkdir()
+        clock = Clock()
+>       wait, logs = wait_in(live, clock)                 # t0 = 1000
+                     ^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:876: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_t222_startup_readiness.py:864: in wait_in
+    wait = startup_module().StartupWait(live_dir=str(live), magic=MAGIC,
+           ^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_______ test_wait_start_line_is_written_even_when_risk_is_already_ready _______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_wait_start_line_is_writte0')
+
+    def test_wait_start_line_is_written_even_when_risk_is_already_ready(tmp_path):
+        """【父提交上红】第一轮就放行：等待开始和放行两行都在，顺序是先开始后放行。"""
+        live = tmp_path / "live"
+        live.mkdir()
+        ready_scene(live)
+>       wait, logs = wait_in(live, Clock())
+                     ^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:914: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_t222_startup_readiness.py:864: in wait_in
+    wait = startup_module().StartupWait(live_dir=str(live), magic=MAGIC,
+           ^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+_________________ test_is_cold_is_true_when_flat_and_settled __________________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_is_cold_is_true_when_flat0')
+
+    def test_is_cold_is_true_when_flat_and_settled(tmp_path):
+        """【父提交上红】冷启动：零持仓、零挂单、执行日志没有待恢复的未决项（没有日志，
+        或日志里的决策都已有终态）。"""
+        broker = FakeBroker(SYMBOL)
+>       assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is True
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:943: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+executor = <mt5live.executor.LiveExecutor object at 0x000001AC5AF637A0>
+now = datetime.datetime(2026, 11, 30, 0, 0, 52)
+
+    def is_cold(executor, now) -> bool | None:
+        method = getattr(executor, "is_cold", None)
+        if method is None:
+>           pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E           Failed: LiveExecutor.is_cold 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:83: Failed
+_________________ test_is_cold_ignores_other_magics_positions _________________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_is_cold_ignores_other_mag0')
+
+    def test_is_cold_ignores_other_magics_positions(tmp_path):
+        """【父提交上红】别的 magic 的仓位和挂单与本策略无关：本 magic 零仓零挂单仍是冷启动。"""
+        broker = FakeBroker(SYMBOL)
+        broker.seed_position(magic=MAGIC + 1)
+        broker.seed_pending(magic=MAGIC + 2)
+>       assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is True
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:955: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+executor = <mt5live.executor.LiveExecutor object at 0x000001AC5AF6CD10>
+now = datetime.datetime(2026, 11, 30, 0, 0, 52)
+
+    def is_cold(executor, now) -> bool | None:
+        method = getattr(executor, "is_cold", None)
+        if method is None:
+>           pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E           Failed: LiveExecutor.is_cold 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:83: Failed
+__________ test_is_cold_is_false_with_anything_to_recover[position] ___________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_is_cold_is_false_with_any0')
+what = 'position'
+
+    @pytest.mark.parametrize("what", ["position", "pending_order", "pending", "sent", "unknown",
+                                      "torn"])
+    def test_is_cold_is_false_with_anything_to_recover(tmp_path, what):
+        """【父提交上红】已有仓位、挂单，或执行日志里有 pending/sent/unknown/撕裂行：
+        不是冷启动。"""
+        broker = FakeBroker(SYMBOL)
+        if what == "position":
+            broker.seed_position(magic=MAGIC)
+        elif what == "pending_order":
+            broker.seed_pending(magic=MAGIC)
+        elif what == "torn":
+            _write(Path(tmp_path) / f"execution-journal-{MAGIC}.jsonl",
+                   '{"ts": "2026-11-30T00:00:50+00:00", "decision_id": "XAUUSD|M15|2026')
+        elif what == "pending":
+            write_journal(tmp_path, journal_row())
+        else:
+            write_journal(tmp_path, journal_row(), journal_row(what))
+>       assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is False
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:975: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+executor = <mt5live.executor.LiveExecutor object at 0x000001AC5B001AF0>
+now = datetime.datetime(2026, 11, 30, 0, 0, 52)
+
+    def is_cold(executor, now) -> bool | None:
+        method = getattr(executor, "is_cold", None)
+        if method is None:
+>           pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E           Failed: LiveExecutor.is_cold 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:83: Failed
+________ test_is_cold_is_false_with_anything_to_recover[pending_order] ________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_is_cold_is_false_with_any1')
+what = 'pending_order'
+
+    @pytest.mark.parametrize("what", ["position", "pending_order", "pending", "sent", "unknown",
+                                      "torn"])
+    def test_is_cold_is_false_with_anything_to_recover(tmp_path, what):
+        """【父提交上红】已有仓位、挂单，或执行日志里有 pending/sent/unknown/撕裂行：
+        不是冷启动。"""
+        broker = FakeBroker(SYMBOL)
+        if what == "position":
+            broker.seed_position(magic=MAGIC)
+        elif what == "pending_order":
+            broker.seed_pending(magic=MAGIC)
+        elif what == "torn":
+            _write(Path(tmp_path) / f"execution-journal-{MAGIC}.jsonl",
+                   '{"ts": "2026-11-30T00:00:50+00:00", "decision_id": "XAUUSD|M15|2026')
+        elif what == "pending":
+            write_journal(tmp_path, journal_row())
+        else:
+            write_journal(tmp_path, journal_row(), journal_row(what))
+>       assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is False
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:975: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+executor = <mt5live.executor.LiveExecutor object at 0x000001AC5AF14890>
+now = datetime.datetime(2026, 11, 30, 0, 0, 52)
+
+    def is_cold(executor, now) -> bool | None:
+        method = getattr(executor, "is_cold", None)
+        if method is None:
+>           pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E           Failed: LiveExecutor.is_cold 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:83: Failed
+___________ test_is_cold_is_false_with_anything_to_recover[pending] ___________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_is_cold_is_false_with_any2')
+what = 'pending'
+
+    @pytest.mark.parametrize("what", ["position", "pending_order", "pending", "sent", "unknown",
+                                      "torn"])
+    def test_is_cold_is_false_with_anything_to_recover(tmp_path, what):
+        """【父提交上红】已有仓位、挂单，或执行日志里有 pending/sent/unknown/撕裂行：
+        不是冷启动。"""
+        broker = FakeBroker(SYMBOL)
+        if what == "position":
+            broker.seed_position(magic=MAGIC)
+        elif what == "pending_order":
+            broker.seed_pending(magic=MAGIC)
+        elif what == "torn":
+            _write(Path(tmp_path) / f"execution-journal-{MAGIC}.jsonl",
+                   '{"ts": "2026-11-30T00:00:50+00:00", "decision_id": "XAUUSD|M15|2026')
+        elif what == "pending":
+            write_journal(tmp_path, journal_row())
+        else:
+            write_journal(tmp_path, journal_row(), journal_row(what))
+>       assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is False
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:975: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+executor = <mt5live.executor.LiveExecutor object at 0x000001AC5AF5E1E0>
+now = datetime.datetime(2026, 11, 30, 0, 0, 52)
+
+    def is_cold(executor, now) -> bool | None:
+        method = getattr(executor, "is_cold", None)
+        if method is None:
+>           pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E           Failed: LiveExecutor.is_cold 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:83: Failed
+____________ test_is_cold_is_false_with_anything_to_recover[sent] _____________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_is_cold_is_false_with_any3')
+what = 'sent'
+
+    @pytest.mark.parametrize("what", ["position", "pending_order", "pending", "sent", "unknown",
+                                      "torn"])
+    def test_is_cold_is_false_with_anything_to_recover(tmp_path, what):
+        """【父提交上红】已有仓位、挂单，或执行日志里有 pending/sent/unknown/撕裂行：
+        不是冷启动。"""
+        broker = FakeBroker(SYMBOL)
+        if what == "position":
+            broker.seed_position(magic=MAGIC)
+        elif what == "pending_order":
+            broker.seed_pending(magic=MAGIC)
+        elif what == "torn":
+            _write(Path(tmp_path) / f"execution-journal-{MAGIC}.jsonl",
+                   '{"ts": "2026-11-30T00:00:50+00:00", "decision_id": "XAUUSD|M15|2026')
+        elif what == "pending":
+            write_journal(tmp_path, journal_row())
+        else:
+            write_journal(tmp_path, journal_row(), journal_row(what))
+>       assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is False
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:975: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+executor = <mt5live.executor.LiveExecutor object at 0x000001AC5AF59D00>
+now = datetime.datetime(2026, 11, 30, 0, 0, 52)
+
+    def is_cold(executor, now) -> bool | None:
+        method = getattr(executor, "is_cold", None)
+        if method is None:
+>           pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E           Failed: LiveExecutor.is_cold 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:83: Failed
+___________ test_is_cold_is_false_with_anything_to_recover[unknown] ___________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_is_cold_is_false_with_any4')
+what = 'unknown'
+
+    @pytest.mark.parametrize("what", ["position", "pending_order", "pending", "sent", "unknown",
+                                      "torn"])
+    def test_is_cold_is_false_with_anything_to_recover(tmp_path, what):
+        """【父提交上红】已有仓位、挂单，或执行日志里有 pending/sent/unknown/撕裂行：
+        不是冷启动。"""
+        broker = FakeBroker(SYMBOL)
+        if what == "position":
+            broker.seed_position(magic=MAGIC)
+        elif what == "pending_order":
+            broker.seed_pending(magic=MAGIC)
+        elif what == "torn":
+            _write(Path(tmp_path) / f"execution-journal-{MAGIC}.jsonl",
+                   '{"ts": "2026-11-30T00:00:50+00:00", "decision_id": "XAUUSD|M15|2026')
+        elif what == "pending":
+            write_journal(tmp_path, journal_row())
+        else:
+            write_journal(tmp_path, journal_row(), journal_row(what))
+>       assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is False
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:975: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+executor = <mt5live.executor.LiveExecutor object at 0x000001AC5AFFC830>
+now = datetime.datetime(2026, 11, 30, 0, 0, 52)
+
+    def is_cold(executor, now) -> bool | None:
+        method = getattr(executor, "is_cold", None)
+        if method is None:
+>           pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E           Failed: LiveExecutor.is_cold 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:83: Failed
+____________ test_is_cold_is_false_with_anything_to_recover[torn] _____________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_is_cold_is_false_with_any5')
+what = 'torn'
+
+    @pytest.mark.parametrize("what", ["position", "pending_order", "pending", "sent", "unknown",
+                                      "torn"])
+    def test_is_cold_is_false_with_anything_to_recover(tmp_path, what):
+        """【父提交上红】已有仓位、挂单，或执行日志里有 pending/sent/unknown/撕裂行：
+        不是冷启动。"""
+        broker = FakeBroker(SYMBOL)
+        if what == "position":
+            broker.seed_position(magic=MAGIC)
+        elif what == "pending_order":
+            broker.seed_pending(magic=MAGIC)
+        elif what == "torn":
+            _write(Path(tmp_path) / f"execution-journal-{MAGIC}.jsonl",
+                   '{"ts": "2026-11-30T00:00:50+00:00", "decision_id": "XAUUSD|M15|2026')
+        elif what == "pending":
+            write_journal(tmp_path, journal_row())
+        else:
+            write_journal(tmp_path, journal_row(), journal_row(what))
+>       assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is False
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:975: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+executor = <mt5live.executor.LiveExecutor object at 0x000001AC5AFFF1A0>
+now = datetime.datetime(2026, 11, 30, 0, 0, 52)
+
+    def is_cold(executor, now) -> bool | None:
+        method = getattr(executor, "is_cold", None)
+        if method is None:
+>           pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E           Failed: LiveExecutor.is_cold 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:83: Failed
+_______ test_is_cold_is_never_true_when_it_cannot_be_verified[position] _______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_is_cold_is_never_true_whe0')
+what = 'position'
+
+    @pytest.mark.parametrize("what", ["position", "pending_order", "unreadable_journal"])
+    def test_is_cold_is_never_true_when_it_cannot_be_verified(tmp_path, what):
+        """【父提交上红】核实不了不算冷启动：券商查询抛错 → None；执行日志读不出按"有未决项"
+        处理 → False。两种都不等待，也不算冷启动。"""
+        broker = FakeBroker(SYMBOL)
+        if what in ("position", "pending_order"):
+            def fail(symbol=None):
+                raise DataUnavailableError("账户读不出（演练）")
+            setattr(broker, "positions" if what == "position" else "pending_orders", fail)
+            expected = None
+        else:
+            (Path(tmp_path) / f"execution-journal-{MAGIC}.jsonl").mkdir()   # 路径是个目录：读不出
+            expected = False
+>       assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is expected
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:991: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+executor = <mt5live.executor.LiveExecutor object at 0x000001AC5AFFFA40>
+now = datetime.datetime(2026, 11, 30, 0, 0, 52)
+
+    def is_cold(executor, now) -> bool | None:
+        method = getattr(executor, "is_cold", None)
+        if method is None:
+>           pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E           Failed: LiveExecutor.is_cold 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:83: Failed
+____ test_is_cold_is_never_true_when_it_cannot_be_verified[pending_order] _____
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_is_cold_is_never_true_whe1')
+what = 'pending_order'
+
+    @pytest.mark.parametrize("what", ["position", "pending_order", "unreadable_journal"])
+    def test_is_cold_is_never_true_when_it_cannot_be_verified(tmp_path, what):
+        """【父提交上红】核实不了不算冷启动：券商查询抛错 → None；执行日志读不出按"有未决项"
+        处理 → False。两种都不等待，也不算冷启动。"""
+        broker = FakeBroker(SYMBOL)
+        if what in ("position", "pending_order"):
+            def fail(symbol=None):
+                raise DataUnavailableError("账户读不出（演练）")
+            setattr(broker, "positions" if what == "position" else "pending_orders", fail)
+            expected = None
+        else:
+            (Path(tmp_path) / f"execution-journal-{MAGIC}.jsonl").mkdir()   # 路径是个目录：读不出
+            expected = False
+>       assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is expected
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:991: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+executor = <mt5live.executor.LiveExecutor object at 0x000001AC5AFFDDC0>
+now = datetime.datetime(2026, 11, 30, 0, 0, 52)
+
+    def is_cold(executor, now) -> bool | None:
+        method = getattr(executor, "is_cold", None)
+        if method is None:
+>           pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E           Failed: LiveExecutor.is_cold 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:83: Failed
+__ test_is_cold_is_never_true_when_it_cannot_be_verified[unreadable_journal] __
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_is_cold_is_never_true_whe2')
+what = 'unreadable_journal'
+
+    @pytest.mark.parametrize("what", ["position", "pending_order", "unreadable_journal"])
+    def test_is_cold_is_never_true_when_it_cannot_be_verified(tmp_path, what):
+        """【父提交上红】核实不了不算冷启动：券商查询抛错 → None；执行日志读不出按"有未决项"
+        处理 → False。两种都不等待，也不算冷启动。"""
+        broker = FakeBroker(SYMBOL)
+        if what in ("position", "pending_order"):
+            def fail(symbol=None):
+                raise DataUnavailableError("账户读不出（演练）")
+            setattr(broker, "positions" if what == "position" else "pending_orders", fail)
+            expected = None
+        else:
+            (Path(tmp_path) / f"execution-journal-{MAGIC}.jsonl").mkdir()   # 路径是个目录：读不出
+            expected = False
+>       assert is_cold(executor_for(broker, tmp_path), T(0, 0, 52)) is expected
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:991: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+executor = <mt5live.executor.LiveExecutor object at 0x000001AC5AFFF050>
+now = datetime.datetime(2026, 11, 30, 0, 0, 52)
+
+    def is_cold(executor, now) -> bool | None:
+        method = getattr(executor, "is_cold", None)
+        if method is None:
+>           pytest.fail("LiveExecutor.is_cold 不存在：T222 未实现")
+E           Failed: LiveExecutor.is_cold 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:83: Failed
+______ test_a_completed_risk_cycle_publishes_its_cycle_in_the_heartbeat _______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_a_completed_risk_cycle_pu0')
+
+    def test_a_completed_risk_cycle_publishes_its_cycle_in_the_heartbeat(tmp_path):
+        """【父提交上红】成功读取账户并完成本轮风控检查之后写的心跳带 risk_cycle_ok=True 和
+        account_checked_utc；降级轮写出来的显式为假、不带账户检查时刻。"""
+        mod, process, env = risk_process(tmp_path)
+        mod.run_one_cycle(process, FakeGateway(FakeBroker(SYMBOL)))
+        doc = risk_heartbeat(env)
+        assert doc["runner_alive"] is True and doc["component"] == "risk"
+>       assert doc["risk_cycle_ok"] is True
+               ^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'risk_cycle_ok'
+
+tests\test_t222_startup_readiness.py:1016: KeyError
+---------------------------- Captured stdout call -----------------------------
+· 2026-11-30 01:52:35 UTC [live] 心跳=missing halt=是 flatten=— 日亏触发=否
+_______ test_the_real_process_table_sees_this_process_and_its_launcher ________
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="进程表只在 Windows 上读")
+    def test_the_real_process_table_sees_this_process_and_its_launcher():
+        """【父提交上红】真的读系统进程表（进程内，不起子进程）：表里有本进程，父进程对得上；
+        本进程在自己的启动器的树里；登记的启动时刻对不上就不在。"""
+>       startup = startup_module()
+                  ^^^^^^^^^^^^^^^^
+
+tests\test_t222_startup_readiness.py:1116: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def startup_module():
+        """mt5live.startup。父提交上没有这个模块：用到它的用例在那里本来就该红。"""
+        module = sys.modules.get("mt5live.startup")
+        if module is None:
+            if importlib.util.find_spec("mt5live.startup") is None:
+>               pytest.fail("mt5live.startup 不存在：T222 未实现")
+E               Failed: mt5live.startup 不存在：T222 未实现
+
+tests\test_t222_startup_readiness.py:75: Failed
+___________ test_wait_lines_are_timestamped_runner_lines[released] ____________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_wait_lines_are_timestampe0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001AC5AF63590>
+capsys = <_pytest.capture.CaptureFixture object at 0x000001AC5AF63740>
+run = 'released'
+
+    @pytest.mark.parametrize("run", ["released", "expired"])
+    def test_wait_lines_are_timestamped_runner_lines(tmp_path, monkeypatch, capsys, run):
+        """【父提交上红】等待开始、放行、到期的日志行和现有的行同一个格式（[ISO 时刻] 文本）；
+        不带 demo_check 会当成决策、启动、异常、退出的记号；不发告警。"""
+        env = make_env(tmp_path)
+        broker = FakeBroker(SYMBOL)
+        world = World(env=env, broker=broker, start=T(0, 0, 52), stop_at=T(0, 2, 30))
+        use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+        if run == "released":
+            world.at(T(0, 1, 0), World.risk_cycle)
+        assert run_runner(monkeypatch, world, env) == 0
+        out = capsys.readouterr().out
+        lines = [ln for ln in out.splitlines()
+                 if WAIT_BEGIN in ln or WAIT_RELEASED in ln or WAIT_EXPIRED in ln]
+>       assert len(lines) == 2 and WAIT_BEGIN in lines[0]
+E       assert (0 == 2)
+E        +  where 0 = len([])
+
+tests\test_t222_startup_readiness.py:1151: AssertionError
+____________ test_wait_lines_are_timestamped_runner_lines[expired] ____________
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_wait_lines_are_timestampe1')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001AC5AF62B40>
+capsys = <_pytest.capture.CaptureFixture object at 0x000001AC5AF62B70>
+run = 'expired'
+
+    @pytest.mark.parametrize("run", ["released", "expired"])
+    def test_wait_lines_are_timestamped_runner_lines(tmp_path, monkeypatch, capsys, run):
+        """【父提交上红】等待开始、放行、到期的日志行和现有的行同一个格式（[ISO 时刻] 文本）；
+        不带 demo_check 会当成决策、启动、异常、退出的记号；不发告警。"""
+        env = make_env(tmp_path)
+        broker = FakeBroker(SYMBOL)
+        world = World(env=env, broker=broker, start=T(0, 0, 52), stop_at=T(0, 2, 30))
+        use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+        if run == "released":
+            world.at(T(0, 1, 0), World.risk_cycle)
+        assert run_runner(monkeypatch, world, env) == 0
+        out = capsys.readouterr().out
+        lines = [ln for ln in out.splitlines()
+                 if WAIT_BEGIN in ln or WAIT_RELEASED in ln or WAIT_EXPIRED in ln]
+>       assert len(lines) == 2 and WAIT_BEGIN in lines[0]
+E       assert (0 == 2)
+E        +  where 0 = len([])
+
+tests\test_t222_startup_readiness.py:1151: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_gives_up_after_60s_and_takes_the_old_path_once
+FAILED tests/test_t222_startup_readiness.py::test_degraded_risk_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_degraded_risk_heartbeats_until_the_first_good_cycle_releases
+FAILED tests/test_t222_startup_readiness.py::test_old_instance_heartbeats_do_not_release_the_wait
+FAILED tests/test_t222_startup_readiness.py::test_wait_that_crosses_a_grid_boundary_decides_the_current_grid
+FAILED tests/test_t222_startup_readiness.py::test_flatten_command_is_consumed_while_waiting
+FAILED tests/test_t222_startup_readiness.py::test_paper_runner_waits_too_and_opens_in_the_paper_book
+FAILED tests/test_t222_startup_readiness.py::test_a_settled_execution_journal_is_still_a_cold_start
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5168\u90e8\u6210\u7acb]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u7f3a\u5931]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u8bfb\u4e0d\u51fa]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u8fc7\u671f]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u98ce\u63a7\u5fc3\u8df3\u6765\u81ea\u672a\u6765]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u98ce\u63a7\u81ea\u62a5\u505c\u6b62]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5fc3\u8df3\u4e0d\u5e26\u672c\u8f6e\u5b57\u6bb5]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u672c\u8f6e\u5b57\u6bb5\u663e\u5f0f\u4e3a\u5047]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u672c\u8f6e\u5b57\u6bb5\u662f\u5b57\u7b26\u4e32]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u7f3a\u8d26\u6237\u68c0\u67e5\u65f6\u523b]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65f6\u523b\u8bfb\u4e0d\u51fa]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65e9\u4e8e\u542f\u52a8 3 \u79d2]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u8d26\u6237\u68c0\u67e5\u65e9\u4e8e\u542f\u52a8\u6070\u597d 2 \u79d2\uff08\u5bb9\u5dee\u5185\uff09]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u767b\u8bb0\u7f3a\u5931]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u767b\u8bb0\u635f\u574f]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u767b\u8bb0\u91cc\u6ca1\u6709\u98ce\u63a7\u9879]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5fc3\u8df3\u7684 SHA \u548c\u767b\u8bb0\u4e0d\u4e00\u81f4]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u672c\u8fd0\u884c\u5668\u767b\u8bb0\u9879\u7684 SHA \u4e0d\u4e00\u81f4]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u767b\u8bb0\u91cc\u6ca1\u6709\u672c\u8fd0\u884c\u5668\u7684\u9879]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[PaperSoak \u767b\u8bb0 SHA \u4e3a\u7a7a\uff1a\u4e0d\u8981\u6c42]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5199\u5fc3\u8df3\u7684 pid \u4e0d\u5728\u767b\u8bb0\u7684\u98ce\u63a7\u8fdb\u7a0b\u6811\u91cc]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5fc3\u8df3\u6ca1\u6709 pid]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u5fc3\u8df3\u7684 pid \u4e0d\u662f\u6574\u6570]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u8fdb\u7a0b\u8868\u8bfb\u4e0d\u51fa]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u767b\u8bb0\u7684\u542f\u52a8\u5668\u5df2\u4e0d\u5728]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[\u542f\u52a8\u5668\u7684 PID \u5df2\u88ab\u590d\u7528]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_requires_every_condition[PID \u590d\u7528\u7559\u4e0b\u7684\u65e7\u7236\u94fe\u63a5\u4e0d\u7b97\u5b50\u8fdb\u7a0b]
+FAILED tests/test_t222_startup_readiness.py::test_risk_ready_accepts_the_launcher_itself_and_deep_descendants
+FAILED tests/test_t222_startup_readiness.py::test_pid_in_tree_is_a_pure_function_of_the_table
+FAILED tests/test_t222_startup_readiness.py::test_start_time_tolerance_is_the_supervisor_s_log_age_tolerance
+FAILED tests/test_t222_startup_readiness.py::test_wait_logs_begin_release_and_expiry_once_each
+FAILED tests/test_t222_startup_readiness.py::test_wait_start_line_is_written_even_when_risk_is_already_ready
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_true_when_flat_and_settled
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_ignores_other_magics_positions
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[position]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[pending_order]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[pending]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[sent]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[unknown]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_false_with_anything_to_recover[torn]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_never_true_when_it_cannot_be_verified[position]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_never_true_when_it_cannot_be_verified[pending_order]
+FAILED tests/test_t222_startup_readiness.py::test_is_cold_is_never_true_when_it_cannot_be_verified[unreadable_journal]
+FAILED tests/test_t222_startup_readiness.py::test_a_completed_risk_cycle_publishes_its_cycle_in_the_heartbeat
+FAILED tests/test_t222_startup_readiness.py::test_the_real_process_table_sees_this_process_and_its_launcher
+FAILED tests/test_t222_startup_readiness.py::test_wait_lines_are_timestamped_runner_lines[released]
+FAILED tests/test_t222_startup_readiness.py::test_wait_lines_are_timestamped_runner_lines[expired]
+56 failed, 6 passed in 29.15s

@@ -1,0 +1,9 @@
+# T222 闭环提交的分支上通过（主会话代跑，2026-11-30 09:09 UTC，在未提交的工作树上）
+# 命令：python -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider --tb=short
+........................................................................ [ 93%]
+.....                                                                    [100%]
+77 passed in 52.13s
+
+# 命令：python -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider --tb=short
+.....................................                                    [100%]
+37 passed in 93.88s (0:01:33)

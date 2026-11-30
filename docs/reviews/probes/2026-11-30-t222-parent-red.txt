@@ -1,0 +1,54 @@
+T222 父提交红测存档（D118）
+============================
+日期：2026-11-30
+被测代码：main 0387a1f9a3f804e9c456f93428acb6e230dd3fe1——在系统临时目录里单独检出的一个游离工作树（用完即删），HEAD 就是它；
+scripts/live_runner.py、scripts/risk_process.py、scripts/demo_run.ps1、src/mt5live/executor.py、src/mt5live/monitor.py、src/mt5live/gate.py 的 blob 与 0387a1f 逐个核对相同，src/mt5live/startup.py 不存在；git status --short 只有 ?? tests/test_t222_startup_readiness.py——那是本分支最终版的测试文件原样拷入（sha256 332aaec3…e45c），别的什么都没有。
+环境：Windows，Python 3.12.10，环境变量 PYTHONUTF8=1，解释器是主工作区的 .venv（本机路径略去）；
+一次只跑一个 pytest 进程，每次只给一个文件名；-B 不写字节码，-p no:cacheprovider 不写缓存。
+
+被测的是父提交的代码（除下面这一个测试文件外，检出里没有任何改动）：把本分支的最终版测试文件
+原样拷进去再跑。
+
+命令（在检出根目录；<venv> 是那个 .venv）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py::test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed -q -p no:cacheprovider
+
+结果：1 failed in 5.30s。失败的那一条断言是「00:00 的网格点在风控就绪之前就被消费了」
+（tests\test_t222_startup_readiness.py 第 318 行：_last_close 是 00:00，不是 None）。
+这是裁决第 1 节第 4 条要求的父提交红测：父提交上运行器第一轮就 decide()，00:00 的决策被风控
+闸门拒掉并且算作已处置。下面是 pytest 的输出原样，只把 pytest 临时目录的本机路径换了写法。
+
+----------------------------------------------------------------------
+F                                                                        [100%]
+================================== FAILURES ===================================
+_____ test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed ______
+
+tmp_path = WindowsPath('<pytest 临时目录>/test_cold_runner_waits_for_ris0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002204CA44260>
+capsys = <_pytest.capture.CaptureFixture object at 0x000002204CA46A80>
+
+    def test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed(
+            tmp_path, monkeypatch, capsys):
+        """【父提交上红】00:00:52 有开仓信号、独立风控尚未就绪；00:01:00 风控完成一轮有效检查。
+        等待期间运行器已经写了心跳、零笔订单请求、00:00 的网格点没有被消费；之后同一个网格
+        恰好一笔开仓请求；重启运行器之后仍然只有这一笔。"""
+        env = make_env(tmp_path)
+        broker = FakeBroker(SYMBOL)
+        world = World(env=env, broker=broker, start=T(0, 0, 52), stop_at=T(0, 3, 0))
+        use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+        world.at(T(0, 0, 59), World.snapshot)     # 四个等待轮之后、风控就绪之前
+        world.at(T(0, 1, 0), World.risk_cycle)
+        rc = run_runner(monkeypatch, world, env)
+        out = capsys.readouterr().out
+        assert rc == 0
+    
+        # ① 等待期间（00:00:52–00:00:58 四轮）。父提交上运行器第一轮就 decide()，这里
+        #    _last_close 已经是 00:00——D118 要的就是这一条红。
+        first = world.snapshots[0]
+>       assert first["last_close"] is None, "00:00 的网格点在风控就绪之前就被消费了"
+E       AssertionError: 00:00 的网格点在风控就绪之前就被消费了
+E       assert datetime.datetime(2026, 11, 30, 0, 0) is None
+
+tests\test_t222_startup_readiness.py:318: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_t222_startup_readiness.py::test_cold_runner_waits_for_risk_and_the_first_grid_is_not_consumed
+1 failed in 5.30s

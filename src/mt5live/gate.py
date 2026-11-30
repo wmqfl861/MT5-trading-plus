@@ -248,20 +248,29 @@ class RiskGate:
     平仓不经本闸门（执行器语义）；加仓/开仓/反手的开仓腿都必须过
     check_open，拒绝 → 不下单、原因回传执行器写心跳 last_error 与
     alerts.log（ALERT_RISK_REJECT）。
+
+    T222（评审 R2）：可选的**附加判活**（extra_health，缺省 None——闸门原有的判活
+    逻辑不变，只看风控心跳的存活和时间）。给了的话，它在原有判活之后、读账户之前再问
+    一次：返回 None 照常，返回一句原因就按"独立监控不可用"拒——同一条 RISK_HEALTH 告警、
+    同一个 risk_health 前缀，执行器那边照旧是 risk_rejected 加 RISK_REJECT。冷启动等到
+    期的运行器把 mt5live.startup 的 risk_ready 挂在这里：原来的判活认"心跳新鲜"，可等
+    终端、断线降级的轮次和上一个实例写的心跳也新鲜，按裁决这些不能放行。
     """
 
     def __init__(self, process: RiskProcess, *, account, market,
                  specs_path: str, live_dir: str,
                  spread_model: SpreadModel | None = None,
                  session_policy: SessionPolicy | None = None,
-                 clock=None):
+                 clock=None, extra_health=None):
         """
         - process：RiskProcess（halt/killSwitch 文件级裁决 + 纯函数规则）；
         - account / market：mt5gw 的 AccountService / MarketData（测试注入
           同签名替身）；
         - specs_path：data/specs/latest.json（合约大小与 vol 三元组）；
         - spread_model：点差模型（None = 不做点差闸门）；
-        - session_policy：点差闸门倍数来源（缺省用风控进程已加载的策略）。
+        - session_policy：点差闸门倍数来源（缺省用风控进程已加载的策略）；
+        - extra_health：附加判活，``now -> str | None``（None = 放行，否则是没就绪的
+          原因）；缺省没有，见类 docstring。之后也可以用 set_extra_health 挂上或摘掉。
         """
         self._process = process
         self._account = account
@@ -278,6 +287,16 @@ class RiskGate:
                                  if self._session_policy is not None else 0)
         self._clock = clock or (lambda: datetime.now(timezone.utc)
                                 .replace(tzinfo=None))
+        self._extra_health = extra_health
+
+    @property
+    def extra_health(self):
+        """挂在闸门上的附加判活（None = 没有）。"""
+        return self._extra_health
+
+    def set_extra_health(self, check) -> None:
+        """挂上（``now -> str | None``）或摘掉（None）附加判活。"""
+        self._extra_health = check
 
     def check_open(self, symbol: str, side: str, lots: float, magic: int,
                    now: datetime | None = None) -> RiskDecision:
@@ -300,6 +319,13 @@ class RiskGate:
             reason = f"risk_health: {health.reason}; independent monitor unavailable"
             append_alert(self._live_dir, "RISK_HEALTH", reason, n)
             return RiskDecision(False, reason)
+        # T222（评审 R2）：附加判活同样在读账户之前。缺省没有，上面那几行就是原来的全部。
+        if self._extra_health is not None:
+            extra = self._extra_health(n)
+            if extra:
+                reason = f"risk_health: {extra}; independent monitor unavailable"
+                append_alert(self._live_dir, "RISK_HEALTH", reason, n)
+                return RiskDecision(False, reason)
 
         # 1) 组装 RiskState（各来源缺数据 → 检查器 missing_data 拒单）。
         #    R7/N-C2 一致快照：账户提供 snapshot()（paper 目录聚合视图

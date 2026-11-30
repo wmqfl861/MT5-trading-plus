@@ -41,6 +41,16 @@
   开仓/加仓腿先过 RiskGate.check_open（拒绝 → 不下单，原因写心跳
   last_error 与 alerts.log），平仓不受限；每次执行后写
   expected-<magic>.json（对账进程读全部）。
+- 启动等待（T222）：全新启动的常驻运行器（本 magic 零持仓、零挂单，执行日志里没有
+  待恢复的未决项）在第一次 decide() 之前等独立风控完成一轮账户检查，上限 60 秒
+  （单调钟）。等待期间每轮照常 executor.poll(None)（执行日志恢复、全平指令、持仓
+  同步、纸面 SL/TP 都在）、写心跳，一个网格点也不消费；就绪后按当时的网格和报价
+  决策，不追补等待期间越过的网格。到期仍未就绪：不再等，网格点照常评估，但独立风控
+  就绪之前开仓腿一律被风控闸门拒（RISK_HEALTH、RISK_REJECT，只消费一次），平仓不受
+  影响。放行的四条见 mt5live.startup。已有仓位、挂单或未决执行的按恢复路径走，不等待；
+  --once 不等待。全新常驻运行器应由部署入口启动：没有登记（instances.json 读不到）
+  的手工运行器等满 60 秒之后，每个需要开仓的新决策都被拒，直到条件成立——这种拒单是
+  发送前的闸门拒绝，不增加券商拒单计数、不会"连续三次后自动暂停"；处置见手册 §6.8。
 - 单实例（H-05 + H2-01/1C）：会下单的模式启动即取进程锁（内核字节锁，
   崩溃自动释放），第二份运行器拿不到锁拒绝启动（rc=3，首道拒绝不连
   网关）。实跑锁按**身份** sha256(server|login|magic)[:16] 落 OS 状态目录
@@ -99,6 +109,7 @@ from mt5live.gate import LiveSizer, RiskGate, load_contract_sizes  # noqa: E402
 from mt5live.paper import PAPER_STATE_DIR_RELPATH, PAPER_STATE_RELPATH, \
     BarQuoteMarket, PaperAccountView, PaperBroker, paper_state_path  # noqa: E402 （T34 影子券商）
 from mt5live.riskproc import RiskConfigError, RiskProcess, load_risk_config  # noqa: E402
+from mt5live.startup import StartupWait  # noqa: E402 （T222 冷启动等待）
 from mt5live.terminal_guard import AlgoTradingWatch, wait_for_gateway  # noqa: E402 （T209）
 from mt5live.runner import (  # noqa: E402
     ALERT_ROLLOVER_GAP_SKIP,
@@ -725,6 +736,8 @@ def main(argv=None) -> int:
 
 
 def _run(args, cfg: LiveConfig, strategy) -> int:
+    # T222：本运行器的启动时刻——冷启动放行要求风控的那一轮账户检查不早于它
+    started_at = now_utc()
     if args.offline and not args.dry_run:
         print("× --offline 只能配合 --dry-run 使用（实盘必须有终端行情源）")
         return 2
@@ -997,6 +1010,21 @@ def _run(args, cfg: LiveConfig, strategy) -> int:
     algo = (AlgoTradingWatch(gw, live_dir)
             if gw is not None and not args.paper and not args.dry_run and not args.offline
             else None)
+    # T222：全新启动（本 magic 零持仓、零挂单，执行日志里没有待恢复的未决项）的常驻
+    # 运行器，在第一次 decide() 之前有界地等独立风控完成一轮账户检查（上限 60 秒，
+    # 单调钟）。等的是每个决策轮的开头（StartupWait.blocking），等待期间不调 decide()
+    # ——decide() 一产出决策就把网格点消费掉了，闸门拦不住。已有仓位、挂单或未决执行
+    # 的不等待；核实不了账户也不算冷启动；--once 不是常驻运行器，不等待。
+    startup_wait = None
+    if args.loop and executor is not None and executor.is_cold(now_utc()):
+        startup_wait = StartupWait(live_dir=live_dir, magic=cfg.magic,
+                                   started_at=started_at)
+        # T222（评审 R2）：到期结束的只是"不消费网格点的等待"，不是对独立风控的要求。
+        # 把 risk_ready 挂到风控闸门的附加判活上：到期之后、独立风控就绪之前，开仓腿
+        # 照旧被闸门按"独立监控不可用"拒（RISK_HEALTH、RISK_REJECT），平仓不受影响；
+        # 就绪的那一刻 StartupWait 自己把它摘掉。
+        if executor.gate is not None:
+            startup_wait.attach(executor.gate)
     try:
         skips_logged = runner.market_closed_skips
         # T220：同一进程里同一缺口网格只记一次。运行器本身只消费一个网格点
@@ -1023,6 +1051,14 @@ def _run(args, cfg: LiveConfig, strategy) -> int:
             try:
                 if algo is not None and not algo.allowed(now):
                     algo_blocked = True     # T209：终端不允许算法交易——本轮不决策、不开仓
+                elif startup_wait is not None and startup_wait.blocking(
+                        now, lambda text: print(f"[{now.isoformat()}] {text}",
+                                                flush=True)):
+                    # T222：冷启动等待期间不调用 decide()——一个网格点也不消费。执行器
+                    # 的无决策轮和这一轮的心跳照常（见下）。放行或到期的那一轮照常决策；
+                    # 到期之后 blocking() 一直是 False，但每轮仍调它：独立风控就绪了它
+                    # 才摘掉闸门上的附加判活（评审 R2）。
+                    decision = None
                 else:
                     decision = runner.decide()
             except MarketClosedError:

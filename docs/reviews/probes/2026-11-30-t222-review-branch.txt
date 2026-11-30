@@ -1,0 +1,30 @@
+T222 独立评审：被评审的工作树（分支 t222-startup-readiness，提交 3303b29）上的运行
+============================
+日期：2026-11-30
+被测代码：分支 t222-startup-readiness 的工作树 <工作树>，HEAD 是 3303b29（3303b294590a41a0229be1d890930a6de36625e9），
+每次运行之前和之后 git status --short 都是空的。
+环境：Windows 10.0.22624 x64，Python 3.12，环境变量 PYTHONUTF8=1；解释器是 <工作区>\.venv\Scripts\python.exe（只执行，未改动）；
+-B 不写字节码，-p no:cacheprovider 不写缓存；一次只跑一个进程，串行。
+
+一、和反事实同一条命令（02:23:33–02:24:01 UTC）
+
+命令（在 <工作树> 根目录）：
+  <工作区>\.venv\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider --tb=short
+
+..............................................................           [100%]
+62 passed in 26.13s
+
+二、主会话点名的其余文件（同一条命令的形式，每个文件单独一个进程，串行；每行抄的是该次运行 pytest 的最后一行）
+  tests/test_demo_run_ps1.py → 35 passed in 88.42s (0:01:28)（02:42:31–02:44:01 UTC）
+  tests/test_t141_disconnect.py → 15 passed in 3.92s
+  tests/test_t209_terminal_guard.py → 36 passed, 1 deselected in 8.77s（另加 -k "not test_the_real_terminal_package_cannot_be_loaded_by_a_test"）
+  tests/test_t220_gap_skip.py → 48 passed in 40.84s
+  tests/test_t140_rejection.py → 9 passed in 3.19s
+  tests/test_t183_presend_unavailable.py → 8 passed in 2.77s
+  tests/test_mt5live_riskproc.py → 61 passed in 2.85s
+  tests/test_mt5live_monitor.py → 16 passed in 2.01s
+
+  合计 290 通过、0 失败、1 条排除（排除的原因见评审记录"执行过的命令"一节）。tests/test_repo_hygiene.py 是在评审记录
+  git add 之后、提交之前跑的，结果记在评审记录里。
+
+三、ruff 0.17.6（系统临时目录里已有的 ruff.exe，check --no-cache，只查提交改动的 15 个 .py 文件）：All checks passed!
