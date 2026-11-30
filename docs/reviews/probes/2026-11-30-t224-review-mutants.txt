@@ -1,0 +1,223 @@
+** T224 独立评审：15 处变异（原始输出，脱敏）
+====================================================
+日期：2026-11-30（13:18–13:34 UTC 之间逐个跑，每处一个 pytest 进程，串行）
+被变异的代码：2348afb 的一棵游离临时工作树里的 scripts/demo_run.ps1（评审者用 git worktree add 建，用完删除）。
+每处变异只改 scripts/demo_run.ps1（替换的原文都要求恰好出现一次），跑完 git checkout 还原；还原后
+git status --short 都是 0 行。
+命令（在变异工作树根目录；<选择> 见每段第一行）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -k "<选择>" -q -p no:cacheprovider --tb=no -rf
+M06 的两份补充（M06b、M06-detail）用 --tb=short，为的是看红在哪一条断言上。它们在下面没有 === 行：
+M06 那一段之后先是 M06b（同 M06，但拒绝时照原样打印"未启动任何进程"那两行；-k t224 and formal_start），
+再是 M06-detail（M06 的原变异；-k formal_start and Demo，因为关键字按模块名也命中 demo，PaperSoak 那一条也跑了）。
+环境变量 PYTHONUTF8=1、PYTHONDONTWRITEBYTECODE=1。
+说明：-k 的关键字也按模块名匹配，test_demo_run_ps1 里含 demo，所以 "Demo" 这样的关键字对整个文件都成立；
+"published"、"tracked" 也命中 test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one 和
+test_t224_precheck_refuses_…_published_one、…untracked_…，实际选中的条数比字面意思多。
+脱敏：本机路径换成占位符，行尾统一成 LF；其余原样。
+
+----- 以下为各次运行的输出原样（按变异编号） -----
+
+=== M01 M01 | 第 6 步不再调用身份核对 | -k t224 and formal_start or t224 and published or t224 and tracked or t224 and precheck_refuses
+start 2026-11-30T13:26:36Z
+FFFFFFFFFFF                                                              [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[risk-demo.toml-PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[risk-demo.toml-Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-copy-PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-copy-Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-demo-PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-demo-Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_published_risk_config_passes_and_its_sha256_is_printed
+FAILED tests/test_demo_run_ps1.py::test_t224_tracked_risk_config_is_compared_with_the_head_blob
+FAILED tests/test_demo_run_ps1.py::test_t224_risk_config_untracked_at_head_is_refused
+11 failed, 43 deselected in 47.92s
+rc=1
+end 2026-11-30T13:27:25Z
+=== M02 M02 | 去掉路径判等（只比内容） | -k t224 and precheck_refuses
+start 2026-11-30T13:20:23Z
+FFFFFF                                                                   [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[risk-demo.toml-PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[risk-demo.toml-Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-copy-PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-copy-Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-demo-PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-demo-Demo]
+6 failed, 48 deselected in 23.92s
+rc=1
+end 2026-11-30T13:20:48Z
+=== M03 M03 | 去掉内容核对（只比路径） | -k t224 and tracked
+start 2026-11-30T13:19:10Z
+F.                                                                       [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t224_tracked_risk_config_is_compared_with_the_head_blob
+1 failed, 1 passed, 52 deselected in 10.70s
+rc=1
+end 2026-11-30T13:19:22Z
+=== M04 M04 | 行尾宽松：混合行尾、裸 CR 也还原 | -k t224 and tracked
+start 2026-11-30T13:20:49Z
+F.                                                                       [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t224_tracked_risk_config_is_compared_with_the_head_blob
+1 failed, 1 passed, 52 deselected in 19.82s
+rc=1
+end 2026-11-30T13:21:10Z
+=== M05 M05 | LF 候选不再要求合法 UTF-8、无 NUL | -k t224 and tracked
+start 2026-11-30T13:19:22Z
+..                                                                       [100%]
+2 passed, 52 deselected in 32.05s
+rc=0
+end 2026-11-30T13:19:56Z
+=== M06 M06 | 身份核对挪到 Demo 保险丝之后（仍然拒绝） | -k t224 and formal_start
+start 2026-11-30T13:22:40Z
+FF                                                                       [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[PaperSoak]
+2 failed, 52 deselected in 9.36s
+rc=1
+end 2026-11-30T13:22:51Z
+F.                                                                       [100%]
+================================== FAILURES ===================================
+_ test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[Demo] _
+tests\test_demo_run_ps1.py:1130: in test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one
+    assert queries == [], "拒绝之前连了网关"
+E   AssertionError: 拒绝之前连了网关
+E   assert [{'event': 's...l': 'XAUUSD'}] == []
+E     
+E     Left contains 2 more items, first extra item: {'event': 'state'}
+E     Use -v to get more diff
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[Demo]
+1 failed, 1 passed, 52 deselected in 7.84s
+FF                                                                       [100%]
+================================== FAILURES ===================================
+_ test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[Demo] _
+tests\test_demo_run_ps1.py:1129: in test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one
+    assert "未启动任何进程" in flat(out), out
+E   AssertionError: == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E     st_t224_formal_start_refuses0\gateway.json
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_formal_start_re
+E     fuses0\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_formal_start_ref
+E     uses0\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_formal_start_refu
+E     ses0\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<变异工作树>\config\sessions.toml
+E       [OK] 风控配置存在：config/risk-demo.toml
+E       [OK] 磁盘剩余 71.57 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_formal_start_refuses0\configs 
+E     有 1 个 .toml
+E       [OK] 配置解析器存在：scripts/config_check.py
+E       [OK] strategy.toml magic=902601 symbol=XAUUSD timeframe=M15
+E       [OK] strategy.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E     
+E     == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E     OK 网关连通；账户 1（trade_mode=0 模拟盘，USD 余额 0.0 服务器 fake）
+E     OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E       [X]  风控配置身份核对未通过（risk-config-identity path）：-RiskConfig 必须就是部署树里的 config/risk.toml——收到 
+E     '<变异工作树>\config\risk-demo.toml'，应是 
+E     '<变异工作树>\config\risk.toml'。risk-demo.toml（日亏限额 0.5 
+E     美元，只用于全平演练）和树外的副本都不能拿来启动：正式的那一份日亏限额 500 美元，换成 0.5 美元的会在首轮触发 halt 和全平（O21-7）。拒绝启动，不启动任何进程。
+E     
+E   assert '未启动任何进程' in "== 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==  [OK] Python 解释器可用：<本机用户目录>\<工作区>...oml'。risk-demo.toml（日亏限额 0.5 美元，只用于全平演练）和树外的副本都不能拿来启动：正式的那一份日亏限额 500 美元，换成 0.5 美元的会在首轮触发 halt 和全平（O21-7）。拒绝启动，不启动任何进程。"
+E    +  where "== 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==  [OK] Python 解释器可用：<本机用户目录>\<工作区>...oml'。risk-demo.toml（日亏限额 0.5 美元，只用于全平演练）和树外的副本都不能拿来启动：正式的那一份日亏限额 500 美元，换成 0.5 美元的会在首轮触发 halt 和全平（O21-7）。拒绝启动，不启动任何进程。" = flat("== 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==\r\n  [OK] Python \r\n解释器可用：<本机用户目录>\<工作区>...k-demo.toml（日亏限额 0.5 \r\n美元，只用于全平演练）和树外的副本都不能拿来启动：正式的那一份日亏限额 500 美元，换成 0.5 美元的会在首轮触发 halt 和全平（O21-7）。拒绝启动，不启动任何进程。\r\n")
+_ test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[PaperSoak] _
+tests\test_demo_run_ps1.py:1129: in test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one
+    assert "未启动任何进程" in flat(out), out
+E   AssertionError: == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_formal_start_re
+E     fuses1\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_formal_start_ref
+E     uses1\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_formal_start_refu
+E     ses1\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<变异工作树>\config\sessions.toml
+E       [OK] 风控配置存在：config/risk-demo.toml
+E       [OK] 磁盘剩余 71.37 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_formal_start_refuses1\configs 
+E     有 1 个 .toml
+E       [OK] 配置解析器存在：scripts/config_check.py
+E       [OK] strategy.toml magic=902601 symbol=XAUUSD timeframe=M15
+E       [X]  风控配置身份核对未通过（risk-config-identity path）：-RiskConfig 必须就是部署树里的 config/risk.toml——收到 
+E     '<变异工作树>\config\risk-demo.toml'，应是 
+E     '<变异工作树>\config\risk.toml'。risk-demo.toml（日亏限额 0.5 
+E     美元，只用于全平演练）和树外的副本都不能拿来启动：正式的那一份日亏限额 500 美元，换成 0.5 美元的会在首轮触发 halt 和全平（O21-7）。拒绝启动，不启动任何进程。
+E     
+E   assert '未启动任何进程' in "== 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==  [OK] Python 解释器可用：<本机用户目录>\<工作区>...oml'。risk-demo.toml（日亏限额 0.5 美元，只用于全平演练）和树外的副本都不能拿来启动：正式的那一份日亏限额 500 美元，换成 0.5 美元的会在首轮触发 halt 和全平（O21-7）。拒绝启动，不启动任何进程。"
+E    +  where "== 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==  [OK] Python 解释器可用：<本机用户目录>\<工作区>...oml'。risk-demo.toml（日亏限额 0.5 美元，只用于全平演练）和树外的副本都不能拿来启动：正式的那一份日亏限额 500 美元，换成 0.5 美元的会在首轮触发 halt 和全平（O21-7）。拒绝启动，不启动任何进程。" = flat("== 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==\r\n  [OK] Python \r\n解释器可用：<本机用户目录>\<工作区>...k-demo.toml（日亏限额 0.5 \r\n美元，只用于全平演练）和树外的副本都不能拿来启动：正式的那一份日亏限额 500 美元，换成 0.5 美元的会在首轮触发 halt 和全平（O21-7）。拒绝启动，不启动任何进程。\r\n")
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[PaperSoak]
+2 failed, 52 deselected in 8.58s
+=== M07 M07 | Demo 查价的品种换回正则 | -k t224 and demo_start or t224 and paper_soak_takes
+start 2026-11-30T13:22:52Z
+F.                                                                       [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t224_demo_start_queries_the_parsed_symbol_and_registers_the_parsed_magic
+1 failed, 1 passed, 52 deselected in 17.31s
+rc=1
+end 2026-11-30T13:23:10Z
+=== M08 M08 | 起运行器时的 magic 换回正则 | -k t224 and demo_start or t224 and paper_soak_takes
+start 2026-11-30T13:23:11Z
+FF                                                                       [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t224_demo_start_queries_the_parsed_symbol_and_registers_the_parsed_magic
+FAILED tests/test_demo_run_ps1.py::test_t224_paper_soak_takes_magic_and_symbol_from_the_parser_too
+2 failed, 52 deselected in 100.70s (0:01:40)
+rc=1
+end 2026-11-30T13:24:53Z
+=== M09 M09 | 装载不了的配置不拒绝，只是跳过 | -k t224 and refuses_a_config_the_runner_cannot_load
+start 2026-11-30T13:22:18Z
+FF                                                                       [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t224_paper_soak_refuses_a_config_the_runner_cannot_load[toml_syntax]
+FAILED tests/test_demo_run_ps1.py::test_t224_paper_soak_refuses_a_config_the_runner_cannot_load[invalid_config]
+2 failed, 52 deselected in 6.33s
+rc=1
+end 2026-11-30T13:22:26Z
+=== M11 M11 | 身份核对失败不记入失败项 | -k t224 and formal_start or t224 and precheck_refuses
+start 2026-11-30T13:25:58Z
+FFFFFFFF                                                                 [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[risk-demo.toml-PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[risk-demo.toml-Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-copy-PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-copy-Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-demo-PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-demo-Demo]
+8 failed, 46 deselected in 35.69s
+rc=1
+end 2026-11-30T13:26:35Z
+=== M14 M14 | 路径判等区分大小写 | -k t224 or test_t52_config_check
+start 2026-11-30T13:27:37Z
+...................                                                      [100%]
+19 passed, 35 deselected in 91.63s (0:01:31)
+rc=0
+end 2026-11-30T13:29:10Z
+=== M15 M15 | 路径不做规范化（直接比字符串） | -k t224 or test_t52_config_check
+start 2026-11-30T13:29:10Z
+...................                                                      [100%]
+19 passed, 35 deselected in 92.88s (0:01:32)
+rc=0
+end 2026-11-30T13:30:45Z
+=== M16 M16 | 不认 CRLF 还原（只认逐字节相同） | -k t224 and tracked or t224 and published
+start 2026-11-30T13:21:11Z
+........FF.                                                              [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t224_published_risk_config_passes_and_its_sha256_is_printed
+FAILED tests/test_demo_run_ps1.py::test_t224_tracked_risk_config_is_compared_with_the_head_blob
+2 failed, 9 passed, 43 deselected in 64.94s (0:01:04)
+rc=1
+end 2026-11-30T13:22:17Z

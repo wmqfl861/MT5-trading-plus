@@ -20,6 +20,10 @@
   登记表当前核验存活的项；
 - C-1 run-manifest：<DataDir>/live/run-manifest.json 读失败/JSON 损坏
   fail-closed 拒绝；启动/恢复重启在锁内追加 runs（kind=start|restart）。
+- T224（统一配置身份）：启动器不再用正则读 TOML——magic、symbol 只取
+  scripts/config_check.py 的真实解析结果，查重、查价、角色参数、登记、
+  就绪核对共用；启动前核对风控配置的身份（-RiskConfig 就是部署树的
+  config/risk.toml，内容和 HEAD 跟踪的那一份一致），不对就零角色退出。
 
 不在测试里跑的路径（会连接终端或启动真实进程）：Demo 模式不带
 -SkipGatewayCheck 的网关预检（真终端只读 dry 检查）、任何真实运行器/
@@ -27,6 +31,9 @@
 PYTHONPATH 放进 demo_run.ps1 起的每个 python，三个入口脚本一被执行就换成
 "每秒写自己角色的心跳、别的不做"的替身——真解释器、真 argv、真的
 Start-Process/登记/manifest 追加，不连任何终端、不产生任何交易路径副作用。
+T224 加了假网关（同一个目录的 _t224_fake_gateway.py）：Demo 模式的 DEMO 保险丝/
+网关预检拿到的 mt5gw 是替身，于是 Demo 的完整启动分支也能离线走——报价查了哪个
+品种记在文件里。
 """
 from __future__ import annotations
 
@@ -59,7 +66,9 @@ MAGIC_B = 902602
 # LiveConfig 成功装载、只输在手数口径上——否则拒绝原因不对号）。
 _STRATEGY = "mt5quant.backtest.reference:MaCrossATR"
 
-CONFIG_VOLUME_001 = f'''# Demo 模式测试配置
+# 装载不了的配置（缺 strategy 和 lookback_bars——LiveConfig 报 invalid_config）。
+# T224 起两种模式都在启动前经真解析器解析每个配置，它在哪儿都过不了。
+CONFIG_NOT_LOADABLE = f'''# Demo 模式测试配置
 symbol = "XAUUSD"
 timeframe = "M15"
 magic = {MAGIC}
@@ -130,8 +139,21 @@ volume_lots = 0.01
 broken = [1, 2
 '''
 
+# T224：合法 TOML，LiveConfig 装载得出 902501 和 XAUUSD；启动器过去的正则把 magic 读成 902
+# （下划线分隔符处截断），symbol 是单引号字面量，要求双引号的正则读不到品种。
+T224_MAGIC = 902501
 
-def run_ps1(*args: str, timeout: float = 120.0, env: dict | None = None) -> subprocess.CompletedProcess:
+CONFIG_UNDERSCORED_MAGIC = f'''symbol = 'XAUUSD'
+timeframe = "M15"
+strategy = "{_STRATEGY}"
+lookback_bars = 30
+magic = 902_501
+volume_lots = 0.01
+'''
+
+
+def run_ps1(*args: str, timeout: float = 120.0, env: dict | None = None,
+            script: Path | None = None) -> subprocess.CompletedProcess:
     """powershell 跑脚本（拒绝路径/PrecheckOnly，均无副作用）。
 
     经 -Command 包一层设置 [Console]::OutputEncoding=UTF-8：PS 5.1 管道
@@ -144,13 +166,15 @@ def run_ps1(*args: str, timeout: float = 120.0, env: dict | None = None) -> subp
     env 给了就整个替换子进程的环境（假角色夹具靠它传 PYTHONPATH）。env 里带
     T222_FAKE_ROLES 时（demo_run.ps1 会起常驻的假角色），PowerShell 的 stdout/stderr
     落临时文件再读回来：假角色会继承 PowerShell 的标准句柄，用管道收集要等它们都退出。
+    script 缺省是仓库里的 demo_run.ps1；T224 的内容核对要对着另一棵树的 HEAD 做，
+    那几条测试给一个拷贝出去的部署树里的那一份。
     """
     def _q(s: str) -> str:
         if s.startswith("-") and all(c.isalnum() or c == "-" for c in s):
             return s
         return "'" + s.replace("'", "''") + "'"
     inner = ("try { [Console]::OutputEncoding=[Text.Encoding]::UTF8 } "
-             "catch { }; & " + _q(str(SCRIPT)) + " "
+             "catch { }; & " + _q(str(script or SCRIPT)) + " "
              + " ".join(_q(a) for a in args)
              + " 6>&1 2>&1")
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
@@ -443,7 +467,8 @@ def test_t51_demo_precheck_success_without_terminal(tmp_path):
     assert proc.returncode == 0, _diag(proc)
     out = out_text(proc)
     assert "gateway skipped" in out            # 等待网关边界（未跨越）
-    m = re.search(r"sha256=([0-9a-f]{64})", out)
+    # 输出里有两个 sha256=（T224 起先有风控配置身份那一行）：认保险丝源码那一行的
+    m = re.search(r"保险丝源码语法检查通过（sha256=([0-9a-f]{64})", out)
     assert m, _diag(proc)
     assert m.group(1) == hashlib.sha256(_fuse_value_bytes()).hexdigest()
     assert "trade_mode" not in out             # 未执行真网关检查
@@ -459,7 +484,8 @@ def _run_config_check(cfg: Path) -> subprocess.CompletedProcess:
 
 def test_t52_config_check_valid_config_ascii_json(tmp_path):
     """config_check.py 直测：合法配置 → 单行 JSON、ASCII-only（Windows
-    管道代码页下无 mojibake）、字段齐全。"""
+    管道代码页下无 mojibake）、字段齐全（T224 起带真实解析的 magic、symbol、
+    timeframe）。"""
     cfg = tmp_path / "ok.toml"
     cfg.write_text(CONFIG_VOLUME_001_FULL, encoding="utf-8")
     proc = _run_config_check(cfg)
@@ -468,31 +494,39 @@ def test_t52_config_check_valid_config_ascii_json(tmp_path):
     out.encode("ascii")                        # ASCII-only 契约
     data = json.loads(out.strip().splitlines()[-1])
     assert data == {"ok": True, "volume_lots": 0.01,
-                    "has_risk_fraction": False, "error_code": None}
+                    "has_risk_fraction": False, "error_code": None,
+                    "magic": MAGIC, "symbol": "XAUUSD", "timeframe": "M15"}
 
 
 def test_t52_config_check_error_codes(tmp_path):
     """config_check.py 直测：缺文件 not_found / TOML 语法错 toml_syntax /
-    缺必填项 invalid_config——退出码 2 且输出 ASCII error_code。"""
+    缺必填项 invalid_config——退出码 2 且输出 ASCII error_code（magic、symbol、
+    timeframe 一并给 null，键总是一样的）。"""
+    def _last(proc) -> dict:
+        return json.loads(proc.stdout.decode("utf-8").strip().splitlines()[-1])
+
     gone = tmp_path / "gone.toml"
     proc = _run_config_check(gone)
     assert proc.returncode == 2
-    assert json.loads(proc.stdout.decode("utf-8"))["error_code"] == "not_found"
+    data = _last(proc)
+    assert data["error_code"] == "not_found"
+    assert data["ok"] is False and data["magic"] is None and data["symbol"] is None
+    assert data["timeframe"] is None and data["volume_lots"] is None
 
     broken = tmp_path / "broken.toml"
     broken.write_text(CONFIG_BROKEN_TOML, encoding="utf-8")
     proc = _run_config_check(broken)
     assert proc.returncode == 2
-    assert json.loads(proc.stdout.decode("utf-8")
-                      .strip().splitlines()[-1])["error_code"] == "toml_syntax"
+    assert _last(proc)["error_code"] == "toml_syntax"
 
     incomplete = tmp_path / "incomplete.toml"
     incomplete.write_text(f'symbol = "XAUUSD"\ntimeframe = "M15"\n'
                           f"magic = {MAGIC}\n", encoding="utf-8")
     proc = _run_config_check(incomplete)
     assert proc.returncode == 2
-    assert json.loads(proc.stdout.decode("utf-8")
-                      .strip().splitlines()[-1])["error_code"] == "invalid_config"
+    data = _last(proc)
+    assert data["error_code"] == "invalid_config"
+    assert data["magic"] is None and data["symbol"] is None and data["timeframe"] is None
 
 
 def test_t52_decoy_multiline_rejected(tmp_path):
@@ -562,14 +596,14 @@ def test_t55_cross_logdir_mode_conflict_refused(tmp_path):
     Mode=Demo），以 PaperSoak 从另一 LogDir 启动 → mode conflict 拒绝。"""
     cfg_dir = tmp_path / "configs"
     cfg_dir.mkdir()
-    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
+    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001_FULL, encoding="utf-8")
     args = precheck_artifact_args(tmp_path)
     with fake_live_instance("runner") as (pid, started):
         write_instances(_data_dir(tmp_path),
                         [registry_entry(pid, "runner", "Demo", MAGIC, started)])
         proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
                        "-LogDir", str(tmp_path / "logs-b"), *args,
-                       "-PrecheckOnly")
+                       "-PythonExe", sys.executable, "-PrecheckOnly")
         assert proc.returncode == 1
         out = out_text(proc)
         assert "mode conflict" in out and str(MAGIC) in out
@@ -579,7 +613,7 @@ def test_t55_cross_logdir_legacy_identity_refused(tmp_path):
     """换 LogDir 不允许以旧 PID/basename 登记绕过严格树核验。"""
     cfg_dir = tmp_path / "configs"
     cfg_dir.mkdir()
-    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
+    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001_FULL, encoding="utf-8")
     args = precheck_artifact_args(tmp_path)
     with fake_live_instance("runner") as (pid, started):
         write_instances(_data_dir(tmp_path),
@@ -587,7 +621,7 @@ def test_t55_cross_logdir_legacy_identity_refused(tmp_path):
                                         started)])
         proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
                        "-LogDir", str(tmp_path / "logs-b"), *args,
-                       "-PrecheckOnly")
+                       "-PythonExe", sys.executable, "-PrecheckOnly")
         assert proc.returncode == 1, _diag(proc)
         assert "verified-tree-required" in out_text(proc)
         assert _pid_exists(pid)
@@ -597,7 +631,7 @@ def test_t55_fake_pid_and_feature_mismatch_refused(tmp_path):
     """PID 缺失或命令行不符都不能作为补起依据，保留登记拒绝。"""
     cfg_dir = tmp_path / "configs"
     cfg_dir.mkdir()
-    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
+    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001_FULL, encoding="utf-8")
     args = precheck_artifact_args(tmp_path)
     # 特征不匹配的活进程：同样睡 600 秒，但命令行带的是别的脚本名
     with fake_live_instance("runner") as (live_pid, started):
@@ -617,7 +651,7 @@ def test_t55_fake_pid_and_feature_mismatch_refused(tmp_path):
             write_instances(_data_dir(tmp_path), entries)
             before = (_data_dir(tmp_path) / "live" / "instances.json").read_bytes()
             proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
-                           *args, "-PrecheckOnly")
+                           *args, "-PythonExe", sys.executable, "-PrecheckOnly")
             assert proc.returncode == 1, _diag(proc)
             assert "verified-tree-required" in out_text(proc)
             assert (_data_dir(tmp_path) / "live" / "instances.json").read_bytes() == before
@@ -633,14 +667,14 @@ def test_t55_instances_lock_held_fails_immediately(tmp_path):
     """instances.lock 被独占时第二个调用立即失败（绝不并行第二份）。"""
     cfg_dir = tmp_path / "configs"
     cfg_dir.mkdir()
-    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
+    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001_FULL, encoding="utf-8")
     args = precheck_artifact_args(tmp_path)
     live = _data_dir(tmp_path) / "live"
     live.mkdir(parents=True, exist_ok=True)
     lock = live / "instances.lock"
     with lock.open("a"):                      # 占住锁（共享读写句柄）
         proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
-                       *args, "-PrecheckOnly")
+                       *args, "-PythonExe", sys.executable, "-PrecheckOnly")
         assert proc.returncode == 1
         assert "instances.lock" in out_text(proc)
 
@@ -649,13 +683,13 @@ def test_t55_corrupt_instances_registry_fail_closed(tmp_path):
     """instances.json JSON 损坏 → fail-closed 拒绝启动（无法安全检测）。"""
     cfg_dir = tmp_path / "configs"
     cfg_dir.mkdir()
-    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
+    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001_FULL, encoding="utf-8")
     args = precheck_artifact_args(tmp_path)
     live = _data_dir(tmp_path) / "live"
     live.mkdir(parents=True, exist_ok=True)
     (live / "instances.json").write_text("{ not json !!", encoding="utf-8")
     proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
-                   *args, "-PrecheckOnly")
+                   *args, "-PythonExe", sys.executable, "-PrecheckOnly")
     assert proc.returncode == 1
     assert "instances.json" in out_text(proc)
 
@@ -693,13 +727,13 @@ def test_c1_corrupt_run_manifest_refuses(tmp_path):
     """run-manifest.json 读失败/JSON 损坏 → fail-closed 拒绝启动。"""
     cfg_dir = tmp_path / "configs"
     cfg_dir.mkdir()
-    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
+    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001_FULL, encoding="utf-8")
     args = precheck_artifact_args(tmp_path)
     live = _data_dir(tmp_path) / "live"
     live.mkdir(parents=True, exist_ok=True)
     (live / "run-manifest.json").write_text("{{{ broken", encoding="utf-8")
     proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
-                   *args, "-PrecheckOnly")
+                   *args, "-PythonExe", sys.executable, "-PrecheckOnly")
     assert proc.returncode == 1
     assert "run-manifest.json" in out_text(proc)
 
@@ -708,7 +742,7 @@ def test_c1_initial_manifest_retained_when_legacy_restart_refused(tmp_path):
     """首次启动追加运行窗与完整参数；未核验的旧身份重启保留全部历史。"""
     cfg_dir = tmp_path / "configs"
     cfg_dir.mkdir()
-    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
+    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001_FULL, encoding="utf-8")
     data = _data_dir(tmp_path)
     args = precheck_artifact_args(tmp_path)
     log1 = tmp_path / "logs-1"
@@ -782,14 +816,26 @@ def _launchers(data: Path) -> list[int]:
     return sorted({int(entry["pid"]) for entry in read_instances(data)["instances"]})
 
 
+def _read_jsonl(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+
+
 @contextlib.contextmanager
-def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting_terminal=""):
+def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting_terminal="",
+               gateway=""):
     """demo_run.ps1 启动的角色换成假角色（tests/fake_roles）：真解释器、真 argv、真的
     Start-Process 和登记，脚本不跑——每个进程每秒往 <DataDir>/live 写自己角色的心跳。
 
     stall / degraded / foreign_pid / waiting_terminal：不起来的、心跳不带本轮字段的风控、
     心跳里的 pid 不在启动器进程树里的、心跳像"还在等交易终端"的运行器（last_error 是
     waiting_for_terminal）的角色键（``runner:<magic>`` 或 ``risk``），逗号分隔。
+    gateway（T224）：给了就把 Demo 模式的 DEMO 保险丝/网关预检里的网关也换成假的——参数是
+    假网关配置的路径（内容是 {} 的 JSON 文件，由这里建，启动时经 -GatewayConfig 传进去）。
+    假网关给一个模拟盘账户和报价，不连任何终端；它被问过什么记在 roles.queries() 里
+    （[{event: "state"} | {event: "quote", symbol: …}]）。
     退出时写停机文件，等这次启动登记过的启动器都走了；等不走的（用例自己失败时）按 PID
     结束整棵树——只结束这次启动登记过的那些。假角色自己也有寿命上限（T222_FAKE_LIFETIME）。
     """
@@ -799,8 +845,12 @@ def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting
                T222_FAKE_ROLES="1", T222_FAKE_STOP=str(stop), T222_FAKE_LIFETIME="240",
                T222_FAKE_STALL=stall, T222_FAKE_DEGRADED=degraded,
                T222_FAKE_FOREIGN_PID=foreign_pid, T222_FAKE_WAITING_TERMINAL=waiting_terminal)
+    queries_file = tmp_path / "gateway-queries.jsonl"
+    if gateway:
+        Path(gateway).write_text("{}", encoding="utf-8")
+        env["T224_FAKE_GATEWAY"] = str(queries_file)
     try:
-        yield SimpleNamespace(env=env, stop=stop)
+        yield SimpleNamespace(env=env, stop=stop, queries=lambda: _read_jsonl(queries_file))
     finally:
         stop.write_text("stop", encoding="utf-8")
         launchers = _launchers(data)
@@ -816,17 +866,27 @@ def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting
 def two_magics(tmp_path) -> Path:
     cfg_dir = tmp_path / "configs"
     cfg_dir.mkdir()
-    (cfg_dir / "a.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
+    (cfg_dir / "a.toml").write_text(CONFIG_VOLUME_001_FULL, encoding="utf-8")
     (cfg_dir / "b.toml").write_text(
-        CONFIG_VOLUME_001.replace(f"magic = {MAGIC}", f"magic = {MAGIC_B}"),
+        CONFIG_VOLUME_001_FULL.replace(f"magic = {MAGIC}", f"magic = {MAGIC_B}"),
         encoding="utf-8")
     return cfg_dir
 
 
-def launch(tmp_path, roles, *extra) -> subprocess.CompletedProcess:
+def launch(tmp_path, roles, *extra, cfg_dir=None) -> subprocess.CompletedProcess:
     """PaperSoak 模式走完整启动分支（假角色），数据目录是 precheck_artifact_args 的那一个。"""
-    return run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(two_magics(tmp_path)),
+    return run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir or two_magics(tmp_path)),
                    "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
+                   *precheck_artifact_args(tmp_path), *extra,
+                   timeout=180, env=roles.env)
+
+
+def demo_launch(tmp_path, roles, cfg_dir=None, *extra) -> subprocess.CompletedProcess:
+    """Demo 模式走完整启动分支（T224；假网关 + 假角色，不连终端）：真的 DEMO 保险丝和网关预检
+    流程、真的 Start-Process/登记/就绪核对/证据留存。网关配置是假网关夹具建的那个 {} 文件。"""
+    return run_ps1("-Mode", "Demo", "-ConfigDir", str(cfg_dir or two_magics(tmp_path)),
+                   "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
+                   "-GatewayConfig", str(tmp_path / "gateway.json"),
                    *precheck_artifact_args(tmp_path), *extra,
                    timeout=180, env=roles.env)
 
@@ -950,13 +1010,288 @@ def test_t222_runner_stage_limit_defaults_below_the_runner_s_own_limit():
     assert re.search(r"调到\s+50 秒以上", src)               # 调大的后果也写在参数说明里
 
 
+# ------------------------------------------------ T224：统一配置身份
+# 部署脚本过去用正则从策略 TOML 文本里取 magic 和 symbol（三处），角色进程用的却是真正的 TOML
+# 解析器（mt5live.config.load）。合法 TOML `magic = 902_501`、`symbol = 'XAUUSD'`：解析器读到
+# 902501 和 XAUUSD，正则读成 902、读不到品种——查重、查价、角色参数、登记、就绪核对各说各话。
+# 现在启动器自己也经 scripts/config_check.py（同一个解析器）取值。启动前另外核对风控配置的
+# 身份（两种模式都是，-PrecheckOnly 照常跑到这一步）：-RiskConfig 必须就是部署树的
+# config/risk.toml，内容和 HEAD 跟踪的那一份一致——config/risk-demo.toml 合法，但日亏限额是
+# 0.5 美元（risk.toml 是 500 美元），误用会在首轮触发 halt 和全平（O21-7）。
+
+def strategy_dir(tmp_path, text=CONFIG_VOLUME_001_FULL) -> Path:
+    cfg_dir = tmp_path / "configs"
+    cfg_dir.mkdir(exist_ok=True)
+    (cfg_dir / "strategy.toml").write_text(text, encoding="utf-8")
+    return cfg_dir
+
+
+def started_roles(data: Path, log_dir: Path) -> list[str]:
+    """启动过角色的种种痕迹：登记、运行窗、PID 历史、日志、本次清单、还活着的启动器。"""
+    live = data / "live"
+    traces = [name for name in ("instances.json", "run-manifest.json") if (live / name).exists()]
+    if (log_dir / "pids.txt").exists():
+        traces.append("pids.txt")
+    traces += sorted(p.name for p in log_dir.glob("*.log*"))
+    traces += sorted(p.name for p in log_dir.glob("demo-run-*.json"))
+    traces += [f"launcher {pid} 还活着" for pid in _launchers(data) if _process_alive(pid)]
+    return traces
+
+
+def test_t224_config_check_reports_the_loaded_magic_symbol_and_timeframe(tmp_path):
+    """【0fe4730 上红】config_check.py 的输出带上真实解析得到的 magic、symbol、timeframe：带下划线
+    分隔符的 magic 是 902501，单引号的 symbol 是 XAUUSD；品种里有中文，输出也还是 ASCII（转义）。
+    仍然是单行 JSON、原有的键照旧。"""
+    def _last(cfg: Path) -> tuple[str, dict]:
+        proc = _run_config_check(cfg)
+        assert proc.returncode == 0, proc.stderr
+        out = (proc.stdout or b"").decode("utf-8")
+        assert len(out.strip().splitlines()) == 1
+        out.encode("ascii")                    # ASCII-only 契约
+        return out, json.loads(out)
+
+    (tmp_path / "underscored.toml").write_text(CONFIG_UNDERSCORED_MAGIC, encoding="utf-8")
+    out, data = _last(tmp_path / "underscored.toml")
+    assert data == {"ok": True, "volume_lots": 0.01, "has_risk_fraction": False, "error_code": None,
+                    "magic": T224_MAGIC, "symbol": "XAUUSD", "timeframe": "M15"}
+    assert '"magic": 902501' in out and '"symbol": "XAUUSD"' in out
+
+    (tmp_path / "cjk.toml").write_text(CONFIG_UNDERSCORED_MAGIC.replace("'XAUUSD'", '"黄金"'),
+                                       encoding="utf-8")
+    out, data = _last(tmp_path / "cjk.toml")
+    assert data["symbol"] == "黄金" and "黄金" not in out     # 值对，输出里是 \\u 转义
+
+
+def test_t224_demo_start_queries_the_parsed_symbol_and_registers_the_parsed_magic(tmp_path):
+    """【0fe4730 上红】合法 TOML `magic = 902_501`、`symbol = 'XAUUSD'` 经正常启动入口（-Mode Demo，
+    假网关 + 假角色）：报价检查查询的是 XAUUSD；运行器的参数、登记、就绪核对、运行窗用的都是
+    902501。父提交上正则把 magic 读成 902、读不到单引号的品种——报价检查一个品种都没有查。"""
+    cfg_dir = strategy_dir(tmp_path, CONFIG_UNDERSCORED_MAGIC)
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+        proc = demo_launch(tmp_path, roles, cfg_dir)
+        out = out_text(proc)
+        quotes = [row["symbol"] for row in roles.queries() if row["event"] == "quote"]
+        assert quotes == ["XAUUSD"], f"报价检查查询的品种是 {quotes}，应当是 ['XAUUSD']\n" + out
+        assert proc.returncode == 0, _diag(proc)
+        assert ready_labels(out) == [f"runner {T224_MAGIC}", "risk"], out
+        assert "role-not-ready" not in out
+
+    runner = [e for e in read_instances(data)["instances"] if e["kind"] == "runner"]
+    assert [e["magic"] for e in runner] == [T224_MAGIC]
+    argv = runner[0]["argv"]
+    assert argv[argv.index("--config") + 1] == str(cfg_dir / "strategy.toml")
+    assert argv[argv.index("--risk-config") + 1] == str(REPO_ROOT / "config" / "risk.toml")
+    assert sorted(e["kind"] for e in read_instances(data)["instances"]) == [
+        "reconcile", "risk", "runner"]
+    runner_logs = sorted(p.name for p in log_dir.glob("runner-*.log*"))
+    assert runner_logs and all(name.startswith(f"runner-{T224_MAGIC}-") for name in runner_logs)
+    assert read_run_manifest(data)["magics"] == [T224_MAGIC]
+
+
+def test_t224_paper_soak_takes_magic_and_symbol_from_the_parser_too(tmp_path):
+    """【0fe4730 上红】PaperSoak（假角色）同一个配置：启动前检查打印的是解析结果（magic=902501
+    symbol=XAUUSD），登记、运行窗、就绪核对用的都是 902501。父提交上正则读成 902：登记里是 902，
+    运行器写的是 902501 的心跳，就绪核对等的是 902 的——到上限报启动失败。"""
+    cfg_dir = strategy_dir(tmp_path, CONFIG_UNDERSCORED_MAGIC)
+    data = _data_dir(tmp_path)
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, cfg_dir=cfg_dir)
+    out = out_text(proc)
+    assert [e["magic"] for e in read_instances(data)["instances"] if e["kind"] == "runner"] == [T224_MAGIC], \
+        "登记里的 magic 不是解析出来的那一个\n" + out
+    assert f"magic={T224_MAGIC} symbol=XAUUSD" in flat(out), out
+    assert proc.returncode == 0, _diag(proc)
+    assert ready_labels(out) == [f"runner {T224_MAGIC}", "risk"], out
+    assert read_run_manifest(data)["magics"] == [T224_MAGIC]
+
+
+@pytest.mark.parametrize("mode", ["Demo", "PaperSoak"])
+def test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one(tmp_path, mode):
+    """【0fe4730 上红】传合法的 config/risk-demo.toml（日亏上限 0.5 美元，O21-7 的全平演练配置）当
+    -RiskConfig 跑正式启动：失败、错误点名风控配置的身份、零角色启动、没有连过网关。两种模式都
+    这样（PaperSoak 的整交易日也要用对的那一份）。父提交上假角色照常起来了（Demo 那一支还先
+    连了网关、查了报价）。"""
+    cfg_dir = strategy_dir(tmp_path)
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+        if mode == "Demo":
+            proc = demo_launch(tmp_path, roles, cfg_dir, "-RiskConfig", "config/risk-demo.toml")
+        else:
+            proc = launch(tmp_path, roles, "-RiskConfig", "config/risk-demo.toml", cfg_dir=cfg_dir)
+        queries = roles.queries()
+        out = out_text(proc)
+        traces = started_roles(data, log_dir)
+    assert proc.returncode != 0, f"-Mode {mode} 把 risk-demo.toml 当风控配置启动成功了\n" + out
+    assert "risk-config-identity path" in flat(out) and "risk-demo.toml" in flat(out), out
+    assert "未启动任何进程" in flat(out), out
+    assert queries == [], "拒绝之前连了网关"
+    assert traces == [], f"启动过角色：{traces}"
+
+
+@pytest.mark.parametrize("mode", ["PaperSoak", "Demo"])
+@pytest.mark.parametrize("wrong", ["risk-demo.toml", "outside-copy", "outside-demo"])
+def test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one(tmp_path, mode, wrong):
+    """【0fe4730 上红】-PrecheckOnly 照常跑到风控配置身份这一步：risk-demo.toml、树外一份内容相同的
+    副本、树外的 risk-demo 副本，都拒绝——路径不是 <部署树>\\config\\risk.toml 就是不对。Demo 用
+    -SkipGatewayCheck（不连终端）。"""
+    cfg_dir = strategy_dir(tmp_path)
+    if wrong == "risk-demo.toml":
+        risk = "config/risk-demo.toml"
+    else:
+        source = REPO_ROOT / "config" / ("risk-demo.toml" if wrong == "outside-demo" else "risk.toml")
+        risk = tmp_path / "outside" / source.name
+        risk.parent.mkdir()
+        risk.write_bytes(source.read_bytes())
+    proc = run_ps1("-Mode", mode, "-ConfigDir", str(cfg_dir), "-LogDir", str(tmp_path / "demo"),
+                   "-PythonExe", sys.executable, "-RiskConfig", str(risk),
+                   *precheck_artifact_args(tmp_path), "-PrecheckOnly",
+                   *(["-SkipGatewayCheck"] if mode == "Demo" else []))
+    out = out_text(proc)
+    assert proc.returncode != 0, f"{mode} / {wrong}：预检通过了\n" + _diag(proc)
+    assert "risk-config-identity path" in flat(out), out
+    assert "trade_mode" not in out             # Demo 的那一支连保险丝都没执行到
+
+
+def test_t224_published_risk_config_passes_and_its_sha256_is_printed(tmp_path):
+    """【0fe4730 上红】缺省的 -RiskConfig（部署树的 config/risk.toml）通过身份核对；输出里有这份文件
+    实际字节的 sha256 和 HEAD 里那个 blob 的编号，部署记录照录的就是它。工作区是 CRLF、blob 是 LF
+    （autocrlf=true 的检出）照样通过：只把行尾的差别当作同一份。"""
+    proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(strategy_dir(tmp_path)),
+                   "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
+                   *precheck_artifact_args(tmp_path), "-PrecheckOnly")
+    assert proc.returncode == 0, _diag(proc)
+    out = flat(out_text(proc))
+    assert "[X]" not in out, out
+    working = (REPO_ROOT / "config" / "risk.toml").read_bytes()
+    tree = subprocess.run(["git", "-C", str(REPO_ROOT), "ls-tree", "HEAD", "--", "config/risk.toml"],
+                          capture_output=True, text=True, timeout=60, check=True).stdout.split()
+    assert tree[0] == "100644" and tree[1] == "blob"
+    assert "risk-config-identity" in out and f"HEAD blob {tree[2]}" in out, out
+    assert f"sha256={hashlib.sha256(working).hexdigest()}" in out, out
+
+
+def published_risk_blob() -> bytes:
+    """部署树 HEAD 跟踪的 config/risk.toml 的字节（blob；LF）。"""
+    proc = subprocess.run(["git", "-C", str(REPO_ROOT), "cat-file", "blob", "HEAD:config/risk.toml"],
+                          capture_output=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout
+
+
+def mini_deployment(base: Path, *, track_risk=True) -> Path:
+    """最小的部署树（拷贝，不是工作区本身）：scripts/demo_run.ps1、scripts/config_check.py、src/、
+    config/risk.toml（HEAD 跟踪的那份字节），git init 后提交（track_risk=False 时不提交 config/，
+    工作副本留着——HEAD 里没有跟踪它）。被测的是拷进去的那一份 demo_run.ps1：它以自己所在的
+    仓库为部署树，风控配置的身份就是对着这棵树的 HEAD 核对的。"""
+    dep = base / "deploy"
+    (dep / "scripts").mkdir(parents=True)
+    shutil.copytree(REPO_ROOT / "src", dep / "src",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    for name in ("demo_run.ps1", "config_check.py"):
+        shutil.copy2(REPO_ROOT / "scripts" / name, dep / "scripts" / name)
+    (dep / "config").mkdir()
+    (dep / "config" / "risk.toml").write_bytes(published_risk_blob())
+    git = ["git", "-C", str(dep), "-c", "user.name=t224 fixture", "-c", "user.email=t224@example.invalid"]
+    subprocess.run(git + ["init", "-q"], check=True, capture_output=True, timeout=60)
+    subprocess.run(git + ["add", "src", "scripts"] + (["config"] if track_risk else []),
+                   check=True, capture_output=True, timeout=120)
+    subprocess.run(git + ["-c", "commit.gpgsign=false", "commit", "-qm", "t224 fixture deployment"],
+                   check=True, capture_output=True, timeout=60)
+    return dep
+
+
+def mini_precheck(tmp_path, dep) -> subprocess.CompletedProcess:
+    return run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(strategy_dir(tmp_path)),
+                   "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
+                   "-RiskConfig", str(dep / "config" / "risk.toml"),
+                   "-SessionsConfig", str(REPO_ROOT / "config" / "sessions.toml"),
+                   *precheck_artifact_args(tmp_path), "-PrecheckOnly",
+                   script=dep / "scripts" / "demo_run.ps1")
+
+
+def test_t224_tracked_risk_config_is_compared_with_the_head_blob(tmp_path):
+    """【0fe4730 上红】风控配置的内容对着部署树 HEAD 跟踪的 blob 比，口径同 T111b：改了一个数字
+    （日亏限额 500 → 0.5）、混合行尾、裸 CR，都拒绝——-PrecheckOnly 也拒绝（父提交上不比，改过的
+    那份照常通过预检）。工作副本和 blob 逐字节相同，或者是检出时把 LF 统一换成 CRLF 的那一种，
+    才算同一份。打印的 sha256 始终是实际字节的。"""
+    dep = mini_deployment(tmp_path)
+    risk = dep / "config" / "risk.toml"
+    blob = published_risk_blob()
+    assert b"daily_loss_cap_usd = 500.0" in blob and b"\r" not in blob
+    edited = blob.replace(b"daily_loss_cap_usd = 500.0", b"daily_loss_cap_usd = 0.5")
+    cases = [
+        ("只改了一个数字", edited, False),
+        ("改了一个数字、又是 CRLF", edited.replace(b"\n", b"\r\n"), False),
+        ("内容没改、行尾混合", blob.replace(b"\n", b"\r\n", 1), False),
+        ("内容没改、有裸 CR", blob.replace(b"\n", b"\r", 1), False),
+        ("内容没改、行尾统一，但不是合法 UTF-8",
+         blob.replace("日".encode("utf-8"), b"\xff\xff\xff").replace(b"\n", b"\r\n"), False),
+        ("工作副本和 blob 相同", blob, True),
+        ("工作副本是检出成统一 CRLF 的", blob.replace(b"\n", b"\r\n"), True),
+    ]
+    for label, content, accepted in cases:
+        risk.write_bytes(content)
+        proc = mini_precheck(tmp_path, dep)
+        out = flat(out_text(proc))
+        if accepted:
+            assert proc.returncode == 0, f"{label}：应当通过\n" + _diag(proc)
+            assert "risk-config-identity" in out and "[X]" not in out, out
+        else:
+            assert proc.returncode != 0, f"{label}：这份工作副本通过了预检\n" + out
+            assert "risk-config-identity content" in out, out
+        # sha256 取实际字节（CRLF 的那份和 LF 的那份不是同一个数）
+        assert f"sha256={hashlib.sha256(content).hexdigest()}" in out, f"{label}\n" + out
+
+
+def test_t224_risk_config_untracked_at_head_is_refused(tmp_path):
+    """【0fe4730 上红】部署树 HEAD 里没有跟踪 config/risk.toml（工作副本在、没提交）：核对不出
+    "发布时选定的那一份"，拒绝。"""
+    dep = mini_deployment(tmp_path / "untracked", track_risk=False)
+    proc = mini_precheck(tmp_path, dep)
+    out = flat(out_text(proc))
+    assert proc.returncode != 0, "HEAD 没有跟踪 config/risk.toml，预检却通过了\n" + out
+    assert "risk-config-identity not-at-head" in out, out
+
+
+@pytest.mark.parametrize("code", ["toml_syntax", "invalid_config"])
+def test_t224_paper_soak_refuses_a_config_the_runner_cannot_load(tmp_path, code):
+    """【0fe4730 上红】PaperSoak 过去不解析配置，起完运行器才由运行器自己失败（它一起来就退，登记
+    里留下一条）。现在两种模式都在启动前解析每个配置：装载不了的报出 error_code，不启动任何角色。"""
+    data = _data_dir(tmp_path)
+    text = {"toml_syntax": CONFIG_BROKEN_TOML, "invalid_config": CONFIG_NOT_LOADABLE}[code]
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, "-ReadinessTimeoutSec", "6",
+                      cfg_dir=strategy_dir(tmp_path, text))
+        traces = started_roles(data, tmp_path / "demo")
+        out = out_text(proc)
+    assert traces == [], f"装载不了的配置，却启动了角色：{traces}\n" + out
+    assert proc.returncode != 0, _diag(proc)
+    assert f"error_code={code}" in flat(out), out
+
+
+def test_t224_launcher_takes_no_value_out_of_toml_text_itself():
+    """【0fe4730 上红】静态钉：demo_run.ps1 不再自己从 TOML 文本里取 magic 或 symbol——三处
+    Select-String 都没有了，这两个值只有一个来源（scripts/config_check.py 的解析结果）；风控配置
+    的身份核对排在 Demo 保险丝和拉起角色之前。"""
+    src = SCRIPT.read_text(encoding="utf-8-sig")
+    assert "Select-String" not in src and "Groups[1].Value" not in src
+    assert src.count("config_check.py") >= 2
+    identity = src.index("risk-config-identity")
+    assert identity < src.index("$demoFusePy = @'") < src.index('Start-DemoProcess "runner"')
+    # 解析在每个用到 magic、symbol 的地方之前
+    assert src.index("$configCheckPy $c.FullName") < src.index("magic $magic 重复")
+
+
 # ------------------------------------------------ 生命周期（R8-I6 → T55）
 
 def test_precheck_preserves_unverifiable_legacy_registry(tmp_path):
     """预检拒绝旧身份且不改登记，不凭 basename 宣称可安全补起。"""
     cfg_dir = tmp_path / "configs"
     cfg_dir.mkdir()
-    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
+    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001_FULL, encoding="utf-8")
     args = precheck_artifact_args(tmp_path)
     data = _data_dir(tmp_path)
     with fake_live_instance("runner") as (pid, started):
@@ -964,7 +1299,7 @@ def test_precheck_preserves_unverifiable_legacy_registry(tmp_path):
                                               MAGIC, started)])
         before = (data / "live" / "instances.json").read_bytes()
         proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
-                       *args, "-PrecheckOnly")
+                       *args, "-PythonExe", sys.executable, "-PrecheckOnly")
         assert proc.returncode == 1, _diag(proc)
         assert "verified-tree-required" in out_text(proc)
         assert (data / "live" / "instances.json").read_bytes() == before
@@ -975,7 +1310,7 @@ def test_legacy_pids_txt_not_used_for_detection(tmp_path):
     检测——检测唯一来源是 <DataDir>/live/instances.json。"""
     cfg_dir = tmp_path / "configs"
     cfg_dir.mkdir()
-    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
+    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001_FULL, encoding="utf-8")
     log_dir = tmp_path / "demo"
     log_dir.mkdir()
     (log_dir / "pids.txt").write_text(
@@ -983,7 +1318,7 @@ def test_legacy_pids_txt_not_used_for_detection(tmp_path):
         "2026-10-27T00:00:00.0000000Z\n", encoding="utf-8")
     proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
                    "-LogDir", str(log_dir), *precheck_artifact_args(tmp_path),
-                   "-PrecheckOnly")
+                   "-PythonExe", sys.executable, "-PrecheckOnly")
     assert proc.returncode == 0, _diag(proc)
     assert f"runner/{MAGIC}" not in out_text(proc)
 
@@ -992,12 +1327,12 @@ def test_dead_legacy_registry_requires_verified_tree_before_replacement(tmp_path
     """A dead launcher alone cannot prove its workers are dead."""
     cfg_dir = tmp_path / "configs"
     cfg_dir.mkdir()
-    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001, encoding="utf-8")
+    (cfg_dir / "strategy.toml").write_text(CONFIG_VOLUME_001_FULL, encoding="utf-8")
     write_instances(_data_dir(tmp_path),
                     [registry_entry(_dead_pid(), "runner", "PaperSoak", MAGIC)])
     before = (_data_dir(tmp_path) / "live" / "instances.json").read_bytes()
     proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
-                   *precheck_artifact_args(tmp_path), "-PrecheckOnly")
+                   *precheck_artifact_args(tmp_path), "-PythonExe", sys.executable, "-PrecheckOnly")
     assert proc.returncode == 1, _diag(proc)
     assert "verified-tree-required" in out_text(proc)
     assert (_data_dir(tmp_path) / "live" / "instances.json").read_bytes() == before
