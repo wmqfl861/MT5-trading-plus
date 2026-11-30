@@ -293,6 +293,8 @@ def stage_holdout_gate(sb: Path, log: dict) -> dict:
         and content == data.series_identity(str(relanded), "XAUUSD", "H1")["export_sha256"])
     other = ShadowTrialLedger(str(sb / "gate-other.jsonl"), round_id="OTHER", max_trials=8)
     custodian = {"frozen_ref": "C9REH-frozen", "custodian": "custodian-rehearsal"}
+    # 另一本台账发的凭证（H-7 跨台账重放）：只领一次，两种台账都拿它来试
+    foreign = other.claim_holdout(identity, content_sha256=content, purpose="rehearsal", **custodian)
     for name, ledger in (("shadow", ShadowTrialLedger(str(sb / "gate-shadow.jsonl"), round_id="GATE", max_trials=8)),
                          ("official", _gate_official(sb))):
         try:
@@ -300,8 +302,7 @@ def stage_holdout_gate(sb: Path, log: dict) -> dict:
             checks[f"{name}:no_claim_refused"] = False
         except HoldoutAccessError:
             checks[f"{name}:no_claim_refused"] = True
-        foreign = other.claim_holdout(identity, content_sha256=content, purpose="rehearsal", **custodian)
-        try:   # 另一本台账发的凭证（H-7 跨台账重放）
+        try:
             data.load_holdout(root, "XAUUSD", "H1", ledger=ledger, claim=foreign)
             checks[f"{name}:foreign_ledger_claim_refused"] = False
         except HoldoutAccessError:
