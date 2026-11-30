@@ -1,0 +1,523 @@
+T224 独立评审：父提交上的反事实（原始输出，脱敏）
+====================================================
+日期：2026-11-30（开始 13:04:36 UTC，结束 13:07:08 UTC，取自系统时钟）
+被测代码：0fe47304083b408eb15aca3e52979fc83594ba06 的一个游离临时工作树（评审者用 git worktree add 建，用完删除）。
+换入的三个测试文件取自 2348afb（git show 2348afb:<路径> 写出，blob 与提交里的相同）：
+  d4dbc115a93ce9a3a2038fbfd3bcc002cd78edf8  tests/test_demo_run_ps1.py
+  db0a7b64d9da8e5c26fa51eff3ae5f1d08def5d2  tests/fake_roles/sitecustomize.py
+  2b74787114a6f9ee329b9cebc39179d2d85ea994  tests/fake_roles/_t224_fake_gateway.py
+换入后 git status --short 只有这三行；scripts/demo_run.ps1（f40803c）、scripts/config_check.py（d4e9da8）、
+config/risk.toml（dc71729）、config/risk-demo.toml（1beb3b6）、tests/test_t110_supervisor.py（2d75258）
+经 git hash-object 核对与 0fe4730 的 blob 相同。
+命令（在临时工作树根目录）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -k "t224 or test_t52_config_check" -q -p no:cacheprovider --tb=short
+环境变量 PYTHONUTF8=1、PYTHONDONTWRITEBYTECODE=1；一次只有一个 pytest 进程。
+结果：19 failed, 35 deselected in 150.53s (0:02:30)，退出码 1。
+脱敏：本机路径换成占位符；行尾统一成 LF，PowerShell 的折行和 pytest 的行前缀保持原样（断行的路径已按占位符接上）。
+假网关给出的账号和服务器名是夹具里的假值（账号 1、服务器 fake）。
+
+----- 以下为 pytest 输出原样 -----
+
+start 2026-11-30T13:04:36Z
+FFFFFFFFFFFFFFFFFFF                                                      [100%]
+================================== FAILURES ===================================
+________________ test_t52_config_check_valid_config_ascii_json ________________
+tests\test_demo_run_ps1.py:496: in test_t52_config_check_valid_config_ascii_json
+    assert data == {"ok": True, "volume_lots": 0.01,
+E   AssertionError: assert {'ok': True, ...r_code': None} == {'ok': True, ...e': None, ...}
+E     
+E     Omitting 4 identical items, use -vv to show
+E     Right contains 3 more items:
+E     {'magic': 902601, 'symbol': 'XAUUSD', 'timeframe': 'M15'}
+E     Use -v to get more diff
+______________________ test_t52_config_check_error_codes ______________________
+tests\test_demo_run_ps1.py:513: in test_t52_config_check_error_codes
+    assert data["ok"] is False and data["magic"] is None and data["symbol"] is None
+                                   ^^^^^^^^^^^^^
+E   KeyError: 'magic'
+____ test_t224_config_check_reports_the_loaded_magic_symbol_and_timeframe _____
+tests\test_demo_run_ps1.py:1055: in test_t224_config_check_reports_the_loaded_magic_symbol_and_timeframe
+    assert data == {"ok": True, "volume_lots": 0.01, "has_risk_fraction": False, "error_code": None,
+E   AssertionError: assert {'ok': True, ...r_code': None} == {'ok': True, ...e': None, ...}
+E     
+E     Omitting 4 identical items, use -vv to show
+E     Right contains 3 more items:
+E     {'magic': 902501, 'symbol': 'XAUUSD', 'timeframe': 'M15'}
+E     Use -v to get more diff
+_ test_t224_demo_start_queries_the_parsed_symbol_and_registers_the_parsed_magic _
+tests\test_demo_run_ps1.py:1076: in test_t224_demo_start_queries_the_parsed_symbol_and_registers_the_parsed_magic
+    assert quotes == ["XAUUSD"], f"报价检查查询的品种是 {quotes}，应当是 ['XAUUSD']\n" + out
+E   AssertionError: 报价检查查询的品种是 []，应当是 ['XAUUSD']
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E     st_t224_demo_start_queries_t0\gateway.json
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_demo_start_quer
+E     ies_t0\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_demo_start_queri
+E     es_t0\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_demo_start_querie
+E     s_t0\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+E       [OK] 风控配置存在：config/risk.toml
+E       [OK] 磁盘剩余 72.32 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_demo_start_queries_t0\configs 
+E     有 1 个 .toml
+E       [OK] strategy.toml magic=902
+E       [OK] 配置解析器存在：scripts/config_check.py
+E       [OK] strategy.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E     
+E     == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E     OK 网关连通；账户 1（trade_mode=0 模拟盘，USD 余额 0.0 服务器 fake）
+E     
+E     == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E     启动 runner 902 -> runner-902-20261130-210446.log
+E     等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E     × role-not-ready runner 902：45 秒内没有完成一轮（heartbeat missing）——启动失败：不停止任何进程（保留现场），本次启动不计为成功。
+E     
+E   assert [] == ['XAUUSD']
+E     
+E     Right contains one more item: 'XAUUSD'
+E     Use -v to get more diff
+_______ test_t224_paper_soak_takes_magic_and_symbol_from_the_parser_too _______
+tests\test_demo_run_ps1.py:1102: in test_t224_paper_soak_takes_magic_and_symbol_from_the_parser_too
+    assert [e["magic"] for e in read_instances(data)["instances"] if e["kind"] == "runner"] == [T224_MAGIC], \
+E   AssertionError: 登记里的 magic 不是解析出来的那一个
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_paper_soak_take
+E     s_mag0\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_paper_soak_takes
+E     _mag0\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_paper_soak_takes_
+E     mag0\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+E       [OK] 风控配置存在：config/risk.toml
+E       [OK] 磁盘剩余 72.31 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_paper_soak_takes_mag0\configs 
+E     有 1 个 .toml
+E       [OK] strategy.toml magic=902
+E     
+E     == 启动模拟盘进程（PaperSoak：--paper 影子券商，绝不连真实下单通道） ==
+E     启动 runner 902 -> runner-902-20261130-210533.log
+E     等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E     × role-not-ready runner 902：45 秒内没有完成一轮（heartbeat missing）——启动失败：不停止任何进程（保留现场），本次启动不计为成功。
+E     
+E   assert [902] == [902501]
+E     
+E     At index 0 diff: 902 != 902501
+E     Use -v to get more diff
+_ test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[Demo] _
+tests\test_demo_run_ps1.py:1127: in test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one
+    assert proc.returncode != 0, f"-Mode {mode} 把 risk-demo.toml 当风控配置启动成功了\n" + out
+E   AssertionError: -Mode Demo 把 risk-demo.toml 当风控配置启动成功了
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] Explicit gateway configuration: <pytest 临时目录>\te
+E     st_t224_formal_start_refuses0\gateway.json
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_formal_start_re
+E     fuses0\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_formal_start_ref
+E     uses0\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_formal_start_refu
+E     ses0\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+E       [OK] 风控配置存在：config/risk-demo.toml
+E       [OK] 磁盘剩余 72.28 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_formal_start_refuses0\configs 
+E     有 1 个 .toml
+E       [OK] strategy.toml magic=902601
+E       [OK] 配置解析器存在：scripts/config_check.py
+E       [OK] strategy.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E     
+E     == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+E     OK 网关连通；账户 1（trade_mode=0 模拟盘，USD 余额 0.0 服务器 fake）
+E     OK XAUUSD 报价 bid=3600.0 ask=3600.1
+E     
+E     == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+E     启动 runner 902601 -> runner-902601-20261130-210623.log
+E     等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E       [OK] role-ready runner 902601
+E     启动 risk account -> risk-account-20261130-210623.log
+E     等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E       [OK] role-ready risk
+E     启动 reconcile all -> reconcile-all-20261130-210623.log
+E     
+E     == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+E     evidence run-0/manifest.json sha256=49a15512ccda23208e6196a698aaee3db78375c3e5e55a6d075794e5a5ff3a3c
+E     evidence run-0/launcher.json sha256=86772efbb22822bef79d63fe210ef07f58f1d29e91cfc9416a71f9e5809a7158
+E     evidence run-0/instances.json sha256=8611a537db42812d53ebe829aea1e1e03e3fd03a62df3045ff57786eb487b229
+E     
+E     模式 Demo：本次新启动 3 个进程（登记表：<pytest 临时目录>\test_t224_formal_
+E     start_refuses0\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t224_formal_start_refuses0\demo\pids.txt；运行清单：<pytest 临时目录>\test_t224_formal_start_refuses0\demo\demo-run-Demo-20261130-210623.json；运行窗：<pytest 临时目录>\test_t224_formal_start_refuses0\precheck-data\live\r
+E     un-manifest.json）
+E     停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E     停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E     日常检查        ：<工作区>\.venv\Scripts\python.exe 
+E     scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E     阶段 F 验收     ：<工作区>\.venv\Scripts\python.exe 
+E     scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E     
+E   assert 0 != 0
+E    +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...xb7\xe6\x9c\xac/\xe6\x9c\xaa\xe8\xa6\x86\xe7\x9b\x96=\xe6\x9c\xaa\xe9\xaa\x8c\xe6\x94\xb6\xef\xbc\x89\r\n', stderr=b'').returncode
+_ test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[PaperSoak] _
+tests\test_demo_run_ps1.py:1127: in test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one
+    assert proc.returncode != 0, f"-Mode {mode} 把 risk-demo.toml 当风控配置启动成功了\n" + out
+E   AssertionError: -Mode PaperSoak 把 risk-demo.toml 当风控配置启动成功了
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_formal_start_re
+E     fuses1\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_formal_start_ref
+E     uses1\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_formal_start_refu
+E     ses1\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+E       [OK] 风控配置存在：config/risk-demo.toml
+E       [OK] 磁盘剩余 72.27 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_formal_start_refuses1\configs 
+E     有 1 个 .toml
+E       [OK] strategy.toml magic=902601
+E     
+E     == 启动模拟盘进程（PaperSoak：--paper 影子券商，绝不连真实下单通道） ==
+E     启动 runner 902601 -> runner-902601-20261130-210629.log
+E     等待运行器完成一轮（每秒核对一次，上限 45 秒）……
+E       [OK] role-ready runner 902601
+E     启动 risk account -> risk-account-20261130-210629.log
+E     等待风控完成一轮（每秒核对一次，上限 45 秒）……
+E       [OK] role-ready risk
+E     启动 reconcile all -> reconcile-all-20261130-210629.log
+E     
+E     模式 PaperSoak：本次新启动 3 个进程（登记表：<pytest 临时目录>\test_t224_fo
+E     rmal_start_refuses1\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t224_formal_start_refuses1\demo\pids.txt；运行清单：<pytest 临时目录>\test_t224_formal_start_refuses1\demo\demo-run-PaperSoak-20261130-210629.json；运行窗：<pytest 临时目录>\test_t224_formal_start_refuses1\precheck-d
+E     ata\live\run-manifest.json）
+E     停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E     停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E     日常检查        ：<工作区>\.venv\Scripts\python.exe 
+E     scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E     阶段 F 验收     ：<工作区>\.venv\Scripts\python.exe 
+E     scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E     
+E   assert 0 != 0
+E    +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...xb7\xe6\x9c\xac/\xe6\x9c\xaa\xe8\xa6\x86\xe7\x9b\x96=\xe6\x9c\xaa\xe9\xaa\x8c\xe6\x94\xb6\xef\xbc\x89\r\n', stderr=b'').returncode
+_ test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[risk-demo.toml-PaperSoak] _
+tests\test_demo_run_ps1.py:1153: in test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one
+    assert proc.returncode != 0, f"{mode} / {wrong}：预检通过了\n" + _diag(proc)
+E   AssertionError: PaperSoak / risk-demo.toml：预检通过了
+E     rc=0
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_precheck_refuse
+E     s_a_r0\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_precheck_refuses
+E     _a_r0\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_precheck_refuses_
+E     a_r0\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+E       [OK] 风控配置存在：config/risk-demo.toml
+E       [OK] 磁盘剩余 72.27 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_precheck_refuses_a_r0\configs 
+E     有 1 个 .toml
+E       [OK] strategy.toml magic=902601
+E     
+E     == -PrecheckOnly：检查完成，不启动任何进程 ==
+E     未发现存活实例（各 magic/角色当前无运行中的进程）。
+E     
+E   assert 0 != 0
+E    +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...7\xa0\xe8\xbf\x90\xe8\xa1\x8c\xe4\xb8\xad\xe7\x9a\x84\xe8\xbf\x9b\xe7\xa8\x8b\xef\xbc\x89\xe3\x80\x82\r\n', stderr=b'').returncode
+_ test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[risk-demo.toml-Demo] _
+tests\test_demo_run_ps1.py:1153: in test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one
+    assert proc.returncode != 0, f"{mode} / {wrong}：预检通过了\n" + _diag(proc)
+E   AssertionError: Demo / risk-demo.toml：预检通过了
+E     rc=0
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_precheck_refuse
+E     s_a_r1\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_precheck_refuses
+E     _a_r1\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_precheck_refuses_
+E     a_r1\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+E       [OK] 风控配置存在：config/risk-demo.toml
+E       [OK] 磁盘剩余 72.27 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_precheck_refuses_a_r1\configs 
+E     有 1 个 .toml
+E       [OK] strategy.toml magic=902601
+E       [OK] 配置解析器存在：scripts/config_check.py
+E       [OK] strategy.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E     
+E     == Demo 专项预检（-SkipGatewayCheck）：保险丝源码语法/字节检查，不连终端 ==
+E       [OK] DEMO 保险丝源码语法检查通过（sha256=f43448f026f6698ce39544d8207ddf21e6b4b331ed3d5c879b1b2730e2b83213，与脚本内原文逐字节一致）
+E       [!]  网关连通检查已跳过（gateway skipped，-SkipGatewayCheck）：到达等待网关边界、未跨越——实际启动必须完整预检（账户为模拟盘 + 逐品种报价）。
+E     
+E     == -PrecheckOnly：检查完成，不启动任何进程 ==
+E     未发现存活实例（各 magic/角色当前无运行中的进程）。
+E     
+E   assert 0 != 0
+E    +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...7\xa0\xe8\xbf\x90\xe8\xa1\x8c\xe4\xb8\xad\xe7\x9a\x84\xe8\xbf\x9b\xe7\xa8\x8b\xef\xbc\x89\xe3\x80\x82\r\n', stderr=b'').returncode
+_ test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-copy-PaperSoak] _
+tests\test_demo_run_ps1.py:1153: in test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one
+    assert proc.returncode != 0, f"{mode} / {wrong}：预检通过了\n" + _diag(proc)
+E   AssertionError: PaperSoak / outside-copy：预检通过了
+E     rc=0
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_precheck_refuse
+E     s_a_r2\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_precheck_refuses
+E     _a_r2\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_precheck_refuses_
+E     a_r2\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+E       [OK] 风控配置存在：<pytest 临时目录>\test_t224_precheck_refuses_
+E     a_r2\outside\risk.toml
+E       [OK] 磁盘剩余 72.27 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_precheck_refuses_a_r2\configs 
+E     有 1 个 .toml
+E       [OK] strategy.toml magic=902601
+E     
+E     == -PrecheckOnly：检查完成，不启动任何进程 ==
+E     未发现存活实例（各 magic/角色当前无运行中的进程）。
+E     
+E   assert 0 != 0
+E    +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...7\xa0\xe8\xbf\x90\xe8\xa1\x8c\xe4\xb8\xad\xe7\x9a\x84\xe8\xbf\x9b\xe7\xa8\x8b\xef\xbc\x89\xe3\x80\x82\r\n', stderr=b'').returncode
+_ test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-copy-Demo] _
+tests\test_demo_run_ps1.py:1153: in test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one
+    assert proc.returncode != 0, f"{mode} / {wrong}：预检通过了\n" + _diag(proc)
+E   AssertionError: Demo / outside-copy：预检通过了
+E     rc=0
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_precheck_refuse
+E     s_a_r3\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_precheck_refuses
+E     _a_r3\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_precheck_refuses_
+E     a_r3\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+E       [OK] 风控配置存在：<pytest 临时目录>\test_t224_precheck_refuses_
+E     a_r3\outside\risk.toml
+E       [OK] 磁盘剩余 72.27 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_precheck_refuses_a_r3\configs 
+E     有 1 个 .toml
+E       [OK] strategy.toml magic=902601
+E       [OK] 配置解析器存在：scripts/config_check.py
+E       [OK] strategy.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E     
+E     == Demo 专项预检（-SkipGatewayCheck）：保险丝源码语法/字节检查，不连终端 ==
+E       [OK] DEMO 保险丝源码语法检查通过（sha256=f43448f026f6698ce39544d8207ddf21e6b4b331ed3d5c879b1b2730e2b83213，与脚本内原文逐字节一致）
+E       [!]  网关连通检查已跳过（gateway skipped，-SkipGatewayCheck）：到达等待网关边界、未跨越——实际启动必须完整预检（账户为模拟盘 + 逐品种报价）。
+E     
+E     == -PrecheckOnly：检查完成，不启动任何进程 ==
+E     未发现存活实例（各 magic/角色当前无运行中的进程）。
+E     
+E   assert 0 != 0
+E    +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...7\xa0\xe8\xbf\x90\xe8\xa1\x8c\xe4\xb8\xad\xe7\x9a\x84\xe8\xbf\x9b\xe7\xa8\x8b\xef\xbc\x89\xe3\x80\x82\r\n', stderr=b'').returncode
+_ test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-demo-PaperSoak] _
+tests\test_demo_run_ps1.py:1153: in test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one
+    assert proc.returncode != 0, f"{mode} / {wrong}：预检通过了\n" + _diag(proc)
+E   AssertionError: PaperSoak / outside-demo：预检通过了
+E     rc=0
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_precheck_refuse
+E     s_a_r4\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_precheck_refuses
+E     _a_r4\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_precheck_refuses_
+E     a_r4\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+E       [OK] 风控配置存在：<pytest 临时目录>\test_t224_precheck_refuses_
+E     a_r4\outside\risk-demo.toml
+E       [OK] 磁盘剩余 72.26 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_precheck_refuses_a_r4\configs 
+E     有 1 个 .toml
+E       [OK] strategy.toml magic=902601
+E     
+E     == -PrecheckOnly：检查完成，不启动任何进程 ==
+E     未发现存活实例（各 magic/角色当前无运行中的进程）。
+E     
+E   assert 0 != 0
+E    +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...7\xa0\xe8\xbf\x90\xe8\xa1\x8c\xe4\xb8\xad\xe7\x9a\x84\xe8\xbf\x9b\xe7\xa8\x8b\xef\xbc\x89\xe3\x80\x82\r\n', stderr=b'').returncode
+_ test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-demo-Demo] _
+tests\test_demo_run_ps1.py:1153: in test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one
+    assert proc.returncode != 0, f"{mode} / {wrong}：预检通过了\n" + _diag(proc)
+E   AssertionError: Demo / outside-demo：预检通过了
+E     rc=0
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_precheck_refuse
+E     s_a_r5\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_precheck_refuses
+E     _a_r5\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_precheck_refuses_
+E     a_r5\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+E       [OK] 风控配置存在：<pytest 临时目录>\test_t224_precheck_refuses_
+E     a_r5\outside\risk-demo.toml
+E       [OK] 磁盘剩余 72.26 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_precheck_refuses_a_r5\configs 
+E     有 1 个 .toml
+E       [OK] strategy.toml magic=902601
+E       [OK] 配置解析器存在：scripts/config_check.py
+E       [OK] strategy.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+E     
+E     == Demo 专项预检（-SkipGatewayCheck）：保险丝源码语法/字节检查，不连终端 ==
+E       [OK] DEMO 保险丝源码语法检查通过（sha256=f43448f026f6698ce39544d8207ddf21e6b4b331ed3d5c879b1b2730e2b83213，与脚本内原文逐字节一致）
+E       [!]  网关连通检查已跳过（gateway skipped，-SkipGatewayCheck）：到达等待网关边界、未跨越——实际启动必须完整预检（账户为模拟盘 + 逐品种报价）。
+E     
+E     == -PrecheckOnly：检查完成，不启动任何进程 ==
+E     未发现存活实例（各 magic/角色当前无运行中的进程）。
+E     
+E   assert 0 != 0
+E    +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...7\xa0\xe8\xbf\x90\xe8\xa1\x8c\xe4\xb8\xad\xe7\x9a\x84\xe8\xbf\x9b\xe7\xa8\x8b\xef\xbc\x89\xe3\x80\x82\r\n', stderr=b'').returncode
+______ test_t224_published_risk_config_passes_and_its_sha256_is_printed _______
+tests\test_demo_run_ps1.py:1172: in test_t224_published_risk_config_passes_and_its_sha256_is_printed
+    assert "risk-config-identity" in out and f"HEAD blob {tree[2]}" in out, out
+E   AssertionError: == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==  [OK] Python 解释器可用：<工作区>\.venv\Scripts\python.exe  [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_published_risk_confi0\precheck-spread.json  [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_published_risk_confi0\precheck-research.json  [OK] 合约快照存在：<pytest 临时目录>\test_t224_published_risk_confi0\precheck-data\specs\latest.json  [OK] 会话配置存在：<父提交工作树>\config\sessions.toml  [OK] 风控配置存在：config/risk.toml  [OK] 磁盘剩余 72.26 GB ≥ 5 GB（盘 C:）  [OK] 配置目录 <pytest 临时目录>\test_t224_published_risk_confi0\configs 有 1 个 .toml  [OK] strategy.toml magic=902601== -PrecheckOnly：检查完成，不启动任何进程 ==未发现存活实例（各 magic/角色当前无运行中的进程）。
+E   assert ('risk-config-identity' in '== 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==  [OK] Python 解释器可用：<本机用户目录>\<工作区>...fi0\\configs 有 1 个 .toml  [OK] strategy.toml magic=902601== -PrecheckOnly：检查完成，不启动任何进程 ==未发现存活实例（各 magic/角色当前无运行中的进程）。')
+________ test_t224_tracked_risk_config_is_compared_with_the_head_blob _________
+tests\test_demo_run_ps1.py:1243: in test_t224_tracked_risk_config_is_compared_with_the_head_blob
+    assert proc.returncode != 0, f"{label}：这份工作副本通过了预检\n" + out
+E   AssertionError: 只改了一个数字：这份工作副本通过了预检
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==  [OK] Python 解释器可用：<工作区>\.venv\Scripts\python.exe  [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_tracked_risk_config_0\precheck-spread.json  [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_tracked_risk_config_0\precheck-research.json  [OK] 合约快照存在：<pytest 临时目录>\test_t224_tracked_risk_config_0\precheck-data\specs\latest.json  [OK] 会话配置存在：<父提交工作树>\config\sessions.toml  [OK] 风控配置存在：<pytest 临时目录>\test_t224_tracked_risk_config_0\deploy\config\risk.toml  [OK] 磁盘剩余 72.26 GB ≥ 5 GB（盘 C:）  [OK] 配置目录 <pytest 临时目录>\test_t224_tracked_risk_config_0\configs 有 1 个 .toml  [OK] strategy.toml magic=902601== -PrecheckOnly：检查完成，不启动任何进程 ==未发现存活实例（各 magic/角色当前无运行中的进程）。
+E   assert 0 != 0
+E    +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...7\xa0\xe8\xbf\x90\xe8\xa1\x8c\xe4\xb8\xad\xe7\x9a\x84\xe8\xbf\x9b\xe7\xa8\x8b\xef\xbc\x89\xe3\x80\x82\r\n', stderr=b'').returncode
+_____________ test_t224_risk_config_untracked_at_head_is_refused ______________
+tests\test_demo_run_ps1.py:1255: in test_t224_risk_config_untracked_at_head_is_refused
+    assert proc.returncode != 0, "HEAD 没有跟踪 config/risk.toml，预检却通过了\n" + out
+E   AssertionError: HEAD 没有跟踪 config/risk.toml，预检却通过了
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==  [OK] Python 解释器可用：<工作区>\.venv\Scripts\python.exe  [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_risk_config_untracke0\precheck-spread.json  [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_risk_config_untracke0\precheck-research.json  [OK] 合约快照存在：<pytest 临时目录>\test_t224_risk_config_untracke0\precheck-data\specs\latest.json  [OK] 会话配置存在：<父提交工作树>\config\sessions.toml  [OK] 风控配置存在：<pytest 临时目录>\test_t224_risk_config_untracke0\untracked\deploy\config\risk.toml  [OK] 磁盘剩余 72.25 GB ≥ 5 GB（盘 C:）  [OK] 配置目录 <pytest 临时目录>\test_t224_risk_config_untracke0\configs 有 1 个 .toml  [OK] strategy.toml magic=902601== -PrecheckOnly：检查完成，不启动任何进程 ==未发现存活实例（各 magic/角色当前无运行中的进程）。
+E   assert 0 != 0
+E    +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...7\xa0\xe8\xbf\x90\xe8\xa1\x8c\xe4\xb8\xad\xe7\x9a\x84\xe8\xbf\x9b\xe7\xa8\x8b\xef\xbc\x89\xe3\x80\x82\r\n', stderr=b'').returncode
+__ test_t224_paper_soak_refuses_a_config_the_runner_cannot_load[toml_syntax] __
+tests\test_demo_run_ps1.py:1270: in test_t224_paper_soak_refuses_a_config_the_runner_cannot_load
+    assert traces == [], f"装载不了的配置，却启动了角色：{traces}\n" + out
+E   AssertionError: 装载不了的配置，却启动了角色：['instances.json', 'pids.txt', 'runner-902601-20261130-210656.log', 'runner-902601-20261130-210656.log.err']
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_paper_soak_refu
+E     ses_a0\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_paper_soak_refus
+E     es_a0\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_paper_soak_refuse
+E     s_a0\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+E       [OK] 风控配置存在：config/risk.toml
+E       [OK] 磁盘剩余 72.25 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_paper_soak_refuses_a0\configs 
+E     有 1 个 .toml
+E       [OK] strategy.toml magic=902601
+E     
+E     == 启动模拟盘进程（PaperSoak：--paper 影子券商，绝不连真实下单通道） ==
+E     启动 runner 902601 -> runner-902601-20261130-210656.log
+E     等待运行器完成一轮（每秒核对一次，上限 6 秒）……
+E     × role-not-ready runner 902601：6 秒内没有完成一轮（heartbeat missing）——启动失败：不停止任何进程（保留现场），本次启动不计为成功。
+E     
+E   assert ['instances.j...0656.log.err'] == []
+E     
+E     Left contains 4 more items, first extra item: 'instances.json'
+E     Use -v to get more diff
+_ test_t224_paper_soak_refuses_a_config_the_runner_cannot_load[invalid_config] _
+tests\test_demo_run_ps1.py:1270: in test_t224_paper_soak_refuses_a_config_the_runner_cannot_load
+    assert traces == [], f"装载不了的配置，却启动了角色：{traces}\n" + out
+E   AssertionError: 装载不了的配置，却启动了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-210704.log', 'reconcile-all-20261130-210704.log.err', 'risk-account-20261130-210704.log', 'risk-account-20261130-210704.log.err', 'runner-902601-20261130-210704.log', 'runner-902601-20261130-210704.log.err', 'demo-run-PaperSoak-20261130-210704.json', 'launcher 8240 还活着', 'launcher 8440 还活着', 'launcher 13860 还活着']
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = PaperSoak） ==
+E       [OK] Python 
+E     解释器可用：<工作区>\.venv\Scripts\python.exe
+E       [OK] 点差模型缓存存在：<pytest 临时目录>\test_t224_paper_soak_refu
+E     ses_a1\precheck-spread.json
+E       [OK] 研究库缓存存在：<pytest 临时目录>\test_t224_paper_soak_refus
+E     es_a1\precheck-research.json
+E       [OK] 合约快照存在：<pytest 临时目录>\test_t224_paper_soak_refuse
+E     s_a1\precheck-data\specs\latest.json
+E       [OK] 会话配置存在：<父提交工作树>\config\sessions.toml
+E       [OK] 风控配置存在：config/risk.toml
+E       [OK] 磁盘剩余 72.24 GB ≥ 5 GB（盘 C:）
+E       [OK] 配置目录 
+E     <pytest 临时目录>\test_t224_paper_soak_refuses_a1\configs 
+E     有 1 个 .toml
+E       [OK] strategy.toml magic=902601
+E     
+E     == 启动模拟盘进程（PaperSoak：--paper 影子券商，绝不连真实下单通道） ==
+E     启动 runner 902601 -> runner-902601-20261130-210704.log
+E     等待运行器完成一轮（每秒核对一次，上限 6 秒）……
+E       [OK] role-ready runner 902601
+E     启动 risk account -> risk-account-20261130-210704.log
+E     等待风控完成一轮（每秒核对一次，上限 6 秒）……
+E       [OK] role-ready risk
+E     启动 reconcile all -> reconcile-all-20261130-210704.log
+E     
+E     模式 PaperSoak：本次新启动 3 个进程（登记表：<pytest 临时目录>\test_t224_pa
+E     per_soak_refuses_a1\precheck-data\live\instances.json；PID 历史日志（追加式）：<pytest 临时目录>\test_t224_paper_soak_refuses_a1\demo\pids.txt；运行清单：<pytest 临时目录>\test_t224_paper_soak_refuses_a1\demo\demo-run-PaperSoak-20261130-210704.json；运行窗：<pytest 临时目录>\test_t224_paper_soak_refuses_a1\precheck-d
+E     ata\live\run-manifest.json）
+E     停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+E     停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+E     日常检查        ：<工作区>\.venv\Scripts\python.exe 
+E     scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+E     阶段 F 验收     ：<工作区>\.venv\Scripts\python.exe 
+E     scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+E     
+E   assert ['instances.j...704.log', ...] == []
+E     
+E     Left contains 13 more items, first extra item: 'instances.json'
+E     Use -v to get more diff
+__________ test_t224_launcher_takes_no_value_out_of_toml_text_itself __________
+tests\test_demo_run_ps1.py:1280: in test_t224_launcher_takes_no_value_out_of_toml_text_itself
+    assert "Select-String" not in src and "Groups[1].Value" not in src
+E   assert ('Select-String' not in '<#\n.SYNOPS...\n    }\n}\n'
+E     
+E     'Select-String' is contained here:
+E           $m = (Select-String -Path $c.FullName -Pattern '^\s*magic\s*=\s*(\d+)').Matches
+E     ?           +++++++++++++
+E           if ($m.Count -eq 0) {
+E               Assert-Ok $false "$($c.Name) 读不到 magic"
+E               continue...
+E     
+E     ...Full output truncated (414 lines hidden), use '-vv' to show)
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t52_config_check_valid_config_ascii_json
+FAILED tests/test_demo_run_ps1.py::test_t52_config_check_error_codes - KeyErr...
+FAILED tests/test_demo_run_ps1.py::test_t224_config_check_reports_the_loaded_magic_symbol_and_timeframe
+FAILED tests/test_demo_run_ps1.py::test_t224_demo_start_queries_the_parsed_symbol_and_registers_the_parsed_magic
+FAILED tests/test_demo_run_ps1.py::test_t224_paper_soak_takes_magic_and_symbol_from_the_parser_too
+FAILED tests/test_demo_run_ps1.py::test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_formal_start_refuses_a_risk_config_that_is_not_the_published_one[PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[risk-demo.toml-PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[risk-demo.toml-Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-copy-PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-copy-Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-demo-PaperSoak]
+FAILED tests/test_demo_run_ps1.py::test_t224_precheck_refuses_a_risk_config_that_is_not_the_published_one[outside-demo-Demo]
+FAILED tests/test_demo_run_ps1.py::test_t224_published_risk_config_passes_and_its_sha256_is_printed
+FAILED tests/test_demo_run_ps1.py::test_t224_tracked_risk_config_is_compared_with_the_head_blob
+FAILED tests/test_demo_run_ps1.py::test_t224_risk_config_untracked_at_head_is_refused
+FAILED tests/test_demo_run_ps1.py::test_t224_paper_soak_refuses_a_config_the_runner_cannot_load[toml_syntax]
+FAILED tests/test_demo_run_ps1.py::test_t224_paper_soak_refuses_a_config_the_runner_cannot_load[invalid_config]
+FAILED tests/test_demo_run_ps1.py::test_t224_launcher_takes_no_value_out_of_toml_text_itself
+19 failed, 35 deselected in 150.53s (0:02:30)
+rc=1
+end 2026-11-30T13:07:08Z
