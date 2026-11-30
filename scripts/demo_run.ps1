@@ -49,18 +49,24 @@
         （execution-journal-<magic>.jsonl 里没有还没有终态的 pending / sent / unknown、
         没有撕裂行；口径同执行器的 _journal_refresh）。已有登记或未决执行的是恢复 /
         重启路径，照旧走原来的流程：不做下面两项——那些路径上账户里有仓是正常的，
-        未决执行的核对和平仓减仓都要保留。全新启动才做：
+        未决执行的核对和平仓减仓都要保留。执行日志整个读不出来的是另一种情形：判
+        不了是不是全新启动，拒绝启动并点名那个文件（按恢复路径放过去，等于下面两项
+        都不做）。全新启动才做：
           · 账户验空（Demo）：DEMO 保险丝在同一次网关预检里再查全品种持仓明细和
             活动挂单明细（gw.account.positions() / pending_orders()，只读、不下单），
             按 magic 分组，本次配置的每个 magic 各自核对张数。按手册交接全账户应当
             是空的：有任何一张（本配置 magic 的——多空相抵的也不算空、别的 magic 的、
-            挂单）就拒绝启动并列出；查询失败、读不出来也拒绝（fail-closed）。
+            挂单，在不在本次配置的品种上都算）就拒绝启动并列出；查询失败、返回 None、
+            读不出来也拒绝（fail-closed）。
             离线 -SkipGatewayCheck 连不了终端，只能报告"账户未查"，不算通过；
           · 残留控制文件（两种模式）：新 live 目录里有 instances.json 的条目、
             halt.json、halt-risk-veto.json、killSwitch、全局或分 magic 的 pause 文件、
-            活动的全平指令 commands\flatten.json（读不出的也算——执行器把读不出的
-            指令当成要全平）、全平确认残件 commands\flatten.ack-* 的任何一项，或者
-            live 目录读不出来，就拒绝启动并列出，由维护流程处置后再启动。
+            对账阻断 reconcile-block-<magic>.json、不在本次配置里的 magic 的心跳文件
+            heartbeat-<magic>.json 和旧版单文件 heartbeat.json（风控每一轮都读，没有人
+            再更新的那一份会让新的风控第一轮就写 halt.json）、活动的全平指令
+            commands\flatten.json（读不出的也算——执行器把读不出的指令当成要全平）、
+            全平确认残件 commands\flatten.ack-* 的任何一项，或者 live 目录读不出来，
+            就拒绝启动并列出，由维护流程处置后再启动。
         任一不满足都是 exit 1、零角色。-PrecheckOnly 照常做这两项（它是正式启动的
         预演）。
 
@@ -569,7 +575,9 @@ function Wait-RolesReady([string]$Stage, $Roles, [string]$LiveDir) {
 # 未决项，口径同执行器的 _journal_refresh（src/mt5live/executor.py）：一个决策的状态是
 # pending → sent → unknown → confirmed / rejected 的流水，最后一行之后还没有终态的就是待恢复的
 # （pending / sent / unknown）；不是 JSON 对象、缺 decision_id / status 的行是撕裂行（执行器记成
-# torn@<行号>，按 unknown 处理）；整个文件读不出来，核实不了，也不算全新。只读：不改任何日志。
+# torn@<行号>，按 unknown 处理）。整个文件读不出来是另一回事：核实不了有没有待恢复的条目，判不了
+# 是不是全新启动——调用方拒绝启动（评审 S1）。按恢复路径放过去的话，验空和残留核对两项都不做；而
+# 执行器自己遇到这种情况（os.path.getsize 失败）会当成没有日志，拦不住任何东西。只读：不改任何日志。
 
 function ConvertTo-JournalText($value) {
     # 执行器写的是 str(rec.get("decision_id") or "")：没有值、False、0 都算空，别的转成字符串
@@ -580,8 +588,9 @@ function ConvertTo-JournalText($value) {
 }
 
 function Get-UnsettledJournal([string]$Path) {
-    # 执行日志里有待恢复的条目时返回一段说明（如 "pending 1、撕裂/损坏行 1"）；没有未决项或者文件
-    # 不存在返回 $null；读不出来返回 "读不出来"。
+    # 返回 $null：没有待恢复的条目（文件不存在，或者每个决策都已经有终态、也没有撕裂行）。
+    # 否则返回 @{ Unreadable = …; Summary = … }：Summary 是一段说明（如 "pending 1、撕裂/损坏行 1"）；
+    # 整个文件读不出来时 Unreadable 是 $true，Summary 是 "读不出来"。
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
     $finals = @{}
     $undecided = @{}
@@ -618,13 +627,14 @@ function Get-UnsettledJournal([string]$Path) {
     if ($torn -gt 0) { $parts += ("撕裂/损坏行 {0}" -f $torn) }
     if ($unreadable) { $parts += "读不出来" }
     if ($parts.Count -eq 0) { return $null }
-    return ($parts -join "、")
+    return @{ Unreadable = [bool]$unreadable; Summary = ($parts -join "、") }
 }
 
-function Get-FreshStartResidue([string]$LiveDir, $Entries) {
+function Get-FreshStartResidue([string]$LiveDir, $Entries, $Magics) {
     # 全新启动的 live 目录里不该有的东西：找到几项返回几项（字符串，一项一行）；目录读不出来也算一项
     # （fail-closed）。只看名字，不改动任何文件。$Entries 是 instances.json 解析出的登记：条目非空
     # 按判定已经走了恢复 / 重启路径，到不了这里；留着这一条是判定被改坏时登记仍然拦得住。
+    # $Magics 是本次配置的 magic（心跳文件那一条要靠它分"本次配置的"和"别的 magic 的"）。
     # 调用方用 @(...) 接：没有残留时这里不输出任何东西，接到的就是空数组。
     $found = New-Object System.Collections.ArrayList
     if (@($Entries).Count -gt 0) { [void]$found.Add(("instances.json 里有 {0} 条登记" -f @($Entries).Count)) }
@@ -641,6 +651,27 @@ function Get-FreshStartResidue([string]$LiveDir, $Entries) {
     # 全局的 pause.json 和分 magic 的 pause-<magic>.json（哪个 magic 的都算：风控进程按 pause-*.json 通配）
     foreach ($pause in @($names | Where-Object { $_ -eq "pause.json" -or $_ -like "pause-*.json" } | Sort-Object)) {
         [void]$found.Add($pause)
+    }
+    # 对账阻断 reconcile-block-<magic>.json：闸门每次开仓都读它、存在即挡该 magic 的开仓
+    # （src/mt5live/reconcile.py、gate.py）——和 pause-<magic>.json 是同一件事的两个文件，哪个 magic 的都算
+    foreach ($block in @($names | Where-Object { $_ -like "reconcile-block-*.json" } | Sort-Object)) {
+        [void]$found.Add($block)
+    }
+    # 心跳文件。风控进程每一轮读的是 live 目录下全部 heartbeat-<数字>.json 和旧版单文件 heartbeat.json
+    # （src/mt5live/monitor.py 的 heartbeat_files），不看登记：没有人再去更新的那一份，在新的风控第一轮
+    # 就是超时——它一上来就写 halt.json，角色起来之后才停。本次配置的 magic 的心跳会被刚启动的运行器
+    # 在第一轮覆盖掉（T222：运行器完成一轮之后才起风控），不算；别的 magic 的和旧版单文件没有人覆盖，算。
+    if ($names -contains "heartbeat.json") {
+        [void]$found.Add("heartbeat.json（旧版单文件心跳——风控第一轮见到就写 halt.json）")
+    }
+    foreach ($beat in @($names | Where-Object { $_ -like "heartbeat-*.json" } | Sort-Object)) {
+        if ($beat -match '^heartbeat-(\d+)\.json$') {
+            $beatMagic = [long]0
+            if ([long]::TryParse($Matches[1], [ref]$beatMagic) -and (@($Magics) -contains $beatMagic)) {
+                continue
+            }
+            [void]$found.Add(("{0}（不在本次配置里的 magic 的心跳文件——风控第一轮见到就写 halt.json）" -f $beat))
+        }
     }
     $commandsDir = Join-Path $LiveDir "commands"
     if (Test-Path -LiteralPath $commandsDir -PathType Container) {
@@ -920,24 +951,41 @@ try {
     # 只在全新启动时做账户验空（Demo，下面保险丝参数里的 --account-empty 段）和残留控制文件核对：
     # 已有登记或未决执行的是恢复 / 重启路径，账户里有仓是正常的，照旧走原来的流程。
     $notFresh = @()
+    $unreadableJournals = @()
     if ($entries.Count -gt 0) {
         $notFresh += ("instances.json 里有 {0} 条登记" -f $entries.Count)
     } else {
         foreach ($magic in @($magics.Keys | Sort-Object)) {
-            $unsettled = Get-UnsettledJournal (Join-Path $LiveDirAbs ("execution-journal-{0}.jsonl" -f $magic))
-            if ($null -ne $unsettled) {
-                $notFresh += ("magic {0} 的执行日志 execution-journal-{0}.jsonl 里有待恢复的条目（{1}）" -f $magic, $unsettled)
+            $journalPath = Join-Path $LiveDirAbs ("execution-journal-{0}.jsonl" -f $magic)
+            $unsettled = Get-UnsettledJournal $journalPath
+            if ($null -eq $unsettled) { continue }
+            if ($unsettled.Unreadable) {
+                $unreadableJournals += $journalPath
+            } else {
+                $notFresh += ("magic {0} 的执行日志 execution-journal-{0}.jsonl 里有待恢复的条目（{1}）" -f $magic, $unsettled.Summary)
             }
         }
+    }
+    if ($unreadableJournals.Count -gt 0) {
+        # 执行日志读不出来（评审 S1）：判不了是不是全新启动，拒绝。按恢复路径放过去等于验空和残留核对
+        # 两项都不做；按全新启动去做又没有根据。连网关之前就拒。
+        foreach ($why in $notFresh) {
+            Write-Host ("  [i] {0}" -f $why)
+        }
+        foreach ($journalPath in $unreadableJournals) {
+            Write-Host ("× 执行日志读不出来：{0}——核实不了里面有没有待恢复的条目（T225）。" -f $journalPath) -ForegroundColor Red
+        }
+        Write-Host "× 判不了这次属不属于全新启动：执行日志读不出来。拒绝启动，不启动任何进程；人工核对、修复或归档这个文件之后再来。" -ForegroundColor Red
+        exit 1
     }
     $freshStart = ($notFresh.Count -eq 0)
     $freshResidue = @()
     $magicList = (@($magics.Keys | Sort-Object) -join "、")
     if ($freshStart) {
         Write-Host ("  [i] 全新启动（T225）：{0} 里没有登记，本次配置的 magic（{1}）没有待恢复的执行日志条目。" -f $LiveDirAbs, $magicList)
-        $freshResidue = @(Get-FreshStartResidue $LiveDirAbs $entries)
+        $freshResidue = @(Get-FreshStartResidue $LiveDirAbs $entries @($magics.Keys))
         if ($freshResidue.Count -eq 0) {
-            Write-Host "  [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、全平指令及确认残件）"
+            Write-Host "  [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、对账阻断、别的心跳、全平指令及确认残件）"
         } else {
             foreach ($item in $freshResidue) {
                 Write-Host ("  × 残留控制文件：{0}" -f $item) -ForegroundColor Red

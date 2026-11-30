@@ -1653,10 +1653,12 @@ phase-f-log。
      `<生产根>\data\live\` 是新的——没有登记，没有 halt、pause、killSwitch、全平指令。现在由脚本在启动前
      机器核对，不干净就拒绝启动（T225）：输出里先有一行 `[i] 全新启动（T225）`，保险丝再查全品种的持仓
      明细和活动挂单明细（`OK 账户验空（T225）`）。账户里有任何一张持仓或挂单（本配置 magic 多空相抵的、
-     别的 magic 的都算）、查不出来，或者 `live\` 里有残留的 `halt.json`、`halt-risk-veto.json`、`killSwitch`、
-     `pause.json` / `pause-<magic>.json`、`commands\flatten.json`（读不出的也算）、`commands\flatten.ack-*`，
-     都是非零退出、不启动任何进程：照 `[X]`、`×` 行处置后再启动。已有登记（哪怕进程都已退出）或执行
-     日志里有未决条目的是恢复 / 重启路径，不做这两项核对，输出里是 `[i] 不是全新启动`。
+     别的 magic 的都算，在不在本次配置的品种上都算）、查不出来，或者 `live\` 里有残留的 `halt.json`、
+     `halt-risk-veto.json`、`killSwitch`、`pause.json` / `pause-<magic>.json`、`reconcile-block-<magic>.json`、
+     不在本次配置里的 magic 的 `heartbeat-<magic>.json` 和旧版单文件 `heartbeat.json`、`commands\flatten.json`
+     （读不出的也算）、`commands\flatten.ack-*`，都是非零退出、不启动任何进程：照 `[X]`、`×` 行处置后再启动。
+     已有登记（哪怕进程都已退出）或执行日志里有未决条目的是恢复 / 重启路径，不做这两项核对，输出里是
+     `[i] 不是全新启动`；执行日志整个读不出来的判不了，拒绝启动并点名那个文件。
    - **经计划任务载体启动**。一次性任务运行 `<生产根>\start-demo.ps1`；包装脚本调
      `<生产根>\deploy\scripts\demo_run.ps1 -Mode Demo`，参数同第 2 步、去掉 `-PrecheckOnly -SkipGatewayCheck`，输出重定向
      到 `<生产根>\data\demo\` 下的一个日志文件——锚点证据的 sha256 只打印在这份输出里，部署记录要用。这次带 DEMO 保险丝

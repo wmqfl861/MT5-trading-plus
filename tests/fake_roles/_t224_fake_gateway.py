@@ -9,7 +9,8 @@ demo_run.ps1 在 Demo 模式把保险丝源码写到 %TEMP% 下的临时 .py 再
 T225 起另有 ``account.positions()`` / ``account.pending_orders()``——全品种的持仓明细和活动挂单明细，
 内容取自"账户台账"：环境变量 T224_FAKE_ACCOUNT 指向的 JSON 文件（tests/test_demo_run_ps1.py 的
 account_book 写的），格式是 ``{"positions": [...], "pending_orders": [...], "fail": [...]}``；没有这个
-环境变量、或者文件还不存在，账户就是空的。台账里 fail 列到的查询抛连接类异常（查询失败）。
+环境变量、或者文件还不存在，账户就是空的。台账里 fail 列到的查询抛连接类异常（查询失败）；none 列到的
+查询不抛错、只是返回 None（真网关的 AccountService 不会这样，这是接口层面的兜底）。
 
 每一次查询追加到记录文件（JSON 行），测试据此断言报价检查查的是哪个品种、账户验空查没查持仓和
 挂单、查的是不是全品种（symbol 为 null）。``gw.trading`` 上的任何调用都记一行 trade 再抛错——假网关
@@ -75,10 +76,17 @@ def _book():
         return json.load(f)
 
 
-def _maybe_fail(record, name):
-    if name in _book().get("fail", []):
+def _maybe_fail(book, record, name):
+    if name in book.get("fail", []):
         _record(record, event=name, failed=True)
         raise FakeGatewayUnavailable(f"fake gateway: {name} unavailable (the account book says fail)")
+
+
+def _returns_none(book, record, name, symbol):
+    if name in book.get("none", []):
+        _record(record, event=name, symbol=symbol, none=True)
+        return True
+    return False
 
 
 class _Account:
@@ -90,16 +98,22 @@ class _Account:
         return _State()
 
     def positions(self, symbol=None):
-        _maybe_fail(self._record, "positions")
+        book = _book()
+        _maybe_fail(book, self._record, "positions")
+        if _returns_none(book, self._record, "positions", symbol):
+            return None
         rows = [_Position(row["ticket"], row["symbol"], row["side"], row["volume"], row["magic"])
-                for row in _book().get("positions", [])]
+                for row in book.get("positions", [])]
         _record(self._record, event="positions", symbol=symbol, n=len(rows))
         return [p for p in rows if symbol is None or p.symbol == symbol]
 
     def pending_orders(self, symbol=None):
-        _maybe_fail(self._record, "pending_orders")
+        book = _book()
+        _maybe_fail(book, self._record, "pending_orders")
+        if _returns_none(book, self._record, "pending_orders", symbol):
+            return None
         rows = [_PendingOrder(row["ticket"], row["symbol"], row["kind"], row["volume"], row["magic"])
-                for row in _book().get("pending_orders", [])]
+                for row in book.get("pending_orders", [])]
         _record(self._record, event="pending_orders", symbol=symbol, n=len(rows))
         return [o for o in rows if symbol is None or o.symbol == symbol]
 

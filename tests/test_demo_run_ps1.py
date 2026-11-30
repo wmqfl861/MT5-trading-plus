@@ -1302,22 +1302,26 @@ def test_t224_launcher_takes_no_value_out_of_toml_text_itself():
 #   · "全新"= <DataDir>\live 里没有登记（instances.json 不存在或没有条目），并且本次配置的 magic 都
 #     没有待恢复的执行日志条目（execution-journal-<magic>.jsonl 里没有还没有终态的 pending / sent /
 #     unknown，没有撕裂行）。已有登记或未决执行的是恢复/重启路径：不做下面两项——那些路径上账户里
-#     有仓是正常的，未决执行的核对和平仓减仓都要照旧；
+#     有仓是正常的，未决执行的核对和平仓减仓都要照旧。执行日志整个读不出来的不是这两条路里的任何
+#     一条：判不了就拒绝启动（评审 S1）；
 #   · 账户验空（Demo）：经预检网关查全品种持仓明细和活动挂单明细，按 magic 分组。任何一张都拒绝——
-#     本配置的 magic 的（多空相抵的也算）、别的 magic 的、挂单；查询失败、读不出来也拒绝；离线的
-#     -SkipGatewayCheck 只能报告"账户未查"；
+#     本配置的 magic 的（多空相抵的也算）、别的 magic 的、挂单；查询失败、返回 None、读不出来也拒绝；
+#     离线的 -SkipGatewayCheck 只能报告"账户未查"；
 #   · 残留控制文件（两种模式）：新 live 目录里有 halt.json、halt-risk-veto.json、killSwitch、全局或
-#     分 magic 的 pause、活动的全平指令（读不出的也算）、全平确认残件（flatten.ack-*）的任何一项都拒绝。
+#     分 magic 的 pause、对账阻断 reconcile-block-<magic>.json、不在本次配置里的 magic 的心跳文件和
+#     旧版单文件 heartbeat.json、活动的全平指令（读不出的也算）、全平确认残件（flatten.ack-*）的任何
+#     一项都拒绝。
 # 假账户的内容由账户台账给出（fake_roles 的 account 参数）。
 
 OTHER_MAGIC = 777001          # 不在本次配置里的 magic：别的策略或手工单留下的
 
 
-def account_book(path: Path, *, positions=(), pending_orders=(), fail=()) -> Path:
-    """假账户的台账：持仓明细、活动挂单明细、查不了的查询（"positions" / "pending_orders"）。"""
+def account_book(path: Path, *, positions=(), pending_orders=(), fail=(), none=()) -> Path:
+    """假账户的台账：持仓明细、活动挂单明细、查不了的查询（"positions" / "pending_orders"，fail）、
+    不抛错只是返回 None 的查询（none）。"""
     path.write_text(json.dumps({"positions": list(positions),
                                 "pending_orders": list(pending_orders),
-                                "fail": list(fail)}), encoding="utf-8")
+                                "fail": list(fail), "none": list(none)}), encoding="utf-8")
     return path
 
 
@@ -1423,33 +1427,61 @@ RESIDUE_FILES = [
     ("killSwitch", "killSwitch", ""),
     (f"pause-{MAGIC}.json", f"pause-{MAGIC}.json", '{"paused": true, "reason": "left over"}'),
     ("pause.json", "pause.json", '{"paused": true}'),
-    ("commands/flatten.json", "commands\\flatten.json——活动全平指令（id 0f0f0f0f",
+    (f"commands/flatten.json", "commands\\flatten.json——活动全平指令（id 0f0f0f0f",
      json.dumps({"command": "flatten_all", "id": "0f0f0f0f", "reason": "drill",
                  "ts": "2026-11-30T00:00:00+00:00"})),
     (f"commands/flatten.ack-{MAGIC}", f"commands\\flatten.ack-{MAGIC}",
      json.dumps({"magic": MAGIC, "id": "0f0f0f0f", "closed": 1, "ts": "2026-11-30T00:00:00+00:00"})),
+    # 评审建议 S2、S3 加的三条：对账阻断（闸门每次开仓都读，存在即挡，和 pause-<magic>.json 是同一件事的
+    # 两个文件）；不在本次配置里的 magic 的心跳文件和旧版单文件心跳（风控每一轮读 live 下全部心跳文件，
+    # 没有人更新的那一份会让新的风控第一轮就写 halt.json）
+    (f"reconcile-block-{MAGIC}.json", f"reconcile-block-{MAGIC}.json",
+     json.dumps({"magic": MAGIC, "paused": True, "ts": "2026-11-30T00:00:00+00:00"})),
+    (f"heartbeat-{OTHER_MAGIC}.json", f"heartbeat-{OTHER_MAGIC}.json（不在本次配置里的 magic 的心跳文件",
+     json.dumps({"runner_alive": True, "ts": "2026-11-01T00:00:00+00:00", "pid": 1, "component": "runner"})),
+    ("heartbeat.json", "heartbeat.json（旧版单文件心跳",
+     json.dumps({"runner_alive": True, "ts": "2026-11-01T00:00:00+00:00"})),
 ]
 
 
 @pytest.mark.parametrize("relative, marker, content", RESIDUE_FILES, ids=[row[0] for row in RESIDUE_FILES])
 def test_t225_fresh_demo_start_refuses_residual_control_files(tmp_path, relative, marker, content):
-    """【351f4ab 上红】全新启动的 live 目录里有残留的控制文件——halt.json、killSwitch、分 magic 的 pause、
-    风险否决文件（halt-risk-veto.json），另有全局 pause.json、活动的全平指令、全平指令的确认残件：各自
-    拒绝启动，输出里点名文件，零角色；文件原样留着（由维护流程处置，脚本不动它）。"""
+    """全新启动的 live 目录里有残留的控制文件——halt.json、killSwitch、分 magic 的 pause、风险否决文件
+    （halt-risk-veto.json）、全局 pause.json、活动的全平指令、全平指令的确认残件：七条在 351f4ab 上红。
+    评审之后加了 reconcile-block-<magic>.json、不在本次配置里的 magic 的心跳文件、旧版单文件 heartbeat.json：
+    三条在 5e0431c 上红（那时清单里没有它们，照常起角色）。各自拒绝启动，输出里点名文件，零角色、零交易
+    请求；文件原样留着（由维护流程处置，脚本不动它）。"""
     data = _data_dir(tmp_path)
     live = data / "live"
     (live / relative).parent.mkdir(parents=True, exist_ok=True)
     (live / relative).write_text(content, encoding="utf-8")
     with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
         proc = demo_launch(tmp_path, roles)
-        out = out_text(proc)
+        out, queries = out_text(proc), roles.queries()
         traces = started_roles(data, tmp_path / "demo")
     assert traces == [], f"live 里有 {relative}，全新启动却起了角色：{traces}\n" + out
     assert proc.returncode != 0, f"live 里有 {relative}，全新 Demo 启动却成功了\n" + out
     said = flat(out)
     assert f"残留控制文件：{marker}" in said, out
     assert "残留的控制文件" in said and "不启动任何进程" in said, out
+    assert trade_requests(queries) == []
     assert (live / relative).read_text(encoding="utf-8") == content
+
+
+def test_t225_a_heartbeat_of_a_configured_magic_is_not_residue(tmp_path):
+    """【改前改后都绿】残留清单里的心跳文件只有不在本次配置里的 magic 的那一种（评审 S3 的范围）：本次配置的
+    magic 的心跳会被刚启动的运行器在第一轮覆盖掉（T222：运行器完成一轮之后才起风控），风控读到的不是旧的。
+    空的全新目录里多一个 heartbeat-<本次配置的 magic>.json：不算残留，预检通过。"""
+    data = _data_dir(tmp_path)
+    (data / "live").mkdir(parents=True)
+    (data / "live" / f"heartbeat-{MAGIC}.json").write_text(
+        json.dumps({"runner_alive": True, "ts": "2026-11-01T00:00:00+00:00", "pid": 1}), encoding="utf-8")
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+        proc = demo_precheck(tmp_path, roles)
+    assert proc.returncode == 0, _diag(proc)
+    said = flat(out_text(proc))
+    assert "全新启动（T225）" in said and "没有残留的控制文件" in said and "[X]" not in said, said
+    assert "残留控制文件" not in said, said
 
 
 def test_t225_fresh_demo_start_refuses_a_corrupt_flatten_command(tmp_path):
@@ -1485,6 +1517,47 @@ def test_t225_fresh_demo_start_refuses_when_the_account_cannot_be_read(tmp_path,
     assert "读不出来" in said and "FakeGatewayUnavailable" in said, out
     assert "不启动任何进程" in said, out
     assert [row for row in queries if row["event"] == failed and row.get("failed")], queries
+    assert trade_requests(queries) == []
+
+
+def test_t225_fresh_demo_start_refuses_leftovers_on_symbols_that_are_not_configured(tmp_path):
+    """【改前改后都绿】（评审 S4；变异 M01b 存活）本次配置只有 XAUUSD：本配置的 magic 在 BTCUSD 上的一张仓、
+    别的 magic 在 EURUSD 上的一张挂单。验空查的是全品种，照样拒绝、照样点名品种和 magic；零角色、零交易请求。
+    实现在 5e0431c 上就是对的，这条是补回归保护——只保留本次配置品种的持仓和挂单的放宽会死在这里。"""
+    data = _data_dir(tmp_path)
+    book = account_book(tmp_path / "account.json",
+                        positions=[held(MAGIC, symbol="BTCUSD")],
+                        pending_orders=[placed(OTHER_MAGIC, symbol="EURUSD")])
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+        proc = demo_launch(tmp_path, roles)
+        out, queries = out_text(proc), roles.queries()
+        traces = started_roles(data, tmp_path / "demo")
+    assert traces == [], f"非配置品种上有遗留，全新启动却起了角色：{traces}\n" + out
+    assert proc.returncode != 0, "非配置品种上有遗留，全新 Demo 启动却成功了\n" + out
+    said = flat(out)
+    assert (f"本配置的 magic：magic {MAGIC} 持仓 1 张（buy 0.01 BTCUSD #7000001），活动挂单 0 张"
+            f"；magic {MAGIC_B} 持仓 0 张，活动挂单 0 张") in said, out
+    assert f"别的 magic 的：magic {OTHER_MAGIC} 持仓 0 张，活动挂单 1 张（buy_limit 0.01 EURUSD #7100001）" in said, out
+    assert "不启动任何进程" in said, out
+    assert trade_requests(queries) == []
+
+
+@pytest.mark.parametrize("none", ["positions", "pending_orders"])
+def test_t225_fresh_demo_start_refuses_when_the_gateway_returns_none(tmp_path, none):
+    """【改前改后都绿】（评审 S4；变异 M03b 存活）持仓明细 / 活动挂单明细的查询没有抛错、只是返回 None——
+    真网关的 AccountService 不会这样（查不到就抛错，成功才给列表），这是接口层面的兜底：查不了不等于空，拒绝启动
+    并说明；零角色、零交易请求。实现在 5e0431c 上就是对的，这条是补回归保护（返回 None 时放行的变异会死在这里）。"""
+    data = _data_dir(tmp_path)
+    book = account_book(tmp_path / "account.json", none=[none])
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+        proc = demo_launch(tmp_path, roles)
+        out, queries = out_text(proc), roles.queries()
+        traces = started_roles(data, tmp_path / "demo")
+    assert traces == [], f"{none} 返回 None，全新启动却起了角色：{traces}\n" + out
+    assert proc.returncode != 0, f"{none} 返回 None，全新 Demo 启动却成功了\n" + out
+    said = flat(out)
+    assert "读不出来" in said and "None" in said and "不启动任何进程" in said, out
+    assert [row for row in queries if row["event"] == none and row.get("none")], queries
     assert trade_requests(queries) == []
 
 
@@ -1560,23 +1633,19 @@ def test_t225_settled_execution_journal_is_still_a_fresh_start(tmp_path):
 
 @pytest.mark.parametrize("what, expected", [
     ("pending", "pending 1"), ("sent", "sent 1"), ("unknown", "unknown 1"),
-    ("torn", "撕裂/损坏行 1"), ("unreadable", "读不出来")])
+    ("torn", "撕裂/损坏行 1")])
 def test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start(
         tmp_path, what, expected):
     """【351f4ab 上红】live 里没有登记，但本次配置的 magic 的执行日志里有待恢复的条目——没有终态的
-    pending、发出后没有回音的 sent、结果未知的 unknown、撕裂 / 损坏的行、整个文件读不出来——不是全新
-    启动，是恢复路径（执行器启动时核对这些未决执行）：预检不做账户验空，账户里有本 magic 的仓位也不拦，
-    输出里点名文件和原因。"""
+    pending、发出后没有回音的 sent、结果未知的 unknown、撕裂 / 损坏的行——不是全新启动，是恢复路径（执行器
+    启动时核对这些未决执行）：预检不做账户验空，账户里有本 magic 的仓位也不拦，输出里点名文件和原因。
+    整个文件读不出来的那一种不再走这条路：判不了就拒绝启动，见下一条（评审 S1）。"""
     data = _data_dir(tmp_path)
-    journal = data / "live" / f"execution-journal-{MAGIC}.jsonl"
-    if what == "unreadable":
-        journal.mkdir(parents=True)             # 名字被一个目录占着：读不出来
-    else:
-        write_journal(data, MAGIC, *{
-            "pending": [journal_row()],
-            "sent": [journal_row(), journal_row(status="sent")],
-            "unknown": [journal_row(), journal_row(status="unknown")],
-            "torn": [journal_row(), "{ not json !!"]}[what])
+    write_journal(data, MAGIC, *{
+        "pending": [journal_row()],
+        "sent": [journal_row(), journal_row(status="sent")],
+        "unknown": [journal_row(), journal_row(status="unknown")],
+        "torn": [journal_row(), "{ not json !!"]}[what])
     book = account_book(tmp_path / "account.json", positions=[held(MAGIC)])
     with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
         proc = demo_precheck(tmp_path, roles)
@@ -1585,6 +1654,77 @@ def test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_st
     said = flat(out)
     assert "不是全新启动" in said and f"execution-journal-{MAGIC}.jsonl" in said and expected in said, out
     assert "账户不是空的" not in said and account_queries(queries) == [], queries
+
+
+@pytest.mark.parametrize("how", ["precheck", "start"])
+def test_t225_an_unreadable_execution_journal_refuses_to_start(tmp_path, how):
+    """【5e0431c 上红】（评审 S1）本次配置的 magic 的执行日志整个读不出来（名字被一个目录占着）：判不了这次
+    是不是全新启动——既不能按全新启动去验空、查残留，也不能按恢复路径放过去。评审的探针 P24 就是这个现场：
+    live 里放着 halt.json、账户里有本 magic 的仓位，5e0431c 上只因为执行日志读不出来，预检照样"检查完成"
+    （"start" 那一支照常起角色）——验空和残留核对两项都被跳过了。现在拒绝启动：输出里点名是哪个文件读不出来，
+    不启动任何进程；没有做账户验空（没有被问持仓和挂单）、零交易请求；-PrecheckOnly 同样不过。"""
+    data = _data_dir(tmp_path)
+    journal = data / "live" / f"execution-journal-{MAGIC}.jsonl"
+    journal.mkdir(parents=True)                 # 名字被一个目录占着：读不出来
+    (data / "live" / "halt.json").write_text("{}", encoding="utf-8")
+    book = account_book(tmp_path / "account.json", positions=[held(MAGIC)])
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+        proc = demo_precheck(tmp_path, roles) if how == "precheck" else demo_launch(tmp_path, roles)
+        out, queries = out_text(proc), roles.queries()
+        traces = started_roles(data, tmp_path / "demo")
+    assert traces == [], f"执行日志读不出来，却起了角色：{traces}\n" + out
+    assert proc.returncode == 1, f"执行日志读不出来，{how} 却没有拒绝\n" + _diag(proc)
+    said = flat(out)
+    assert "执行日志读不出来" in said and f"execution-journal-{MAGIC}.jsonl" in said, out
+    assert "不启动任何进程" in said and "检查完成" not in said, out
+    # 不是按恢复路径放过去的（恢复路径那一行的标记），也没有被当成全新启动去验空
+    assert "不是全新启动（T225" not in said and "全新启动（T225）" not in said, out
+    assert "账户验空" not in said and "账户不是空的" not in said, out
+    assert account_queries(queries) == [] and trade_requests(queries) == [], queries
+
+
+def test_t225_an_unsettled_journal_on_the_second_magic_is_the_recovery_path(tmp_path):
+    """【改前改后都绿】（评审 S4；变异 M23 存活）未决项在排序后第二个 magic 的执行日志里，第一个 magic 没有
+    日志：同样是恢复路径——预检不做账户验空，账户里正好有这个 magic 的仓位也不拦（按全新启动去验空的话，合法的
+    恢复会被错拦），输出里点名那一个文件。实现原来就是每个 magic 都看，这条是补回归保护（只看排序后第一个
+    magic 的放宽会死在这里）。"""
+    data = _data_dir(tmp_path)
+    write_journal(data, MAGIC_B, journal_row())
+    book = account_book(tmp_path / "account.json", positions=[held(MAGIC_B)])
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+        proc = demo_precheck(tmp_path, roles)
+        out, queries = out_text(proc), roles.queries()
+    assert proc.returncode == 0, "未决项在第二个 magic 的日志里：恢复路径的预检没过\n" + _diag(proc)
+    said = flat(out)
+    assert "不是全新启动" in said and f"execution-journal-{MAGIC_B}.jsonl" in said and "pending 1" in said, out
+    assert f"execution-journal-{MAGIC}.jsonl" not in said, out       # 第一个 magic 没有日志，不该被点名
+    assert "账户不是空的" not in said and account_queries(queries) == [], queries
+
+
+def test_t225_an_empty_registry_counts_as_no_registry(tmp_path):
+    """【改前改后都绿】（评审 §3 顺带提到的缺口）instances.json 在、条目是空数组：和没有这个文件一样算"没有
+    登记"，是全新启动——账户里有持仓就拒绝并点名；账户是空的、目录也干净就通过；账户是空的、live 里有 halt.json
+    就按残留拒绝。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = two_magics(tmp_path)              # 要预检三次：策略配置目录由这里建好传进去
+    write_instances(data, [])
+    assert read_instances(data)["instances"] == []
+    book = account_book(tmp_path / "account.json", positions=[held(MAGIC)])
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", account=book) as roles:
+        with_position = demo_precheck(tmp_path, roles, cfg_dir)
+        dirty = flat(out_text(with_position))
+        account_book(book)
+        empty = demo_precheck(tmp_path, roles, cfg_dir)
+        clean = flat(out_text(empty))
+        (data / "live" / "halt.json").write_text("{}", encoding="utf-8")
+        halted_run = demo_precheck(tmp_path, roles, cfg_dir)
+        halted = flat(out_text(halted_run))
+    assert with_position.returncode == 1, "登记是空的、账户里有持仓，预检却通过了\n" + dirty
+    assert "账户不是空的" in dirty and f"magic {MAGIC} 持仓 1 张" in dirty, dirty
+    assert empty.returncode == 0, "登记是空的、账户是空的、目录干净，预检却没过\n" + clean
+    assert "全新启动（T225）" in clean and "没有残留的控制文件" in clean and "[X]" not in clean, clean
+    assert halted_run.returncode == 1, "登记是空的、live 里有 halt.json，预检却通过了\n" + halted
+    assert "残留控制文件：halt.json" in halted, halted
 
 
 def test_t225_unsettled_execution_journal_with_a_position_still_starts(tmp_path):
@@ -1694,16 +1834,19 @@ def test_t225_registered_deployment_with_a_position_still_restarts(tmp_path, var
 
 
 def test_t225_launcher_gates_a_fresh_start_inside_the_lock_before_the_first_role():
-    """【351f4ab 上红】静态钉：全新启动的三件事——判定（登记 + 执行日志的未决项）、账户验空（保险丝
-    源码里的 positions() / pending_orders()，不带品种 = 全品种）、残留控制文件清单——都在 instances.lock
-    独占之后、第一个角色（Start-DemoProcess "runner"）之前；验空只在全新启动的参数里才带
-    （--account-empty），恢复 / 重启路径不带；离线分支报告账户未查。"""
+    """【351f4ab 上红；评审之后补的三项在 5e0431c 上红】静态钉：全新启动的三件事——判定（登记 + 执行日志的
+    未决项）、账户验空（保险丝源码里的 positions() / pending_orders()，不带品种 = 全品种）、残留控制文件清单——
+    都在 instances.lock 独占之后、第一个角色（Start-DemoProcess "runner"）之前；验空只在全新启动的参数里才带
+    （--account-empty），恢复 / 重启路径不带；离线分支报告账户未查。清单里的对账阻断和别的心跳、执行日志读不出来
+    就拒绝的那一段，也都在这同一个位置里。"""
     src = SCRIPT.read_text(encoding="utf-8-sig")
     lock = src.index("[IO.FileShare]::None")
     judged = src.index("全新启动（T225）")
     assert lock < judged < src.index('"--account-empty"') < src.index('Start-DemoProcess "runner"')
     assert src.index("残留的控制文件") < src.index('Start-DemoProcess "runner"')
+    assert lock < src.index("执行日志读不出来：{0}") < src.index('Start-DemoProcess "runner"')
     for name in ("halt.json", "halt-risk-veto.json", "killSwitch", "pause.json", "pause-*.json",
+                 "reconcile-block-", "不在本次配置里的 magic 的心跳", "旧版单文件心跳",
                  "flatten.json", "flatten.ack-*", "execution-journal-{0}.jsonl"):
         assert name in src, f"残留控制文件清单里少了 {name}"
     assert "不是全新启动" in src and "账户未查" in src
