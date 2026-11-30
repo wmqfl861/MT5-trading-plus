@@ -1,4 +1,5 @@
 # T222 闭环提交的父提交红测（主会话代跑，2026-11-30 09:11 UTC）：父提交 5a9c986 的游离工作树（实盘代码同 3303b29），只换入分支上最终版的三个测试文件
+# 换入的三个文件：tests/test_t222_startup_readiness.py、tests/test_demo_run_ps1.py、tests/fake_roles/_t222_fake_role.py
 # 命令：python -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider --tb=line
 ..F.FFFFF.........................................F...............FFFFFF [ 93%]
 FF..F                                                                    [100%]

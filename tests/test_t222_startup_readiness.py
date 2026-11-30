@@ -1445,6 +1445,12 @@ def test_filetime_epoch_offset_is_defined_once_and_used_by_both_readers():
     for source in sources:
         assert "FILETIME_EPOCH_OFFSET_S" in source
         assert re.search(r"11_?644", source) is None          # 对的、错的字面量都不许再出现
+    # scripts/ops/liveness_check.py 是独立计划任务用的脚本，故意不依赖 src，照抄了数值（评审复审 N1）：
+    # 把它和权威定义拴在一起，权威定义一变这里就红
+    liveness = (REPO_ROOT / "scripts" / "ops" / "liveness_check.py").read_text(encoding="utf-8")
+    copied = re.search(r"ticks\s*/\s*1e7\s*-\s*(\d+)", liveness)
+    assert copied is not None, "liveness_check.py 里的 FILETIME 换算写法变了，更新这条测试"
+    assert int(copied.group(1)) == monitor.FILETIME_EPOCH_OFFSET_S
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="进程表只在 Windows 上读")
