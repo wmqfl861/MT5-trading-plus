@@ -1,0 +1,106 @@
+T225 独立评审：分支上通过的输出
+================================
+日期：2026-11-30
+审计者：独立评审子代理（模型 GLM-5.4，ZCode），没有参与实现
+被测代码：分支 t225-fresh-start 的工作树（<工作树>），HEAD = 5e0431c580693d55a354c63831b3b63ceec06094，评审期间工作树干净
+（每次运行前后的 git status --short 都是空的，见 STATUS_BEFORE / STATUS_AFTER）。
+环境：Windows，环境变量 PYTHONUTF8=1、PYTHONDONTWRITEBYTECODE=1；解释器是主工作区的 .venv（只执行，路径略）；
+全程串行，一次只有一个 pytest 进程，只给明确的文件名；-B 不写字节码，-p no:cacheprovider 不写缓存。
+命令的形式（在 <工作树> 根目录）：
+  <venv>\Scripts\python.exe -B -m pytest <文件> -q -p no:cacheprovider
+每节先列文件、-k / --tb 参数、退出码和 pytest 的最后一行，再附该次运行的输出原样（通过时只有进度点和最后一行）。
+本记录里的 -k 和 --durations 参数是我加的；实现者存档（2026-11-30-t225-branch-green.txt）里的命令没有它们。
+
+一、tests/test_demo_run_ps1.py -k t225（T225 的 26 条）        退出码 0；26 passed, 54 deselected in 201.77s (0:03:21)
+二、tests/test_demo_run_ps1.py（整个文件：原有 54 条 + T225 26 条） 退出码 0；80 passed in 431.13s (0:07:11)
+    （实现者存档是 437.03s）
+三、tests/test_t222_startup_readiness.py                          退出码 0；77 passed in 49.60s
+四、tests/test_t110_supervisor.py                                 退出码 0；45 passed in 67.67s (0:01:07)
+五、tests/test_t180_formal_evidence.py                            退出码 0；10 passed in 22.25s
+
+一、-k t225
+BEGIN=2026-11-30T15:31:33Z
+WT=<工作树>
+HEAD=5e0431c580693d55a354c63831b3b63ceec06094
+STATUS_BEFORE=
+ARGS=tests/test_demo_run_ps1.py -k t225 --tb=short --durations=8
+----- pytest output -----
+..........................                                               [100%]
+============================= slowest 8 durations =============================
+27.48s call     tests/test_demo_run_ps1.py::test_t225_registered_deployment_with_a_position_still_restarts[recover]
+25.16s call     tests/test_demo_run_ps1.py::test_t225_registered_deployment_with_a_position_still_restarts[restart]
+11.94s call     tests/test_demo_run_ps1.py::test_t225_offline_precheck_reports_the_account_as_unchecked_and_still_scans_the_live_dir
+9.37s call     tests/test_demo_run_ps1.py::test_t225_unsettled_execution_journal_with_a_position_still_starts
+6.58s call     tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_a_hedged_pair_of_the_configured_magic
+6.46s call     tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_residual_control_files[halt-risk-veto.json]
+6.31s call     tests/test_demo_run_ps1.py::test_t225_precheck_with_the_gateway_refuses_a_dirty_account
+6.24s call     tests/test_demo_run_ps1.py::test_t225_fresh_demo_start_refuses_residual_control_files[halt.json]
+26 passed, 54 deselected in 201.77s (0:03:21)
+----- end -----
+RC=0
+STATUS_AFTER=
+END=2026-11-30T15:34:57Z
+
+二、整个文件
+BEGIN=2026-11-30T15:36:36Z
+WT=<工作树>
+HEAD=5e0431c580693d55a354c63831b3b63ceec06094
+STATUS_BEFORE=
+ARGS=tests/test_demo_run_ps1.py --tb=short --durations=5
+----- pytest output -----
+........................................................................ [ 90%]
+........                                                                 [100%]
+============================= slowest 5 durations =============================
+28.00s call     tests/test_demo_run_ps1.py::test_t225_registered_deployment_with_a_position_still_restarts[recover]
+26.92s call     tests/test_demo_run_ps1.py::test_t224_tracked_risk_config_is_compared_with_the_head_blob
+25.45s call     tests/test_demo_run_ps1.py::test_t225_registered_deployment_with_a_position_still_restarts[restart]
+13.46s call     tests/test_demo_run_ps1.py::test_t222_launcher_fails_when_only_one_of_two_magics_completes_a_round
+12.91s call     tests/test_demo_run_ps1.py::test_t222_launcher_does_not_count_a_runner_still_waiting_for_the_terminal
+80 passed in 431.13s (0:07:11)
+----- end -----
+RC=0
+STATUS_AFTER=
+END=2026-11-30T15:43:49Z
+
+三、test_t222_startup_readiness.py
+BEGIN=2026-11-30T15:53:11Z
+WT=<工作树>
+HEAD=5e0431c580693d55a354c63831b3b63ceec06094
+STATUS_BEFORE=
+ARGS=tests/test_t222_startup_readiness.py --tb=short
+----- pytest output -----
+........................................................................ [ 93%]
+.....                                                                    [100%]
+77 passed in 49.60s
+----- end -----
+RC=0
+STATUS_AFTER=
+END=2026-11-30T15:54:03Z
+
+四、test_t110_supervisor.py
+BEGIN=2026-11-30T15:54:03Z
+WT=<工作树>
+HEAD=5e0431c580693d55a354c63831b3b63ceec06094
+STATUS_BEFORE=
+ARGS=tests/test_t110_supervisor.py --tb=short
+----- pytest output -----
+.............................................                            [100%]
+45 passed in 67.67s (0:01:07)
+----- end -----
+RC=0
+STATUS_AFTER=
+END=2026-11-30T15:55:12Z
+
+五、test_t180_formal_evidence.py
+BEGIN=2026-11-30T15:55:12Z
+WT=<工作树>
+HEAD=5e0431c580693d55a354c63831b3b63ceec06094
+STATUS_BEFORE=
+ARGS=tests/test_t180_formal_evidence.py --tb=short
+----- pytest output -----
+..........                                                               [100%]
+10 passed in 22.25s
+----- end -----
+RC=0
+STATUS_AFTER=
+END=2026-11-30T15:55:37Z
