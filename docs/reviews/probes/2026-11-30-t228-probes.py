@@ -19,23 +19,28 @@
 不打开载体输出、登记、网关配置、进程表等可能含账号、服务器名、本机路径的文件。
 输出只有 data/... 相对路径和解析后的字段，不回显原始日志行；写出前再自查一次。
 
-口径（与评审文档一致）：
-- "请求" = 一条开仓或平仓腿（市价单）至少发出过一次。执行日志的 pending 行给出
-  decision_id、request_uuid 和计划腿；订单行是"已返回"的腿；成交行给出成交价；
-  ORDER_REJECTED 告警给出确定态拒绝和 retcode。
-- "首次成交 / 重试后成交"：本地没有逐次发送的记录。网关内部的 1–2 次重新报价不留痕；
-  执行器层的重试只在 .err 留一行不带时间戳的告警。所以"首次成交"一栏是"成交且 .err 没有
-  重试告警"，不能证明是第一次发送就成交。retcode=10004 的终态拒绝按代码是 6 次发送全部被
-  重新报价（网关 3 次 + 执行器再调网关 3 次）。有重试告警的成交腿再按耗时分两类：不低于
-  4 × 0.33 秒（题述往返）的算"耗时相符"，否则算"待核实"。
-- 价差 = 成交价 − 决策时同向报价（买看卖价 ask，卖看买价 bid），正数是不利方向。
-  "首次报价"只能用运行器日志里决策行的实时报价近似。
-- 耗时 = 该轮 loop_completed 时刻 − 决策行时刻。它包含本地落盘和成交后修正止损止盈的
-  那次服务器往返，是一次请求总耗时的上界，不是单次发送的往返。旧版日志没有
-  loop_completed 行，这些轮次标"缺"。
-- 错过网格的成本：把"同一意图连续被拒"当作一串，从串首决策时的报价跟踪到结局——补做
-  （按实际成交价）、止损止盈出场（按出场价）、信号改变或直到数据末尾都没做（反事实算不出来，
-  标"缺"）。另给每条被拒腿"到下一格为止"的参考变动。
+哪些数字不是本探针算的：裁决方用终端日志核对过的逐笔发送次数、逐发耗时、往返时延、撮合方式，
+以及归档截止之后的一笔成交，原样写在 RULING_SENDS、RULING_TIMING、RULING_FACTS、RULING_SUPPLEMENT、
+RULING_CONCLUSIONS 里（出处见 RULING）。终端日志不在数据根目录里，本探针读不到，也算不出来；这些数字
+在表里都单独注明来源，本探针只把它们和归档逐笔对上，并用给出的价格做折算。
+
+口径（与评审文档一致，已按 2026-11-30 第三份裁决 C5 更正）：
+- "请求" = 一条开仓或平仓腿（市价单）至少发出过一次。执行日志的 pending 行给出 decision_id、request_uuid
+  和计划腿；订单行是"已返回"的腿；成交行给出成交价；ORDER_REJECTED 告警给出确定态拒绝和 retcode。
+  请求数已经含有没有决策号的维护全平腿（全平指令路径），不另加；按策略决策计数时把它们分出来。
+- 执行器层重试：网关一次调用最多 3 发，第 4 发起才经过执行器层。原归档只能做到三件事——所在日志的 .err
+  没有重试告警的，没有执行器层重试；基线期 retcode=10004 的终态拒绝按代码是 6 发全部被重新报价；
+  日志里有告警而只有一轮有请求的，用排除法。其余的 .err 告警没有时间戳，原归档无法归因。
+  本探针不按整轮耗时归因（第三份裁决 C5：固定 4 × 330 ms 不适合作归因门槛）。
+  所以成交腿分两类："按原归档未识别到执行器层重试"和"执行器层重试后成交"。前者不能读成"第一次发送就成交"，
+  网关内部的 1–2 次重新报价不留任何记录。
+- 价差 = 成交价 − 决策时同向报价（买看卖价 ask，卖看买价 bid），正数是不利方向。"首次报价"只能用运行器
+  日志里决策行的实时报价近似；参考报价取在决策行，网格点到决策之间的那几秒不在价差里。
+- 整轮耗时 = 该轮 loop_completed 时刻 − 决策行时刻。它包含本地落盘和成交后修正止损止盈的那次服务器往返，
+  是一次请求总耗时的上界，不是单次发送的往返，也不用来说明发送了几次。旧版日志没有 loop_completed 行，
+  这些轮次标"缺"。
+- 错过网格的成本：把"同一意图连续被拒"当作一串，从串首决策时的报价跟踪到结局——补做（按实际成交价）、
+  止损止盈出场（按出场价）、信号改变或直到数据末尾都没做（反事实算不出来，标"缺"）。
 """
 from __future__ import annotations
 
@@ -51,7 +56,7 @@ from datetime import datetime, timedelta, timezone
 BASELINE_MAGICS = (902501, 902610)          # demo-configs 里的两条基线
 CONSOLIDATION_UTC = "2026-11-17T06:07:00"   # 两条基线第一次合并部署的时刻（此前为影子期）
 SPREAD_FRACTION = 0.1                       # 回测入口的缺省值（scripts/bt.py、run_backtest.py）
-RTT_S = 0.33                                # 题述的本机到券商服务器往返，只用来给重试腿分档
+RTT_S = 0.33                                # 裁决方从 11-29 终端日志核实的往返时延中位（333.09 毫秒）；暴露量代理的一个窗口
 REQUOTE_SENDS_FULL = 6                      # 网关 3 次 + 执行器再调网关 3 次（读码）
 RETCODE_TEXT = {
     10004: "重新报价", 10021: "无报价（No prices）", 10027: "终端未开自动交易",
@@ -62,6 +67,66 @@ LEGS = ("open", "close")
 LEG_NAME = {"open": "开仓腿", "close": "平仓腿"}
 OUTCOME_NAME = {"filled": "成交", "rejected": "拒绝", "unknown": "未知"}
 ATTEMPTED = ("filled", "rejected", "unknown")
+
+RULING = "2026-11-30 第三份裁决，docs/reviews/2026-11-30-t222-expiry-codex-ruling.md 的 C 节"
+# 下面几项是裁决方读终端日志核对出来的事实，本探针未能读取终端日志，只是原样带入。
+# 键是 (magic, 网格点)。requotes 一律取 sends − 1：按读码，只有重新报价才会再发一次。
+RULING_SENDS = {
+    (902610, "2026-11-30T00:15"): {"sends": 6, "requotes": 6, "result": "六发、六次重新报价、零成交"},
+    (902610, "2026-11-20T15:00"): {"sends": 6, "requotes": 6, "result": "六发、六次重新报价"},
+    (902610, "2026-11-26T01:00"): {"sends": 4, "requotes": 3, "result": "三次重新报价，第四发成交于 3561.073"},
+    (902610, "2026-11-25T17:00"): {"sends": 4, "requotes": 3, "result": "三次重新报价，第四发成交于 3469.642"},
+    (902610, "2026-11-25T12:00"): {"sends": 2, "requotes": 1, "result": "第二发成交于 3491.082"},
+    (902501, "2026-11-19T15:00"): {"sends": 4, "requotes": 3, "result": "第四发成交"},
+    (902610, "2026-11-20T05:30"): {"sends": 2, "requotes": 1, "result": "一次重新报价后 [No prices]"},
+    (902610, "2026-11-25T13:45"): {"sends": 3, "requotes": 2, "result": "两次重新报价后 [No prices]"},
+}
+# 裁决写明七个 10021 的时点都查到 [No prices]，只有上面两笔在此之前有过重新报价。
+for _grid in ("2026-11-20T15:30", "2026-11-20T18:45", "2026-11-20T19:00", "2026-11-20T19:15", "2026-11-25T17:15"):
+    RULING_SENDS[(902610, _grid)] = {"sends": 1, "requotes": 0, "result": "[No prices]"}
+
+RULING_TIMING = {
+    "spans": {
+        "2026-11-30T00:15": {"span": "00:15:06.027 → 00:15:08.223",
+                             "note": "六发、六次重新报价；每发从请求行到重新报价约 0.35–0.36 秒",
+                             "asks": [3683.115, 3682.777, 3682.151, 3682.430, 3682.257, 3682.009]},
+        "2026-11-26T01:00": {"span": "01:00:06.153 → 01:00:06.624",
+                             "note": "三次重新报价，第四发成交；末发终端记 111.488 ms"},
+    },
+    "ping_ms": {"n": 12, "min": 325.00, "median": 333.09, "max": 448.08, "where": "11-29 留存的终端日志",
+                "note": "11-23 至 11-28 的留存日志没有这类样本"},
+}
+# 归档截至 00:32 UTC 之后的补证：11-30 01:00 的 902501 开仓。第一次被重新报价，第二发成交。
+RULING_SUPPLEMENT = [
+    {"magic": 902501, "grid": "2026-11-30T01:00", "kind": "open", "side": "buy",
+     "bid": 3693.396, "ask": 3693.535, "fill": 3694.211, "sends": 2, "requotes": 1},
+]
+RULING_FACTS = [
+    ("11-30 00:15（902610 开仓）", "六发、六次重新报价、零成交。终端从 00:15:06.027 到 00:15:08.223，六次返回的 ask 依次是 "
+                                 "3683.115、3682.777、3682.151、3682.430、3682.257、3682.009；每发从请求行到重新报价约 0.35–0.36 秒。"),
+    ("11-20 15:00（902610 反手里的平仓腿）", "另一笔终态 10004，也直接数到六发、六次重新报价。"),
+    ("11-26 01:00（902610 平仓）", "三次重新报价，第四发成交于 3561.073。终端请求至最终完成为 01:00:06.153–06.624，"
+                               "末发终端记 111.488 ms。这与运行器整轮 0.66 秒相容，原先的待核项关闭。"),
+    ("11-25 12:00（902610 开仓）", "第二发成交于 3491.082。"),
+    ("11-25 17:00（902610 开仓）", "三次重新报价，第四发成交于 3469.642。"),
+    ("11-19 15:00（902501 开仓）", "第四发成交。"),
+    ("重试归因", "裁决方把同一运行器日志的 29 个有请求分钟与终端日志核对：17:00 才是三次重新报价的那一轮。"
+               "本评审原先按最长整轮耗时把 .err 的告警归到 12:00，归错了。.err 里的告警没有时间戳，"
+               "固定 4 × 330 ms 不适合作归因门槛。"),
+    ("七次 10021", "七个时点都查到 [No prices]。11-20 05:30 和 11-25 13:45 两笔在此之前分别已有一、两次重新报价。"
+                "服务器内部原因要向券商核对，不阻塞部署。"),
+    ("往返时延的来源", "11-29 留存日志有 12 个登录授权 ping，最小／中位／最大为 325.00／333.09／448.08 ms。"
+                   "11-23 至 11-28 的留存日志没有这类样本。"),
+    ("11-30 01:00（902501 开仓）", "决策 bid=3693.396、ask=3693.535，第一次被重新报价，第二发成交于 3694.211。"
+                              "相对决策 ask 的不利价差是 0.676 美元/盎司。作为归档截至 00:32 之后的补证单列。"),
+    ("撮合方式", "本账户 XAUUSD 的实际请求写作 instant buy/sell。18 份合约快照均为 filling_mode=1，客户端选择 FOK。"
+               "撮合方式与填充政策是两个字段。"),
+]
+RULING_CONCLUSIONS = [
+    "本候选维持 deviation=20 点、现有重试和三连拒保护；将来若要改变执行策略，另立任务，不阻塞这次部署。",
+    "排期时可以优先让新候选的第一根 H1 避开纽约 8–10 点和 20 点；不增加硬性禁入时段，也不给首单成功率报数。",
+    "撮合方式：让用户知情，是否换市价撮合的模拟账户由用户决定；本候选按现账户继续。",
+]
 
 TS = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?"
 TSG = r"(?P<ts>" + TS + r")"
@@ -193,8 +258,8 @@ class Leg:
     price: float | None = None             # 成交价
     outcome: str = ""                      # filled / rejected / unknown / not_attempted
     evidence: str = ""                     # 证据来源
-    retry: str = ""                        # no / yes_ok / yes_check / na
-    retry_note: str = ""
+    retry: str = "na"                      # 原归档：none / exclusion / code / unattributed / na
+    verified: dict | None = None           # 裁决方读终端日志核对的事实（RULING_SENDS），不是探针算的
 
 
 @dataclass
@@ -674,56 +739,81 @@ def assemble(ctx):
     flag_retries(ctx)
 
 
+def grid_key(d):
+    """裁决方核对表用的键：(magic, 网格点)。没有网格点（全平指令路径）返回 None。"""
+    _tf, bar = did_parts(d.did)
+    return (d.magic, bar.strftime("%Y-%m-%dT%H:%M")) if bar else None
+
+
+def verified_price(v):
+    """裁决给出的“成交于 X”里的 X；没给价格返回 None。"""
+    m = re.search(r"成交于 (\d+(?:\.\d+)?)", (v or {}).get("result", ""))
+    return float(m.group(1)) if m else None
+
+
 def flag_retries(ctx):
-    """重试痕迹。10004 的终态拒绝按代码必然经过执行器层重试；其余 .err 告警按排除法/耗时归因。"""
+    """原归档对“执行器层重试”能说到什么程度。不按整轮耗时归因（第三份裁决 C5：固定门槛不可靠）。
+
+    - none：所在日志的 .err 没有重试告警，或告警都已归给同一日志里按代码必然重试的 10004 终态拒绝。
+    - code：基线期 retcode=10004 的终态拒绝，按代码是 6 次发送全部被重新报价。
+    - exclusion：所在日志有没能归给 10004 的告警，而该日志只有这一轮有请求——告警只能来自这一轮。
+    - unattributed：所在日志有没能归给 10004 的告警，又有多轮有请求。.err 的告警没有时间戳，原归档分不出是哪一轮。
+    - na：缺运行器日志，或合并前的旧代码。
+    裁决方用终端日志核对过的逐笔事实在 RULING_SENDS 里，挂在 leg.verified 上，单列，不冒充探针算出来的。
+    """
     by_log = defaultdict(list)
     for d in ctx.decs:
+        key = grid_key(d)
         for leg in d.attempted():
-            leg.retry = "na"
-            leg.retry_note = "缺运行器日志"
+            leg.retry, leg.verified = "na", None
+            if d.magic in BASELINE_MAGICS and key in RULING_SENDS:
+                leg.verified = RULING_SENDS[key]
         if d.attempted() and d.round:
             by_log[d.round["log"]].append(d)
     for name, ds in by_log.items():
         info = ctx.logs[name]
-        certain = {id(d) for d in ds if d.status == "rejected" and d.retcode == 10004
-                   and era_of(d.ts) == "基线期"}
+        if info.magic not in BASELINE_MAGICS:
+            continue
+        certain = [d for d in ds if d.status == "rejected" and d.retcode == 10004 and era_of(d.ts) == "基线期"]
+        left = info.err_requote_retry - len(certain)
         for d in ds:
             for leg in d.attempted():
-                leg.retry, leg.retry_note = "no", ""
-                if id(d) in certain:
-                    leg.retry_note = "按代码 %d 次发送全部被重新报价" % REQUOTE_SENDS_FULL
-        left = info.err_requote_retry - len(certain)
-        pool = [d for d in ds if id(d) not in certain and d.status != "rejected"]
-        if info.magic not in BASELINE_MAGICS:
-            if left > 0:
-                for d in pool:
-                    for leg in d.attempted():
-                        leg.retry, leg.retry_note = "na", "合并前的旧代码，.err 的重试告警无法归因"
-            continue
-        if len(pool) == 1 and left == 1:
-            picked, how = pool, "排除法：该日志只有这一轮有请求"
-        else:
-            pool.sort(key=lambda d: -(round_duration(d.round) or 0.0))
-            picked, how = pool[:max(left, 0)], "推断：.err 无时间戳，按耗时归因"
-        for d in picked:
-            dur = round_duration(d.round)
-            for leg in d.attempted():
-                if dur is None:
-                    leg.retry, leg.retry_note = "yes_check", how + "；缺耗时，无法核对"
-                elif dur >= 4 * RTT_S:
-                    leg.retry, leg.retry_note = "yes_ok", "%s；耗时 %.2f 秒与 4 次以上发送相符" % (how, dur)
+                if d in certain:
+                    leg.retry = "code"
+                elif left <= 0:
+                    leg.retry = "none"
+                elif len(ds) == 1:
+                    leg.retry = "exclusion"
                 else:
-                    leg.retry, leg.retry_note = "yes_check", (
-                        "%s；但耗时只有 %.2f 秒，按 4 次发送折算每次不超过 %.2f 秒，低于题述的约 %.2f 秒往返" % (
-                            how, dur, dur / 4.0, RTT_S))
+                    leg.retry = "unattributed"
 
 
-def retry_short(leg):
-    return {"no": "无", "yes_ok": "有", "yes_check": "待核实", "na": "缺"}.get(leg.retry, leg.retry)
+RETRY_TEXT = {"none": "未识别到", "exclusion": "识别到（排除法）", "code": "识别到（读码：10004 终态）",
+              "unattributed": "无法归因", "na": "缺"}
 
 
-def retry_class(leg):
-    return {"no": "无告警", "yes_ok": "有·耗时相符", "yes_check": "有·待核实", "na": "缺"}.get(leg.retry, "缺")
+def sends_text(leg):
+    """发送次数：裁决方核对过的用核对的，其次读码，再其次只能写 ≥1。"""
+    if leg.verified:
+        return "%d（裁决方核对）" % leg.verified["sends"]
+    if leg.retry == "code":
+        return "%d（读码）" % REQUOTE_SENDS_FULL
+    return "≥1"
+
+
+def executor_retry(leg):
+    """成交腿是不是执行器层重试后成交：返回 (是否, 依据)。网关一次调用最多 3 发，第 4 发起才经过执行器层。"""
+    if leg.outcome != "filled":
+        return False, ""
+    by_archive = leg.retry == "exclusion"
+    by_ruling = bool(leg.verified) and leg.verified["sends"] >= 4
+    if by_archive and by_ruling:
+        return True, "原归档排除法；裁决方核对为第 %d 发成交" % leg.verified["sends"]
+    if by_archive:
+        return True, "原归档排除法"
+    if by_ruling:
+        return True, "原归档无法归因；裁决方核对为第 %d 发成交" % leg.verified["sends"]
+    return False, ""
 
 
 def dec_of_round(ctx, rnd):
@@ -832,13 +922,18 @@ def sec_inventory(ctx, emit):
         len(ctx.logs), "、".join("%s=%d" % kv for kv in sorted(encs.items())), unparsed))
 
 
+def stamp(d):
+    """决策时刻的短写法：11-25 17:00。"""
+    return d.ts[5:16].replace("T", " ")
+
+
 def sec_outcomes(ctx, emit):
     emit("## 1. 请求聚合（按 magic × 开平腿）")
     emit()
-    emit("“请求”= 至少发出过一次的开仓或平仓腿。基线两条策略的表：")
+    emit("“请求”= 至少发出过一次的开仓或平仓腿。基线两条策略的表。83 条是两个 magic、多个部署期的历史样本，不能当作新候选的成交率。")
     emit()
-    emit("| magic | 期间 | 腿 | 请求数 | 首次成交（.err 无重试告警） | 重试后成交·耗时相符 | 重试后成交·待核实 | 成交·缺日志 | 全部拒绝 | 结果未知 | 拒绝按 retcode |")
-    emit("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|")
+    emit("| magic | 期间 | 腿 | 请求数 | 按原归档未识别到执行器层重试（成交） | 其中原归档无法归因 | 执行器层重试后成交 | 全部拒绝 | 结果未知 | 拒绝按 retcode |")
+    emit("|---|---|---|---:|---:|---:|---:|---:|---:|---|")
     tot = Counter()
     for magic in BASELINE_MAGICS:
         for era in ("合并前", "基线期"):
@@ -848,23 +943,33 @@ def sec_outcomes(ctx, emit):
                     continue
                 c = Counter(l.outcome for _d, l in rows)
                 rc = Counter(d.retcode for d, l in rows if l.outcome == "rejected")
-                rt = Counter(retry_class(l) for _d, l in rows if l.outcome == "filled")
-                emit("| %d | %s | %s | %d | %d | %d | %d | %d | %d | %d | %s |" % (
-                    magic, era, LEG_NAME[kind], len(rows), rt["无告警"], rt["有·耗时相符"], rt["有·待核实"],
-                    rt["缺"], c["rejected"], c["unknown"],
+                yes = [l for _d, l in rows if executor_retry(l)[0]]
+                no = [l for _d, l in rows if l.outcome == "filled" and not executor_retry(l)[0]]
+                unatt = [l for l in no if l.retry == "unattributed"]
+                emit("| %d | %s | %s | %d | %d | %d | %d | %d | %d | %s |" % (
+                    magic, era, LEG_NAME[kind], len(rows), len(no), len(unatt), len(yes), c["rejected"], c["unknown"],
                     "、".join("%d×%d" % (n, r) for r, n in sorted(rc.items())) or "-"))
                 tot["req"] += len(rows)
-                tot["no"] += rt["无告警"]
-                tot["yes_ok"] += rt["有·耗时相符"]
-                tot["yes_check"] += rt["有·待核实"]
-                tot["na"] += rt["缺"]
+                tot["no"] += len(no)
+                tot["unatt"] += len(unatt)
+                tot["yes"] += len(yes)
                 tot["rej"] += c["rejected"]
                 tot["unk"] += c["unknown"]
-    emit("| **两条基线合计** | 全部 | 开+平 | **%d** | **%d** | **%d** | **%d** | **%d** | **%d** | **%d** | |" % (
-        tot["req"], tot["no"], tot["yes_ok"], tot["yes_check"], tot["na"], tot["rej"], tot["unk"]))
+    emit("| **两条基线合计** | 全部 | 开+平 | **%d** | **%d** | **%d** | **%d** | **%d** | **%d** | |" % (
+        tot["req"], tot["no"], tot["unatt"], tot["yes"], tot["rej"], tot["unk"]))
     emit()
-    emit("“首次成交”只表示该轮所在日志的 .err 没有执行器层重试告警，不能证明是第一次发送就成交：网关内部的 1–2 次")
-    emit("重新报价不留任何记录。“重试后成交”的归因是排除法或按耗时推断（见第 3 节）。")
+    yes_rows = [(d, l) for d, l in leg_rows(ctx) if d.magic in BASELINE_MAGICS and executor_retry(l)[0]]
+    emit("执行器层重试后成交 %d 条：%s。" % (len(yes_rows), "；".join(
+        "%s magic %d %s %s（%s）" % (stamp(d), d.magic, LEG_NAME[l.kind], l.side, executor_retry(l)[1])
+        for d, l in sorted(yes_rows, key=lambda t: t[0].ts)) or "无"))
+    emit("“按原归档未识别到执行器层重试”只表示原归档里找不到执行器层重试的痕迹，不能读成“第一次发送就成交”：网关一次调用内部的")
+    emit("1–2 次重新报价不留任何记录。“其中原归档无法归因”是所在日志的 .err 有重试告警但没有时间戳、又有多轮有请求的那些；")
+    gw = [(d, l) for d, l in leg_rows(ctx) if l.verified and l.verified["sends"] <= 3 and l.outcome == "filled"]
+    emit("裁决方逐分钟核对终端日志后，这一类告警归 %s；%s。" % (
+        "、".join(sorted({"%s magic %d" % (stamp(d), d.magic) for d, l in yes_rows if l.retry == "unattributed"})) or "（无）",
+        "、".join("%s 是第 %d 发成交（网关内部重新报价，没有到执行器层）" % (stamp(d), l.verified["sends"]) for d, l in gw)
+        or "没有网关内部重新报价后被点名的成交"))
+    emit("本探针不按整轮耗时归因（第三份裁决 C5：固定 4 × 330 ms 不适合作归因门槛）；裁决方核对的事实单列在第 3、11 节。")
     emit()
     only_orders = sorted(mg for mg in {k[1] for k in ctx.jsonl if k[0] == "orders"}
                          if ("execution-journal", mg) not in ctx.jsonl and ("deals", mg) not in ctx.jsonl)
@@ -891,13 +996,14 @@ def sec_outcomes(ctx, emit):
                 "、".join("%d×%d" % (n, r) for r, n in sorted(rc.items())) or "-",
                 sum(1 for d, _l in rows if d.rounds), ts[0][:16] if ts else "-", ts[-1][:16] if ts else "-"))
     emit()
-    emit("按决策计（一个决策可能含平仓+开仓两条腿）：")
+    emit("按策略决策计（一个决策可能含平仓+开仓两条腿；没有决策号的全平腿不计入决策数）：")
     emit()
-    emit("| magic | 期间 | 有请求的决策数 | 全部成交 | 全部拒绝 | 部分成交后被拒 | 未决/未知 |")
+    emit("| magic | 期间 | 有请求的策略决策数 | 全部成交 | 全部拒绝 | 部分成交后被拒 | 未决/未知 |")
     emit("|---|---|---:|---:|---:|---:|---:|")
     for magic in BASELINE_MAGICS:
         for era in ("合并前", "基线期"):
-            ds = [d for d in ctx.decs if d.magic == magic and d.attempted() and era_of(d.ts) == era]
+            ds = [d for d in ctx.decs if d.magic == magic and d.attempted() and era_of(d.ts) == era
+                  and not d.key.startswith("ts:") and not d.key.startswith("alert:")]
             if not ds:
                 continue
             c = Counter()
@@ -914,9 +1020,11 @@ def sec_outcomes(ctx, emit):
             emit("| %d | %s | %d | %d | %d | %d | %d |" % (
                 magic, era, len(ds), c["all_filled"], c["all_rejected"], c["part"], c["other"]))
     emit()
-    flat = [(d, l) for d, l in leg_rows(ctx) if d.magic in BASELINE_MAGICS and d.key.startswith("ts:")]
-    emit("两条基线里没有决策号的请求腿（全平指令路径，不经风控闸门、不入执行日志）：%d 条，其中成交 %d 条；这些腿没有决策行，也就没有决策时报价和耗时。" % (
-        len(flat), sum(1 for _d, l in flat if l.outcome == "filled")))
+    flat = sorted(((d, l) for d, l in leg_rows(ctx) if d.magic in BASELINE_MAGICS and d.key.startswith("ts:")),
+                  key=lambda t: t[0].ts)
+    emit("没有决策号的维护全平腿（全平指令路径，不经风控闸门、不入执行日志）：%d 条，已经计入上面的请求数，不另加：%s。它们没有决策行，"
+         "也就没有决策时报价和耗时。" % (len(flat), "、".join(
+             "%s magic %d %s，%s" % (d.ts[:19], d.magic, LEG_NAME[l.kind], OUTCOME_NAME[l.outcome]) for d, l in flat) or "无"))
     emit()
     emit("零请求的决策轮（没有发出任何市价单，不属于券商执行质量，单列作分母的旁证）：")
     emit()
@@ -943,7 +1051,9 @@ def sec_outcomes(ctx, emit):
 def sec_rejections(ctx, emit):
     emit("## 2. 全部拒绝的明细（按 retcode）")
     emit()
-    emit("| 时刻(UTC) | magic | 网格点 | 被拒的腿 | retcode | 券商回包文字 | 发送次数 | 本轮耗时 s | 告警附注 |")
+    emit("发送次数一栏：裁决方用终端日志核对过的写“裁决方核对”（事实见第 11 节）；基线期的 10004 终态按读码是 6 发；其余只能写 ≥1。")
+    emit()
+    emit("| 时刻(UTC) | magic | 网格点 | 被拒的腿 | retcode | 发送次数及来源 | 终端日志（裁决方核对） | 本轮耗时 s | 告警附注 |")
     emit("|---|---|---|---|---:|---|---|---:|---|")
     rows = [(d, l) for d, l in leg_rows(ctx) if l.outcome == "rejected"]
     rows.sort(key=lambda t: (t[0].ts, t[0].magic))
@@ -952,12 +1062,17 @@ def sec_rejections(ctx, emit):
         alert = d.rejected_alerts[-1] if d.rejected_alerts else {}
         tail = alert.get("tail", "")
         note = "连拒第 3 个 bar，已写 pause" if "连续第" in tail else ""
-        sends = "%d（读码）" % REQUOTE_SENDS_FULL if (d.retcode == 10004 and era_of(d.ts) == "基线期") else "≥1"
+        sends = sends_text(leg)
+        src = ""
+        if leg.verified:
+            src = leg.verified["result"]
+        elif leg.retry == "code":
+            src = "本评审未能读取"
         dur = round_duration(d.round) if d.round else None
-        emit("| %s | %s | %s | %s %s | %d %s | %s | %s | %s | %s |" % (
+        emit("| %s | %d | %s | %s %s | %d %s | %s | %s | %s | %s |" % (
             d.ts[:19], d.magic, bar.strftime("%m-%d %H:%M") if bar else "无决策号",
             LEG_NAME.get(leg.kind, leg.kind), leg.side or "?", d.retcode or 0, RETCODE_TEXT.get(d.retcode, ""),
-            (alert.get("comment") or "").replace("|", "/"), sends,
+            sends, src or "未核对",
             "%.2f" % dur if dur is not None else "缺", note))
     emit()
     c = Counter((d.magic, d.retcode) for d, _l in rows)
@@ -972,41 +1087,78 @@ def sec_rejections(ctx, emit):
     for d, _l in rows:
         if d.retcode in (10004, 10021, 10027) and d.magic in BASELINE_MAGICS and round_duration(d.round) is not None:
             dur[d.retcode].append(round_duration(d.round))
-    emit("基线里被拒轮次的耗时（决策行 → loop_completed）：%s。" % "；".join(
+    emit("基线里被拒轮次的整轮耗时（决策行 → loop_completed）：%s。整轮耗时不能用来数发送次数，见第 3 节。" % "；".join(
         "retcode %d：%s" % (r, describe(v, "%.2f")) for r, v in sorted(dur.items())))
 
 
 def sec_retries(ctx, emit):
     emit("## 3. 重试痕迹")
     emit()
-    emit("本地没有逐次发送的记录。能用的只有两项：retcode=10004 的终态拒绝按代码必然是 %d 次发送全部被重新报价；" % REQUOTE_SENDS_FULL)
-    emit("执行器层的重试在 .err 留一行不带时间戳的告警。下表列出基线 magic 里 .err 有重试告警的日志，以及归因到的那几轮。")
+    emit("### 3.1 原归档能归因到什么程度")
     emit()
-    emit("| 日志（最长副本） | .err 重试告警 | 归因到的轮次 | 该轮的腿 | 轮耗时 s | 归因方式 |")
-    emit("|---|---:|---|---|---:|---|")
+    emit("本地没有逐次发送的记录。retcode=10004 的终态拒绝按代码必然是 %d 次发送全部被重新报价；执行器层的重试只在 .err 留一行不带" % REQUOTE_SENDS_FULL)
+    emit("时间戳的告警。所以原归档只能做到：日志里没有告警的，确定没有执行器层重试；日志里有告警而只有一轮有请求的，用排除法；")
+    emit("其余分不出是哪一轮。本探针不按整轮耗时归因。")
+    emit()
+    emit("| 日志（最长副本） | .err 重试告警 | 该日志有请求的轮数 | 原归档的归因 | 裁决方核对终端日志的结果 |")
+    emit("|---|---:|---:|---|---|")
     for name in sorted(ctx.logs, key=lambda n: (ctx.logs[n].magic, n)):
         i = ctx.logs[name]
         if i.err_requote_retry <= 0 or i.magic not in BASELINE_MAGICS:
             continue
-        ds = [d for d in ctx.decs if d.attempted() and d.round and d.round["log"] == name]
-        heads = [d for d in ds if any(l.retry_note for l in d.attempted())]
-        emit("| %s | %d | %s | %s | %s | %s |" % (
-            i.rel, i.err_requote_retry,
-            "、".join("%s %s" % (d.ts[:19], (d.did or "-").split("|")[-1][:16]) for d in heads) or "没有可归因的轮次",
-            "；".join("/".join("%s %s:%s" % (LEG_NAME[l.kind], l.side, OUTCOME_NAME[l.outcome])
-                              for l in d.attempted()) for d in heads) or "-",
-            "、".join("%.2f" % round_duration(d.round) if round_duration(d.round) is not None else "缺" for d in heads) or "-",
-            "；".join(sorted({l.retry_note for d in heads for l in d.attempted() if l.retry_note})) or "-"))
+        ds = sorted((d for d in ctx.decs if d.attempted() and d.round and d.round["log"] == name), key=lambda d: d.ts)
+        arch = "、".join("%s %s" % (stamp(d), LEG_NAME[d.attempted()[0].kind]) for d in ds
+                        if d.attempted()[0].retry in ("code", "exclusion")) or "无法归因"
+        checked = [(d, l) for d in ds for l in d.attempted() if l.verified]
+        plain = sum(1 for _d, l in checked if l.verified["sends"] == 1)
+        parts = ["%s %s" % (stamp(d), l.verified["result"]) for d, l in checked if l.verified["sends"] > 1]
+        verdict = "、".join(parts + (["另有 %d 笔只查到一次 [No prices]" % plain] if plain else []))
+        emit("| %s | %d | %d | %s | %s |" % (i.rel, i.err_requote_retry, len(ds), arch, verdict or "未核对"))
     emit()
-    emit("成交腿的重试痕迹（两条基线合计）：%s。" % "、".join(
-        "%s=%d" % kv for kv in sorted(Counter(retry_class(l) for d, l in leg_rows(ctx) if l.outcome == "filled"
-                                               and d.magic in BASELINE_MAGICS).items(), key=lambda kv: -kv[1])))
-    emit("“无告警”只表示 .err 没有执行器层重试告警，不能排除网关内部 1–2 次重新报价；后者的唯一线索是耗时。")
+    n_warn = sum(i.err_requote_retry for i in ctx.logs.values() if i.magic in BASELINE_MAGICS)
+    n_arch = sum(1 for d in ctx.decs for l in d.attempted() if d.magic in BASELINE_MAGICS and l.retry in ("code", "exclusion"))
+    n_all = sum(1 for d in ctx.decs for l in d.attempted() if executor_retry(l)[0] or l.retry == "code")
+    emit("基线各日志的 .err 里一共 %d 条重试告警。只凭原归档（读码加排除法）能归到 %d 条腿；加上裁决方的核对是 %d 条腿"
+         "（含终态被拒的 2 条），和告警条数%s。" % (
+             n_warn, n_arch, n_all, "相等，每条告警都有了归属" if n_all == n_warn else "不相等"))
     emit()
-    emit("按耗时看单腿成交的轮次（基线）。902501 不带止损止盈，成交后没有修正调用，耗时只反映发送次数；902610 带止损止盈，")
-    emit("成交价偏离参考价时会补发一次修正请求（多一次服务器往返），所以只在价差为 0 的那些轮次里耗时才只反映发送次数：")
+    emit("### 3.2 裁决方用终端日志核对过的逐笔事实（原样带入，本探针未能读取终端日志）")
     emit()
-    emit("| magic | 腿 | 条件 | 轮数 | 耗时 s |")
+    emit("| 时刻(UTC) | magic | 腿 | 结局 | 发送 / 重新报价 | 成交价（裁决给出） | 归档里的成交价 | 整轮耗时 s |")
+    emit("|---|---|---|---|---|---:|---:|---:|")
+    vr = sorted(((d, l) for d, l in leg_rows(ctx) if l.verified), key=lambda t: t[0].ts)
+    for d, leg in vr:
+        _tf, bar = did_parts(d.did)
+        v = leg.verified
+        rp = verified_price(v)
+        dur = round_duration(d.round) if d.round else None
+        emit("| %s | %d | %s %s | %s | %d / %d | %s | %s | %s |" % (
+            d.ts[:19], d.magic, LEG_NAME.get(leg.kind, leg.kind), leg.side or "?", OUTCOME_NAME.get(leg.outcome, leg.outcome),
+            v["sends"], v["requotes"], "%.3f" % rp if rp is not None else "未给",
+            "%.3f" % leg.price if leg.price is not None else "-", "%.2f" % dur if dur is not None else "缺"))
+    emit()
+    bad = [(d, l) for d, l in vr if verified_price(l.verified) is not None and l.price is not None
+           and abs(verified_price(l.verified) - l.price) > 5e-4]
+    emit("裁决给出成交价的 %d 笔，和归档成交行逐笔%s。" % (
+        sum(1 for _d, l in vr if verified_price(l.verified) is not None),
+        "都对得上" if not bad else "有 %d 笔对不上" % len(bad)))
+    emit()
+    emit("### 3.3 为什么不能按整轮耗时归因")
+    emit()
+    emit("整轮耗时（决策行 → loop_completed）含本地落盘、取价和成交后修正止损止盈的那次往返；往返时延本身起伏很大。裁决方核对后，")
+    emit("整轮耗时和发送次数的次序对不上，固定 4 × 330 ms 不适合作归因门槛：")
+    emit()
+    emit("| 时刻(UTC) | 整轮耗时 s | 发送次数（裁决方核对） |")
+    emit("|---|---:|---:|")
+    for d, leg in sorted(((d, l) for d, l in leg_rows(ctx) if l.verified and round_duration(d.round) is not None),
+                         key=lambda t: -(round_duration(t[0].round) or 0.0)):
+        emit("| %s | %.2f | %d |" % (d.ts[:19], round_duration(d.round), leg.verified["sends"]))
+    emit()
+    emit("本评审原先按最长整轮耗时把 11-25 所在日志的 .err 告警归到了 12:00，归错了：12:00 是第二发成交，17:00 才是三次重新报价、第四发成交。")
+    emit()
+    emit("### 3.4 单腿成交轮次的整轮耗时（只作描述，不用来数发送次数）")
+    emit()
+    emit("| magic | 腿 | 条件 | 轮数 | 整轮耗时 s |")
     emit("|---|---|---|---:|---|")
     conds = [("同向价差为 0（按读码不会补发修正请求）", lambda d, l: abs(slip_of(d, l)[0] or 0) < 5e-4),
              ("同向价差不为 0", lambda d, l: abs(slip_of(d, l)[0] or 0) >= 5e-4)]
@@ -1021,34 +1173,51 @@ def sec_retries(ctx, emit):
                     emit("| %d | %s | %s | %d | %s |" % (magic, LEG_NAME[kind], label, len(ds), describe(dur, "%.2f")))
 
 
+def slip_stats(ctx, magic, kind):
+    """某一 magic、某一类腿的成交价差样本：返回 (行, 同向价差列表, 含点差列表, 决策时点差列表, 缺报价数)。"""
+    rows = [(d, l) for d, l in leg_rows(ctx, magic) if l.kind == kind and l.outcome == "filled"]
+    s, w, sp, miss = [], [], [], 0
+    for d, leg in rows:
+        a, b = slip_of(d, leg)
+        if a is None:
+            miss += 1
+            continue
+        s.append(a)
+        w.append(b)
+        sp.append(d.round["decision"]["ask"] - d.round["decision"]["bid"])
+    return rows, s, w, sp, miss
+
+
+def emit_slip_row(emit, label, kind, rows, s, w, sp, miss):
+    emit("| %s | %s | %d | %d | %d | %s | %s | %s | %d | %d | %d | %d | %d |" % (
+        label, LEG_NAME[kind], len(rows), len(s), miss, describe(s), describe(w), describe(sp),
+        sum(1 for x in s if abs(x) <= 0.0205), sum(1 for x in s if abs(x) < 5e-4),
+        sum(1 for x in s if x < -5e-4), sum(1 for x in s if x > 0.0205), sum(1 for x in s if x > 0.1005)))
+
+
 def sec_slippage(ctx, emit):
     emit("## 4. 价差：决策时报价 → 成交价")
     emit()
     emit("首次报价只能用运行器日志决策行的实时报价近似（决策后约 0.1–0.3 秒才发送）。同向价差 = 成交价 − 决策时 ask（买）")
     emit("或 决策时 bid − 成交价（卖），正数是不利方向，单位美元/盎司；0.001 = 1 点，0.020 = 20 点偏差上限。“含点差”是相对")
-    emit("决策时另一侧报价的差，和回测“多头按 ask 入场”的口径可比。")
+    emit("决策时另一侧报价的差，和回测“多头按 ask 入场”的口径可比。参考报价取在决策行，所以网格点到决策之间的那几秒不在价差里。")
     emit()
     emit("| magic | 期间 | 腿 | 成交数 | 有决策时报价 | 缺报价 | 同向价差（美元/盎司） | 含点差（美元/盎司） | 决策时点差 ask−bid | \\|价差\\| ≤ 0.020 | 价差为 0 | 为负（有利） | > 0.020 | > 0.100 |")
-    emit("|---|---|---|---:|---:|---:|---|---|---:|---:|---:|---:|---:|---:|")
+    emit("|---|---|---|---:|---:|---:|---|---|---|---:|---:|---:|---:|---:|")
+    open_all, open_parts = [], []
     for magic in BASELINE_MAGICS:
         for kind in LEGS:
-            rows = [(d, l) for d, l in leg_rows(ctx, magic) if l.kind == kind and l.outcome == "filled"]
+            rows, s, w, sp, miss = slip_stats(ctx, magic, kind)
             if not rows:
                 continue
-            s, w, sp, miss = [], [], [], 0
-            for d, leg in rows:
-                a, b = slip_of(d, leg)
-                if a is None:
-                    miss += 1
-                    continue
-                s.append(a)
-                w.append(b)
-                sp.append(d.round["decision"]["ask"] - d.round["decision"]["bid"])
-            emit("| %d | %s → %s | %s | %d | %d | %d | %s | %s | %s | %d | %d | %d | %d | %d |" % (
-                magic, min(d.ts for d, _l in rows)[:10], max(d.ts for d, _l in rows)[:10], LEG_NAME[kind],
-                len(rows), len(s), miss, describe(s), describe(w), describe(sp),
-                sum(1 for x in s if abs(x) <= 0.0205), sum(1 for x in s if abs(x) < 5e-4),
-                sum(1 for x in s if x < -5e-4), sum(1 for x in s if x > 0.0205), sum(1 for x in s if x > 0.1005)))
+            ts = sorted(d.ts for d, _l in rows if d.ts)
+            emit_slip_row(emit, "%d | %s → %s" % (magic, ts[0][:10], ts[-1][:10]), kind, rows, s, w, sp, miss)
+            if kind == "open":
+                open_all += s
+                open_parts.append("magic %d 开仓 %d 条均值 %s" % (magic, len(s), "%.3f" % (sum(s) / len(s))))
+    emit()
+    emit("两条基线合计的开仓腿 %d 条：同向价差 %s（美元/盎司）。分开是：%s。这是对照滑点模型时的分母。" % (
+        len(open_all), describe(open_all), "；".join(open_parts)))
     emit()
     emit("非基线 magic（背景）：")
     emit()
@@ -1062,18 +1231,28 @@ def sec_slippage(ctx, emit):
                     magic, LEG_NAME[kind], len(vals), sum(a is not None for a, _b in vals),
                     describe([a for a, _b in vals]), describe([b for _a, b in vals])))
     emit()
-    emit("逐次报价（券商每次重新报价的价格和时刻）不在归档内，标“缺”；本表只有“决策时报价 → 最终成交价”一个口径。")
+    emit("逐次报价（券商每次重新报价的价格和时刻）不在归档内，本评审标“缺”；本表只有“决策时报价 → 最终成交价”一个口径。")
     emit("全平指令路径的平仓腿没有决策行，也就没有决策时报价。")
+    emit()
+    emit("归档之外的补证（裁决方从终端日志和原始记录核对，见第 11 节；本探针只做折算，不并入上表）：")
+    emit()
+    emit("| 时刻(UTC) | magic | 腿 | 决策时 bid / ask | 成交价 | 同向价差 | 含点差 | 发送 / 重新报价 |")
+    emit("|---|---|---|---:|---:|---:|---:|---|")
+    for s in RULING_SUPPLEMENT:
+        emit("| %s | %d | %s %s | %.3f / %.3f | %.3f | %+.3f | %+.3f | %d / %d |" % (
+            s["grid"].replace("T", " "), s["magic"], LEG_NAME[s["kind"]], s["side"], s["bid"], s["ask"], s["fill"],
+            s["fill"] - s["ask"], s["fill"] - s["bid"], s["sends"], s["requotes"]))
 
 
 def sec_timing(ctx, emit):
     emit("## 5. 耗时")
     emit()
-    emit("耗时 = 该轮 loop_completed − 决策行时刻（秒）。它包含本地落盘、取价，以及成交价偏离参考价时修正止损止盈的那次")
-    emit("服务器往返，是一次请求总耗时的上界，不是单次发送的往返。执行日志里同一轮的 pending/sent/终态三行时间戳相同")
-    emit("（都是轮次开始的时刻），所以执行日志量不出耗时。")
+    emit("整轮耗时 = 该轮 loop_completed − 决策行时刻（秒）。它包含本地落盘、取价，以及成交价偏离参考价时修正止损止盈的那次")
+    emit("服务器往返，是一次请求总耗时的上界，不是单次发送的往返。参考报价取在决策行，所以网格点到决策之间的那几秒既不在")
+    emit("价差里（第 4 节），也不在这个耗时里。执行日志里同一轮的 pending/sent/终态三行时间戳相同（都是轮次开始的时刻），")
+    emit("所以执行日志量不出耗时。")
     emit()
-    emit("| magic | 轮的类型 | 轮数 | 有耗时 | 耗时 s |")
+    emit("| magic | 轮的类型 | 轮数 | 有耗时 | 整轮耗时 s |")
     emit("|---|---|---:|---:|---|")
     groups = [("全部成交，单腿", lambda d: len(d.attempted()) == 1 and d.attempted()[0].outcome == "filled"),
               ("全部成交，反手两腿", lambda d: len(d.attempted()) == 2 and all(l.outcome == "filled" for l in d.attempted())),
@@ -1090,16 +1269,27 @@ def sec_timing(ctx, emit):
     emit()
     ds = [d for d in ctx.decs if d.attempted() and d.magic in BASELINE_MAGICS and round_duration(d.round) is not None]
     allv = [round_duration(d.round) for d in ds]
-    emit("两条基线里有请求且有耗时的轮次合计 %d 轮：耗时 > 1.0 s 的 %d 轮，> 1.5 s 的 %d 轮，> 2.0 s 的 %d 轮。" % (
+    emit("两条基线里有请求且有整轮耗时的轮次合计 %d 轮：超过 1.0 秒的 %d 轮，超过 1.5 秒的 %d 轮，超过 2.0 秒的 %d 轮。" % (
         len(ds), sum(x > 1.0 for x in allv), sum(x > 1.5 for x in allv), sum(x > 2.0 for x in allv)))
     lag = []
     for d in ds:
         _tf, bar = did_parts(d.did)
         if bar:
             lag.append((d.round["decision"]["ts"] - bar).total_seconds())
-    emit("决策时刻相对网格点（bar 收盘）的滞后：%s。" % describe(lag, "%.2f"))
-    emit("有请求但缺耗时的轮次（没有决策行，或日志没有 loop_completed）：%d 轮。" % sum(
+    emit("决策时刻相对网格点（bar 收盘）的滞后：%s。这段时间发生在参考报价之前。" % describe(lag, "%.2f"))
+    emit("有请求但缺整轮耗时的轮次（没有决策行，或日志没有 loop_completed）：%d 轮。单次发送的往返时延，归档量不出来。" % sum(
         1 for d in ctx.decs if d.attempted() and d.magic in BASELINE_MAGICS and round_duration(d.round) is None))
+    emit()
+    emit("裁决方从终端日志核实的逐发耗时和往返时延（本探针未能读取终端日志，原样带入）：")
+    emit()
+    emit("| 时点 | 终端记录（UTC） | 数值 |")
+    emit("|---|---|---|")
+    for k in sorted(RULING_TIMING["spans"]):
+        v = RULING_TIMING["spans"][k]
+        emit("| %s | %s | %s |" % (k.replace("T", " "), v["span"], v["note"]))
+    p = RULING_TIMING["ping_ms"]
+    emit("| 往返时延的来源 | %s | %d 个登录授权 ping，最小 / 中位 / 最大 %.2f / %.2f / %.2f ms；%s |" % (
+        p["where"], p["n"], p["min"], p["median"], p["max"], p["note"]))
 
 
 def intent_of(d):
@@ -1348,8 +1538,18 @@ def sec_exposure(ctx, emit):
     zero = sum(1 for d in same if abs(slip_of(d, d.attempted()[0])[0]) < 5e-4)
     emit("一致性检查（推断）：执行样本里 902610 单腿开仓成交 %d 笔，成交价恰好等于决策时报价的 %d 笔（%.0f%%）；决策到成交约 0.5–0.6 秒，"
          "比这里 0.33 秒的窗口更长，报价不变的机会应当更少，量级上相符。" % (len(same), zero, 100.0 * zero / max(len(same), 1)))
-    emit("读法：这是每一次发送被重新报价的暴露量，同一条腿最多发送 6 次，各次之间不独立（行情快的时候会连着被拒）。"
-         "它不等于被拒率，也不等于重新报价后成交价变差多少；这两个只能由执行记录回答。")
+    emit("读法：这是每一次发送被重新报价的暴露量，同一条腿最多发送 6 次，各次之间不独立（行情快的时候会连着被拒）。")
+    emit("它不等于被拒率，也不等于重新报价后成交价变差多少；这两个只能由执行记录回答。0.33 秒这个窗口取的是裁决方从 11-29")
+    emit("终端日志核实的往返时延中位（12 个登录授权 ping，333.09 毫秒）；0.15 秒往短里估，0.41 秒是两次 6 发全被拒的轮次里折算的每发耗时。")
+
+
+def quantile(xs, p):
+    xs = sorted(xs)
+    if not xs:
+        return None
+    pos = (len(xs) - 1) * p
+    lo, hi = int(pos), min(int(pos) + 1, len(xs) - 1)
+    return xs[lo] + (xs[hi] - xs[lo]) * (pos - lo)
 
 
 def sec_model(ctx, emit):
@@ -1366,36 +1566,53 @@ def sec_model(ctx, emit):
     emit("点差模型文件：version=%s，mode=%s，sampling=%s，bucket_tz=%s。" % (
         m["version"], m["mode"], m["sampling"], m["bucket_tz"]))
     emit()
-    emit("| 纽约小时 | 成交腿数 | 模型每侧滑点（美元/盎司） | 实测同向价差 中位 | 实测 p90 | 实测最大 | 实测超过模型的腿 |")
-    emit("|---|---:|---|---:|---:|---:|---:|")
-    by_hour = defaultdict(list)
+    samples = []                                  # (magic, 腿的种类, 模型每侧滑点, 实测同向价差, 纽约小时)
     for d, leg in leg_rows(ctx):
-        if leg.outcome != "filled" or slip_of(d, leg)[0] is None or d.magic not in BASELINE_MAGICS:
+        if leg.outcome != "filled" or d.magic not in BASELINE_MAGICS or slip_of(d, leg)[0] is None:
             continue
         q = d.round["decision"]
         p90 = m["hours"].get(ny_hour(q["ts"]), {}).get("p90")
         if p90 is None:
             continue
-        by_hour[ny_hour(q["ts"])].append((SPREAD_FRACTION * p90 * (q["ask"] if leg.side == "buy" else q["bid"]),
-                                          slip_of(d, leg)[0]))
-    for h in sorted(by_hour):
-        mod, obs = [a for a, _b in by_hour[h]], [b for _a, b in by_hour[h]]
+        samples.append((d.magic, leg.kind, SPREAD_FRACTION * p90 * (q["ask"] if leg.side == "buy" else q["bid"]),
+                        slip_of(d, leg)[0], ny_hour(q["ts"])))
+    emit("| 纽约小时 | 成交腿数 | 模型每侧滑点（美元/盎司） | 实测同向价差 中位 | 实测 p90 | 实测最大 | 实测超过模型的腿 |")
+    emit("|---|---:|---|---:|---:|---:|---:|")
+    for h in sorted({s[4] for s in samples}):
+        mod = [s[2] for s in samples if s[4] == h]
+        obs = [s[3] for s in samples if s[4] == h]
         emit("| %d | %d | %s | %.3f | %.3f | %.3f | %d |" % (
-            h, len(obs), describe(mod), sorted(obs)[len(obs) // 2], sorted(obs)[min(len(obs) - 1, int(round(0.9 * (len(obs) - 1))))],
-            max(obs), sum(o > mm for mm, o in zip(mod, obs))))
-    mod = [a for v in by_hour.values() for a, _b in v]
-    obs = [b for v in by_hour.values() for _a, b in v]
+            h, len(obs), describe(mod), quantile(obs, 0.5), quantile(obs, 0.9), max(obs),
+            sum(o > mm for mm, o in zip(mod, obs))))
     emit()
-    emit("合计 %d 条成交腿：模型每侧滑点 %s（美元/盎司）；实测同向价差 %s；实测超过模型的 %d 条。" % (
-        len(obs), describe(mod), describe(obs), sum(o > mm for mm, o in zip(mod, obs))))
+    emit("按分母分开（第三份裁决 C5：对照滑点模型时，开仓腿要用两条策略合计的数，不能只拿 902610 的）：")
+    emit()
+    emit("| 分母 | 腿数 | 模型每侧滑点均值 | 实测均值 | 实测中位 | 实测 p90 | 实测最大 | 实测超过模型的腿 |")
+    emit("|---|---:|---:|---:|---:|---:|---:|---:|")
+    for label, pick in (("开仓腿，两条基线合计", lambda s: s[1] == "open"),
+                        ("其中 902610 的开仓腿", lambda s: s[1] == "open" and s[0] == 902610),
+                        ("其中 902501 的开仓腿", lambda s: s[1] == "open" and s[0] == 902501),
+                        ("平仓腿，两条基线合计", lambda s: s[1] == "close"),
+                        ("全部成交腿", lambda s: True)):
+        sel = [s for s in samples if pick(s)]
+        if not sel:
+            continue
+        mod, obs = [s[2] for s in sel], [s[3] for s in sel]
+        emit("| %s | %d | %.3f | %+.3f | %+.3f | %+.3f | %+.3f | %d |" % (
+            label, len(obs), sum(mod) / len(mod), sum(obs) / len(obs), quantile(obs, 0.5), quantile(obs, 0.9),
+            max(obs), sum(o > mm for mm, o in zip(mod, obs))))
+    emit()
     emit("模型里没有的量：重新报价消耗的时间、被拒后晚一格执行的价差、信号消失后整笔不做的损失、20 点偏差这个约束本身。")
 
 
 def sec_detail(ctx, emit):
     emit("## 9. 基线 magic 的逐笔明细（有请求的腿）")
     emit()
-    emit("| 时刻(UTC) | magic | 网格点 | 腿 | 结局 | retcode | 决策时 bid/ask | 成交价 | 同向价差 | 本轮耗时 s | 重试痕迹 | 证据 |")
-    emit("|---|---|---|---|---|---:|---|---:|---:|---|---|---|")
+    emit("“执行器层重试（原归档）”是本探针只凭归档能说的：未识别到 / 识别到（排除法）/ 识别到（读码：10004 终态）/ 无法归因。")
+    emit("“发送次数（裁决方核对）”是裁决方读终端日志得到的，本探针未能读取；没有核对的写“-”。")
+    emit()
+    emit("| 时刻(UTC) | magic | 网格点 | 腿 | 结局 | retcode | 决策时 bid/ask | 成交价 | 同向价差 | 整轮耗时 s | 执行器层重试（原归档） | 发送次数（裁决方核对） | 证据 |")
+    emit("|---|---|---|---|---|---:|---|---:|---:|---|---|---:|---|")
     for d in ctx.decs:
         if d.magic not in BASELINE_MAGICS:
             continue
@@ -1404,7 +1621,7 @@ def sec_detail(ctx, emit):
             q = d.round.get("decision") if d.round else None
             _tf, bar = did_parts(d.did)
             dur = round_duration(d.round) if d.round else None
-            emit("| %s | %d | %s | %s %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            emit("| %s | %d | %s | %s %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
                 d.ts[:19], d.magic, bar.strftime("%m-%d %H:%M") if bar else "全平指令",
                 LEG_NAME.get(leg.kind, leg.kind), leg.side or "-", OUTCOME_NAME.get(leg.outcome, leg.outcome),
                 d.retcode if leg.outcome == "rejected" else "-",
@@ -1412,7 +1629,9 @@ def sec_detail(ctx, emit):
                 "%.3f" % leg.price if leg.price is not None else "-",
                 "%+.3f" % a if a is not None else "缺",
                 "%.2f" % dur if dur is not None else "缺",
-                retry_short(leg), leg.evidence))
+                RETRY_TEXT.get(leg.retry, leg.retry),
+                ("%d（%d 次重新报价）" % (leg.verified["sends"], leg.verified["requotes"])) if leg.verified else "-",
+                leg.evidence))
 
 
 def sec_cross(ctx, emit):
@@ -1447,6 +1666,23 @@ def sec_cross(ctx, emit):
              deals_total, len(ctx.external_exits)))
     emit("- 执行日志未决（没有终态）的决策：%d 个；没能解析的 ORDER_REJECTED 告警：%d 条。" % (
         sum(1 for d in ctx.decs if d.status == "unfinalized"), len(ctx.unparsed_reject_alerts)))
+    base_legs = [(d, l) for d, l in leg_rows(ctx) if d.magic in BASELINE_MAGICS]
+    emit("- 两条基线请求数的构成（第三份裁决 C5：83 条已含三条无决策号的维护全平腿，不可再加成 86）：策略决策的腿 %d 条，加维护全平腿 %d 条，合计 %d 条。" % (
+        sum(1 for d, l in base_legs if not d.key.startswith("ts:")),
+        sum(1 for d, l in base_legs if d.key.startswith("ts:")), len(base_legs)))
+    emit("- 裁决方核对的事实和归档对不对得上（本探针能做的只有对账，核实不了终端日志）：")
+    vr = [(d, l) for d, l in base_legs if l.verified]
+    priced = [(d, l) for d, l in vr if verified_price(l.verified) is not None and l.price is not None]
+    emit("  - 裁决方给出过发送次数的 %d 条腿，在归档里都找得到对应的那一轮。" % len(vr))
+    emit("  - 裁决给出成交价的 %d 条（%s），和归档成交行%s。" % (
+        len(priced), "、".join(d.ts[5:16].replace("T", " ") for d, _l in priced) or "无",
+        "逐笔相等" if all(abs(verified_price(l.verified) - l.price) <= 5e-4 for _d, l in priced)
+        else "有 %d 条不等" % sum(abs(verified_price(l.verified) - l.price) > 5e-4 for _d, l in priced)))
+    n185113 = sum(1 for d in ctx.decs if d.attempted() and d.round and d.round["log"].endswith("runner-902610-20261123-185113.log"))
+    emit("  - 裁决方说 11-25 那两笔所在的运行器日志有 29 个有请求分钟；本探针数出来是 %d 个。" % n185113)
+    warns = sum(i.err_requote_retry for i in ctx.logs.values() if i.magic in BASELINE_MAGICS)
+    rounds = {id(d) for d, l in base_legs if l.retry in ("code", "exclusion") or (l.verified and l.verified["sends"] >= 4)}
+    emit("  - 基线各日志的 .err 里一共 %d 条重试告警；按读码、排除法和裁决方的核对，执行器层重试共 %d 轮。" % (warns, len(rounds)))
     sp = ctx.specs
     if sp["latest"]:
         emit("- 品种快照 specs/latest.json 的 XAUUSD：%s。" % "、".join(
@@ -1457,10 +1693,44 @@ def sec_cross(ctx, emit):
         emit("- specs/history 里 %d 份快照（%s → %s）的（contract_size, point, digits, filling_mode）取值：%s。" % (
             len(sp["history"]), caps[0][:10] if caps else "-", caps[-1][:10] if caps else "-",
             "、".join("%s×%d" % (k, n) for k, n in combos.items())))
-        emit("  filling_mode 是终端报告的品种成交方式位（1=FOK，2=IOC；pick_filling 按位选，缺省 RETURN）。快照没有记录")
-        emit("  品种的撮合方式（即时/请求/市价/交易所）；券商对这个账户和品种实际支持什么，离线核不了。")
+        emit("  filling_mode 是终端报告的品种成交方式位（1=FOK，2=IOC；pick_filling 按位选，缺省 RETURN）。快照没有记录品种的撮合方式；")
+        emit("  撮合方式这一项见第 11 节（裁决方读终端日志核实）。")
     else:
         emit("- 品种快照 specs/latest.json 不可读：合约规模、点值、成交方式位标“缺”。")
+
+
+def sec_ruling(ctx, emit):
+    emit("## 11. 第三份裁决核对的事实（原样带入；终端日志由裁决方读取，本探针未能读取）")
+    emit()
+    emit("来源：%s。裁决方按 SHA-256 定位并只读了本机的终端日志文件，没有连接终端；时刻已由裁决方从本机时间换算成 UTC。" % RULING)
+    emit("下面这些数字不是本探针算出来的。本探针只做两件事：把它们和归档逐笔对上（第 10 节），以及用给出的价格折算。")
+    emit()
+    emit("| 项 | 裁决方核对的事实 |")
+    emit("|---|---|")
+    for item in RULING_FACTS:
+        emit("| %s | %s |" % (item[0], item[1]))
+    emit()
+    emit("用上面的价格折算（这部分是本探针算的）：")
+    emit()
+    for s in RULING_SUPPLEMENT:
+        emit("- %s magic %d %s %s：成交价 %.3f − 决策时 ask %.3f = 同向价差 %+.3f 美元/盎司；加上点差 %.3f，相对决策时 bid 的含点差价差是 %+.3f；"
+             "第一次被重新报价，第 %d 发成交。" % (
+                 s["grid"].replace("T", " "), s["magic"], LEG_NAME[s["kind"]], s["side"], s["fill"], s["ask"],
+                 s["fill"] - s["ask"], s["ask"] - s["bid"], s["fill"] - s["bid"], s["sends"]))
+    asks = RULING_TIMING["spans"]["2026-11-30T00:15"]["asks"]
+    dec = next((d for d in ctx.decs if grid_key(d) == (902610, "2026-11-30T00:15")), None)
+    ref = quote(dec, "buy") if dec else None
+    steps = [asks[i + 1] - asks[i] for i in range(len(asks) - 1)]
+    emit("- 11-30 00:15 那一轮：归档决策行的 ask 是 %s；终端六次返回的 ask 依次 %s。" % (
+        "%.3f" % ref if ref is not None else "缺", "、".join("%.3f" % a for a in asks)))
+    if ref is not None:
+        emit("  第一次返回的 ask 比决策行的 ask 低 %.3f 美元；相邻两次返回的 ask 之差是 %s（美元/盎司），每一次都超过 0.020 的偏差上限。" % (
+            ref - asks[0], "、".join("%+.3f" % x for x in steps)))
+    emit()
+    emit("裁决的结论（%s）：" % RULING)
+    emit()
+    for line in RULING_CONCLUSIONS:
+        emit("- " + line)
 
 
 # ---------------------------------------------------------------- 主流程
@@ -1487,10 +1757,10 @@ def main(argv=None):
     def emit(s=""):
         lines.append(s)
 
-    emit("T228 执行质量离线探针的输出（由 2026-11-30-t228-probes.py 生成；数据根目录以参数传入，本文件不含本机路径）")
+    emit("T228 执行质量离线探针的输出（由 2026-11-30-t228-probes.py 生成；数据根目录以参数传入，本文件不含本机路径；已按 2026-11-30 第三份裁决 C5 更正口径）")
     emit()
     for sec in (sec_inventory, sec_outcomes, sec_rejections, sec_retries, sec_slippage, sec_timing,
-                sec_missed, sec_exposure, sec_model, sec_detail, sec_cross):
+                sec_missed, sec_exposure, sec_model, sec_detail, sec_cross, sec_ruling):
         sec(ctx, emit)
         emit()
     guard(lines)
