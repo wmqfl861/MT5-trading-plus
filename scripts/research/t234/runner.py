@@ -65,10 +65,13 @@ def rep_key(scenario_id: str, hypothesis_id: int, rep: int) -> list:
 
 
 def _module_hashes() -> dict:
+    """六个模块的代码哈希——**Git 原始字节**（blob；评审 F6：与
+    hash_semantics 声明一致，检出行尾配置无关，跨检出续算不误拒；git 以
+    仓库根执行、fail-closed）。"""
     out = {}
     for name in MODULE_NAMES:
-        p = Path(__file__).resolve().parent / f"{name}.py"
-        out[f"{name}.py"] = hashlib.sha256(p.read_bytes()).hexdigest()
+        out[f"{name}.py"] = t234stats.git_blob_sha256(
+            f"scripts/research/t234/{name}.py")
     return out
 
 

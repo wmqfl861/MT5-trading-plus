@@ -9,6 +9,7 @@
 
 端到端用最小情景（S-3：65 个工作日）与固定几何（P28），不读任何数据。
 """
+import hashlib
 import json
 import sys
 import tempfile
@@ -234,6 +235,61 @@ def test_resume_rejects_software_version_change(tmp_path):
     plan = runner.resume_plan(tmp_path, "S-3", stage=1,
                               expected_reps=list(range(4)), protocol=protocol)
     assert plan["missing"] == []
+
+
+def test_manifest_and_family_run_from_non_repo_cwd():
+    """F6(b)（评审）：git 命令钉仓库（cwd=REPO_ROOT，模块路径推导）——从
+    仓库之外的 cwd 构建 manifest、运行 H>1 情景不再崩，哈希与仓库内一致。"""
+    import os
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[1]
+    research_dir = repo_root / "scripts" / "research"
+    code = (
+        "import sys, json\n"
+        f"sys.path.insert(0, r'{research_dir}')\n"
+        "from t234 import runner\n"
+        "m = runner.build_manifest()\n"
+        "out = runner.run_scenario_rep('H-200-d0', 0)\n"
+        "print(json.dumps({'plan': m['plan_sha256'],\n"
+        "                  'codes': m['code_hashes'],\n"
+        "                  'holm': m['holm_source_sha256'],\n"
+        "                  'h4': out['family'] is not None,\n"
+        "                  'semantics': m['hash_semantics']}))\n"
+    )
+    with tempfile.TemporaryDirectory() as td:
+        proc = subprocess.run([sys.executable, "-B", "-c", code], cwd=td,
+                              capture_output=True, text=True,
+                              env=dict(os.environ, PYTHONUTF8="1"))
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    # 与仓库内构建逐位一致（provenance 不随进程 cwd 漂移）
+    m2 = runner.build_manifest()
+    assert payload["plan"] == m2["plan_sha256"]
+    assert payload["codes"] == m2["code_hashes"]
+    assert payload["holm"] == m2["holm_source_sha256"]
+    assert payload["h4"] is True
+    assert "git_blob_raw_bytes" in payload["semantics"]
+
+
+def test_cross_checkout_resume_crlf_lf(tmp_path):
+    """F6(c)（评审）：code_hashes = blob 字节（检出行尾无关）——同内容的
+    CRLF 检出与 LF 检出协议逐字段一致，分片互相续算不误拒。"""
+    _write_two_shards(tmp_path)
+    protocol = runner.default_protocol()
+    # "LF 检出视角"：工作树（CRLF）字节按 LF 归一后哈希 == blob 哈希
+    lf_hashes = {}
+    for name in ("calendar", "generator", "matcher", "stats", "gates", "runner"):
+        raw = (Path("scripts") / "research" / "t234" / f"{name}.py").read_bytes()
+        lf_hashes[f"{name}.py"] = hashlib.sha256(
+            raw.replace(b"\r\n", b"\n")).hexdigest()
+    lf_protocol = dict(protocol)
+    lf_protocol["code_hashes"] = lf_hashes
+    lf_protocol["software_versions"] = dict(protocol["software_versions"])
+    assert lf_protocol == protocol  # 检出行尾配置不影响续算协议
+    plan = runner.resume_plan(tmp_path, "S-3", stage=1,
+                              expected_reps=list(range(4)), protocol=lf_protocol)
+    assert plan["missing"] == []  # 跨检出续算放行
 
 
 def test_shard_keys_do_not_contain_shard_number_or_worker(tmp_path):

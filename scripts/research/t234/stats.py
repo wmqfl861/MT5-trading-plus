@@ -134,12 +134,23 @@ def _load_holm_module():
 def git_blob_sha256(path_rel: str) -> str:
     """受控文件的哈希对象统一为 **Git 原始字节**（`git cat-file blob
     HEAD:<路径>` 的输出；审核①裁决第 7 项——工作树 CRLF 字节的哈希只作
-    历史注记，不入签件与 manifest）。git 不可用或文件未入 HEAD 即抛错
-    （fail-closed）。"""
+    历史注记，不入签件与 manifest）。
+
+    **仓库钉定（评审 F6）**：git 以 `cwd=REPO_ROOT` 执行（REPO_ROOT 从模块
+    自身路径推导，不随进程 cwd 漂移）——从仓库之外的目录调用不崩、也不会
+    静默绑到另一个含同路径仓库的对象；git 不可用或路径不在 HEAD 里即抛
+    RuntimeError 并说明（fail-closed）。"""
     import subprocess
 
-    out = subprocess.run(["git", "cat-file", "blob", f"HEAD:{path_rel}"],
-                         capture_output=True, check=True)
+    try:
+        out = subprocess.run(
+            ["git", "cat-file", "blob", f"HEAD:{path_rel}"],
+            capture_output=True, check=True, cwd=str(REPO_ROOT))
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        raise RuntimeError(
+            f"无法取 Git blob（哈希对象统一为 Git 原始字节；须在受控检出内"
+            f"运行，git 以仓库根 {REPO_ROOT} 执行）：{path_rel} —— {exc!r}"
+        ) from exc
     return hashlib.sha256(out.stdout).hexdigest()
 
 
