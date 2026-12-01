@@ -1,0 +1,51 @@
+# B2 迭代线第六轮（对 5693b15）的探针存档：probes.txt
+# 来源：评审方对 5693b15 的增量确认（只读工作树；输出摘自命令运行记录）
+# 脱敏：无本机绝对路径（命令与输出只含仓库相对路径与合成数据数字）。
+
+## 1) 逐函数块比较：63e4fc3 与 5693b15 的 tests/test_iterate_round1.py
+命令：git show 63e4fc3:tests/test_iterate_round1.py / git show 5693b15:tests/test_iterate_round1.py 导出后逐块比较（块 = 顶层 def test_ 到下一顶层 def）
+输出：
+  行数 a/b: 1415 1421
+  块数 a/b: 46 47
+  只在 a: ['def test_s1_g0_coverage_marks_shortfall_and_checks_topped_up_positions',
+           'def test_s1_probe_positions_are_topped_up_along_the_same_random_stream']
+  只在 b: ['def test_s1_g0_coverage_transcribes_run_g0_and_marks_shortfall',
+           'def test_s1_probe_sampler_is_t238_topped_up_and_fail_closed',
+           'def test_s1_run_g0_records_probes_available_and_run']
+  相同块: 44 ；不同块: []            # ← 除 S1 块外其余 44 个函数块逐字节相同（"误删 7 个函数已原样恢复"核实成立）
+  非等区域数: 8（都是 S1 块区域的替换/移动对齐 + _assert_mechanically_complete 的 coverage 断言更新两行：
+                旧 assert out["g0"]["coverage"]["probes_effective"] >= 90 … → 新 probes_requested==100 /
+                probes_effective==100==probes_run==summary 转记值 / shortfall is False / probes_available>=100）
+
+## 2) 残留引用检查
+命令：grep -rn "probe_positions_topped_up|topped_up_positions|topped_up_checked" src scripts tests docs/research
+输出：仅 round1.py 文档字符串里"已删"的说明一句；tests/test_iterate_round1.py:1215 断言 topped_up 字段不存在。
+
+## 3) g0_coverage 的调用方
+命令：grep -n "g0_coverage(" src/mt5quant/research/iterate/*.py scripts/research/b2_*.py
+输出：只剩定义（round1.py:233）与 complete_g0_coverage 的定义行；src 调用方只剩 complete_g0_coverage（:300）。
+      g0_coverage 现在只被测试用来核对种子规则（S12 已记）。
+
+## 4) tests/test_iterate_round1.py 全文件（5693b15）
+命令（两次串行，一次一个 pytest 进程）：
+  python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider --tb=short -rf \
+      -k "not end_to_end and not reconciles and not in_fold_known_gap and not equals_formal"
+  → 51 passed, 5 deselected in 442.82s
+  python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider --tb=short -rf \
+      -k "end_to_end or reconciles or in_fold_known_gap or equals_formal"
+  → 5 passed, 51 deselected in 321.22s
+全文件 56 例全过（0 红）。
+
+## 5) 实时抽查：真实 evaluate_slot 的 coverage 转记（库 A 开发视图，40,365 根）
+命令：python -B（评审临时脚本；沙盒合成库，正式台账不涉及）
+输出：
+  no_route: passed True; 顶层 probes/available/run = 100/39142/100; coverage.requested/available/effective = 100/39142/100; shortfall False; topped_up 字段 无; probes_effective==probes_run: True
+  trend_only: passed True; 顶层 probes/available/run = 100/39142/100; coverage.requested/available/effective = 100/39142/100; shortfall False; topped_up 字段 无; probes_effective==probes_run: True
+  shortfall 分支：用截短到 40 根的 bars 直接调 evaluate_slot → "开发视图不足以构成 24/6 的训练/测试窗"
+    （该分支在真实开发视图上不可达；单元测试用构造的 run_g0 字典覆盖正例/反例/缺顶层记录三种）
+
+## 6) 红绿存档的核对（读码）
+- 红段一（MR2-a）：63e4fc3 上旧断言 assert 100 == 99 失败——与本轮第五轮在 29bee63 上实测的红同因，正对。
+- 红段二（MR2-b）标签写"ImportError"，但存档输出是又一次 assert 100 == 99（与红段一相隔 4 秒、同一独立红测
+  文件——该文件没有对已删函数的导入）→ 标签与输出不符（评审记录 S11）。红本身成立；删除已由评审方独立核实（grep 见上）。
+- 绿段：全文件 56 例分两个互斥 -k 段全过——与评审方实测一致。

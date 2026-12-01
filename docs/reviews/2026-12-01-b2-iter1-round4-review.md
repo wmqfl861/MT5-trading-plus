@@ -268,3 +268,64 @@
 - 只在合成数据上验证：没有读任何真实 bar、tick、parquet、sqlite（正式库只在评审临时目录的临时库上经适配层试）；没有改工作树里的任何文件（探针与测试都不落盘到工作树；提交前 `git status --porcelain` 为空）；没有 `pip install`、下载、连终端、`import MetaTrader5`、计划任务操作；没有碰 `mt5-prod`；机器上有 Demo 观察运行与 PaperSoak，pytest 全程一次一个进程。
 - 只删除自己建的东西：评审临时目录（系统临时目录下）在提交之后整个删除；探针的沙盒自删。最重的是 round1 快速段（7 分钟）。
 - 提交与推送：本节追加进 `docs/reviews/2026-12-01-b2-iter1-round4-review.md`、探针存档新增 `docs/reviews/probes/2026-12-01-b2-iter1-round5-review-*`，提交在 `b2-iteration` 上，推 `origin/b2-iteration`；没有推 main，没有合入。
+
+## 第六轮（对 `5693b15`）
+
+- **评审对象**：MR2 的修复提交 `5693b15`（父 `63e4fc3`，已推同名分支）。只看这一个提交的 diff 与它与 T238 的交互。评审时 HEAD 就是它，工作树干净。实现者已停；本轮没有改任何工作树文件，变异没有做（不需要：本轮没有新逻辑，只有删除与转记）。
+- **方式**：读 diff；对 `63e4fc3` 与 `5693b15` 的 `tests/test_iterate_round1.py` 做逐函数块比较（46 块对 47 块）；跑 `tests/test_iterate_round1.py` 全文件（两个互斥 `-k` 段，一次一个 pytest 进程）；一次实时抽查（真实 `evaluate_slot` 两个名额 + shortfall 分支确认）。只在合成数据上验证。
+- **记录时间**：2026-12-01 13:40 UTC（取自系统时钟）。存档在 `docs/reviews/probes/2026-12-01-b2-iter1-round6-review-*`。
+- **证据级别**：同前几轮。**评审不等于批准。**
+- **结论：PASS（第五轮的 MR2 闭合，没有新的必改项）。** 两条建议（S11、S12）都不拦合入。
+
+### 6.1 MR2-a：旧测试换成钉 T238 之后行为的测试。已验证（读码 + 全文件跑 + 逐函数块比较）
+
+- 删除：`test_s1_probe_positions_are_topped_up_along_the_same_random_stream`（断言 `draw_probe_positions` 恰 99——T238 前的行为）、`test_s1_g0_coverage_marks_shortfall_and_checks_topped_up_positions`（引用已删除的补足字段）。
+- 新增三条：`test_s1_probe_sampler_is_t238_topped_up_and_fail_closed`（恰 `min(probes, 值域)` 个不同位置；`no_route` 名额号种子首抽 99、补到 100、首抽位置一个不少；`trend_only` 与两个路由首抽即 100；值域 60 请求 100 返回全部 60；`probes=0` 与空区间返回空）、`test_s1_run_g0_records_probes_available_and_run`（`run_g0` 顶层记 `probes` / `probes_available` / `probes_run = min(100, 可用)`）、`test_s1_g0_coverage_transcribes_run_g0_and_marks_shortfall`（薄壳转记：requested / available / effective、`shortfall = probes_run < probes` 的正例与反例、缺顶层记录时 effective 回退 0 并如实标 shortfall 不猜、不覆盖窗口违规判定、种子规则不变）。
+- **"误删 7 个函数已原样恢复"核实成立**：逐函数块比较（46 块对 47 块）——只在 a 的两条就是被删的旧 S1 测试，只在 b 的三条就是新 S1 测试；**其余 44 个函数块逐字节相同**，尾部函数名序列一致。对 `63e4fc3` 的 diff 里除 S1 块外没有别的测试函数改动。
+- 文件里另有一处非 S1 的改动：`_assert_mechanically_complete` 的两条 coverage 断言改成新形状（`probes_requested == 100`、`probes_effective == 100 == probes_run == summary` 转记值、`shortfall is False`、`probes_available ≥ 100`）。这是 coverage 字典形状随 MR2-b 改变的必要跟随，属同一修复范围；逐行核过，没有放宽（旧断言 `≥ 90` 改成 `== 100`，更严）。
+
+### 6.2 MR2-b：删第二份补足实现，`complete_g0_coverage` 改薄壳。已验证（读码 + 实时抽查）
+
+- `probe_positions_topped_up` 整个函数已删；全仓库只剩 docstring 里"已删"的说明与一条测试断言 topped_up 字段不存在。`complete_g0_coverage` 现在只做转记：`probes_requested = g0["probes"]`、`probes_available`、`probes_effective = g0["probes_run"]`、`shortfall = probes_run < probes`（含 `shortfall_note`）、不读 bars/strategy/params（签名保留、`del` 掉，调用方不变）；不再仿真补足、不再重算截窗——第五轮 S9 的 NaN 判据差别随之消失。窗口违规与通过判定原样保留（测试钉住"转记不碰窗口判定"）。
+- 实时抽查（真实 `evaluate_slot`，库 A 开发视图）：`no_route` 与 `trend_only` 的 `run_g0` 顶层 `100 / 39142 / 100`，coverage `100 / 39142 / 100`、`shortfall=False`、无 topped_up 字段、`probes_effective == probes_run`。shortfall 分支在真实开发视图上不会发生（值域不足 = 数据不足，凑不出 24 个月的训练窗，`evaluate_slot` 会先拒绝），由单元测试用构造的 `run_g0` 字典覆盖（正例、反例、缺顶层记录三种都钉住）。
+- 草案 §7 与汇总 `G0_NOTE` 同步改成"转记 + shortfall"的说法；第五轮 5.3 的分叉问题随删除消失。
+- 一处保留的函数：`g0_coverage`（种子规则说明 + seed 字段）不再被 src 调用，只剩测试用它核对种子规则；seed 信息在 `run_g0` 顶层仍有。无影响，记一笔。
+
+### 6.3 红 / 绿存档。已验证（读码 + 亲自复算）
+
+- 红段一（MR2-a）：父提交 `63e4fc3` 上旧断言 `assert 100 == 99` 失败——与本轮我在合并提交 `29bee63` 上实测的红完全同因，正对。
+- 红段二（MR2-b）**与标签不符**：标签写"旧 S1 测试原样（含对 `probe_positions_topped_up` 的导入）在删除后的代码上 ImportError"，但存档的输出是又一次 `assert 100 == 99`（与红段一相隔 4 秒、同一独立红测文件）——那个独立文件里没有对已删函数的导入，删代码不会让它 ImportError。红本身成立（旧测试在改动后必然红），评审方也独立核实了删除确实发生（grep：函数与 topped_up 字段只存在于说明性文字与"断言不存在"的测试里）；但"ImportError"这一段没有按标签跑出来。**建议（S11，不拦合入）**：把红段二的标签改成与输出一致（"旧断言在删除后的代码上仍 `assert 100 == 99`——旧测试已是死代码"），或补一段真正带导入的 ImportError 输出。
+- 绿段：全文件 56 例分两个互斥 `-k` 段——与评审方本轮实测一致（51 + 5，全过）。
+
+### 6.4 测试面（本轮实测，HEAD = `5693b15`）
+
+`tests/test_iterate_round1.py` 全文件 56 例 = 56 过 0 红（快速段 51 过 7:22、端到端与对账段 5 过 5:21；一次一个 pytest 进程）。其余文件本轮未跑（`5693b15` 没有触碰它们的实现：`data`、`ledger`、`official`、`spread_input`、`stats`、`evaluator`、`walkforward`、`features` 无 diff；第五轮已验 `t238` 9 过、`lookahead` 29 过）。
+
+### 6.5 建议与结论
+
+- **S11（建议，不拦合入）**：红段二标签与输出不符（见 6.3），改标签或补一段真正带导入的 ImportError 输出。
+- **S12（建议，不拦合入）**：`g0_coverage` 在 src 侧已无调用方（只剩测试用）；要么删掉、要么在 docstring 注明"仅种子规则说明，覆盖记录以 `run_g0` 顶层为准"。
+- **结论：PASS。** MR2 闭合；`5693b15` 之后分支上没有已知的必改项。B2 对第四轮 MR1、S1–S3 与第五轮 MR2 的处置全部核完；分支可以送 codex 做 A1 预审（材料清单见 6.6）。
+
+### 6.6 给 A1 材料审核人的"必须钉住的点"
+
+以下各条是 B2 分支上已经落地的机制，A1 预审时应逐条**钉住**（核材料里有、数字对得上、且没有被后续改动绕开）；每条附分支上的证据位置。
+
+1. **唐奇安重新锚定（重新预注册的策略定义）**。唐奇安 20/4 是有限窗规格：计时起点 = 最近一根突破印（持有期间新的突破印**重新锚定** 720 根计时——与 B1 状态机"从首次突破起算"的唯一行为差别）；出场印复位、满窗复位、再入只认新突破印、同根 BL 兼 XS。可证明回看界 1200（声明 1224）。核：草案 §4（`docs/research/b2-prereg-draft-round1-2026-11-30.md`）的定义与代码 `src/mt5quant/research/iterate/library.py::trend_target` / `donchian_window`、`strategies.py::DonchianTrend` 逐字一致。分支证据：第四轮评审实测"旧状态机 + 重新锚定 ≡ 新定义（13 条路径逐位相同）"、库 A/B 逐位置穷举一致、12 种子正式 `run_g0` 48/48、库 B 反例（旧状态机名额号种子下 1 处不过）保留为回归保护。**A1 要钉**：预注册的就是这个含重新锚定的定义，不要与 B1 状态机混同；与 B1 的差别只有这一处、已在草案 §4 声明。
+2. **probes_effective / T238 叠加后的最终形态**。主仓 `validation/lookahead.py::draw_probe_positions` 沿同一随机流补足到恰 `min(probes, 可用位置数)` 个不同位置；`check_window_invariance` 与 `run_g0` 两处 fail-closed（实际个数偏离即 RuntimeError）；`run_g0` 顶层记 `probes` / `probes_available` / `probes_run`。B2 侧（`round1.complete_g0_coverage`）只转记进 coverage 并标 `shortfall = probes_run < probes`，**没有第二份补足实现**（第五轮 MR2-b 删除；分叉实证：主仓补 12584、B2 仿真曾补 12579）。按固定规则（种子 = `crc32(名额号)`）`no_route` 首抽 99、补足后 100。**A1 要钉**：`probes_run == 100`（或如实 shortfall）、`bt gate` 的 G0 结果字典里 probes/available/run 三个数都在、种子规则固定不换种子；正式卡用正式卡号派生种子（编排器自己的 G0 用名额号种子、只是诊断）。
+3. **MR1：known_gaps fail-closed**。`runner.load_known_gaps` 对 `ValueError`（主仓对非法条目拒读）与 `OSError` 都抛 `ProtocolError`；拒绝发生在任何留痕与任何占位之前（影子与正式两条路径的测试都断言 `used()==0`）。缺口清单是折内分段复位的唯一依据（`walkforward.fold_runs` 按缺口分段、缺口后 200 根不开仓、跨缺口价位跳变不进收益）。**A1 要钉**：主会话交付的物理开发视图里 known_gaps 清单本身的质量（条目合法、覆盖完整）——代码只能拒读非法条目，不能发现"漏登记"的缺口；有折内缺口的折不能再与正式 G3 逐位对账（汇总已标 `reconciliation_with_formal_g3.applicable`）。
+4. **续跑补关卡（裁决六 A 节）**。成功 run 落盘后、三条诊断关卡（`B2.g0`、`B2.dev_segment`、`B2.diagnostics`）写全前中断 → 续跑按 `gates_of` 补写缺的关卡，不新增 run、不占名额；全 completed 后诊断关卡缺失 → 重放补写。第四轮评审在真实评估下验证了四个中断位置（评估中 KeyboardInterrupt → started；run 后关卡 0 条；1 条后；诊断关卡前），续跑/重放后每 run 三条关卡、无新 run、N/DSR 与干净跑相同。**A1 要钉**：沙盒证明材料里要有这几种"关卡缺口"情形各一次，且补写不重写已有关卡。
+5. **N 的起点不含本轮自己的 run（TR2）**。`OfficialTrialLedger.primary_n_outside_round()`：轮次内跨轮去重（`round_id ≠ 本轮`）+ 延续谱系轮外历史，按正式键取一次去重并集；本轮非 voided 占位与 74/296 由编排器另加，`N_eff = max(2, N)`。干净跑/续跑/重放起点相同；每名额诊断（两个 N 下的 DSR、N 组成）落 `B2.diagnostics` 关卡（影子 trial_diag 行），重放时与重算逐项核对、不一致即拒绝；两遍之间正式 N 变了 → 拒绝。**A1 要钉**：N 的三部分分别对账、74 与 296 并列不相加；谱系部分——编排器现在传空谱系（`lineage_n_dedup = 0`），双谱系声明与读取工具在主会话侧（草案 §9-5、§10），材料里要如实写明这一现状。
+6. **双口径对账（裁决六 B8）**。G3 口径与正式 `run_g3` / `bt._stitch_oos_from_segments` 是同一个 pandas 调用，两个路由单点在合成沙盒逐折逐时刻逐位对账（换种子复验过）、两个 N 下 DSR 相等；B2 口径只报开发段标准、不与正式 G3 对账；G3 口径比较栏按日复合（`stats.daily_returns_compounded`）；有折内缺口时标"不能逐位对账"。**A1 要钉**：对账适用性标记、两套口径下开发段标准并列报告、分歧处理按 B8（B2 失败/G3 通过 → 按 B2 失败走预写顺序；B2 通过/G3 失败 → 保留封存结果与分歧标记，不改分母、不重选）。
+7. **G0 是封存与推进的前提（TR1 / S3）**。开发段标准 = 净收益 > 0 ∧ 日净夏普差 > 0 ∧ 本名额与对照的 G0 都通过；对照 G0 不过 → 整轮停止（只评对照）；候选 G0 不过 → 不封存、不递补 0.50、其余诊断名额照评；任何 `g0_failed:*` 停止后不封存（第五轮 S3 补的）。**A1 要钉**：封存判定、改进规格评估条件、停止原因三处都要看到 G0 必要条件；编排器自己的 G0 只是诊断、不是正式 bt gate 的预演（TS3）——正式 V3 的 G0 由 bt 对正式卡运行、有否决力。
+8. **（背景）既往暴露与证据等级**。全部名额是既往暴露后的延续开发（74/296 并列不相加）；开发滚动 OOS 是预注册的开发判定、两年段是有否决力的历史复核（一次、一个冻结胜者）、独立确认只来自 G5 与冻结后前向。A1 预审时核披露文档与草案 §7 的口径没有被后续提交改动。
+
+### 6.7 执行过的命令与约束
+
+全部在被评审的工作树里执行；解释器 `<工作区>\.venv\Scripts\python.exe`，`PYTHONUTF8=1`，一律 `-B`。
+
+- git（只读）：`fetch`、`status`、`log`、`show --stat` / `show`（`5693b15`）、`diff 63e4fc3..5693b15`（含逐函数块比较——用 `git show 63e4fc3:…` 与 `5693b15:…` 导出后在系统临时目录比对）；`grep`、`sed`、`python -c ast.parse`。
+- pytest 2 个进程，串行、一次一个：round1 快速段 `-k "not end_to_end and not reconciles and not in_fold_known_gap and not equals_formal"`（442s，51 过）、端到端段 `-k "end_to_end or reconciles or in_fold_known_gap or equals_formal"`（321s，5 过）——全文件 56 例全过。
+- 实时抽查：1 段 Python（非 pytest），真实 `evaluate_slot` 两个名额（`no_route`、`trend_only`）+ shortfall 分支确认（用截短的 bars 确认该分支在真实开发视图上不可达、由单元测试覆盖）；沙盒自删。
+- 只在合成数据上验证；没有读任何真实 bar、tick、parquet、sqlite（正式台账没有连过）；没有改工作树里的任何文件（实现者已停，本轮零写入，提交的只有 `docs/reviews/` 下我自己的文件）；没有 `pip install`、下载、连终端、`import MetaTrader5`、计划任务操作；没有碰 `mt5-prod`；pytest 一次一个进程（机器上有 Demo 观察运行与 PaperSoak）。
+- 提交与推送：本节追加进 `docs/reviews/2026-12-01-b2-iter1-round4-review.md`、存档新增 `docs/reviews/probes/2026-12-01-b2-iter1-round6-review-*`，提交在 `b2-iteration` 上，推 `origin/b2-iteration`；没有推 main，没有合入。
