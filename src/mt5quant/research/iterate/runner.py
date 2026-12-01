@@ -86,11 +86,12 @@ PRIOR_EXPOSURE_NOTE = (
     "状态→策略路由、买入持有都已暴露。本轮全部名额是既往暴露后的延续开发，"
     "结果不得宣称为未暴露的确认性结果；正式主检验 N 保守计入 B2 暴露增量 74"
     "（保守口径 296 = 同一批行按行内 3 个成本敏感性口径各算一次，并列报告、不相加）。")
-G0_NOTE = ("编排器自己的 G0（种子 = 名额号的 crc32、100 个随机探针 + 500 根连续比对 + 截断 + 静态扫描）"
-           "只是开发段上的诊断，不是正式 bt gate 的预演（正式 G0 用正式卡号的种子、有否决力）；"
-           "封存与改进规格的评估把它的通过当必要条件，不换种子求过。有效探针由主仓抽样器补足并"
-           "fail-closed（T238；正式 G0 以补足后的 100 个有效探针为准），编排器只转记 probes / "
-           "probes_available / probes_run 并标 shortfall（probes_run < probes 时）")
+G0_NOTE = ("编排器自己的 G0（card_id = slot.slot_id，种子 = crc32(slot_id)；100 个随机探针 + 500 根连续"
+           "比对 + 截断 + 静态扫描；T238 之后主仓抽样器补足、run_g0 记 probes / probes_available / "
+           "probes_run 并对偏离 fail-closed）只是开发段上的诊断，不是正式 bt gate 的预演：正式 G0 由 bt "
+           "对正式卡以 crc32(card.id) 为种子运行、有否决力（bt 侧传 card_id 的接线由主会话另立任务——"
+           "此前缺省取 DEFAULT_G0_SEED=0）。推进判定另核实跑 ≥ 100 个有效探针（probes_run ≥ 100；值域"
+           "不足如实 shortfall 但不能推进）；封存与改进规格的评估把 G0 通过当必要条件，不换种子求过")
 REPLAY_MISMATCH = "同身份重放的结果与台账里存的结果不一致"
 
 
@@ -487,7 +488,11 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
                        "detail": "无路由对照的 G0 没过——开发段标准无从比较，停止推进（不评估候选、不递补）"}
             break
         if slot.slot_id == proto.ROUTING_FIRST:
-            if not results[slot.slot_id]["g0"]["passed"]:
+            # T240 项 4：通用 passed 只看违规——实跑少于 100 个有效探针也视为 G0 不过
+            g0_not_ok = (not results[slot.slot_id]["g0"]["passed"])
+            if int(results[slot.slot_id]["g0"].get("probes_run", 0)) < proto.G0_PROBES:
+                g0_not_ok = True
+            if g0_not_ok:
                 stopped = {"reason": "g0_failed:route_er035",   # 候选 G0 失败：不封存、不递补 0.50
                            "detail": "首规格的 G0 没过——不封存、不递补改进规格（裁决六 B1）；其余诊断名额照评估"}
             elif not standard(proto.ROUTING_FIRST)["passed"]:
@@ -624,6 +629,10 @@ def _dev_standard(out: dict, control: dict | None, *, series_key: str = "oos_ser
     开发比较口径，日收益按日求和）；series_key="oos_series_g3" 时用正式 G3 口径（日收益按日
     复合），只作对账与分歧报告。两个不等式都是严格的。"""
     g0_ok = bool(out["g0"]["passed"]) and (control is None or bool(control["g0"]["passed"]))
+    # T240 项 4：通用 passed 只看违规，值域不足时可能实跑少于 100 仍为绿——推进判定另核
+    # 实跑至少 100（probes_run ≥ G0_PROBES）；值域不足如实 shortfall，但不能推进。
+    if int(out["g0"].get("probes_run", 0)) < proto.G0_PROBES:
+        g0_ok = False
     if series_key == "oos_series":
         net_positive = out["oos"]["total_return"] > 0
         daily = None

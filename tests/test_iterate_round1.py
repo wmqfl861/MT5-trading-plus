@@ -226,7 +226,7 @@ def fake_result(slot, bars, *, drift=0.0, boom=False, net=None, diff=None, g0=Tr
     sd = float(ret.std())
     sharpe = float(ret.mean() / sd) if sd > 0 else None
     windows = summary_windows(bars)
-    return {"slot": slot.describe(), "g0": {"passed": g0, "probes": 100,
+    return {"slot": slot.describe(), "g0": {"passed": g0, "probes": 100, "probes_run": 100,
                                              "coverage": {"seed": 7, "probes_requested": 100,
                                                           "probes_effective": 99}},
             "oos": {"total_return": float(frame["ret"].sum()), "sharpe": sharpe,
@@ -1537,3 +1537,40 @@ def test_real_entry_accepts_the_frozen_spec(tmp_path):
             runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS,
                               log=lambda *_: None, git=GIT, mode="real", card_map=CARD_MAP)
         assert "预算" in str(ei.value)
+
+
+# ---------------------------------------------------------------- T240 项 4：推进判定核实跑 ≥ 100
+
+def _fake_slot_result(slot, bars, *, probes_run, **kw):
+    out = fake_result(slot, bars, **kw)
+    out["g0"] = {**out["g0"], "passed": True, "probes_run": probes_run,
+                 "coverage": {"probes_requested": 100, "probes_effective": min(100, probes_run),
+                              "shortfall": probes_run < 100}}
+    return out
+
+
+@pytest.mark.parametrize("probes_run,promotes", [(100, True), (99, False), (60, False)])
+def test_promotion_requires_at_least_100_effective_probes(tmp_path, monkeypatch, probes_run, promotes):
+    """T240 项 4：通用 passed 只看违规，值域不足时可能实跑少于 100 仍为绿——B2 的推进判定另核
+    **实跑至少 100**（probes_run ≥ 100）；值域不足如实 shortfall，但不能推进。"""
+    monkeypatch.setattr(proto, "evaluate_slot", fake_eval(**{
+        proto.NO_ROUTE: {"net": 0.05, "diff": 0.0},
+        "route_er035": {"net": 0.05, "diff": 0.3, "drift": 0.0}}))
+
+    def fake(slot, bars, spec, costs, spread_model, symbol, *, probes=100, known_gaps=()):
+        base = {"no_route": {"net": 0.05, "diff": 0.0},
+                "route_er035": {"net": 0.05, "diff": 0.3}}.get(slot.slot_id, {})
+        run_n = probes_run if slot.slot_id in (proto.NO_ROUTE, proto.ROUTING_FIRST) else 100
+        return _fake_slot_result(slot, bars, probes_run=run_n, **base)
+    monkeypatch.setattr(proto, "evaluate_slot", fake)
+    root = make_store(tmp_path / f"store{probes_run}")
+    ledger = ShadowTrialLedger(str(tmp_path / f"shadow{probes_run}.jsonl"), round_id=ROUND, max_trials=8)
+    summary = runner.run_round1(data_root=root, ledger=ledger, sessions_path=SESSIONS,
+                                log=lambda *_: None, git=GIT, **REH)
+    d = summary["slots"]["route_er035"]["diagnostic"]["dev_standard"]
+    assert d["passed"] is promotes
+    if promotes:
+        assert summary["decision"]["sealed_routing_spec"] == "route_er035"
+    else:
+        assert summary["decision"]["sealed_routing_spec"] is None
+        assert summary["decision"]["stopped"]["reason"] == "g0_failed:route_er035"

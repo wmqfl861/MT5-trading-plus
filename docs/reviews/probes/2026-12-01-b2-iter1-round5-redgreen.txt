@@ -140,3 +140,12 @@ FAILED tests/test_iterate_round1.py::test_real_entry_accepts_the_frozen_spec
 .....                                                                    [100%]
 5 passed, 57 deselected in 3.72s
 ```
+## T240 项 4（分支绿）：推进判定核实跑 ≥ 100——probes_run 为 99/60 时不达标、不封存、按 g0_failed 停止；100 时封存 0.35
+- 时刻（UTC）：2026-12-01T14:46:44+00:00；HEAD 19034b2；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider --tb=short -k "promotion_requires or s3_forced_all or tr1_candidate"
+- 退出码：0
+
+```
+.....                                                                    [100%]
+5 passed, 60 deselected in 39.79s
+```
