@@ -11,13 +11,14 @@
 | --- | --- | --- |
 | `scripts/research/t234/__init__.py` | （随目录入 git；与下表一起由 manifest 记账） | 模块总览 |
 | `scripts/research/t234/calendar.py` | `c4a82037778151306e55e0f5e336e7ea5ef8d66d432de60d9652dfb83bbc2499` | §2.4 日历与时槽、§4.4 固定几何、§4.6 稀疏档 |
-| `scripts/research/t234/generator.py` | `4a5e7f8bdec7e0e19ce3fb7ec24d58f12b1548ff9493530493695271a9ea3463` | §2.4 种子/链、§2.1 两模式、§2.5 情景表、§3.3 A-2 |
+| `scripts/research/t234/generator.py` | `fd8178e998dcde7e8e0b682d3a67c53e88de6306d54bfbd7e3ff41eb6d54e96a` | §2.4 种子/链、§2.1 两模式、§2.5 情景表、§3.3 A-2 |
 | `scripts/research/t234/matcher.py` | `8cf5dc7697c19452f83e7135a31ae895ee6a2f3e1c27b94f292cc5210c172e01` | §2.3 R0 与跨月主口径、§4.3 错档断言 |
 | `scripts/research/t234/stats.py` | `7ed52e8598644beab8a9316be997fab472b281aac0937922fde3a006a99bfb01` | §3.2 翻号、§3.4 Holm、§2.2 DE |
 | `scripts/research/t234/gates.py` | `bd429e800ccb6bb86c1b94220c39945cfcfdb944b6a98517b933c5cd6516fb36` | §4.1 两段门、§4.2 检出门、§4.7 记账 |
 | `scripts/research/t234/runner.py` | `cae51fb5adbeabddc9f199d53778d5d858c312b44a8ee074e356e3c8a5065d8d` | §5.2–5.4 分片/续算/合并/manifest/计时 |
 
-- 依赖：标准库 + numpy（PCG64/leggauss）；`stats.py` 以文件路径只读装载 `src/mt5quant/validation/prob_mode.py` 复用 `holm()`（该模块只 import numpy/pandas——读码核实），源码 SHA-256 = `6080b223de7e34ba1262187680fcff057a425715369a70ff4af6069fc40ddf96`。
+- **哈希表维护规则（评审 F1 后补）**：本表哈希由一次性脚本从当前 HEAD 字节重算写回（六模块逐个 `sha256`）；**每次改码提交后必须重跑这一步再更新本文档**，防止表过期（d6f3de9 改 generator.py 未刷新本表的教训）；评审修正全部落完后的最终值见本文末"F1 收尾刷新"节。
+- 依赖：标准库 + numpy（PCG64/leggauss）+ pandas（prob_mode 宿主与 manifest 软件版本）；`stats.py` 以文件路径只读装载 `src/mt5quant/validation/prob_mode.py` 复用 `holm()`（该模块只 import numpy/pandas——读码核实），源码 SHA-256 = `6080b223de7e34ba1262187680fcff057a425715369a70ff4af6069fc40ddf96`。
 - 方案 v4 SHA-256 = `8183e12def86496bf845e4ec831c44114dfc4d0a63e6c9b4187c5ae747039977`。
 - 真值隔离：`generator.matcher_view()` 只放行 `flags`/`band`；`tests/test_t234_generator.py::test_truth_isolation_view` 与 `tests/test_t234_matcher.py::test_matcher_blind_to_outcomes`（投毒结局字段后配对表逐位不变）为守门用例。估计端拿不到 truth 流。
 
