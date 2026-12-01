@@ -44,7 +44,8 @@ def test_window_distance_five_in_six_out_and_one_out():
     """同档候选只有距离 1、5、6 时：距离 1 出窗、5 入窗、6 出窗 → 选 5。"""
     cal = t234cal.calendar_from_months(1)
     i = cal.index_of_date(date(2017, 1, 11))
-    view = _view(cal.n_days, {i: 1}, band=1)
+    view = _view(cal.n_days, {i: 1}, band=0)
+    view["band"][i] = 1
     view["band"][i - 1] = 1  # 同档但距离 1（出窗）
     view["band"][i - 5] = 1  # 同档距离 5（入窗）
     view["band"][i - 6] = 1  # 同档距离 6（出窗）
@@ -91,12 +92,15 @@ def test_occupied_nearest_skipped_take_next():
     """最近合法日 i−3 已被 i−5 用作对照 → 跳过，取下一近的 i+3。"""
     cal = t234cal.calendar_from_months(1)
     i = cal.index_of_date(date(2017, 1, 11))
-    view = _view(cal.n_days, {i - 5: 1, i - 2: 1, i: 1, i + 2: 1})
+    view = _view(cal.n_days, {i - 7: 1, i - 5: 1, i - 2: 1, i: 1, i + 2: 1})
     res = t234match.match_a1(view, cal)
-    # i−5 先配走 i−3；i−2 配走 i−4；i 的候选 i±2 都是触发日、i−3 已占用 → i+3
+    # i−7（日历首端，无左侧候选）配走 i−4；i−5 的最近候选 i−7 是触发日 →
+    # i−3（占用）；i−2 的 i−4 已被占用 → i+1；i 的候选 i±2 都是触发日、
+    # i−3 与 i+1 已占用 → i+3
     assert any(p["t_idx"] == i - 5 and p["c_idx"] == i - 3 for p in res.pairs)
     c_i = next(p["c_idx"] for p in res.pairs if p["t_idx"] == i)
     assert c_i == i + 3
+    assert not any(p["t_idx"] == i and p["c_idx"] == i - 3 for p in res.pairs)
 
 
 def test_one_date_one_role_a1_no_reuse():
@@ -109,7 +113,8 @@ def test_one_date_one_role_a1_no_reuse():
     assert len(controls) == len(set(controls))  # 对照不复用
     assert not set(trig) & set(controls)  # 一个日期一个角色
     c_i = next(p["c_idx"] for p in res.pairs if p["t_idx"] == i)
-    assert c_i not in trig and c_i not in controls
+    assert c_i not in trig
+    assert c_i not in [p["c_idx"] for p in res.pairs if p["t_idx"] != i]  # 不作他人对照
 
 
 def test_no_eligible_control_recorded():
@@ -131,11 +136,14 @@ def test_wrong_band_nearer_legal_farther_choose_legal():
     """错档日距 2 更近、合法日距 3 稍远 → 必须选合法日（第五份裁决第 13 项）。"""
     cal = t234cal.calendar_from_months(1)
     i = cal.index_of_date(date(2017, 1, 11))
-    view = _view(cal.n_days, {i: 1}, band=1)
+    view = _view(cal.n_days, {i: 1, i + 2: 1}, band=1)
     view["band"][i - 2] = 0  # 错档日距 2（更近）
     view["band"][i - 3] = 1  # 合法同档日距 3（稍远）
     res = t234match.match_a1(view, cal)
-    assert res.pairs[0]["c_idx"] == i - 3
+    # i+2 是触发日（先配走 i+4）；i 的候选 i−2 错档、i+2 触发 → 选 i−3
+    assert any(p["t_idx"] == i + 2 and p["c_idx"] == i + 4 for p in res.pairs)
+    c_i = next(p["c_idx"] for p in res.pairs if p["t_idx"] == i)
+    assert c_i == i - 3
     assert res.cross_band_pairs == 0
 
 
@@ -147,24 +155,25 @@ def test_cross_band_pairs_flagged_when_enforcement_off():
     view["band"][i - 2] = 0
     view["band"][i - 3] = 1
     res = t234match.match_a1(view, cal, enforce_band=False)
-    assert res.pairs[0]["c_idx"] == i - 2
+    assert res.pairs[0]["c_idx"] == i - 2  # 等距取早：i−2 先于 i+2
     assert res.cross_band_pairs == 1  # 跨档对数 > 0 即 INVALID
 
 
 def test_band_mismatch_candidate_skipped():
     cal = t234cal.calendar_from_months(1)
     i = cal.index_of_date(date(2017, 1, 11))
-    view = _view(cal.n_days, {i: 1}, band=1)
-    view["band"][i - 2] = 0  # 唯一的距离 2 候选异档
+    view = _view(cal.n_days, {i: 1, i + 2: 1}, band=1)
+    view["band"][i - 2] = 0  # 距离 2 的异档候选
     res = t234match.match_a1(view, cal)
-    assert res.pairs[0]["c_idx"] == i - 3  # 同档距离 3
+    c_i = next(p["c_idx"] for p in res.pairs if p["t_idx"] == i)
+    assert c_i == i - 3  # 同档距离 3
 
 
 # ---------------------------------------------------------- 跨月并集剔除
 
 
-def _jan_feb_cal():
-    return t234cal.calendar_from_months(2)
+def _jan_feb_cal(design="A1"):
+    return t234cal.calendar_from_months(2, design=design)
 
 
 def test_cross_month_union_inclusion_exclusion_and_no_refill():
@@ -247,7 +256,7 @@ def test_matcher_blind_to_outcomes():
 def test_a2_risk_set_as_of_first_touch_hour():
     """h*=13:00 的触发：候选只在 17:00 触发（> h*）→ 仍在风险集；
     候选在 13:00 触发（≤ h*）→ 出风险集。"""
-    cal = _jan_feb_cal()
+    cal = _jan_feb_cal("A2")
     i = cal.index_of_date(date(2017, 1, 11))
     f13 = np.zeros(cal.n_days, dtype=np.int8)
     f17 = np.zeros(cal.n_days, dtype=np.int8)
@@ -261,7 +270,7 @@ def test_a2_risk_set_as_of_first_touch_hour():
 
 def test_a2_same_date_two_roles_different_hours():
     """同一日期可在 17:00 作触发、13:00 作对照；同一（日期,小时）至多一个角色。"""
-    cal = _jan_feb_cal()
+    cal = _jan_feb_cal("A2")
     i = cal.index_of_date(date(2017, 1, 11))
     f13 = np.zeros(cal.n_days, dtype=np.int8)
     f17 = np.zeros(cal.n_days, dtype=np.int8)
@@ -282,21 +291,24 @@ def test_a2_same_date_two_roles_different_hours():
 
 def test_a2_same_hour_slot_not_reused():
     """（日期,小时）槽被占用后不得再用作该小时的对端。"""
-    cal = _jan_feb_cal()
+    cal = _jan_feb_cal("A2")
     i = cal.index_of_date(date(2017, 1, 11))
     f17 = np.zeros(cal.n_days, dtype=np.int8)
-    f17[i - 5] = 1  # 先配走 (i−3,17)
-    f17[i] = 1  # i 的 17:00 对：i−3 已占用（17:00 槽）、i−2 空闲 → i−2
+    f17[i - 7] = 1  # 先配走 (i−4,17)
+    f17[i - 5] = 1
+    f17[i - 2] = 1  # i−2 配走 (i−3,17)——占用该槽
+    f17[i] = 1
+    f17[i + 2] = 1  # i 的候选 i±2 都是触发日、i−3 的槽已占用 → i+3
     res = t234match.match_a2({"flags": {13: np.zeros(cal.n_days, dtype=np.int8), 17: f17}}, cal)
     assert any(p["t_idx"] == i - 5 and p["c_idx"] == i - 3 for p in res.pairs)
     c_i = next(p["c_idx"] for p in res.pairs if p["t_idx"] == i)
-    assert c_i == i - 2
+    assert c_i == i + 3
     assert not any(p["c_idx"] == i - 3 and p["t_idx"] != i - 5 for p in res.pairs)
 
 
 def test_a2_daily_diff_equal_weight_across_hours():
     """日级差 = 该日全部配对差的等权平均（两端相减后先按触发日等权）。"""
-    cal = _jan_feb_cal()
+    cal = _jan_feb_cal("A2")
     i = cal.index_of_date(date(2017, 1, 11))
     f13 = np.zeros(cal.n_days, dtype=np.int8)
     f17 = np.zeros(cal.n_days, dtype=np.int8)
@@ -307,7 +319,7 @@ def test_a2_daily_diff_equal_weight_across_hours():
     assert len(day_pairs) == 2
     wins = np.zeros((cal.n_days, 2), dtype=np.int8)
     wins[i, 0], wins[i, 1] = 1, 0
-    wins[i - 2, 0], wins[i - 2, 1] = 0, 1  # 两个对都用 i−2（不同小时槽）
+    wins[i - 2, 0], wins[i - 2, 1] = 0, 0  # 两个对都用 i−2（不同小时槽）
     col = {13: 0, 17: 1}
     diffs = t234match.a2_daily_diff(res.pairs, wins, cal.n_days)
     expect = float(np.mean([
@@ -315,7 +327,7 @@ def test_a2_daily_diff_equal_weight_across_hours():
         for p in day_pairs
     ]))
     assert abs(diffs[i] - expect) < 1e-12
-    assert diffs[i] == 0.5  # (1 − 0 + 0 − 1)/2 … 两对控制同为 i−2：X = 1 与 −1
+    assert diffs[i] == 0.5  # X(13:00) = 1 − 0 = 1、X(17:00) = 0 − 0 = 0 → 等权均值 .5
 
 
 # ---------------------------------------------------------- 固定 339 对几何
