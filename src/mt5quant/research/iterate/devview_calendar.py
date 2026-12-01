@@ -251,22 +251,35 @@ def _day_rule(cal: dict, d: _date) -> set[int]:
     return set(range(24)) - {brk}
 
 
+def _announced_hit(cal: dict, d: _date, hour: int) -> bool:
+    """A-3 签认改列：该钟点落在公告关闭窗 [收盘, 重开取整) 内 → announced_closure
+    （正常休市，优先于周末/每日休市归类；重开取整钟点的实存 bar 保留）。"""
+    dd = _as_date(d).isoformat()
+    return any([dd, hour] in ac["closed_hours"]
+               for ac in cal["rules"].get("announced_closures", []))
+
+
 def _rule_hours(cal: dict, d: _date) -> set[int]:
-    """该日最终预期的 UTC 钟点：节假日 → 空集；提前收盘 → 截到实际末根。"""
+    """该日最终预期的 UTC 钟点：节假日 → 空集；提前收盘 → 截到实际末根；
+    公告关闭窗内的钟点扣除（重开取整后的实存 bar 保留）。"""
     if _is_holiday(cal, d):
         return set()
     base = _day_rule(cal, d)
     for e in cal["rules"].get("early_closes", []):
         if e["date"] == d.isoformat():
-            return {h for h in base if h <= e["last_bar_utc_hour"]}
-    return base
+            base = {h for h in base if h <= e["last_bar_utc_hour"]}
+            break
+    return {h for h in base if not _announced_hit(cal, d, h)}
 
 
 def closed_cause(cal: dict, d: _date, hour: int) -> str | None:
-    """该钟点为何关闭：weekend/holiday/early_close/daily_break/source_seam（日线级残段非 0 点）；预期有 bar → None。"""
+    """该钟点为何关闭：weekend/holiday/early_close/daily_break/source_seam（日线级残段
+    非 0 点）/announced_closure（签认公告关闭窗，A-3）；预期有 bar → None。"""
     dt = pd.Timestamp(d)
     if _is_holiday(cal, d):
         return "holiday"
+    if _announced_hit(cal, d, hour):
+        return "announced_closure"
     if dt.weekday() == 5:
         return "weekend"
     if _in_daily_grade(cal, d):

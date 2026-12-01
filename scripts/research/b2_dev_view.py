@@ -76,6 +76,8 @@ def cmd_build(args) -> None:
 
 def cmd_grid(args) -> None:
     from mt5quant.research.iterate.devview import (
+        VIEW_END,
+        VIEW_START,
         artifact_path,
         meta_path,
         read_json,
@@ -87,17 +89,25 @@ def cmd_grid(args) -> None:
     cal = derive_calendar(times)
     if args.calendar_signing:                      # A-7：签认件并入 provenance（进工件哈希）
         from mt5quant.research.iterate.devview_signing import (
+            apply_reclassifications,
             apply_signing,
             load_signing,
             signing_digests,
+            validate_reclassifications,
         )
         with open(args.calendar_signing, "rb") as f:
             raw = f.read()
         payload = load_signing(args.calendar_signing)
         apply_signing(cal, payload, signing_digests(payload, raw))
+        recls = validate_reclassifications(payload.get("reclassifications"),
+                                           payload["signings"],
+                                           window_start=VIEW_START, window_end=VIEW_END)
+        rec = apply_reclassifications(cal, recls, payload["signings"], list(times))
         manual = len(payload["signings"])
+        recls_n = len(rec["applied"])
     else:
         manual = 0                                 # 未签认：manual_confirmed 保持为空
+        recls_n = 0
     span = effective_h1_span(cal)                  # A-0 显式声明，回填视图 meta 与 view.json
     vj_path = artifact_path(args.view_dir, "view.json")
     vj = read_json(vj_path)
@@ -115,8 +125,9 @@ def cmd_grid(args) -> None:
           f"{r['fallback']['daily_break_utc_hour.edt']}）；周五末根段 "
           f"{len(r['friday_last_bar_utc_segments'])}；周日微盘段 "
           f"{len(r['sunday_session_utc_segments'])}；节假日 {len(r['holidays'])} 天、"
-          f"提前收盘 {len(r['early_closes'])} 天；effective_h1_start={span['effective_h1_start']}、"
-          f"transition_start={span['transition_start']}；签认条目 {manual}；"
+          f"提前收盘 {len(r['early_closes'])} 天；公告关闭段 "
+          f"{len(r.get('announced_closures', []))}；effective_h1_start={span['effective_h1_start']}、"
+          f"transition_start={span['transition_start']}；签认条目 {manual}、改列 {recls_n} 条；"
           f"日历 sha256 {sha256_json(cal)[:16]}…")
 
 
@@ -151,11 +162,17 @@ def cmd_diff(args) -> None:
     write_json(artifact_path(args.view_dir, "gaps", "known_gaps.json"), gaps_payload)
     write_json(artifact_path(args.view_dir, "gaps", "diff-export.json"), payload)
     entries = payload["known_gaps"]
-    if entries:      # write_known_gaps 拒绝空清单：空清单时 meta 保持 build 时的空键
+    # meta 的 known_gaps 必须与新清单**精确相等**（write_known_gaps 只增改不删——
+    # 改列后缩减的缺口（如公告关闭/节假日改列）必须从 meta 移除，先清键再重写）
+    vm = read_json(meta_path(args.view_dir, args.symbol, args.timeframe))
+    if "known_gaps" in vm:
+        del vm["known_gaps"]
+        write_json(meta_path(args.view_dir, args.symbol, args.timeframe), vm)
+    if entries:      # write_known_gaps 拒绝空清单：空清单时 meta 保持无键
         write_known_gaps(args.view_dir, args.symbol, args.timeframe, entries)
     else:            # 显式核对该键确为空（不是忘了写）
-        meta = read_json(meta_path(args.view_dir, args.symbol, args.timeframe))
-        assert meta.get("known_gaps", []) == [], "meta 里已有 known_gaps，与新清单为空矛盾"
+        assert read_json(meta_path(args.view_dir, args.symbol, args.timeframe)).get(
+            "known_gaps", []) == [], "meta 里已有 known_gaps，与新清单为空矛盾"
     c = payload["counts"]
     print(f"diff：网格 {c['grid_expected_bars']} / 实际 {c['data_actual_bars']}；缺 bar "
           f"{c['missing_bars']}（{c['missing_runs']} 段）、多出 {c['extra_bars']}、重复 "

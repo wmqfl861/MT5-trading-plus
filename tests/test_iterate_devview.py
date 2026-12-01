@@ -524,3 +524,105 @@ def test_reconciliation_attachment_frozen_and_verified(tmp_path):
     _rewrite(att, lambda p: {**p, "tampered": True})
     with pytest.raises(FreezeError, match="reconciliation 附件"):
         verify_freeze(view / "freeze.json", view_dir=str(view))
+
+
+# ---------------------------------------------------------------- 9) T241-c2：签认改列（A-3）
+
+_SIGNING_2019 = {"schema": 1, "calendar": "XAUUSD-H1", "signings": [{
+    "applies_from": "2019-01-01", "applies_to": "2019-08-26",
+    "original_timezone": "America/New_York", "utc_conversion": "EST=UTC−5；EDT=UTC−4",
+    "announcement": {"title": "Trading Hours & Holidays 2019", "version": "v1"},
+    "source_artifact_sha256": "b" * 64, "covers_rules": ["holidays"],
+    "signed_by": "数据维护方", "signed_at_utc": "2026-12-02T00:00:00+00:00"}]}
+
+
+def test_reclass_holiday_to_gap_merges_the_band():
+    """holiday→gap：节假日移除 + 前一日提前收盘取消 → 缺失并成一段（含前一日尾段）。"""
+    from mt5quant.research.iterate.devview_signing import (
+        apply_reclassifications,
+        validate_reclassifications,
+    )
+    clean = scenario_times()
+    cal = derive_calendar(clean)
+    assert "2019-07-03" in {e["date"] for e in cal["rules"]["early_closes"]}   # 改列前是提前收盘
+    recls = validate_reclassifications(
+        [{"date": "2019-07-04", "from": "holiday", "to": "gap", "basis": "no_announcement"}],
+        _SIGNING_2019["signings"], window_start=VIEW_START, window_end=VIEW_END)
+    apply_reclassifications(cal, recls, _SIGNING_2019["signings"], list(clean))
+    assert "2019-07-04" not in {e["date"] for e in cal["rules"]["holidays"]}
+    assert "2019-07-03" not in {e["date"] for e in cal["rules"]["early_closes"]}
+    out = diff_grid(expand_grid(cal), list(clean), cal, view_end=VIEW_END)
+    big = [g for g in out["gaps"] if g["bars_missing"] >= 10]
+    assert len(big) == 1 and big[0]["start"] == "2019-07-03T19:00:00"   # 前一日尾段并入
+    assert big[0]["end"] == "2019-07-05T00:00:00" and big[0]["cause"] == "unexpected"
+
+
+def test_reclass_gap_to_announced_closure_preserves_reopen_bar():
+    """gap→announced_closure：公告关闭窗（正常休市）保留重开钟点实存 bar，缺口消失。"""
+    from mt5quant.research.iterate.devview_signing import (
+        apply_reclassifications,
+        validate_reclassifications,
+    )
+    import datetime
+    from mt5quant.research.iterate.devview_calendar import closed_cause
+    clean = scenario_times()
+    drop = set(pd.date_range("2019-05-15 00:00", "2019-05-15 22:00", freq="h")) | \
+        set(pd.date_range("2019-05-14 19:00", "2019-05-14 23:00", freq="h"))
+    kept = pd.DatetimeIndex([t for t in clean if t not in drop])
+    cal = derive_calendar(kept)
+    recls = validate_reclassifications(
+        [{"date": "2019-05-15", "from": "gap", "to": "announced_closure",
+          "closure_utc": ["2019-05-14T19:00", "2019-05-15T23:01"],
+          "announcement_ref": 0, "note": "5-14 19:00 收盘，5-15 23:01 重开"}],
+        _SIGNING_2019["signings"], window_start=VIEW_START, window_end=VIEW_END)
+    apply_reclassifications(cal, recls, _SIGNING_2019["signings"], list(kept))
+    assert closed_cause(cal, datetime.date(2019, 5, 15), 10) == "announced_closure"
+    assert closed_cause(cal, datetime.date(2019, 5, 15), 23) is None   # 重开钟点保留
+    out = diff_grid(expand_grid(cal), list(kept), cal, view_end=VIEW_END)
+    assert out["counts"]["missing_bars"] == 0 and out["counts"]["extra_bars"] == 0
+    assert not [g for g in out["gaps"] if g["start"].startswith("2019-05-15")]
+
+
+def test_reclass_refusals():
+    """四类拒绝：from/to 不合法、日期不在视图窗、ref 指向不存在、公告与数据不一致。"""
+    from mt5quant.research.iterate.devview_signing import (
+        apply_reclassifications,
+        validate_reclassifications,
+    )
+    signings = _SIGNING_2019["signings"]
+    with pytest.raises(ValueError, match="不合法"):
+        validate_reclassifications([{"date": "2019-07-04", "from": "holiday",
+                                     "to": "announced_closure"}], signings,
+                                   window_start=VIEW_START, window_end=VIEW_END)
+    with pytest.raises(ValueError, match="视图窗"):
+        validate_reclassifications([{"date": "2016-01-01", "from": "holiday", "to": "gap"}],
+                                   signings, window_start=VIEW_START, window_end=VIEW_END)
+    with pytest.raises(ValueError, match="指向不存在的签认条目"):
+        validate_reclassifications([{"date": "2019-05-15", "from": "gap",
+                                     "to": "announced_closure",
+                                     "closure_utc": ["2019-05-14T19:00", "2019-05-15T23:01"],
+                                     "announcement_ref": "没有这份公告"}], signings,
+                                   window_start=VIEW_START, window_end=VIEW_END)
+    cal = derive_calendar(scenario_times())
+    ok = validate_reclassifications([{"date": "2019-07-04", "from": "gap",
+                                      "to": "announced_closure",
+                                      "closure_utc": ["2019-07-04T00:00", "2019-07-04T23:01"],
+                                      "announcement_ref": 0}], signings,
+                                    window_start=VIEW_START, window_end=VIEW_END)
+    with pytest.raises(ValueError, match="无实存 bar"):
+        apply_reclassifications(cal, ok, signings, list(scenario_times()))
+
+
+def test_reclass_empty_is_a_noop():
+    """签认件不带 reclassifications → 与现在逐字节相同。"""
+    from mt5quant.research.iterate.devview_signing import (
+        apply_reclassifications,
+        validate_reclassifications,
+    )
+    clean = scenario_times()
+    cal = derive_calendar(clean)
+    before = sha256_json(cal)
+    recls = validate_reclassifications(None, _SIGNING_2019["signings"],
+                                       window_start=VIEW_START, window_end=VIEW_END)
+    apply_reclassifications(cal, recls, _SIGNING_2019["signings"], list(clean))
+    assert sha256_json(cal) == before

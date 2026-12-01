@@ -76,3 +76,140 @@ def apply_signing(cal: dict, payload: dict, digests: dict) -> None:
     """把签认条目与凭据摘要并入日历 provenance（manual_confirmed 非空才算已签认）。"""
     cal["provenance"]["manual_confirmed"] = payload["signings"]
     cal["provenance"]["calendar_signing"] = digests
+
+
+# ---------------------------------------------------------------- 改列（T241-c2，A-3）
+
+_VALID_FROM = ("holiday", "gap")
+_VALID_TO = {"holiday": ("gap",), "gap": ("announced_closure",)}
+
+
+def _resolve_ref(ref, signings) -> int:
+    """announcement_ref → signings 下标：整数下标，或公告标题/版本/编号精确匹配。"""
+    if isinstance(ref, bool):
+        raise ValueError(f"announcement_ref {ref!r} 不合法——拒绝")
+    if isinstance(ref, int):
+        if 0 <= ref < len(signings):
+            return ref
+        raise ValueError(f"announcement_ref {ref} 指向不存在的签认条目（共 {len(signings)} 条）——拒绝")
+    for i, s in enumerate(signings):
+        ann = s.get("announcement", {})
+        if ref in (ann.get("title"), ann.get("version"), ann.get("id")):
+            return i
+    raise ValueError(f"announcement_ref {ref!r} 指向不存在的签认条目——拒绝")
+
+
+def validate_reclassifications(recls, signings, *, window_start, window_end) -> list:
+    """校验改列条目（fail-closed）：from/to 合法、日期在视图窗内、announcement_ref
+    可解析、announced_closure 的 closure_utc 为两个 ISO 时刻且 close<reopen。
+    与数据的逐位一致性（重开钟点实存 bar、关闭窗内无实存 bar）在 apply 时核。"""
+    import pandas as pd
+    if recls is None:
+        return []
+    if not isinstance(recls, list):
+        raise ValueError("reclassifications 须为数组——拒绝")
+    seen = set()
+    out = []
+    for i, r in enumerate(recls):
+        if not isinstance(r, dict):
+            raise ValueError(f"改列第 {i} 条不是对象——拒绝")
+        date, f, t = r.get("date"), r.get("from"), r.get("to")
+        if not (window_start <= pd.Timestamp(date) < window_end):
+            raise ValueError(f"改列第 {i} 条日期 {date!r} 不在视图窗内——拒绝")
+        if f not in _VALID_FROM or t not in _VALID_TO.get(f, ()):
+            raise ValueError(f"改列第 {i} 条 from/to 不合法（{f!r}→{t!r}；允许 "
+                             "holiday→gap、gap→announced_closure）——拒绝")
+        if date in seen:
+            raise ValueError(f"改列第 {i} 条日期 {date} 重复——拒绝")
+        seen.add(date)
+        entry = dict(r)
+        if t == "announced_closure":
+            cu = r.get("closure_utc")
+            if (not isinstance(cu, list) or len(cu) != 2):
+                raise ValueError(f"改列第 {i} 条 closure_utc 须为 [收盘, 重开] 两个时刻——拒绝")
+            close, reopen = pd.Timestamp(cu[0]), pd.Timestamp(cu[1])
+            if close >= reopen:
+                raise ValueError(f"改列第 {i} 条 closure_utc 收盘须早于重开——拒绝")
+            if "announcement_ref" not in r:
+                raise ValueError(f"改列第 {i} 条缺 announcement_ref——拒绝")
+            entry["_announcement_idx"] = _resolve_ref(r["announcement_ref"], signings)
+        out.append(entry)
+    return out
+
+
+def apply_reclassifications(cal: dict, recls, signings, times) -> dict:
+    """把（已 validate 的）改列应用到日历并按数据逐位核验（fail-closed）：
+
+    - holiday→gap：从节假日表移除该日；其缺失小时按 unexpected 进核差；**同时取消
+      前一日的提前收盘登记**（裁决 A-3 的合并语义：改列替代"提前收盘 + 节假日 + 缺口"
+      三者，缺失并成一段）；
+    - gap→announced_closure：新增规则段 announced_closures（正常休市，保留重开钟点
+      的实存 bar），端点取公告收盘/重开时刻并核与数据一致——重开钟点向下取整后必须
+      有实存 bar（"23:01 重开 → 23:00 根存在即一致"），关闭窗 [收盘, 重开取整) 内
+      不得有实存 bar，且该日在窗外的钟点不得有缺失。
+
+    全部条目连同凭据摘要写进 provenance.reclassifications（进工件哈希）。"""
+    import pandas as pd
+    if not recls:
+        return {"applied": []}      # 空清单 = 不改日历、不写 provenance（逐字节同无签认）
+    t = pd.to_datetime(pd.Series(list(times))).reset_index(drop=True)
+    data_set = set(t)
+    table: dict = {}
+    for d, h in zip(t.dt.normalize(), t.dt.hour):
+        table.setdefault(d, set()).add(int(h))
+    applied = []
+    from mt5quant.research.iterate.devview_calendar import _rule_hours
+    for i, r in enumerate(recls):
+        date = pd.Timestamp(r["date"])
+        day_data = table.get(date.normalize(), set())
+        if r["to"] == "gap":                                   # holiday → gap
+            before = len(cal["rules"]["holidays"])
+            cal["rules"]["holidays"] = [e for e in cal["rules"]["holidays"]
+                                        if e["date"] != r["date"]]
+            if len(cal["rules"]["holidays"]) == before:
+                raise ValueError(f"改列第 {i} 条：{r['date']} 不在节假日表，from=holiday 不符——拒绝")
+            prev = (date - pd.Timedelta(days=1)).date().isoformat()
+            cancelled = [e for e in cal["rules"].get("early_closes", []) if e["date"] == prev]
+            if cancelled:
+                cal["rules"]["early_closes"] = [e for e in cal["rules"]["early_closes"]
+                                                if e["date"] != prev]
+            applied.append({"entry": {k: v for k, v in r.items() if not k.startswith("_")},
+                            "date": r["date"], "removed_holiday": True,
+                            "cancelled_previous_early_close": prev if cancelled else None})
+        else:                                                  # gap → announced_closure
+            from mt5quant.research.iterate.devview_calendar import _rule_hours
+            close, reopen = pd.Timestamp(r["closure_utc"][0]), pd.Timestamp(r["closure_utc"][1])
+            reopen_floor = reopen.floor("h")
+            rule_hours = _rule_hours(cal, date.date())
+            if reopen_floor not in data_set:
+                raise ValueError(f"改列第 {i} 条：公告重开 {reopen.isoformat()} 与数据不一致"
+                                 f"（{reopen_floor.isoformat()} 无实存 bar）——拒绝")
+            inside = [str(x) for x in data_set if close <= pd.Timestamp(x) < reopen_floor]
+            if inside:
+                raise ValueError(f"改列第 {i} 条：公告关闭窗 [{close.isoformat()}, "
+                                 f"{reopen_floor.isoformat()}) 内有实存 bar（{inside[:3]}…）——拒绝")
+            deficit = rule_hours - day_data
+            window_hours = {int(x.hour) for x in pd.date_range(close, reopen_floor, freq="h",
+                                                               inclusive="left")
+                            if x.normalize() == date.normalize()}
+            if not deficit:
+                raise ValueError(f"改列第 {i} 条：{r['date']} 无缺失（from=gap 不符）——拒绝")
+            outside = deficit - window_hours
+            if outside:
+                raise ValueError(f"改列第 {i} 条：{r['date']} 缺失钟点 {sorted(outside)} 在公告"
+                                 "关闭窗之外——公告与数据不一致，拒绝")
+            closed_hours = sorted([[str(x.date()), int(x.hour)] for x in
+                                   pd.date_range(close, reopen_floor, freq="h",
+                                                 inclusive="left")])
+            cal["rules"].setdefault("announced_closures", []).append(
+                {"date": r["date"], "close": close.isoformat(),
+                 "reopen": reopen.isoformat(), "reopen_floor": reopen_floor.isoformat(),
+                 "closed_hours": closed_hours, "announcement_ref": r["announcement_ref"],
+                 "announcement_idx": r.get("_announcement_idx")})
+            applied.append({"entry": {k: v for k, v in r.items()
+                                      if not k.startswith("_")},
+                            "date": r["date"], "announced_closure": True,
+                            "announcement_idx": r.get("_announcement_idx")})
+    cal["provenance"]["reclassifications"] = {"applied": applied,
+                                              "signings_count": len(signings)}
+    return {"applied": applied}
