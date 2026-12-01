@@ -973,6 +973,30 @@ def precheck_credentials(out_dir: Path | None) -> list:
     return out
 
 
+def _as_int_exact(value, what: str) -> int:
+    """严格整数（绑定六轮·矩阵 29）：外层/内层 rep、假设 ID 直接取
+    `int` 会放过有损转换（内层 rep=0.5、hypothesis_id=1.9 曾通过身份
+    比较）——非内置 int（含 bool）一律拒绝。"""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(
+            f"{what} 须为整数（有损转换拒绝，绑定六轮）：{value!r}")
+    return value
+
+
+def consume_run_level_credentials(out_dir: Path | None) -> None:
+    """消费**运行级停止凭据**（绑定六轮·矩阵 40）：恢复入口（首次恢复与
+    有 manifest 的恢复 alike）在首个新 rep 前必须读取
+    precheck-credentials.jsonl——已有 unknown_condition 等凭据时，同一
+    运行身份不得再开始新 rep（须另立运行身份）。"""
+    lines = precheck_credentials(out_dir)
+    if lines:
+        raise RuntimeError(
+            f"运行级停止凭据未消费（{len(lines)} 条，最新 "
+            f"{lines[-1]['reason']} @ {lines[-1]['scenario']}"
+            f"/stage{lines[-1]['stage']}）——同一运行身份不得再开始新 rep，"
+            "须另立运行身份")
+
+
 def fill_missing(out_dir: Path, scenario_id: str, stage: int,
                  missing: list) -> dict:
     """只补原键缺项：跑缺失的 rep 并**追加**为新的补片（审核①四轮第 4 项
@@ -1000,7 +1024,17 @@ def fill_missing(out_dir: Path, scenario_id: str, stage: int,
         raise SealedStop("unknown_stage", detail=f"stage={stage!r}")
     seen: set = set()
     for r in missing:
-        rk = int(r)
+        # 绑定六轮（矩阵 40）：先判型、留原因、再抛——None/非数字字符串/
+        # 无穷值曾在留痕前于 int(r) 处崩出 TypeError/OverflowError
+        try:
+            rk = int(r)
+        except (TypeError, ValueError, OverflowError) as exc:
+            _log_precheck_credential(out_dir, scenario_id, stage,
+                                     "non_integer_key", None,
+                                     f"不可转整数的 rep 键 {r!r}")
+            raise ValueError(
+                f"fill_missing：非整数 rep 键 {r!r}——int 归一会截断成别的"
+                " rep，拒绝") from exc
         # 逐行（绑定三轮）：非整数输入拒绝——int(-0.5)==0 会把越界键变成
         # 合法 rep（静默改键）
         if isinstance(r, bool) or not isinstance(r, int) or rk != r:
@@ -1405,7 +1439,8 @@ def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
                 raise ValueError(
                     f"分片 {path.name}：记录 {k} 缺 scenario/rep 身份字段"
                     "——无法核记录身份（绑定三轮）")
-            if rec["scenario"] != scenario_id or int(rec["rep"]) != k:
+            if rec["scenario"] != scenario_id or                     _as_int_exact(rec["rep"],
+                                  f"键 {k} 的记录 rep") != k:
                 raise ValueError(
                     f"分片 {path.name}：记录身份不符——键 {k} 的记录声明 "
                     f"scenario={rec['scenario']!r} rep={rec['rep']!r}")
@@ -1436,7 +1471,8 @@ def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
                     raise ValueError(
                         f"分片 {path.name}：键 {k} 的内层假设记录声明 "
                         f"scenario={ir['scenario']!r} 与片内条件不符")
-                if int(ir["rep"]) != k:
+                if _as_int_exact(ir["rep"],
+                                 f"键 {k} 的内层假设记录 rep") != k:
                     raise ValueError(
                         f"分片 {path.name}：键 {k} 的内层假设记录 rep="
                         f"{ir['rep']!r} 与外层键不符（复制/错位即拒）")
@@ -1444,7 +1480,8 @@ def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
                     raise ValueError(
                         f"分片 {path.name}：键 {k} 的内层假设记录缺 "
                         "hypothesis_id——无假设 ID 不得跳过全集检查（绑定五轮）")
-                hids.append(int(ir["hypothesis_id"]))
+                hids.append(_as_int_exact(ir["hypothesis_id"],
+                                          f"键 {k} 的内层假设 ID"))
             if len(hids) != spec.h or \
                     sorted(hids) != list(range(1, spec.h + 1)):
                 raise ValueError(
