@@ -1,0 +1,24 @@
+T227 单策略入口用例在父提交上的结果（如实记录，不算 D118 红测）
+========================================================
+日期：2026-12-01（运行 04:05 UTC；同一个游离检出，被测代码 main c2254e5a94df09ad1d697478e5a89243bc0ef707，
+只换入本分支最终版的四个测试文件，见 2026-12-01-t227-parent-red-formal-window.txt 的头部；环境同）
+测试文件：tests/test_demo_formal_window.py sha256 3cfc879b…da4f
+
+命令（在检出根目录）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_demo_formal_window.py -q -p no:cacheprovider -rf --tb=short -k t227_single_strategy
+
+结果：4 passed, 199 deselected in 9.54s。四条是：
+  test_t227_single_strategy_complete_material_returns_three       完整材料退出 3
+  test_t227_single_strategy_with_old_magic_deals_is_invalid        混入旧 magic 902501 的成交流水退出 2（deals.magic）
+  test_t227_single_strategy_missing_one_ack_is_one                 少一轮 902610 的 ack 退出 1
+  test_t227_single_strategy_missing_tp_sample_is_one               缺 TP 样本退出 1
+裁决（docs/reviews/2026-12-01-buyhold-removal-codex-ruling.md B 节末尾）说"当前实现已支持的单策略正例不能充作 D118 的
+父提交红测"——四条在父提交上都绿，在本分支上也绿；保留它们是对 U16 之后现行部署形态（一个运行器 902610、风控、对账）
+的回归守卫，不计入红测。
+第一次跑这四条时在父提交上是红的，原因是夹具本身的两个笔误（登记项仍按两个运行器生成、部署记录选段写死 [1, 5]），
+修正夹具之后才有这份。
+
+----------------------------------------------------------------------
+....                                                                     [100%]
+4 passed, 199 deselected in 9.54s
+exit=0

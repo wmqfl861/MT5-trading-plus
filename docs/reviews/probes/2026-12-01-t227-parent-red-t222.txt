@@ -1,0 +1,194 @@
+T227 父提交红测存档（D118）：重新报价的 WARNING 接到运行器 stdout；执行回报带时刻
+==============================================================================
+日期：2026-12-01（运行 04:05 UTC；同一个游离检出，被测代码 main c2254e5a94df09ad1d697478e5a89243bc0ef707，
+只换入本分支最终版的四个测试文件，见 2026-12-01-t227-parent-red-formal-window.txt 的头部；环境同）
+测试文件：tests/test_t222_startup_readiness.py sha256 3876b5b0…0368
+
+命令（在检出根目录）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider -rf --tb=short -k t227
+
+结果：2 failed, 77 deselected in 6.20s。两条都驱动真实的 scripts/live_runner.py::main() → _run 主循环
+（虚拟墙钟，不靠机器快慢）：00:01:00 那一轮决策开仓，第一发被重新报价（10004）、执行器重试一次后成交。
+父提交上：
+  - test_t227_requote_warning_is_written_to_stdout_not_stderr：stdout 里没有那条 WARNING（hits 为空，len(hits) == 1 失败）；
+    输出末尾"Captured log call"那一段是 pytest 的日志插件记下的同一条记录（mt5live.executor:executor.py:292），
+    父提交上它经 logging 的 lastResort 句柄落在 stderr。
+  - test_t227_execution_report_lines_carry_the_round_timestamp：执行回报和订单子行没有时刻
+    （"    执行 open：net 0.0 → 0.02，1 笔请求"、"      open ticket=5001 vol=0.02/0.02 price=100.2"）。
+下面是 pytest 的输出原样，只把本机路径换了写法。
+
+----------------------------------------------------------------------
+FF                                                                       [100%]
+================================== FAILURES ===================================
+__________ test_t227_requote_warning_is_written_to_stdout_not_stderr __________
+tests\test_t222_startup_readiness.py:1663: in test_t227_requote_warning_is_written_to_stdout_not_stderr
+    assert len(hits) == 1, captured.out
+E   AssertionError: [31m⚠ 点差闸门已用 --no-spread-gate 显式关闭（--spread-model='data/costs/spread_model.json' 不加载）——点差失控时不会拒单，风险自负[0m
+E     身份锁已取得：<pytest临时目录>\test_t227_requote_warning_is_w0\lockshome\mt5-trading-plus\locks\runner-b57054856e22b4d7.lock
+E     mt5live 启动：XAUUSD M15 magic=222610 strategy=mt5quant.strategies.library.buy_hold:BuyHold lookback=30 手数=固定 0.02 手 [LIVE]
+E     [2026-11-30T00:00:52] 冷启动等待独立风控就绪 magic=222610：账户上本 magic 零持仓、零挂单，执行日志没有待恢复的未决项——第一次策略决策之前先等独立风控完成一轮账户检查（上限 60 秒；等待期间每轮照常轮询执行器、写心跳，不消费网格点）
+E         执行 none：net 0.0 → 0.0，0 笔请求
+E     [2026-11-30T00:00:52] loop_completed magic=222610
+E         执行 none：net 0.0 → 0.0，0 笔请求
+E     [2026-11-30T00:00:54] loop_completed magic=222610
+E         执行 none：net 0.0 → 0.0，0 笔请求
+E     [2026-11-30T00:00:56] loop_completed magic=222610
+E         执行 none：net 0.0 → 0.0，0 笔请求
+E     [2026-11-30T00:00:58] loop_completed magic=222610
+E     [2026-11-30T00:01:00] 冷启动等待结束 magic=222610：独立风控已完成一轮（本轮开始于 2026-11-30T00:01:00+00:00，pid=700002）——按当前网格和报价决策，等待期间越过的网格不追补
+E     [2026-11-30T00:01:00] 决策 XAUUSD|M15|2026-11-30T00:00:00：signal=1 target=1 volume=0.02 bid=100.0 ask=100.2 atr=2.0 sl=None tp=None
+E         执行 open：net 0.0 → 0.02，1 笔请求
+E           open ticket=5001 vol=0.02/0.02 price=100.2
+E     [2026-11-30T00:01:00] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:02] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:04] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:06] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:08] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:10] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:12] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:14] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:16] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:18] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:20] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:22] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:24] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:26] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:28] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:30] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:32] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:34] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:36] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:38] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:40] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:42] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:44] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:46] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:48] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:50] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:52] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:54] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:56] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:58] loop_completed magic=222610
+E     收到中断，退出
+E     
+E   assert 0 == 1
+E    +  where 0 = len([])
+------------------------------ Captured log call ------------------------------
+WARNING  mt5live.executor:executor.py:292 市价单 Requote(10004) 网关重试耗尽仍被拒，执行器重试一次（确定态未成交，重发安全）：交易被拒 [10004] 重新报价：Requote
+_________ test_t227_execution_report_lines_carry_the_round_timestamp __________
+tests\test_t222_startup_readiness.py:1675: in test_t227_execution_report_lines_carry_the_round_timestamp
+    assert f"[{stamp}]     执行 open：net 0.0 → 0.02，1 笔请求" in out, out
+E   AssertionError: [31m⚠ 点差闸门已用 --no-spread-gate 显式关闭（--spread-model='data/costs/spread_model.json' 不加载）——点差失控时不会拒单，风险自负[0m
+E     身份锁已取得：<pytest临时目录>\test_t227_execution_report_lin0\lockshome\mt5-trading-plus\locks\runner-b57054856e22b4d7.lock
+E     mt5live 启动：XAUUSD M15 magic=222610 strategy=mt5quant.strategies.library.buy_hold:BuyHold lookback=30 手数=固定 0.02 手 [LIVE]
+E     [2026-11-30T00:00:52] 冷启动等待独立风控就绪 magic=222610：账户上本 magic 零持仓、零挂单，执行日志没有待恢复的未决项——第一次策略决策之前先等独立风控完成一轮账户检查（上限 60 秒；等待期间每轮照常轮询执行器、写心跳，不消费网格点）
+E         执行 none：net 0.0 → 0.0，0 笔请求
+E     [2026-11-30T00:00:52] loop_completed magic=222610
+E         执行 none：net 0.0 → 0.0，0 笔请求
+E     [2026-11-30T00:00:54] loop_completed magic=222610
+E         执行 none：net 0.0 → 0.0，0 笔请求
+E     [2026-11-30T00:00:56] loop_completed magic=222610
+E         执行 none：net 0.0 → 0.0，0 笔请求
+E     [2026-11-30T00:00:58] loop_completed magic=222610
+E     [2026-11-30T00:01:00] 冷启动等待结束 magic=222610：独立风控已完成一轮（本轮开始于 2026-11-30T00:01:00+00:00，pid=700002）——按当前网格和报价决策，等待期间越过的网格不追补
+E     [2026-11-30T00:01:00] 决策 XAUUSD|M15|2026-11-30T00:00:00：signal=1 target=1 volume=0.02 bid=100.0 ask=100.2 atr=2.0 sl=None tp=None
+E         执行 open：net 0.0 → 0.02，1 笔请求
+E           open ticket=5001 vol=0.02/0.02 price=100.2
+E     [2026-11-30T00:01:00] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:02] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:04] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:06] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:08] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:10] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:12] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:14] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:16] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:18] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:20] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:22] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:24] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:26] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:28] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:30] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:32] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:34] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:36] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:38] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:40] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:42] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:44] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:46] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:48] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:50] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:52] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:54] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:56] loop_completed magic=222610
+E         执行 none：net 0.02 → 0.02，0 笔请求
+E     [2026-11-30T00:01:58] loop_completed magic=222610
+E     收到中断，退出
+E     
+E   assert '[2026-11-30T00:01:00]     执行 open：net 0.0 → 0.02，1 笔请求' in "\x1b[31m⚠ 点差闸门已用 --no-spread-gate 显式关闭（--spread-model='data/costs/spread_model.json' 不加载）——点差失控时不会拒单，风险自负\x1b[0m\n身份锁...ompleted magic=222610\n    执行 none：net 0.02 → 0.02，0 笔请求\n[2026-11-30T00:01:58] loop_completed magic=222610\n收到中断，退出\n"
+------------------------------ Captured log call ------------------------------
+WARNING  mt5live.executor:executor.py:292 市价单 Requote(10004) 网关重试耗尽仍被拒，执行器重试一次（确定态未成交，重发安全）：交易被拒 [10004] 重新报价：Requote
+=========================== short test summary info ===========================
+FAILED tests/test_t222_startup_readiness.py::test_t227_requote_warning_is_written_to_stdout_not_stderr
+FAILED tests/test_t222_startup_readiness.py::test_t227_execution_report_lines_carry_the_round_timestamp
+2 failed, 77 deselected in 6.20s
+exit=1

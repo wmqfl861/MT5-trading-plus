@@ -1,0 +1,319 @@
+T227 父提交红测存档（D118）：tests/test_demo_formal_window.py 整个文件
+====================================================================
+日期：2026-12-01（运行 04:06–04:13 UTC）
+被测代码：main c2254e5a94df09ad1d697478e5a89243bc0ef707——在系统临时目录里单独检出的一个游离工作树（用完即删），HEAD 就是它；
+scripts/、src/、config/ 与 c2254e5 逐个核对相同（git diff --quiet c2254e5 -- scripts src config 无差异）。
+git status --short 只有下面四个测试文件是 M——它们是本分支最终版的测试文件原样拷入（父提交上没有任何别的改动）：
+  tests/test_demo_formal_window.py       sha256 3cfc879b…da4f
+  tests/test_t222_startup_readiness.py   sha256 3876b5b0…0368
+  tests/test_t110_supervisor.py          sha256 e3ab22d9…f704
+  tests/test_t180_formal_evidence.py     sha256 a97ad994…dcdf
+环境：Windows，Python 3.12.10，PYTHONUTF8=1，解释器是主工作区的 .venv（本机路径已换成占位符）；
+一次只跑一个 pytest 进程，每次只给一个文件名；-B 不写字节码，-p no:cacheprovider 不写缓存。
+
+命令（在检出根目录）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_demo_formal_window.py -q -p no:cacheprovider -rf --tb=short
+
+结果：10 failed, 193 passed in 430.58s。红的是 T227 用例里标了【父提交上红】的 8 条，加
+test_fix1_risk_heartbeats_cannot_replace_all_runner_events 的两个参数（none、retained_restart：登记链里这个角色的
+日志文件整个不在目录里，现在要求 2（logs.registered_missing），父提交是 1）。其余 193 条绿，包括 T227 里标了
+【改前改后都绿】的 2 条（有内容的角色 stderr 为 1、未知的无时间戳行仍为 2）和 4 条单策略入口用例
+（裁决说"当前实现已支持的单策略正例不能充作 D118 的父提交红测"，如实记录：父提交上本来就是绿的）。
+第一次整文件运行时单策略用例也红（14 failed, 189 passed），原因是夹具本身的两个笔误（登记项仍按两个运行器生成、部署记录选段写死
+[1, 5]），修正之后才有这份；那两个笔误只涉及单策略夹具，与双策略用例无关。
+会话在 04:10–07:03 UTC 被停过一次；上面这次运行在停之前就跑完了（文件 04:13:44 UTC 写完，203 条结果、汇总行、退出码都在）。
+停顿之后在同一个检出里重跑了 -k "t227 or risk_heartbeats_cannot_replace" 子集：10 failed, 8 passed，与下面的记录一致。
+
+下面是 pytest 的输出原样，只把本机路径换了写法（<父提交工作树>、<pytest临时目录>、<venv>、<工作树>、<本机路径>）。
+
+----------------------------------------------------------------------
+........................................................................ [ 35%]
+................................F..F.................................... [ 70%]
+.............................................FFFF.FFF.F....              [100%]
+================================== FAILURES ===================================
+______ test_fix1_risk_heartbeats_cannot_replace_all_runner_events[none] _______
+tests\test_demo_formal_window.py:890: in test_fix1_risk_heartbeats_cannot_replace_all_runner_events
+    assert_result(formal(tmp_path), 2, "logs.registered_missing")
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     正式窗口机械预检 [S,T]=[2026-11-13T00:00:00Z,2026-12-01T04:10:25.162741Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 启动期异常（最早角色启动时刻 → 部署完成时刻）：[2026-11-12T23:59:55Z, 2026-11-13T00:00:00Z) 内无启动期异常类告警
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-13 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [不满足] 各进程存活（完整自然日及已到期小时）：magic=902602 全窗口无有效自身运行器日志事件
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-13 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-13 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-30 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 1 == 2
+E    +  where 1 = CompletedProcess(args=['<venv>\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-30 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_fix1_risk_heartbeats_cannot_replace_all_runner_events[retained_restart] _
+tests\test_demo_formal_window.py:890: in test_fix1_risk_heartbeats_cannot_replace_all_runner_events
+    assert_result(formal(tmp_path), 2, "logs.registered_missing")
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     正式窗口机械预检 [S,T]=[2026-11-13T00:00:00Z,2026-12-01T04:10:32.261011Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 启动期异常（最早角色启动时刻 → 部署完成时刻）：[2026-11-12T23:59:55Z, 2026-11-13T00:00:00Z) 内无启动期异常类告警
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-13 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [不满足] 各进程存活（完整自然日及已到期小时）：magic=902602 全窗口无有效自身运行器日志事件
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-13 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-13 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-30 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 1 == 2
+E    +  where 1 = CompletedProcess(args=['<venv>\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-30 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+____ test_t227_carrier_output_timed_reports_and_stdout_warning_keep_three _____
+tests\test_demo_formal_window.py:1738: in test_t227_carrier_output_timed_reports_and_stdout_warning_keep_three
+    out = assert_result(formal(tmp_path), 3, "mechanical_checks_passed=true")
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     invalid_evidence=logs.missing_event_time
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 2 == 3
+E    +  where 2 = CompletedProcess(args=['<venv>\\Scri...uated\nmechanical_checks_passed=false\ninvalid_evidence=logs.missing_event_time\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_____ test_t227_untimed_rejection_line_with_its_alert_is_one_not_invalid ______
+tests\test_demo_formal_window.py:1756: in test_t227_untimed_rejection_line_with_its_alert_is_one_not_invalid
+    out = assert_result(formal(tmp_path), 1, "ORDER_REJECTED")
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     invalid_evidence=logs.missing_event_time
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 2 == 1
+E    +  where 2 = CompletedProcess(args=['<venv>\\Scri...uated\nmechanical_checks_passed=false\ninvalid_evidence=logs.missing_event_time\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+____________ test_t227_timed_rejection_line_with_its_alert_is_one _____________
+tests\test_demo_formal_window.py:1772: in test_t227_timed_rejection_line_with_its_alert_is_one
+    out = assert_result(formal(tmp_path), 1, "ORDER_REJECTED")
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     invalid_evidence=logs.missing_event_time
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 2 == 1
+E    +  where 2 = CompletedProcess(args=['<venv>\\Scri...uated\nmechanical_checks_passed=false\ninvalid_evidence=logs.missing_event_time\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_____ test_t227_execution_report_naming_a_decision_is_not_a_decision_line _____
+tests\test_demo_formal_window.py:1788: in test_t227_execution_report_naming_a_decision_is_not_a_decision_line
+    assert_result(formal(tmp_path), 3, "mechanical_checks_passed=true")
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     invalid_evidence=logs.decision
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 2 == 3
+E    +  where 2 = CompletedProcess(args=['<venv>\\Scri...s=not_evaluated\nmechanical_checks_passed=false\ninvalid_evidence=logs.decision\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+__________ test_t227_missing_registered_role_log_is_invalid_evidence __________
+tests\test_demo_formal_window.py:1807: in test_t227_missing_registered_role_log_is_invalid_evidence
+    assert_result(formal(tmp_path), 2, "logs.registered_missing")
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     正式窗口机械预检 [S,T]=[2026-11-13T00:00:00Z,2026-12-01T04:13:24.818219Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 启动期异常（最早角色启动时刻 → 部署完成时刻）：[2026-11-12T23:59:55Z, 2026-11-13T00:00:00Z) 内无启动期异常类告警
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-13 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [不满足] 各进程存活（完整自然日及已到期小时）：2026-11-13 无风控进程日志；2026-11-13 风控逐小时心跳缺失；2026-11-14 无风控进程日志；2026-11-14 风控逐小时心跳缺失；2026-11-15 无风控进程日志；2026-11-15 风控逐小时心跳缺失；2026-11-16 无风控进程日志；2026-11-16 风控逐小时心跳缺失；2026-11-17 无风控进程日志；2026-11-17 风控逐小时心跳缺失；2026-11-18 无风控进程日志；2026-11-18 风控逐小时心跳缺失；2026-11-19 无风控进程日志；2026-11-19 风控逐小时心跳缺失；2026-11-20 无风控进程日志；2026-11-20 风控逐小时心跳缺失；2026-11-21 无风控进程日志；2026-11-21 风控逐小时心跳缺失；2026-11-22 无风控进程日志；2026-11-22 风控逐小时心跳缺失；2026-11-23 无风控进程日志；2026-11-23 风控逐小时心跳缺失；2026-11-24 无风控进程日志；2026-11-24 风控逐小时心跳缺失；2026-11-25 无风控进程日志；2026-11-25 风控逐小时心跳缺失；2026-11-26 无风控进程日志；2026-11-26 风控逐小时心跳缺失；2026-11-27 无风控进程日志；2026-11-27 风控逐小时心跳缺失；2026-11-28 无风控进程日志；2026-11-28 风控逐小时心跳缺失；2026-11-29 无风控进程日志；2026-11-29 风控逐小时心跳缺失；2026-11-30 无风控进程日志；2026-11-30 风控逐小时心跳缺失；2026-12-01 无风控进程日志；2026-12-01 风控逐小时心跳缺失
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [不满足] §7 六项演练证据（运行窗内逐项）：演练证据缺失 killSwitch 停机+恢复对（停机后无 halt=否 恢复行）——每项缺失=未验收
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-13 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-13 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-30 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 1 == 2
+E    +  where 1 = CompletedProcess(args=['<venv>\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-30 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_____ test_t227_registered_log_claiming_another_role_is_invalid_evidence ______
+tests\test_demo_formal_window.py:1818: in test_t227_registered_log_claiming_another_role_is_invalid_evidence
+    assert_result(formal(tmp_path), 2, "logs.attribution")
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     正式窗口机械预检 [S,T]=[2026-11-13T00:00:00Z,2026-12-01T04:13:27.295389Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 启动期异常（最早角色启动时刻 → 部署完成时刻）：[2026-11-12T23:59:55Z, 2026-11-13T00:00:00Z) 内无启动期异常类告警
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-13 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [不满足] 各进程存活（完整自然日及已到期小时）：magic=902601 全窗口无有效自身运行器日志事件
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-13 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-13 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [不满足] 滑点样本（deals 成交价 vs 决策参考价）：无滑点样本（C-2 fill_open 无运行窗内样本，或决策行缺 bid/ask 参考价）——无样本=未验收（滑点证据须 Demo 真实成交，PaperSoak 影子盘不产生经纪商滑点）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [不满足] 心跳连续性（中断有日志说明）：2026-11-13: 02:00 心跳超时后无同策略重启恢复记录
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-30 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 1 == 2
+E    +  where 1 = CompletedProcess(args=['<venv>\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-30 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_t227_two_roles_bound_to_one_log_in_a_restart_copy_is_invalid_evidence __
+tests\test_demo_formal_window.py:1834: in test_t227_two_roles_bound_to_one_log_in_a_restart_copy_is_invalid_evidence
+    assert_result(formal(tmp_path), 2, "logs.attribution")
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-13T00:00:00Z,2026-12-01T04:13:29.818466Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 启动期异常（最早角色启动时刻 → 部署完成时刻）：[2026-11-12T23:59:55Z, 2026-11-13T00:00:00Z) 内无启动期异常类告警
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-13 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-13 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-13 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-30 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 2
+E    +  where 3 = CompletedProcess(args=['<venv>\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-30 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+__________ test_t227_unregistered_log_cannot_supply_runner_evidence ___________
+tests\test_demo_formal_window.py:1858: in test_t227_unregistered_log_cannot_supply_runner_evidence
+    out = assert_result(formal(tmp_path), 1, str(magic))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=true
+E     正式窗口机械预检 [S,T]=[2026-11-13T00:00:00Z,2026-12-01T04:13:34.341223Z]
+E     deployment_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+E     [满足] 启动期异常（最早角色启动时刻 → 部署完成时刻）：[2026-11-12T23:59:55Z, 2026-11-13T00:00:00Z) 内无启动期异常类告警
+E     [满足] 证据来源与运行窗（C-1 run-manifest，mode=Demo）：mode=Demo magics=[902601, 902602]，运行窗 2026-11-13 00:00 UTC → now（runs 1 条，重启不清窗）
+E     [满足] 当前持续保护与持仓差分：当前保护未置位且持仓一致
+E     [满足] 连续交易日覆盖（完整日历）：全部 12 已结束交易日有证据
+E     [满足] 各进程存活（完整自然日及已到期小时）：完整自然日存活证据齐全
+E     [满足] SL 与 TP 样本均存在（C-2 deals external_exit）：SL 1 笔、TP 1 笔（C-2 deals external_exit）均已有实测样本
+E     [满足] §7 六项演练证据（运行窗内逐项）：六项齐全：killSwitch×1（停机告警+恢复 halt=否），心跳超时×1，分策略暂停×1+解除，重连 gateway_reconnected，幂等（1 笔开仓请求同 bar 同 magic 无重复），换日禁入拒单×1
+E     [满足] 双全平演练真实完成（两轮指令×全部 magic 关联 ack）：2 轮完整（两轮以上、不同 uuid、窗内、全员关联 ack）：syntheti@11-13 14:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））；syntheti@11-13 15:00（902601:closed=0（空仓证明），902602:closed=0（空仓证明））
+E     [满足] 滑点样本（deals 成交价 vs 决策参考价）：1 样本：min +0.10 / p50 +0.10 / p95 +0.10 / max +0.10（价格单位，正=劣于决策参考价）
+E     [满足] 记录类告警与降级（逐日）：窗口内无记录类事件
+E     [满足] 日报和点差样本：2026-11-13 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-16 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-17 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-18 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-19 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-20 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-23 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-24 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-25 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-26 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-27 结构化点差样本正常
+E     [满足] 日报和点差样本：2026-11-30 结构化点差样本正常
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 3 == 1
+E    +  where 3 = CompletedProcess(args=['<venv>\\Scri...结构化点差样本正常\n[满足] 日报和点差样本：2026-11-27 结构化点差样本正常\n[满足] 日报和点差样本：2026-11-30 结构化点差样本正常\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+=========================== short test summary info ===========================
+FAILED tests/test_demo_formal_window.py::test_fix1_risk_heartbeats_cannot_replace_all_runner_events[none]
+FAILED tests/test_demo_formal_window.py::test_fix1_risk_heartbeats_cannot_replace_all_runner_events[retained_restart]
+FAILED tests/test_demo_formal_window.py::test_t227_carrier_output_timed_reports_and_stdout_warning_keep_three
+FAILED tests/test_demo_formal_window.py::test_t227_untimed_rejection_line_with_its_alert_is_one_not_invalid
+FAILED tests/test_demo_formal_window.py::test_t227_timed_rejection_line_with_its_alert_is_one
+FAILED tests/test_demo_formal_window.py::test_t227_execution_report_naming_a_decision_is_not_a_decision_line
+FAILED tests/test_demo_formal_window.py::test_t227_missing_registered_role_log_is_invalid_evidence
+FAILED tests/test_demo_formal_window.py::test_t227_registered_log_claiming_another_role_is_invalid_evidence
+FAILED tests/test_demo_formal_window.py::test_t227_two_roles_bound_to_one_log_in_a_restart_copy_is_invalid_evidence
+FAILED tests/test_demo_formal_window.py::test_t227_unregistered_log_cannot_supply_runner_evidence
+10 failed, 193 passed in 430.58s (0:07:10)
+exit=1

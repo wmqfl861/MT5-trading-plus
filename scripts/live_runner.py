@@ -79,6 +79,10 @@
 - 重连标记（R10/T58 契约 C-4）：网关调用失败后的下一次成功调用记一行
   ``gateway_reconnected prev_failure=<kind>``（kind=失败类型）；幂等不设
   标记——验收由 deals/orders 与决策日志推导。离线模式无网关、不记。
+- 日志路由（T227）：执行回报和订单子行带行首 [ISO 时刻]；mt5live 的 WARNING
+  （执行器重新报价的额外重试）经入口配好的句柄写成 ``[<UTC 时刻>] WARNING …``
+  到本进程 stdout，不落 .err；ERROR、CRITICAL、回溯仍走 stderr（见
+  route_recoverable_warnings_to_stdout）。
 """
 from __future__ import annotations
 
@@ -86,6 +90,7 @@ import argparse
 import hashlib
 import importlib
 import json
+import logging
 import math
 import os
 import sys
@@ -380,6 +385,53 @@ def load_live_strategy(cfg: LiveConfig, *, strategy_cls=None):
 
 def now_utc() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+# ---- T227（docs/reviews/2026-11-30-t224-t228-codex-ruling.md B 节，问题 B）----
+# mt5live 里唯一一条 WARNING 是执行器 _requote_retry_once 在决定额外重试时发的。
+# logging 缺省的 lastResort 句柄把它写到 stderr，角色的 .err 不空，正式检查判成
+# 窗口内异常。运行器入口只给这一类可恢复的诊断配一个写到 stdout 的句柄
+# （[<UTC 时刻>] WARNING <正文>），启动器和 supervisor 已把 stdout 重定向到角色日志。
+# ERROR、CRITICAL、带回溯的记录保留原通道：照原来那样交给 root（root 没有 handler
+# 时是 lastResort 的 stderr；monitor.py 第一次 logging.critical 之后是 basicConfig
+# 装上的 stderr 句柄）。只路由 mt5live：mt5gw 的 warning 不在此列。等级不变。
+
+
+class _WarningLineHandler(logging.Handler):
+    """一行 ``[<UTC 时刻>] WARNING <正文>`` 到当时的 sys.stdout（启动器、supervisor
+    的重定向和测试的捕获都看得见）。只接 WARNING 且不带回溯的记录。"""
+
+    def emit(self, record):
+        try:
+            stamp = datetime.fromtimestamp(record.created, timezone.utc).isoformat()
+            sys.stdout.write(f"[{stamp}] WARNING {record.getMessage()}\n")
+            sys.stdout.flush()
+        except Exception:   # logging 的约定：句柄里的异常不能外泄
+            self.handleError(record)
+
+
+class _RootPassthroughHandler(logging.Handler):
+    """其余记录（ERROR 及以上、带回溯的）原样交给 root：和没配这个句柄之前
+    一样，由 root 的 handler 或 lastResort 写 stderr。"""
+
+    def emit(self, record):
+        logging.getLogger().handle(record)
+
+
+def route_recoverable_warnings_to_stdout() -> None:
+    """mt5live 的 WARNING → 本进程 stdout；ERROR+ 和回溯 → root（原通道）。
+    不再向上传播，避免 root 后来装上的 stderr 句柄再写一份。可重复调用。"""
+    logger = logging.getLogger("mt5live")
+    if any(getattr(h, "_t227_routed", False) for h in logger.handlers):
+        return
+    warnings = _WarningLineHandler(logging.WARNING)
+    warnings.addFilter(lambda r: r.levelno == logging.WARNING and not r.exc_info)
+    rest = _RootPassthroughHandler(logging.NOTSET)
+    rest.addFilter(lambda r: r.levelno != logging.WARNING or bool(r.exc_info))
+    warnings._t227_routed = rest._t227_routed = True
+    logger.addHandler(warnings)
+    logger.addHandler(rest)
+    logger.propagate = False
 
 
 def print_red(message: str) -> None:
@@ -685,6 +737,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    route_recoverable_warnings_to_stdout()   # T227：入口处配好，先于任何 mt5live 日志
     try:
         cfg = load_config(args.config)
         if args.data_dir is not None:
@@ -1126,11 +1179,15 @@ def _run(args, cfg: LiveConfig, strategy) -> int:
                     # guarded_main records traceback and exit evidence.
                     raise
                 if rr is not None:
-                    print(f"    执行 {rr.action}：net {rr.net_before} → "
+                    # T227：执行回报和订单子行带可解析的事件时刻（行首 [ISO]，运行器
+                    # 自己的时间戳写法），缩进、笔数、原因、部分成交标注照旧。正式检查器
+                    # 以此把它们当带时刻的事件读，不再按无时间戳的行判证据无效。
+                    stamp = now_utc().isoformat()
+                    print(f"[{stamp}]     执行 {rr.action}：net {rr.net_before} → "
                           f"{rr.net_after}，{len(rr.orders)} 笔请求"
                           + (f"（{rr.error}）" if rr.error else ""), flush=True)
                     for o in rr.orders:
-                        print(f"      {o.kind} ticket={o.ticket} "
+                        print(f"[{stamp}]       {o.kind} ticket={o.ticket} "
                               f"vol={o.filled_volume}/{o.requested_volume} "
                               f"price={o.price}"
                               f"{' [部分成交]' if o.partial else ''}", flush=True)

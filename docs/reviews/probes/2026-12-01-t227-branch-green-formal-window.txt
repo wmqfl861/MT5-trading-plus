@@ -1,0 +1,37 @@
+T227 本分支绿测存档（D118）：tests/test_demo_formal_window.py 整个文件
+================================================================
+日期：2026-12-01（运行 07:06–07:13 UTC）
+被测代码：分支 t227-log-attribution，基于 main c2254e5a94df09ad1d697478e5a89243bc0ef707 的工作树里
+未提交的改动（提交在同一个分支上；blob 以 git hash-object 计）：
+  scripts/demo_check.py             6a7da7be0774…
+  scripts/live_runner.py            14b6ad2a3b82…
+  scripts/live_supervisor.py         2938fc6e78b8…
+  tests/test_demo_formal_window.py  32c8e973ca3d…（与父提交检出里换入的是同一份文件，sha256 3cfc879b…da4f）
+环境同父提交那份：Windows，Python 3.12.10，PYTHONUTF8=1，解释器是主工作区的 .venv；一次只跑一个 pytest 进程。
+
+命令（在分支工作树根目录）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_demo_formal_window.py -q -p no:cacheprovider -rf --tb=short
+
+结果：203 passed in 433.00s（exit=0）。同一份测试文件：父提交 10 failed / 193 passed（见
+2026-12-01-t227-parent-red-formal-window.txt），本分支 203 passed——父提交上红的那 10 条在这里都绿
+（8 条 T227 用例 + test_fix1_risk_heartbeats_cannot_replace_all_runner_events 的 none、retained_restart 两个参数）。
+同一轮里在本分支上跑过的其余文件（各自一次一个进程，只给文件名）：
+  tests/test_t180_formal_evidence.py     13 passed
+  tests/test_t222_startup_readiness.py   79 passed（含 2 条 T227）
+  tests/test_t140_rejection.py            9 passed
+  tests/test_t110_supervisor.py          50 passed（含 3 条 T229）
+  tests/test_t211_supervisor_identity.py 26 passed
+  tests/test_t212_supervisor_deferred.py 23 passed
+  tests/test_t220_restart_cap.py         63 passed
+  tests/test_t209_terminal_guard.py      36 passed, 1 deselected
+      （-k "not test_the_real_terminal_package_cannot_be_loaded_by_a_test"，那一条会真的 import MetaTrader5）
+  tests/test_repo_hygiene.py             11 passed
+  tests/test_p6_docs.py                  75 passed
+下面是整文件那一次 pytest 的输出原样（通过的运行只有进度行和汇总行）。
+
+----------------------------------------------------------------------
+........................................................................ [ 35%]
+........................................................................ [ 70%]
+...........................................................              [100%]
+203 passed in 433.00s (0:07:13)
+exit=0
