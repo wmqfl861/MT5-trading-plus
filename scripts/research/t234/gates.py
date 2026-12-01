@@ -275,10 +275,19 @@ def _rate(num: int, den: int) -> dict | None:
 
 
 def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
-                          stage1_n: int = STAGE1_N) -> dict:
+                          stage1_n: int = STAGE1_N,
+                          rep_keys: list | None = None) -> dict:
     """负对照（或 Holm 族）一次误报记账：两种分母各带整数分子/分母与自己的
     CP 端点；结构（m_nz < m_min）与容量原因分列、可同时留痕、算不可用率取
     并集；两段升级按预写规则（首段 → 追加一次 → 终局）。
+
+    **全域签出顺序（审核①二轮第 1 项）**：先核阶段与完整 rep 键集，再判
+    统计终局——`rep_keys` 给出时，合法完整集只有首段预定的 `0…stage1_n−1`
+    与追加后的 `0…2·stage1_n−1` 两种；越界、缺键、重复或不一致（如 1,001
+    个键、首段 pass 却有 1,000 键）先拦截为 `INCOMPLETE`（附
+    `completion_reason`），**不做任何统计终局判定**——不完整的 1 个误报
+    rep 不得提前 `FAIL_point`（补齐后 `1/500` 应通过）。无 `rep_keys` 时
+    按 rep 数量核（只认 `stage1_n` 与 `2·stage1_n` 两个完整数）。
 
     reps 元素：{"rejected": bool, "m_nz": int, "capacity_insufficient": bool}；
     可带显式 "not_testable_struct"——**族级可检性**由 runner 按审核①裁决第 2 项
@@ -313,17 +322,43 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
     d1 = stage1_decision(k1, n1_test)
     warns: list[str] = []
     appended = False
-    # 完成度（审核①裁决第 4 项）：负端按预定 500 或追加后的 1,000 核齐——
-    # 首段 100 rep 时 0/100 的单侧上界 2.9513%，不得提前 PASS
-    if d1 == "na":
+    # 第一道：阶段与完整 rep 键集（审核①二轮第 1 项）——先于任何统计终局
+    completion_reason = None
+    if rep_keys is not None:
+        keys = sorted(int(k) for k in rep_keys)
+        if len(keys) != len(set(rep_keys)):
+            completion_reason = "duplicate_rep_keys"
+        elif keys == list(range(stage1_n)):
+            pass  # 完整首段
+        elif keys == list(range(stage1_n * 2)):
+            pass  # 完整追加后
+        else:
+            completion_reason = "rep_keys_not_a_full_stage"
+    elif n_total not in (stage1_n, stage1_n * 2):
+        completion_reason = "rep_count_not_a_full_stage"
+    if completion_reason is not None:
+        verdict = "INCOMPLETE"  # 先拦截：不完整的样本不做任何统计终局
+    elif d1 == "na":
         verdict = "NA_struct" if n_struct == n_total else "NA_capacity"
-    elif d1 == "fail_point":
-        verdict = "FAIL_point"  # 失败判定不依赖完成度（缺 rep 也不得改判通过）
     elif d1 == "pass":
-        verdict = "PASS" if n_total == stage1_n else "INCOMPLETE"
+        appended = False
+        if rep_keys is not None and n_total == stage1_n * 2:
+            # 首段 pass 却交 1,000 键：升级史与数据不一致
+            completion_reason = "stage1_pass_with_full_stage2_keys"
+            verdict = "INCOMPLETE"
+        else:
+            verdict = "PASS"
+    elif d1 == "fail_point":
+        appended = False
+        if rep_keys is not None and n_total == stage1_n * 2:
+            completion_reason = "stage1_fail_point_with_full_stage2_keys"
+            verdict = "INCOMPLETE"
+        else:
+            verdict = "FAIL_point"
     else:  # extend → 终局（追加一次、不再扩）
         appended = True
         if n_total < stage1_n * 2:
+            completion_reason = "stage2_reps_missing"
             verdict = "INCOMPLETE"  # 追加段未跑完：未完成的表示
         else:
             d2 = final_decision(k_test, n_testable)
@@ -357,6 +392,7 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
         "rate_all": _rate(k_all, n_total),
         "rate_testable": _rate(k_test, n_testable),
         "k_rejected_all": k_all, "k_rejected_testable": k_test,
+        "completion_reason": completion_reason,
         "stage": 1 if not appended else 2,
         "stage1_decision": d1,
         "verdict": verdict,
@@ -368,15 +404,26 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
 # ---------------------------------------------------------------- D2 必验主张
 
 
+# 必验 D2 条件（审核①二轮固定运行指令：16 个——8 个 N2、三个 b10 的
+# neg-Holm、以及 P4、P6、P16、P20、P25）
+D2_MUST_SET = frozenset({
+    "N2-200-b3", "N2-200-b10", "N2-339-b3", "N2-339-b10",
+    "N2-400-b3", "N2-400-b10", "N2-1000-b3", "N2-1000-b10",
+    "H-200-b10", "H-1000-b10", "H12-1000-b10",
+    "P4", "P6", "P16", "P20", "P25",
+})
+
+
 def d2_claim_ok(d2_results: dict) -> bool:
-    """任一必验 D2 条件不满足 → "覆盖全部所列结构"的主张不通过（审核①
-    裁决第 4 项：不只看 verdict）——条目为 dict 时须 verdict == "PASS" 且
-    signout == "allowed"（可用率阻签同样否决主张）；条目为字符串时按
-    verdict == "PASS" 判。"""
+    """核齐必验集合的全域签出（审核①二轮第 1 项）：`d2_results` 的键必须
+    **恰为** 16 个必验 D2 条件（`D2_MUST_SET`）——空表、部分行、多余行或
+    字符串值一律返回假；每条为 dict 且同时满足完成度（`complete` 为真）、
+    `verdict == "PASS"`、`signout == "allowed"`。"""
+    if set(d2_results) != set(D2_MUST_SET):
+        return False
     for v in d2_results.values():
-        if isinstance(v, dict):
-            if v.get("verdict") != "PASS" or v.get("signout") != "allowed":
-                return False
-        elif v != "PASS":
+        if not isinstance(v, dict):
+            return False
+        if not v.get("complete") or v.get("verdict") != "PASS"                 or v.get("signout") != "allowed":
             return False
     return True

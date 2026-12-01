@@ -206,17 +206,19 @@ def test_two_denominators_with_integer_counts():
 
 
 def test_zero_testable_records_na():
-    reps = [_neg_rep(False, 4, untestable_struct=True) for _ in range(10)]
+    reps = [_neg_rep(False, 4, untestable_struct=True) for _ in range(500)]
     rep = t234gates.false_positive_report(reps, m_min=5)
-    assert rep["rate_testable"] is None  # 可检数为零写 NA
-    assert rep["rate_all"]["den"] == 10
+    assert rep["verdict"] == "NA_struct"  # 完整首段、可检为零写 NA
+    assert rep["rate_testable"] is None
+    assert rep["rate_all"]["den"] == 500
 
 
 def test_capacity_insufficient_still_in_denominator():
     reps = [_neg_rep(False, 6, capacity=True) for _ in range(5)] + [
-        _neg_rep(True, 6) for _ in range(195)]
+        _neg_rep(True, 6) for _ in range(495)]
     rep = t234gates.false_positive_report(reps, m_min=5)
-    assert rep["rate_all"]["den"] == 200  # 容量不足不缩减分母
+    assert rep["rate_all"]["den"] == 500  # 容量不足不缩减分母
+    assert rep["completion_reason"] is None
 
 
 def test_struct_and_capacity_union_for_availability():
@@ -269,8 +271,8 @@ def test_incomplete_stage1_blocks_early_pass():
 def test_780_of_1000_pass_gate_still_blocked_by_availability():
     """审核①裁决第 4 项例：终局可检 780/1,000，误报即使过门也不能签。"""
     reps = [_neg_rep(False, 4, untestable_struct=True) for _ in range(220)]
-    # 首段（前 500）里可检 280、误报 12 → 落追加区（9–14）；终局可检 780、
-    # 合计误报 12 ≤ 28 → 误报门过
+    # 首段（前 500）里可检 280、误报 12 → 落追加区（8–14；cp95_upper(7,280)
+    # = 4.644%≤5%、(8,280) = 5.096%>5%）；终局可检 780、合计误报 12 ≤ 28
     reps += [_neg_rep(i < 12, 6) for i in range(280)]
     reps += [_neg_rep(False, 6) for _ in range(500)]
     rep = t234gates.false_positive_report(reps, m_min=5, must_verify=True)
@@ -288,27 +290,89 @@ def test_failed_point_still_records_verdict_with_signout_allowed():
     assert rep["signout"] == "allowed"
 
 
+# ---------------------------------------------------------- 完成度与全域签出（第一道）
+
+
+def test_incomplete_intercepts_before_statistical_verdict():
+    """第1项（审核①二轮）：先核阶段与完整 rep 键集，再判统计终局——
+    不完整的 1 个误报 rep 不得提前 FAIL_point（补齐后 1/500 应通过）。"""
+    # 1 个 rep 且误报：现式会立即 FAIL_point，改后先拦 INCOMPLETE
+    rep = t234gates.false_positive_report([_neg_rep(True, 6)], m_min=5)
+    assert rep["verdict"] == "INCOMPLETE"
+    assert rep["completion_reason"] == "rep_count_not_a_full_stage"
+    # 显式键集同样先拦：单键、缺键、越界键、1,001 键
+    rep2 = t234gates.false_positive_report([_neg_rep(True, 6)], m_min=5,
+                                           rep_keys=[0])
+    assert rep2["verdict"] == "INCOMPLETE"
+    assert rep2["completion_reason"] == "rep_keys_not_a_full_stage"
+    reps = [_neg_rep(i < 1, 6) for i in range(500)]
+    keys_missing = list(range(499)) + [500]
+    rep3 = t234gates.false_positive_report(reps, m_min=5, rep_keys=keys_missing)
+    assert rep3["verdict"] == "INCOMPLETE"  # 缺 rep 1、多 rep 500
+    keys_1001 = list(range(1001))
+    reps4 = [_neg_rep(False, 6) for _ in range(1001)]
+    rep4 = t234gates.false_positive_report(reps4, m_min=5, rep_keys=keys_1001)
+    assert rep4["verdict"] == "INCOMPLETE"  # 17/1001 类越界集
+    # 补齐后 1/500 应当通过（首段 1 ≤ 16）
+    reps5 = [_neg_rep(i == 0, 6) for i in range(500)]
+    rep5 = t234gates.false_positive_report(reps5, m_min=5,
+                                           rep_keys=list(range(500)))
+    assert rep5["verdict"] == "PASS"
+
+
+def test_full_stage2_keys_require_extend_history():
+    """第1项：1,000 键只在首段落追加区（8–14/可检 280 型）时终局有效——
+    首段 pass 或 fail_point 却交 1,000 键 = 升级史与数据不一致 → INCOMPLETE。"""
+    # 首段（前 500）可检 280、误报 5 → 首段 pass；却交 1,000 键
+    reps = [_neg_rep(False, 4, untestable_struct=True) for _ in range(220)]
+    reps += [_neg_rep(i < 5, 6) for i in range(280)]
+    reps += [_neg_rep(False, 6) for _ in range(500)]
+    rep = t234gates.false_positive_report(reps, m_min=5, rep_keys=list(range(1000)))
+    assert rep["verdict"] == "INCOMPLETE"
+    assert rep["completion_reason"] == "stage1_pass_with_full_stage2_keys"
+    # 首段落追加区（12）→ 1,000 键合法 → 终局
+    reps[220:280] = [_neg_rep(i < 12, 6) for i in range(280)]
+    rep2 = t234gates.false_positive_report(reps, m_min=5, rep_keys=list(range(1000)))
+    assert rep2["verdict"] == "PASS"  # 终局 12 ≤ 28、可用率阻签另计
+    assert rep2["stage"] == 2
+
+
 # ---------------------------------------------------------- D2 必验后果
 
 
-def test_d2_must_failure_fails_claim():
-    assert t234gates.d2_claim_ok({"N2-1000-b10": "FAIL_point",
-                                  "N2-200-b3": "PASS"}) is False
-    assert t234gates.d2_claim_ok({"N2-1000-b10": "PASS",
-                                  "N2-200-b3": "PASS"}) is True
+def _d2_full_results(**overrides):
+    """16 个必验 D2 条件的完整好结果（可逐条覆盖）。"""
+    base = {"complete": True, "verdict": "PASS", "signout": "allowed"}
+    out = {sid: dict(base) for sid in sorted(t234gates.D2_MUST_SET)}
+    for sid, patch in overrides.items():
+        out[sid].update(patch)
+    return out
 
 
-def test_d2_claim_ok_also_requires_signout_allowed():
-    """修4（审核①裁决第 4 项）：d2_claim_ok 不只看 verdict——可用率阻签
-    同样否决"覆盖全部所列结构"的主张。"""
-    blocked = {"verdict": "PASS", "signout": "blocked_availability"}
-    allowed = {"verdict": "PASS", "signout": "allowed"}
-    failed = {"verdict": "FAIL_point", "signout": "allowed"}
-    assert t234gates.d2_claim_ok({"N2-1000-b10": blocked}) is False
-    assert t234gates.d2_claim_ok({"N2-1000-b10": allowed,
-                                  "N2-200-b3": allowed}) is True
-    assert t234gates.d2_claim_ok({"N2-1000-b10": allowed,
-                                  "N2-200-b3": failed}) is False
+def test_d2_claim_ok_requires_full_must_set():
+    """第1项（审核①二轮）：d2_claim_ok 核齐 16 个必验条件——空表、部分行、
+    多余行、字符串值、缺完成度、非 PASS、阻签一律返回假。"""
+    full = _d2_full_results()
+    assert t234gates.d2_claim_ok(full) is True
+    assert t234gates.d2_claim_ok({}) is False                       # 空
+    assert t234gates.d2_claim_ok({"N2-200-b3": full["N2-200-b3"]}) is False  # 部分
+    partial = dict(full)
+    partial.pop("P25")
+    assert t234gates.d2_claim_ok(partial) is False                  # 缺一行
+    extra = dict(full)
+    extra["N0-200"] = {"complete": True, "verdict": "PASS", "signout": "allowed"}
+    assert t234gates.d2_claim_ok(extra) is False                    # 多余行
+    strings = {sid: "PASS" for sid in t234gates.D2_MUST_SET}
+    assert t234gates.d2_claim_ok(strings) is False                  # 字符串值
+    assert t234gates.d2_claim_ok(
+        _d2_full_results(**{"P4": {"complete": False, "verdict": "PASS",
+                                     "signout": "allowed"}})) is False  # 未完成
+    assert t234gates.d2_claim_ok(
+        _d2_full_results(**{"P6": {"complete": True, "verdict": "FAIL_power",
+                                     "signout": "allowed"}})) is False  # 非 PASS
+    assert t234gates.d2_claim_ok(
+        _d2_full_results(**{"P16": {"complete": True, "verdict": "PASS",
+                                      "signout": "blocked_availability"}})) is False  # 阻签
 
 
 def test_binomial_cdf_matches_frozen_values():
