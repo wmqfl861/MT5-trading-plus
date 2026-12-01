@@ -432,7 +432,8 @@ def _forge_pos_env(sid: str, rep: int, *, h: int = 1,
     inner = [{"rejected": bool(h1_rejected if i == 0 else False),
               "m_nz": 6, "capacity_insufficient": False,
               "not_testable_struct": False, "hypothesis_id": i + 1,
-              "scenario": sid, "rep": int(rep)} for i in range(h)]
+              "pairs_retained": 200, "scenario": sid, "rep": int(rep)}
+             for i in range(h)]
     adjusted = {f"h{i}": (0.001 if (i == 1 and h1_rejected) else 0.9)
                 for i in range(1, h + 1)}
     fam = {"adjusted": adjusted,
