@@ -1,0 +1,240 @@
+{
+ "schema": 1,
+ "calendar": "XAUUSD-H1",
+ "signings": [
+  {
+   "applies_from": "2022-12-23",
+   "applies_to": "2023-01-02",
+   "original_timezone": "GMT+0",
+   "utc_conversion": "公告时刻即 UTC（服务器时区恒为 GMT+0）",
+   "announcement": {
+    "title": "研究券商帮助条目 'Holiday market hours'（2022-12-21 版）",
+    "version": "snapshot-20221221"
+   },
+   "source_artifact_sha256": "f6da7203bc9d182dfea87a56ef7cb0308cafabb94a8504b9c401924d28bf2f77",
+   "source_artifact_id": "EV-07",
+   "covers_rules": [
+    "announced_closures",
+    "holidays",
+    "early_closes"
+   ],
+   "exceptions": [
+    "2022-12-26、2023-01-02 由有效缺口改列公告性收市（裁决 A-3）；23:00 实存 bar 保留"
+   ],
+   "signed_by": "数据维护方（主会话，D64）",
+   "signed_at_utc": "2026-12-01T21:17:40+00:00"
+  },
+  {
+   "applies_from": "2021-12-23",
+   "applies_to": "2022-01-02",
+   "original_timezone": "GMT+0",
+   "utc_conversion": "公告时刻即 UTC",
+   "announcement": {
+    "title": "研究券商帮助条目 'Winter holiday trading hours'（2022-01-23 存档）",
+    "version": "snapshot-20220123"
+   },
+   "source_artifact_sha256": "9a289d1b6a451efc9d97ce442bea28d2f1bdae37cfbaef9cb75cbe65af04957d",
+   "source_artifact_id": "EV-10b",
+   "covers_rules": [
+    "holidays",
+    "early_closes"
+   ],
+   "exceptions": [],
+   "signed_by": "数据维护方（主会话，D64）",
+   "signed_at_utc": "2026-12-01T21:17:40+00:00"
+  },
+  {
+   "applies_from": "2022-01-17",
+   "applies_to": "2022-01-17",
+   "original_timezone": "GMT+0",
+   "utc_conversion": "公告时刻即 UTC",
+   "announcement": {
+    "title": "研究券商帮助条目 'Holiday market hours'（2022-01 版：MLK 2022-01-17）",
+    "version": "snapshot-20220123"
+   },
+   "source_artifact_sha256": "a17a5ea318aa32eee7e9ab66b5b7cbaa2b51e7eb3442e212d61af8567914fc2a",
+   "source_artifact_id": "EV-10a",
+   "covers_rules": [
+    "holidays"
+   ],
+   "exceptions": [],
+   "signed_by": "数据维护方（主会话，D64）",
+   "signed_at_utc": "2026-12-01T21:17:40+00:00"
+  },
+  {
+   "applies_from": "2022-07-04",
+   "applies_to": "2022-07-04",
+   "original_timezone": "GMT+0",
+   "utc_conversion": "公告时刻即 UTC",
+   "announcement": {
+    "title": "研究券商帮助条目 'Holiday market hours'（2022-06 版：Independence Day 2022-07-04）",
+    "version": "snapshot-20220625"
+   },
+   "source_artifact_sha256": "528bed15ee03e254f87b1836d5055bc2888fa197232fd1ec3437646f52fb2571",
+   "source_artifact_id": "EV-05",
+   "covers_rules": [
+    "holidays"
+   ],
+   "exceptions": [],
+   "signed_by": "数据维护方（主会话，D64）",
+   "signed_at_utc": "2026-12-01T21:17:40+00:00"
+  },
+  {
+   "applies_from": "2023-01-16",
+   "applies_to": "2023-02-20",
+   "original_timezone": "GMT+0",
+   "utc_conversion": "公告时刻即 UTC",
+   "announcement": {
+    "title": "研究券商帮助条目 'Holiday market hours'（2023-02-13 版：MLK 2023-01-16；2023 假日列表）",
+    "version": "snapshot-20230205"
+   },
+   "source_artifact_sha256": "50b968131bfb9eff20078434e1c8375f9a6b6db2fd81bbb03ef2b87d3f4956a3",
+   "source_artifact_id": "EV-08",
+   "covers_rules": [
+    "holidays"
+   ],
+   "exceptions": [],
+   "signed_by": "数据维护方（主会话，D64）",
+   "signed_at_utc": "2026-12-01T21:17:40+00:00"
+  },
+  {
+   "applies_from": "2023-02-20",
+   "applies_to": "2023-02-20",
+   "original_timezone": "GMT+0",
+   "utc_conversion": "公告时刻即 UTC",
+   "announcement": {
+    "title": "研究券商帮助条目 'Holiday market hours'（2023-03 存档：Presidents' Day 2023-02-20）",
+    "version": "snapshot-20230306"
+   },
+   "source_artifact_sha256": "ed7ceac48196fde7440f57c8edeea70f33e5e654b9f3fa02d4b295941ce04a2b",
+   "source_artifact_id": "EV-09",
+   "covers_rules": [
+    "holidays"
+   ],
+   "exceptions": [],
+   "signed_by": "数据维护方（主会话，D64）",
+   "signed_at_utc": "2026-12-01T21:17:40+00:00"
+  },
+  {
+   "applies_from": "2017-05-08",
+   "applies_to": "2023-10-23",
+   "original_timezone": "GMT+0",
+   "utc_conversion": "每日休市：夏 20:59–22:01 UTC、冬 21:59–23:01 UTC → 关闭整点根 edt=21、est=22；周五收盘夏 20:59/冬 21:59 → 末根 20/21；周日开盘夏 22:05/冬 23:05 → 周日微盘 edt=[22,23]、est=[23]",
+   "announcement": {
+    "title": "研究券商帮助条目 'What are the trading hours for all instruments?'（2023-09-21 版：GMT+0 服务器时间、随美 DST、Metals 表）",
+    "version": "snapshot-20230926"
+   },
+   "source_artifact_sha256": "ba2f00a46cc851e25c303560cd8567b89e78a2079abb456e2c1f5514a9e95298",
+   "source_artifact_id": "EV-02",
+   "covers_rules": [
+    "daily_break_utc_hour_segments",
+    "friday_last_bar_utc_segments",
+    "sunday_session_utc_segments",
+    "server_timezone"
+   ],
+   "exceptions": [
+    "2017-03-13→2017-05-04 的 edt=22 过渡段不在本条覆盖内（A-4）",
+    "周五收盘旧值 est=20（2017-12-01→2018-02-23）不在本条覆盖内（无当年公告）",
+    "更早的周日段（∅、edt [23]、[0,23]、[0,22,23]）不在本条覆盖内；周日 00:00 UTC bar 成因未解码（A-6，原时间戳保留，U15 索取）"
+   ],
+   "signed_by": "数据维护方（主会话，D64）",
+   "signed_at_utc": "2026-12-01T21:17:40+00:00"
+  },
+  {
+   "applies_from": "2017-01-03",
+   "applies_to": "2017-12-31",
+   "original_timezone": "GMT+0",
+   "utc_conversion": "服务器时区 GMT+0（2017-07 官网 FAQ 明文）",
+   "announcement": {
+    "title": "研究券商官网 FAQ（2017-07-06 存档：'What is your server time?' = GMT+0）",
+    "version": "snapshot-20170706"
+   },
+   "source_artifact_sha256": "df01c01b079ee4932d7aae82dc29616cf31012def3e690d9286328dac9534f63",
+   "source_artifact_id": "EV-01",
+   "covers_rules": [
+    "server_timezone"
+   ],
+   "exceptions": [],
+   "signed_by": "数据维护方（主会话，D64）",
+   "signed_at_utc": "2026-12-01T21:17:40+00:00"
+  },
+  {
+   "applies_from": "2023-10-01",
+   "applies_to": "2023-10-23",
+   "original_timezone": "GMT+0",
+   "utc_conversion": "服务器时区 UTC+0（现行帮助条目）",
+   "announcement": {
+    "title": "研究券商帮助条目 'Instrument trading hours'（现行：服务器 UTC+0、rollover 冬 22/夏 21 UTC）",
+    "version": "live-20261202"
+   },
+   "source_artifact_sha256": "81c027a9a4f4e91ddbe36983f2fa398c9afe98b8148b78cf9f91640b469493a4",
+   "source_artifact_id": "EV-03",
+   "covers_rules": [
+    "server_timezone"
+   ],
+   "exceptions": [
+    "现行条目回溯适用，只证明同形一致，不证明逐年公告一致"
+   ],
+   "signed_by": "数据维护方（主会话，D64）",
+   "signed_at_utc": "2026-12-01T21:17:40+00:00"
+  }
+ ],
+ "reclassifications": [
+  {
+   "date": "2018-02-01",
+   "from": "holiday",
+   "to": "gap",
+   "basis": "no_announcement",
+   "note": "星期四，不在任何已知假日；检索无果；疑似供价事故——与 2018-01-31 末根 14:00、2018-02-02 缺 12 根连成缺口带 [2018-01-31T15:00, 2018-02-02T12:00)；按裁决 A-3 改回有效缺口；列入 U15 质询"
+  },
+  {
+   "date": "2022-12-26",
+   "from": "gap",
+   "to": "announced_closure",
+   "announcement_ref": 0,
+   "closure_utc": [
+    "2022-12-23T22:00",
+    "2022-12-26T23:01"
+   ],
+   "note": "当年公告：XAUUSD 23.12 22:00 收盘 → 26.12 23:01 重开（GMT+0）；数据当日仅 23:00 一根，逐位一致"
+  },
+  {
+   "date": "2023-01-02",
+   "from": "gap",
+   "to": "announced_closure",
+   "announcement_ref": 0,
+   "closure_utc": [
+    "2022-12-30T22:00",
+    "2023-01-02T23:01"
+   ],
+   "note": "当年公告：XAUUSD 30.12 22:00 收盘 → 02.01.2023 23:01 重开（GMT+0）；2023 假日列表 New Year's Day=02/01/2023；数据当日仅 23:00 一根，逐位一致"
+  }
+ ],
+ "identity_attestation": {
+  "by": "数据维护方（主会话，D64）",
+  "at_utc": "2026-12-01T21:17:40+00:00",
+  "statement": "主会话核对研究库源 meta：其 server 字段属本签认件所对照的研究券商（同一券商公司；服务器名与账号不入库），symbol=XAUUSD、timeframe=H1，导出时刻 2026-10-28T21:02:35Z；'同一服务器/账户组'的同一性以该记录为据。"
+ },
+ "unverified": [
+  {
+   "items": "2017–2020 全部假日逐时公告、2021 春秋假日、2022 感恩节、2023 受难日的逐时钟点（当年公告未留存）",
+   "disposition": "保持数据推导口径（A-7：无法证实的保持未证实，不因模式吻合改判）"
+  },
+  {
+   "items": "2017-02-27→2017-05-04 时制过渡区（71 天逐日钟点集合、28 根多出 bar）",
+   "disposition": "A-4 保留原始观测与逐日签名附件，不另拟规则"
+  },
+  {
+   "items": "周日 00:00 UTC bar（2018-07-01→2021-08-15）；更早的周日段边界；周五收盘旧值 est=20（2017-12-01→2018-02-23）",
+   "disposition": "A-6 原时间戳保留观测；U15 向提供方索取历史服务器 UTC 偏移、换制规则、会话与交易日定义"
+  },
+  {
+   "items": "2017-04-14 耶稣受难日残段、2018-02-02 半日洞、孤立 micro_gap（2018-08-27、2018-09-03、2022-02-09、2019-03-10→13）",
+   "disposition": "保持有效缺口登记（A-3）"
+  },
+  {
+   "items": "2017-11-10、2017-11-17 两条提前收盘疑似成段门槛假阳性",
+   "disposition": "日历注记，不改 known_gaps（不影响缺口端点）"
+  }
+ ]
+}

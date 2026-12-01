@@ -1,0 +1,71 @@
+{
+ "schema": 1,
+ "symbol": "XAUUSD",
+ "timeframe": "H1",
+ "view": {
+  "content_sha256": "0ca3517a387a2520f72ea58e5b09ea17031cd1fb5196848fe777c0eefdfe78f2",
+  "rows": 39378,
+  "first_time": "2017-01-03T00:00:00",
+  "last_time": "2023-10-23T23:00:00",
+  "physical_window": {
+   "start": "2017-01-01T00:00:00",
+   "end": "2023-10-24T00:00:00"
+  },
+  "physical_first_bar": "2017-01-03T00:00:00",
+  "effective_h1_start": "2017-03-01",
+  "transition_start": "2017-02-27"
+ },
+ "artifacts": {
+  "calendar": "calendar/XAUUSD-H1.json",
+  "gaps": "gaps/known_gaps.json",
+  "folds": "folds/coverage.json",
+  "reconciliation": "gaps/reconciliation-attachment.json"
+ },
+ "gaps": {
+  "sha256": "8809d1d645225b180ef14083840f6cd044855aef497728cec53ecf04c6c99c8d",
+  "count": 62,
+  "artifact_sha256": "91c31f82e069f98379d2900cad29694f289c213648d4ebc1704b2bcebd566046"
+ },
+ "calendar": {
+  "sha256": "6ce0da81a68de2b1deb51edc2722b7fa0575152dea6725ed715638eaa91fb6d2",
+  "manual_confirmed_count": 9,
+  "signing_payload_sha256": "ca43131fe3a573d4b07ab987df8f2b5117cc6019ecefb9722f33918ce186da70",
+  "unsigned_draft": false
+ },
+ "folds": {
+  "sha256": "341742c18bd83d2ae07fa6abdacc5d0e1633004414cfa9d067d70ee95fa7934e",
+  "n_folds": 9,
+  "oos_years_calendar": 4.495551
+ },
+ "reconciliation": {
+  "sha256": "b3a947285ae0feda14a6a176120f2e8511a2768a56702f72761b8b569b9656ec"
+ },
+ "source_identity": {
+  "content_sha256": "923047ef463328ec054ac813b37d92562f0bb6503ccf284ff3ca9fea34cab013",
+  "content_sha256_source_key": "data_sha256",
+  "generation": null,
+  "updated_at_utc": "2026-10-28T21:02:57.766508+00:00",
+  "exported_at_utc": "2026-10-28T21:02:35.956811+00:00",
+  "meta_sha256": "be64d5fb58ecb841c5b6af502b7a2a139360d297c267b775924fa02a297984fb"
+ },
+ "constants": {
+  "view_start": "2017-01-01T00:00:00",
+  "view_end": "2023-10-24T00:00:00",
+  "expected_cutoff": "2025-10-24T00:00:00",
+  "train_months": 24,
+  "test_months": 6,
+  "engine_warmup_bars": 200
+ },
+ "tool": {
+  "modules": {
+   "scripts/research/b2_dev_view.py": "e83dfb6d3cf3a206e680340e5a04228ec94e3865",
+   "src/mt5quant/research/iterate/devview.py": "30db0990714b0e42a2fc70bd12a1b08b593261be",
+   "src/mt5quant/research/iterate/devview_calendar.py": "209f55cbbb142af6b0f32391eed3ec4a5104399c",
+   "src/mt5quant/research/iterate/devview_diff.py": "02d804c36e2cf4eabe4f9194ee1ad279d650e307",
+   "src/mt5quant/research/iterate/devview_folds.py": "92c971365cea3adaa756ba6e84c516d9b09c68a9",
+   "src/mt5quant/research/iterate/devview_freeze.py": "65eeac7fae46b2029a207b384d1451eeaaaccaac",
+   "src/mt5quant/research/iterate/devview_signing.py": "7425a5364c701a2b2616057b607f4e99f0ddf254"
+  }
+ },
+ "freeze_utc": "2026-12-01T23:17:15.343665+00:00"
+}
