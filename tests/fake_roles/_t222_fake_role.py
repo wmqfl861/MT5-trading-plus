@@ -5,7 +5,12 @@
 
 行为由环境变量给出（测试经 demo_run.ps1 传下来，角色键见下）：
 - T222_FAKE_STOP：停机文件的路径，出现就退出；
-- T222_FAKE_LIFETIME：最长寿命（秒，缺省 180）——测试没来得及收尾也不会留下进程；
+- T222_FAKE_OWNER_PID：主人进程（pytest）的 pid——它一死（不管怎么死的：正常收尾前被杀、
+  整个测试进程崩了都算），假角色在一个看文件的间隔（0.25 秒）里自己退。测试夹具给出它，
+  于是测试进行当中不再有任何按秒的自退（T239：CI #524 上假运行器在第二次启动的最终核对
+  之前到了按秒的寿命自己退出，启动被实现正确地判成失败——那条红是测试前提靠机器快慢）；
+- T222_FAKE_LIFETIME：最长寿命（秒，缺省 180）——只在没有主人可看的时候生效（手工直接跑
+  假角色时的兜底），免得收尾没跑到也留下进程；
 - T222_FAKE_STALL：这些角色不写心跳（一直起不来）；
 - T222_FAKE_DEGRADED：这些风控心跳不带本轮字段（等终端、断线降级那种）；
 - T222_FAKE_FOREIGN_PID：这些角色在心跳里写一个不属于启动器进程树的 pid（上一个实例那种）；
@@ -35,6 +40,7 @@ expected-<magic>.json（confirmed 的意图，magic 取自配置），对账成�
 
 角色键：运行器是 ``runner:<magic>``，风控是 ``risk``，对账是 ``reconcile``。
 """
+import ctypes
 import json
 import os
 import sys
@@ -108,6 +114,34 @@ def _role_is_bad(live, role_key):
     return False
 
 
+def _owner_gone(pid):
+    """主人进程（pytest）还在不在：打不开进程句柄就是没了；打开了等 0 毫秒还是 WAIT_TIMEOUT
+    （0x102）就是还在。和 tests/test_demo_run_ps1.py 的 _process_alive 是同一个问法。"""
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x00100000, False, pid)        # SYNCHRONIZE
+    if not handle:
+        return True
+    try:
+        return kernel.WaitForSingleObject(handle, 0) != 0x102  # WAIT_TIMEOUT：还在
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _done(stop, owner, deadline):
+    """这一拍该退了吗：停机文件出现；或者主人进程没了（夹具收尾之外 pytest 死掉也算——这取代了
+    按秒的寿命）；或者没有主人可看时到了寿命。"""
+    if stop and os.path.exists(stop):
+        return True
+    if deadline is not None and time.monotonic() >= deadline:
+        return True
+    return owner is not None and _owner_gone(owner)
+
+
 def run():
     role = ROLE_BY_SCRIPT[os.path.basename(sys.argv[0])]
     argv = sys.argv[1:]
@@ -134,12 +168,18 @@ def run():
     may_clean = wait_bad is None
     no_intent = role == "runner" and key in _flag("T222_FAKE_NO_INTENT")
     stop = os.environ.get("T222_FAKE_STOP", "")
+    owner = os.environ.get("T222_FAKE_OWNER_PID", "")
+    owner = int(owner) if owner.isdigit() else None
     plan = _go_bad_plan(key)
     trigger_file = os.environ.get("T222_FAKE_GO_BAD_FILE", "")
     trigger = trigger_file or os.path.join(live, "heartbeat-reconcile.json")
-    deadline = time.monotonic() + float(os.environ.get("T222_FAKE_LIFETIME", "180"))
+    # 按秒的寿命只在没有主人可看的时候生效（手工直接跑的兜底）：有主人时主人一死就退，测试
+    # 进行当中不再有按秒的自退——慢跑机上第一次启动的假角色可能在第二次启动的最终核对之前
+    # 到寿命自己退出，启动被实现正确地判成失败（CI #524 的时序假象，T239）
+    deadline = None if owner is not None else time.monotonic() + float(
+        os.environ.get("T222_FAKE_LIFETIME", "180"))
     last = None
-    while not (stop and os.path.exists(stop)) and time.monotonic() < deadline:
+    while not _done(stop, owner, deadline):
         if plan is not None and not plan["on"]:
             if plan["at"] is None and os.path.exists(trigger):
                 plan["at"] = time.monotonic()
