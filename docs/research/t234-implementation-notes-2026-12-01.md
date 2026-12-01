@@ -11,11 +11,11 @@
 | --- | --- | --- |
 | `scripts/research/t234/__init__.py` | （随目录入 git；与下表一起由 manifest 记账） | 模块总览 |
 | `scripts/research/t234/calendar.py` | `b20e98f09c7ab2876ae14a37ec3693dafddf0d135ebb3afd1946ad38869dd054` | §2.4 日历与时槽、§4.4 固定几何、§4.6 稀疏档 |
-| `scripts/research/t234/generator.py` | `185970d996e1d4553ff95d55e898cd3380fcab89dc984b59edefb88ef21fc0d3` | §2.4 种子/链、§2.1 两模式、§2.5 情景表、§3.3 A-2 |
+| `scripts/research/t234/generator.py` | `0de9e3be6036b300fac5a2b6781d310fa22ae9c95d738c5e55dc2a2aac4c8ea3` | §2.4 种子/链、§2.1 两模式、§2.5 情景表、§3.3 A-2 |
 | `scripts/research/t234/matcher.py` | `9e00c986c008fa62bc1cf1de74206642d247f7e38615243ba0162dcc5164f299` | §2.3 R0 与跨月主口径、§4.3 错档断言 |
-| `scripts/research/t234/stats.py` | `c1c5c34088c0e33b85dc1bea4e0a55e109c2278a112392e0e122c16242995256` | §3.2 翻号、§3.4 Holm、§2.2 DE |
-| `scripts/research/t234/gates.py` | `c6cf77b387953e6e8893d229a086e88fe0a76e9fd98bad9958569868e6fdc3d9` | §4.1 两段门、§4.2 检出门、§4.7 记账 |
-| `scripts/research/t234/runner.py` | `23fafce5619f7d9c1d77bb061cf0c33191953465f806a4e1fbd55a24b3c2cad4` | §5.2–5.4 分片/续算/合并/manifest/计时 |
+| `scripts/research/t234/stats.py` | `9a0ffde482ac7eb6ed3b1a4147f668b97422d3ba3b5681514fef20a43b975bf6` | §3.2 翻号、§3.4 Holm、§2.2 DE |
+| `scripts/research/t234/gates.py` | `124ab51bccdebba32931feba7a006c463452e9f663110dc71b155834249c528a` | §4.1 两段门、§4.2 检出门、§4.7 记账 |
+| `scripts/research/t234/runner.py` | `f7d81e8fc1958f65a467f9651971418e7af818aa1b50687437329a4c4004ffbc` | §5.2–5.4 分片/续算/合并/manifest/计时 |
 
 - **哈希表维护规则（评审 F1 后补）**：本表哈希由一次性脚本从当前 HEAD 字节重算写回（六模块逐个 `sha256`）；**每次改码提交后必须重跑这一步再更新本文档**，防止表过期（d6f3de9 改 generator.py 未刷新本表的教训）；评审修正全部落完后的最终值见本文末"F1 收尾刷新"节。
 - 依赖：标准库 + numpy（PCG64/leggauss）+ pandas（prob_mode 宿主与 manifest 软件版本）；`stats.py` 以文件路径只读装载 `src/mt5quant/validation/prob_mode.py` 复用 `holm()`（该模块只 import numpy/pandas——读码核实），源码 SHA-256 = `6080b223de7e34ba1262187680fcff057a425715369a70ff4af6069fc40ddf96`。
@@ -431,17 +431,17 @@
 没有启动 73 条件矩阵；没有读任何真实行情；没有联网、没有 `pip install`、没有 `import MetaTrader5`；没有改 `src/`、`scripts/bt.py`、`config/`、手册、蓝图或 STATUS。评审签字栏（Spec／Quality 两栏）留给独立代码评审人。
 
 
-## 9. F1 收尾刷新（评审修正全部落完后的最终哈希）
+## 9. F1 收尾刷新（审核①裁决修正全部落完后的最终哈希）
 
-评审 F1–F5 与建议项 S1–S7 全部落完后的最终 HEAD 哈希（脚本重算写回；§1 表已同步为本值）：
+审核①裁决的 8 项修正（修1–修8）与两则裁决落实（C1 结局先行、C2 认领报告）全部提交后，按本节"哈希表维护规则"从当前 HEAD 重算的最终哈希（§1 表已同步为本值）：
 
 | 文件 | SHA-256（最终） |
 | --- | --- |
 | `scripts/research/t234/calendar.py` | `b20e98f09c7ab2876ae14a37ec3693dafddf0d135ebb3afd1946ad38869dd054` |
-| `scripts/research/t234/generator.py` | `185970d996e1d4553ff95d55e898cd3380fcab89dc984b59edefb88ef21fc0d3` |
+| `scripts/research/t234/generator.py` | `0de9e3be6036b300fac5a2b6781d310fa22ae9c95d738c5e55dc2a2aac4c8ea3` |
 | `scripts/research/t234/matcher.py` | `9e00c986c008fa62bc1cf1de74206642d247f7e38615243ba0162dcc5164f299` |
-| `scripts/research/t234/stats.py` | `c1c5c34088c0e33b85dc1bea4e0a55e109c2278a112392e0e122c16242995256` |
-| `scripts/research/t234/gates.py` | `c6cf77b387953e6e8893d229a086e88fe0a76e9fd98bad9958569868e6fdc3d9` |
-| `scripts/research/t234/runner.py` | `23fafce5619f7d9c1d77bb061cf0c33191953465f806a4e1fbd55a24b3c2cad4` |
+| `scripts/research/t234/stats.py` | `9a0ffde482ac7eb6ed3b1a4147f668b97422d3ba3b5681514fef20a43b975bf6` |
+| `scripts/research/t234/gates.py` | `124ab51bccdebba32931feba7a006c463452e9f663110dc71b155834249c528a` |
+| `scripts/research/t234/runner.py` | `f7d81e8fc1958f65a467f9651971418e7af818aa1b50687437329a4c4004ffbc` |
 
-对应的修正提交链：F1 `f56ec8e` → F2 `66a17c4` → F3 `e9187f2` → F4 `b1ad1a3` → F5 `edc0fb6` → S1–S7 `7761e4b` → 本刷新。
+修正提交链：修1 `9f314b5` → 修2 `f0e9b23` → 修3 `57966df` → 修4 `d0d9580` → 修5 `42bbe14` → 修7 `53ad7f5` → 修8 `6abafb3` → 裁决一 C1 `a6bd6d2` → 裁决二 C2 `d28af76` → 签件 v2 `0e62d5f` → 本刷新。方案 v4 的 Git 原始字节哈希 = `5fce6fad39b06f037a8703f0c6c6f14851b1103c01fc30f72d222073cc319f44`（manifest/签件统一口径，审核①裁决第 7 项）；本次实际改动的模块：['generator', 'stats', 'gates', 'runner']。
