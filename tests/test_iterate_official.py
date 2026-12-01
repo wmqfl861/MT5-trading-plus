@@ -44,7 +44,7 @@ def test_round_must_be_registered_and_open(tmp_path):
     with pytest.raises(OfficialLedgerError):
         OfficialTrialLedger(str(path), round_id=ROUND)
     open_round(path)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         assert ad.budget() == 8 and ad.used() == 0 and ad.round_id == ROUND
     with Ledger(str(path)) as led:
         led.record_round_close(ROUND)
@@ -59,7 +59,7 @@ def test_round_must_be_registered_and_open(tmp_path):
 def test_reserve_goes_through_official_ledger_and_budget_comes_from_round(tmp_path):
     path = tmp_path / "ledger.sqlite"
     open_round(path, budget=8)
-    with OfficialTrialLedger(str(path), round_id=ROUND, actor="b2-test") as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, actor="b2-test", sandbox=True) as ad:
         first = ad.reserve("key-1", identity_digest="d1")
         assert first["stage"] == "started" and first["actor"] == "b2-test"
         assert ad.reserve("key-1")["reservation_id"] == first["reservation_id"]   # 幂等
@@ -77,7 +77,7 @@ def test_reserve_goes_through_official_ledger_and_budget_comes_from_round(tmp_pa
 def test_stage_machine_is_the_official_one(tmp_path):
     path = tmp_path / "ledger.sqlite"
     open_round(path)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         rid = ad.reserve("k")["reservation_id"]
         assert ad.advance(rid, "reached_primary")["stage"] == "reached_primary"
         with pytest.raises(ValueError):
@@ -97,7 +97,7 @@ def test_stage_machine_is_the_official_one(tmp_path):
 def test_runs_and_gates_are_recorded_with_round_and_backstop(tmp_path):
     path = tmp_path / "ledger.sqlite"
     open_round(path, budget=1)
-    with OfficialTrialLedger(str(path), round_id=ROUND, actor="b2-test") as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, actor="b2-test", sandbox=True) as ad:
         rid = ad.reserve("k1")["reservation_id"]
         run_id = ad.record_run(**run_kw(1))
         ad.record_gate(run_id, "B2.g0", True, {"probes": 100})
@@ -133,8 +133,8 @@ def test_holdout_claim_is_atomic_across_connections_and_counts_once(tmp_path):
     path = tmp_path / "ledger.sqlite"
     open_round(path)
     root = _store(tmp_path)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as a, \
-            OfficialTrialLedger(str(path), round_id=ROUND) as b:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as a, \
+            OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as b:
         assert a.claims() == []                                  # 还没建表也算没有领取
         claim = a.claim_holdout(root, "XAUUSD", "H1", purpose="two-year review", **CUSTODY)
         assert claim.status == "claimed" and claim.ledger == "official-sqlite"
@@ -162,7 +162,7 @@ def test_holdout_claim_is_atomic_across_connections_and_counts_once(tmp_path):
         with pytest.raises(ValueError):                           # 评审 TS2 之外的基本校验：没有保管方
             a.claim_holdout(root, "XAUUSD", "H1", purpose="p", frozen_ref="f", custodian="")
     # 重开（跨进程/跨轮的形态）：仍然拒绝；不占用 G5 的 lockbox_uses；哈希链完好
-    with OfficialTrialLedger(str(path), round_id=ROUND) as again:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as again:
         assert [c.status for c in again.claims(claim.identity)] == ["failed"]
         with pytest.raises(HoldoutAlreadyClaimedError):
             again.claim_holdout(root, "XAUUSD", "H1", purpose="later round", **CUSTODY)
@@ -189,7 +189,7 @@ def test_primary_n_code_fingerprint_and_stored_payload(tmp_path):
         for i in (1, 2):
             led.record_run(**{**run_kw(i), "card_id": f"C-OTHER-{i}", "round_id": "R-OTHER",
                              "round_trial_budget": None})
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         # T242：返回值带谱系声明与并集交集（本轮外起点 = 跨轮 ∪ 延续谱系轮外）
         assert ad.primary_n_outside_round() == {
             "n": 2, "project_n_dedup_rounds": 2, "lineage_n_dedup": 0,
@@ -255,7 +255,7 @@ def test_runner_refuses_ledger_whose_budget_is_not_the_preregistered_one(tmp_pat
     open_round(path, budget=20)
     from mt5quant.research.iterate import round1 as proto
     cards = {s: (f"C-{s}", 1) for s in proto.EVALUABLE_SLOTS}
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         # T242：谱系声明先按冻结规格核（与 check_frozen_spec 同一位点），
         # 声明合法后才轮到预算检查——拒绝同样发生在任何占位之前
         with pytest.raises(runner.ProtocolError, match="预算"):
@@ -293,7 +293,7 @@ def test_holdout_read_via_official_ledger_claim(tmp_path):
     open_round(path)
     identity = data.holdout_identity("XAUUSD", "H1")
     content = data.series_identity(root, "XAUUSD", "H1")["export_sha256"]
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         claim = ad.claim_holdout(root, "XAUUSD", "H1", purpose="custodian review",
                                  frozen_ref="card:v", custodian="custodian")
         assert claim.identity == identity and claim.content_sha256 == content   # 都由库算（TS5）

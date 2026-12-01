@@ -156,7 +156,7 @@ def test_primary_n_outside_round_union_on_official_adapter(tmp_path):
         record(led, run_n=2, card_id="H005-v1")                  # H005 轮外
         record(led, run_n=1, card_id="H005-v2")                  # 同身份重复行
         record(led, run_n=3, card_id="H999-v1")                  # 其余历史（不计）
-    with OfficialTrialLedger(str(path), round_id="R-B2") as ad:
+    with OfficialTrialLedger(str(path), round_id="R-B2", sandbox=True) as ad:
         out = ad.primary_n_outside_round(["H002", "H005"])
     assert out["project_n_dedup_rounds"] == 1          # R0 的 X（本轮 R-B2 无行）
     assert out["lineage_n_dedup"] == 2                 # H002+H005 轮外（重复行去重）
@@ -373,7 +373,7 @@ def test_b2_and_bt_v3_same_composition_and_dual_n(tmp_path, monkeypatch):
         assert comp["n"] == comp["project_n_dedup_rounds"] + comp["lineage_n_dedup"]
         assert comp["pre_round_other_n_dedup"] == 1      # H999（只报告）
         assert comp["lineage_rounds_intersection"] == 0  # 评审建议④：前提——无跨集身份
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         out = ad.primary_n_outside_round(["H002", "H005"])
         assert out["continues_families"] == comp["continues_families"]
         assert out["project_n_dedup_rounds"] == comp["project_n_dedup_rounds"]
@@ -401,7 +401,7 @@ def test_b2_and_bt_v3_same_composition_and_dual_n(tmp_path, monkeypatch):
     assert d["n_trials_disclosure"] == pe["n_trials_disclosure"]
     assert d["formal_primary_n_outside_round"] == comp["n"]
     # 重放：同一条命令重算核对（组成、两列 N、两列 DSR 逐项相同）
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         replay = runner.run_round1(
             data_root=root, ledger=ad, sessions_path=SESSIONS,
             out_path=None, log=lambda *_: None, git=GIT, rehearse_all=True,
@@ -443,11 +443,11 @@ def test_resume_replay_share_composition_and_two_n_columns(
               git=GIT, rehearse_all=True, card_map=CARD_MAP,
               continues_families=("H002", "H005"), **REH)
     monkeypatch.setattr(OfficialTrialLedger, "record_gate", crash_gate)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         with pytest.raises(RuntimeError, match="crash before gate"):
             runner.run_round1(ledger=ad, **kw)
     monkeypatch.setattr(OfficialTrialLedger, "record_gate", real_gate)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         resumed = runner.run_round1(ledger=ad, **kw)
         replay = runner.run_round1(ledger=ad, **kw)
     pe_r, pe_p = replay["prior_exposure"], resumed["prior_exposure"]

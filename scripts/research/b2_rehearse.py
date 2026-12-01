@@ -315,7 +315,7 @@ def stage_resume_gates(sb: Path, probes: int, log: dict) -> dict:
         return real_gate(self, run_id, gate, passed, details)
     OfficialTrialLedger.record_gate = crash_second_gate
     try:
-        with OfficialTrialLedger(str(sb / "official-gates.sqlite"), round_id=ROUND_GATES) as ad:
+        with OfficialTrialLedger(str(sb / "official-gates.sqlite"), round_id=ROUND_GATES, sandbox=True) as ad:
             try:
                 R.run_round1(data_root=str(sb / "store"), ledger=ad, sessions_path=str(R.SESSIONS_PATH),
                              log=lambda *_: None, git=_git_hash(), card_map={k: tuple(v) for k, v in _cards(sb).items()},
@@ -545,7 +545,7 @@ def stage_holdout_gate(sb: Path, log: dict) -> dict:
 def _gate_official(sb: Path, suffix: str = ""):
     from mt5quant.research.iterate.official import OfficialTrialLedger
     _open_round(sb / f"gate-official{suffix}.sqlite", "GATE")
-    return OfficialTrialLedger(str(sb / f"gate-official{suffix}.sqlite"), round_id="GATE")
+    return OfficialTrialLedger(str(sb / f"gate-official{suffix}.sqlite"), round_id="GATE", sandbox=True)
 
 
 def pd_min(seg):
