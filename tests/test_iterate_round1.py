@@ -80,8 +80,8 @@ def _assert_mechanically_complete(summary: dict, *, used: int = 7) -> None:
         assert out["oos"]["return_convention"].startswith("b2_fixed_lot")
         assert out["oos_g3"]["return_convention"].startswith("g3") and out["oos_g3"]["bars"] == out["oos"]["bars"]
         d = out["diagnostic"]
-        assert d["dsr_series_convention"].startswith("g3") and d["n_trials"] == 74 + used
-        assert d["n_trials_conservative"] == 296 + used and d["formal_primary_n_outside_round"] == 0
+        assert d["dsr_series_convention"].startswith("g3") and d["n_trials_disclosure"] == 74 + used
+        assert d["n_trials_judgment"] == 296 + used and d["formal_primary_n_outside_round"] == 0
         assert d["dev_standard"]["series"] == "oos_series" and d["dev_standard_g3"]["series"] == "oos_series_g3"
         assert set(out["folds"][0]) >= {"segments", "post_gap_segments", "gaps_in_window", "trades_open_in_test"}
         assert out["segments_total"] == out["n_folds"]                 # 没有缺口 → 每折一段
@@ -102,12 +102,13 @@ def _assert_mechanically_complete(summary: dict, *, used: int = 7) -> None:
     assert summary["data"]["synthetic"] is True and summary["data"]["known_gaps"] == []
     assert summary["reconciliation_with_formal_g3"]["applicable"] is True
     pe = summary["prior_exposure"]
-    assert pe["n_increment"] == 74 and pe["n_increment_conservative"] == 296 and pe["not_stacked"] is True
+    assert pe["n_increment_disclosure"] == 74 and pe["n_increment_judgment"] == 296 and pe["not_stacked"] is True
     assert pe["formal_primary_n_outside_round"]["n"] == 0 and pe["this_round_non_voided"] == used
-    assert pe["n_trials_for_dsr"] == 74 + used and pe["n_trials_for_dsr_conservative"] == 296 + used
-    assert pe["n_eff"] == max(2, 74 + used) and pe["n_eff_conservative"] == max(2, 296 + used)
-    assert summary["multiple_testing"]["n_trials"] == 74 + used
-    assert summary["multiple_testing_conservative_n"]["n_trials"] == 296 + used
+    # codex B-3：判定列 N_j = 并集+296+u（multiple_testing=判定）、披露列 N_d = 并集+74+u
+    assert pe["n_trials_disclosure"] == 74 + used and pe["n_trials_judgment"] == 296 + used
+    assert pe["n_eff_disclosure"] == max(2, 74 + used) and pe["n_eff_judgment"] == max(2, 296 + used)
+    assert summary["multiple_testing"]["n_trials"] == 296 + used
+    assert summary["multiple_testing_disclosure"]["n_trials"] == 74 + used
     for state in ("trend_long", "trend_short", "range", "flat"):
         assert state in summary["slots"]["route_er035"]["state_profile"]["occupancy"]
     assert summary["decision"]["sealed_routing_spec"] in (None, "route_er035", "route_er050")
@@ -627,8 +628,8 @@ def test_replay_mismatch_is_refused(tmp_path, monkeypatch):
 
 
 def _diag(snapshot: dict) -> dict:
-    return {k: (v["diagnostic"]["dsr_v0"]["probability"], v["diagnostic"]["n_trials"],
-                v["diagnostic"]["n_trials_conservative"]) for k, v in snapshot["slots"].items()}
+    return {k: (v["diagnostic"]["dsr_v0_judgment"]["probability"], v["diagnostic"]["n_trials_judgment"],
+                v["diagnostic"]["n_trials_disclosure"]) for k, v in snapshot["slots"].items()}
 
 
 def test_tr2_n_and_dsr_are_identical_across_clean_run_replay_and_resume(tmp_path, monkeypatch):
@@ -642,7 +643,7 @@ def test_tr2_n_and_dsr_are_identical_across_clean_run_replay_and_resume(tmp_path
         kw = dict(data_root=root, ledger=ad, sessions_path=SESSIONS, log=lambda *_: None, git=GIT,
                   card_map=CARD_MAP, **REH)
         clean = runner.run_round1(**kw)
-        assert clean["prior_exposure"]["n_trials_for_dsr"] == 74 + 6 and clean["prior_exposure"]["n_trials_for_dsr_conservative"] == 296 + 6
+        assert clean["prior_exposure"]["n_trials_disclosure"] == 74 + 6 and clean["prior_exposure"]["n_trials_judgment"] == 296 + 6
         outside = clean["prior_exposure"]["formal_primary_n_outside_round"]
         assert outside["n"] == 0 and outside["project_n_dedup_rounds"] == 0   # 起点不含本轮自己的 run
         assert clean["prior_exposure"]["this_round_dedup_runs_at_start"] == 0   # 干净跑开始时本轮还没有 run
@@ -652,18 +653,18 @@ def test_tr2_n_and_dsr_are_identical_across_clean_run_replay_and_resume(tmp_path
         strip = lambda d: {k: v for k, v in d.items() if k != "this_round_dedup_runs_at_start"}  # noqa: E731
         assert strip(replay["prior_exposure"]) == strip(clean["prior_exposure"])
         assert _diag(replay) == _diag(clean) and replay["multiple_testing"] == clean["multiple_testing"]
-        assert replay["multiple_testing_conservative_n"] == clean["multiple_testing_conservative_n"]
+        assert replay["multiple_testing_disclosure"] == clean["multiple_testing_disclosure"]
         for sid, card in ((s, CARD_MAP[s][0]) for s in clean["slots"]):
             stored = ad.stored_diag(card)
-            assert stored["n_trials"] == 80 and stored["n_trials_conservative"] == 302
-            assert stored["dsr_v0"] == clean["slots"][sid]["diagnostic"]["dsr_v0"]
+            assert stored["n_trials_disclosure"] == 80 and stored["n_trials_judgment"] == 302
+            assert stored["dsr_v0_judgment"] == clean["slots"][sid]["diagnostic"]["dsr_v0_judgment"]
             assert ad.gates_of(ad.run_id_of(card)).keys() == {"B2.g0", "B2.dev_segment", DIAG_GATE}
     # 影子台账同理
     shadow = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"), round_id=ROUND, max_trials=8)
     s1 = runner.run_round1(data_root=root, ledger=shadow, sessions_path=SESSIONS, log=lambda *_: None, git=GIT, **REH)
     s2 = runner.run_round1(data_root=root, ledger=shadow, sessions_path=SESSIONS, log=lambda *_: None, git=GIT, **REH)
     assert s1["prior_exposure"] == s2["prior_exposure"] and _diag(s1) == _diag(s2)
-    assert shadow.stored_diag(s1["slots"]["no_route"]["payload"]["trial_key"])["n_trials"] == 80
+    assert shadow.stored_diag(s1["slots"]["no_route"]["payload"]["trial_key"])["n_trials_disclosure"] == 80
 
 
 def test_tr2_replay_refuses_when_the_formal_n_changed_underneath(tmp_path, monkeypatch):
@@ -675,7 +676,7 @@ def test_tr2_replay_refuses_when_the_formal_n_changed_underneath(tmp_path, monke
     with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
         clean = runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS, log=lambda *_: None,
                                   git=GIT, card_map=CARD_MAP, **REH)
-        assert clean["prior_exposure"]["n_trials_for_dsr"] == 80
+        assert clean["prior_exposure"]["n_trials_disclosure"] == 80
     with Ledger(str(path)) as led:                                          # 另一轮落了一条研究 run
         led.record_round_open(round_id="R-LATER", candidates=["C"], trial_budget=8, lockbox_uses_max=1,
                               dsr_trial_scope="rounds_lineage", advance_rule="x", close_rule="x",
@@ -702,7 +703,7 @@ def test_tr2_diag_mismatch_is_refused_even_when_payload_matches(tmp_path, monkey
     rows = [json.loads(json.dumps(r)) for r in ledger.rows()]
     for r in rows:                                                          # 把存下来的 DSR 改掉，再重算链
         if r["kind"] == "trial_diag":
-            r["dsr_v0"]["probability"] = 0.99
+            r["dsr_v0_judgment"]["probability"] = 0.99
     path = tmp_path / "shadow.jsonl"
     rewritten = []
     prev = ""
@@ -859,13 +860,13 @@ def test_dsr_diagnostics_use_the_g3_series_not_the_b2_series(tmp_path, monkeypat
             assert np.array_equal(arr, g3)                       # 传进 DSR 的正是 G3 口径
             assert not np.array_equal(arr, b2)
         d = summary["slots"][sid]["diagnostic"]
-        assert d["dsr_v0"] == real_dsr(g3, n_trials=summary["prior_exposure"]["n_trials_for_dsr"], cfg=cfg)
-        assert d["dsr_v0_conservative_n"] == real_dsr(
-            g3, n_trials=summary["prior_exposure"]["n_trials_for_dsr_conservative"], cfg=cfg)
+        assert d["dsr_v0_judgment"] == real_dsr(g3, n_trials=summary["prior_exposure"]["n_trials_judgment"], cfg=cfg)
+        assert d["dsr_v0_disclosure"] == real_dsr(
+            g3, n_trials=summary["prior_exposure"]["n_trials_disclosure"], cfg=cfg)
     series_g3 = {k: v["oos_series_g3"]["ret"].to_numpy() for k, v in captured.items()}
-    assert summary["multiple_testing"] == multiple_testing(series_g3, n_trials=summary["prior_exposure"]["n_trials_for_dsr"])
-    assert summary["multiple_testing_conservative_n"] == multiple_testing(
-        series_g3, n_trials=summary["prior_exposure"]["n_trials_for_dsr_conservative"])
+    assert summary["multiple_testing"] == multiple_testing(series_g3, n_trials=summary["prior_exposure"]["n_trials_judgment"])
+    assert summary["multiple_testing_disclosure"] == multiple_testing(
+        series_g3, n_trials=summary["prior_exposure"]["n_trials_disclosure"])
 
 
 def test_pure_long_requires_actual_trades_and_buy_hold_identity_follows_its_exits(tmp_path, monkeypatch):

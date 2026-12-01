@@ -225,21 +225,22 @@ class OfficialTrialLedger:
         （T242/裁决点 5：continues_family 接受旧单串或谱系列表，如组合候选的
         ["H002","H005"]；两族/轮内轮外的跨族与跨集重复身份都只计一次）。同一条命令
         干净跑、续跑、重放读到的起点相同；本轮的非 voided 占位由调用方另加。
-        键口径与 Ledger._dedup_keys / primary_test_n 完全一致（只读，不改正式台账）；
-        lineage ∩ rounds 的身份数随返回值列出（lineage_rounds_intersection），
-        集合为空时与旧"两成分相加"逐位相同。"""
+        T242/codex B-3：组成走 Ledger.primary_composition 这**唯一实现**（与
+        primary_test_n / bt._v3_n_composition 共用），本快照交集为 0 也不允许
+        回到相加实现。键口径只读，不改正式台账。"""
         led = self._ledger
-        keys = led.lineage_rounds_key_sets(
-            continues_family, exclude_round=self.round_id)
+        comp = led.primary_composition(continues_family,
+                                       exclude_round=self.round_id)
         own = int(led.round_n_dedup(self.round_id))
-        return {"n": len(keys["union"]),
-                "project_n_dedup_rounds": len(keys["rounds"]),
-                "lineage_n_dedup": len(keys["lineage"]),
-                "lineage_rounds_intersection": len(keys["intersection"]),
-                "continues_families": list(keys["continues_families"]),
+        return {"n": comp["n"],
+                "project_n_dedup_rounds": comp["project_n_dedup_rounds"],
+                "lineage_n_dedup": comp["lineage_n_dedup"],
+                "lineage_rounds_intersection": comp["lineage_rounds_intersection"],
+                "continues_families": comp["continues_families"],
                 "this_round_dedup_runs": own,
                 "note": "起点 = 跨轮（不含本轮）∪ 延续谱系轮外的八元键并集"
-                        "（跨族/跨集重复只计一次，T242）；本轮非 voided 占位由编排器另加"}
+                        "（跨族/跨集重复只计一次；codex B-3 唯一组成实现）；"
+                        "本轮非 voided 占位由编排器另加"}
 
     # ---- 关卡与诊断（续跑补齐，评审 / 裁决六 A 节） ----
     def run_id_of(self, card_id: str) -> int | None:

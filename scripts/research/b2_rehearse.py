@@ -154,8 +154,9 @@ def _expect(log: dict, **checks) -> bool:
 
 
 def _diag_fingerprint(summary: dict) -> dict:
-    return {k: (v["diagnostic"]["dsr_v0"], v["diagnostic"]["dsr_v0_conservative_n"],
-                v["diagnostic"]["n_trials"], v["diagnostic"]["n_trials_conservative"])
+    # T242/codex B-3：两列 N 改名（判定列 N_j=296 增量、披露列 N_d=74 增量）
+    return {k: (v["diagnostic"]["dsr_v0_judgment"], v["diagnostic"]["dsr_v0_disclosure"],
+                v["diagnostic"]["n_trials_judgment"], v["diagnostic"]["n_trials_disclosure"])
             for k, v in summary["slots"].items()}
 
 
@@ -180,7 +181,7 @@ def stage_continue_shadow(sb: Path, probes: int, log: dict) -> dict:
                  no_holdout_claim=log["holdout_claims"] == 0,
                  folds_9=all(v.get("n_folds") == 9 for v in s.get("slots", {}).values()),
                  diag_rows=kinds.count("trial_diag") == 7,
-                 n_main_81=s.get("prior_exposure", {}).get("n_trials_for_dsr") == 81)
+                 n_disclosure_81=s.get("prior_exposure", {}).get("n_trials_disclosure") == 81)
     return {"rc": 0 if ok else 1, "seconds": round(res["elapsed"], 3)}
 
 
@@ -282,8 +283,8 @@ def stage_resume_replay(sb: Path, probes: int, log: dict) -> dict:
     strip = lambda d: {k: v for k, v in d.items() if k != "this_round_dedup_runs_at_start"}  # noqa: E731
     log["replayed_slots"] = led.get("replayed_slots")
     log["resumed_slots"] = led.get("resumed_slots")
-    log["n_first"] = first.get("prior_exposure", {}).get("n_trials_for_dsr")
-    log["n_replay"] = s.get("prior_exposure", {}).get("n_trials_for_dsr")
+    log["n_first"] = first.get("prior_exposure", {}).get("n_trials_disclosure")
+    log["n_replay"] = s.get("prior_exposure", {}).get("n_trials_disclosure")
     ok = _expect(log, rc0=res["rc"] == 0, used_still_6=led.get("used") == 6,
                  six_replayed=len(led.get("replayed_slots") or []) == 6,
                  nothing_resumed=not led.get("resumed_slots"),
@@ -292,8 +293,8 @@ def stage_resume_replay(sb: Path, probes: int, log: dict) -> dict:
                  gates_still_18=after["gates"] == before["gates"] == 18,
                  sealed_again=s.get("decision", {}).get("sealed_routing_spec") == "route_er035",
                  prior_exposure_identical=strip(s.get("prior_exposure", {})) == strip(first.get("prior_exposure", {})),
-                 n_identical=led.get("used") == 6 and s.get("prior_exposure", {}).get("n_trials_for_dsr")
-                 == first.get("prior_exposure", {}).get("n_trials_for_dsr") == 80,
+                 n_identical=led.get("used") == 6 and s.get("prior_exposure", {}).get("n_trials_disclosure")
+                 == first.get("prior_exposure", {}).get("n_trials_disclosure") == 80,
                  dsr_identical=_diag_fingerprint(s) == _diag_fingerprint(first))
     return {"rc": 0 if ok else 1, "seconds": round(res["elapsed"], 3)}
 
