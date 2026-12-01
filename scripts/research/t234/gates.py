@@ -301,13 +301,15 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
     CP 端点；结构（m_nz < m_min）与容量原因分列、可同时留痕、算不可用率取
     并集；两段升级按预写规则（首段 → 追加一次 → 终局）。
 
-    **全域签出顺序（审核①二轮第 1 项）**：先核阶段与完整 rep 键集，再判
-    统计终局——`rep_keys` 给出时，合法完整集只有首段预定的 `0…stage1_n−1`
-    与追加后的 `0…2·stage1_n−1` 两种；越界、缺键、重复或不一致（如 1,001
-    个键、首段 pass 却有 1,000 键）先拦截为 `INCOMPLETE`（附
-    `completion_reason`），**不做任何统计终局判定**——不完整的 1 个误报
-    rep 不得提前 `FAIL_point`（补齐后 `1/500` 应通过）。无 `rep_keys` 时
-    按 rep 数量核（只认 `stage1_n` 与 `2·stage1_n` 两个完整数）。
+    **全域签出顺序（审核①二轮第 1 项 + 评审 F7）**：先核阶段与完整 rep
+    键集，再判统计终局——`rep_keys` 给出时，合法完整集只有首段预定的
+    `0…stage1_n−1` 与追加后的 `0…2·stage1_n−1` 两种；越界、缺键、重复、
+    **与传入 records 的键集不一致**（如 500 条 records 声明 1,000 键——
+    声称的数据未提供），或升级史不一致（首段 pass 却有 1,000 键）先拦截
+    为 `INCOMPLETE`（附 `completion_reason`），**不做任何统计终局判定**
+    ——不完整的 1 个误报 rep 不得提前 `FAIL_point`（补齐后 `1/500` 应
+    通过）。无 `rep_keys` 时按 rep 数量核（只认 `stage1_n` 与
+    `2·stage1_n` 两个完整数）。
 
     reps 元素：{"rejected": bool, "m_nz": int, "capacity_insufficient": bool}；
     可带显式 "not_testable_struct"——**族级可检性**由 runner 按审核①裁决第 2 项
@@ -348,6 +350,11 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
         keys = sorted(int(k) for k in rep_keys)
         if len(keys) != len(set(rep_keys)):
             completion_reason = "duplicate_rep_keys"
+        elif len(rep_keys) != len(reps):
+            # F7（评审第三轮）：rep_keys 与传入 records 的键集一致性——
+            # 声称的数据未提供（如 500 条 records 声明 1,000 键）先拦截，
+            # 不做任何统计终局
+            completion_reason = "rep_keys_mismatch_records"
         elif keys == list(range(stage1_n)):
             pass  # 完整首段
         elif keys == list(range(stage1_n * 2)):

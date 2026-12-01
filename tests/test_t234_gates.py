@@ -365,11 +365,30 @@ def test_full_stage2_keys_require_extend_history():
     rep = t234gates.false_positive_report(reps, m_min=5, rep_keys=list(range(1000)))
     assert rep["verdict"] == "INCOMPLETE"
     assert rep["completion_reason"] == "stage1_pass_with_full_stage2_keys"
-    # 首段落追加区（12）→ 1,000 键合法 → 终局
-    reps[220:280] = [_neg_rep(i < 12, 6) for i in range(280)]
+    # 首段落追加区（12）→ 1,000 键合法 → 终局（切片须覆盖全部 280 个可检 rep）
+    reps[220:500] = [_neg_rep(i < 12, 6) for i in range(280)]
     rep2 = t234gates.false_positive_report(reps, m_min=5, rep_keys=list(range(1000)))
     assert rep2["verdict"] == "PASS"  # 终局 12 ≤ 28、可用率阻签另计
     assert rep2["stage"] == 2
+
+
+def test_rep_keys_mismatch_records_intercepted():
+    """F7（评审第三轮）：rep_keys 与传入 records 的键集一致性——500 条
+    records 声明 1,000 键（键集自查可过、首段 pass）→ 先拦截
+    INCOMPLETE（completion_reason = rep_keys_mismatch_records），
+    反向（1,000 条 records 声明 500 键）同样拦截。"""
+    # 评审探针场景：500 条 records + range(1,000) 键 → 原实现 verdict=PASS
+    reps = [_neg_rep(False, 6) for _ in range(500)]
+    rep = t234gates.false_positive_report(reps, m_min=5,
+                                          rep_keys=list(range(1000)))
+    assert rep["verdict"] == "INCOMPLETE"
+    assert rep["completion_reason"] == "rep_keys_mismatch_records"
+    # 反向：1,000 条 records 声明 500 键
+    reps2 = [_neg_rep(i < 1, 6) for i in range(1000)]
+    rep2 = t234gates.false_positive_report(reps2, m_min=5,
+                                           rep_keys=list(range(500)))
+    assert rep2["verdict"] == "INCOMPLETE"
+    assert rep2["completion_reason"] == "rep_keys_mismatch_records"
 
 
 # ---------------------------------------------------------- D2 必验后果

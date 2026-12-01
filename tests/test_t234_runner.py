@@ -140,6 +140,21 @@ def test_positive_reps_entry_rejects_bad_input():
     assert raised  # 缺 h1
 
 
+def test_positive_reps_uses_family_rejection_not_raw():
+    """S8（评审第三轮）：h1_rejected 必须取族级 family.rejected_ids，而非
+    逐条未校正的 records[i]["rejected"]——手工构造判别用例：raw
+    rejected=True 而 family.rejected_ids 不含 h1 → h1_rejected 必须为
+    False（变异 NM9"入口改用逐条 rejected"会被此用例捕获）。"""
+    out = runner.run_scenario_rep("P5", 0)
+    poisoned = dict(out)
+    poisoned["records"] = [dict(r) for r in out["records"]]
+    poisoned["records"][0]["rejected"] = True          # 逐条未校正拒绝
+    poisoned["family"] = dict(out["family"])
+    poisoned["family"]["rejected_ids"] = []            # 族级完整 Holm 未拒 h1
+    reps = runner.positive_reps_from_run(poisoned)
+    assert reps[0]["h1_rejected"] is False             # 取族级，不取逐条
+
+
 def test_c2_claim_report_per_condition():
     """裁决二：C2 逐条件报认领数／触发数及合法候选数（claim-once 记账）。"""
     out = runner.run_scenario_rep("C2-200", 0)
