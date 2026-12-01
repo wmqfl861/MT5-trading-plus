@@ -237,6 +237,8 @@ def test_c2_forced_decoy_at_distance_two():
             assert claimed[c] and abs(c - t) == 2 and flags[c] == 0
             n_decoy += 1
     assert n_decoy > 150  # 约 200 个触发日，绝大多数在距离 2 处有错档日
+    # 裁决二：可加断言 claimed ≤ triggers（不能把 triggers ≤ eligible 设为硬门）
+    assert n_decoy <= int(flags.sum())
     # 裁决二：合法候选总数 ≥ 认领数 ≥ 0（认领数 = 有认领的触发日数）
     assert eligible >= n_decoy >= 0
     # 赢率只随（错档后的）档变：低 .40、高 .45（两端日期同公式）
@@ -328,44 +330,45 @@ def test_fixed_geometry_month_band_fingerprint():
 
 
 def test_c1_outcome_order_swap_bit_identical():
-    """裁决一（C1）：结局先行——"先盲配、后抽赢标签"与"先抽赢标签、后盲配"
-    逐位等价的证据：同一流键重建两条序，X 与配对表两序完全一致（匹配器不
-    消费任何流，结局抽出的时点相对盲配不影响结果）。"""
+    """裁决一（C1，第7项修正）：**真正交换**"盲配"与"抽赢标签"的调用次序
+    后配对表与 X 逐位相等——序 A 先抽赢标签后盲配、序 B 先盲配后抽赢标签
+    （同键重建流；band 用 C1 的真实 ATR 链，非全零）。评审员已独立复验
+    成立，本用例为仓内钉住版。"""
     import numpy as np
     from t234 import matcher as t234match
 
     cal = t234cal.calendar_from_n_days(810)
     n = cal.n_days
 
-    def build_streams():
-        return (gen.rng("C1-200", 1, 0, "situation"),
-                gen.rng("C1-200", 1, 0, "outcome"))
-
-    def day_outcome_and_view():
-        rng_sit, rng_out = build_streams()
+    def build():
+        rng_sit = gen.rng("C1-200", 1, 0, "situation")
+        rng_out = gen.rng("C1-200", 1, 0, "outcome")
+        rng_atr = gen.rng("C1-200", 1, 0, "atr")
         flags, hot = gen.c1_processes(n, rng_sit, rng_out)
-        wins = gen.c1_wins(hot, rng_out)
-        return flags, wins, gen.matcher_view({"flags": flags,
-                                              "band": np.zeros(n, np.int8)})
+        band = gen.atr_chain(n, rng_atr)
+        return flags, hot, band, rng_out
 
-    # 序 A：先抽结局，后盲配
-    flags_a, wins_a, view_a = day_outcome_and_view()
-    res_a = t234match.match_a1(view_a, cal)
+    # 序 A：先抽赢标签，后盲配
+    flags_a, hot_a, band_a, rng_out_a = build()
+    wins_a = gen.c1_wins(hot_a, rng_out_a)          # 结局先行
+    view_a = gen.matcher_view({"flags": flags_a, "band": band_a})
+    res_a = t234match.match_a1(view_a, cal)          # 盲配在后
     xs_a = [int(wins_a[p["t_idx"]]) - int(wins_a[p["c_idx"]])
             for p in res_a.retained]
 
-    # 序 B：先盲配，后抽结局（同键重建流）
-    flags_b, wins_b, view_b = day_outcome_and_view()
-    res_b_pre = t234match.match_a1(view_b, cal)
-    wins_b_after = wins_b  # 同一数组——次序互换不改变任何抽取值
-    xs_b = [int(wins_b_after[p["t_idx"]]) - int(wins_b_after[p["c_idx"]])
-            for p in res_b_pre.retained]
+    # 序 B：先盲配，后抽赢标签（同键重建流；唯一差异是 match 与 c1_wins 的先后）
+    flags_b, hot_b, band_b, rng_out_b = build()
+    view_b = gen.matcher_view({"flags": flags_b, "band": band_b})
+    res_b = t234match.match_a1(view_b, cal)          # 盲配在前
+    wins_b = gen.c1_wins(hot_b, rng_out_b)           # 结局在后
+    xs_b = [int(wins_b[p["t_idx"]]) - int(wins_b[p["c_idx"]])
+            for p in res_b.retained]
 
-    assert [(p["t_idx"], p["c_idx"]) for p in res_a.retained] == \
-           [(p["t_idx"], p["c_idx"]) for p in res_b_pre.retained]
+    assert [(p["t_idx"], p["c_idx"]) for p in res_a.retained] ==            [(p["t_idx"], p["c_idx"]) for p in res_b.retained]
     assert xs_a == xs_b
     assert np.array_equal(flags_a, flags_b)
-    assert t234match.pair_table_sha(res_a.pairs) == t234match.pair_table_sha(res_b_pre.pairs)
+    assert np.array_equal(band_a, band_b)
+    assert t234match.pair_table_sha(res_a.pairs) == t234match.pair_table_sha(res_b.pairs)
     assert len(xs_a) > 50
 
 
