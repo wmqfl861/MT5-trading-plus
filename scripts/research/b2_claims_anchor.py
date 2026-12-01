@@ -84,6 +84,8 @@ def main(argv=None) -> int:
     ap.add_argument("--final-status", choices=("revealed", "failed"), help="终态（--anchor-finish）")
     ap.add_argument("--custody-cancel", action="store_true",
                     help="对账后撤销未执行的待办（--op-id --reason；已提交的差异不可撤销）")
+    ap.add_argument("--allow-stale", action="store_true",
+                    help="--init 豁免\"台账锚最近一组≠当前三表\"的新鲜度断言（留痕：警告行须收录送签件）")
     args = ap.parse_args(argv)
 
     modes = [args.create_empty, args.check_empty, args.init, args.verify,
@@ -187,14 +189,19 @@ def _anchor_modes(args) -> int:
             return E_FAIL
         out = csetup.init_genesis(args.ledger, args.ledger_anchor, args.anchor,
                               custodian_dir=args.custodian_dir, host_label=host,
-                              path_label=path,
+                              path_label=path, allow_stale=args.allow_stale,
                               la_label=_label(args.ledger_anchor, args.ledger_anchor_label,
                                               "--ledger-anchor-label"),
                               ba_label=_label(args.anchor, args.anchor_label, "--anchor-label"))
-        print(f"✓ 领取初锚已写：seq=0、前驱全零、空行集与空摘要；引用台账锚组尾哈希"
-              f" {out['ledger_anchor_tip'][:16]}…")
-        print(f"  初锚头 {out['anchor_hash']}（已在 <la> 追加 > 审计注记；原解析器忽略该行）")
-        print("  下一步：--verify --expected-tip <初锚头> 送审自验")
+        if out.get("note"):
+            print(f"  {out['note']}")
+        if not out.get("resumed") and not out.get("note"):
+            print(f"✓ 领取初锚已写：seq=0、前驱全零、空行集与空摘要；引用台账锚组尾哈希"
+                  f" {out['ledger_anchor_tip'][:16]}…")
+            print(f"  初锚头 {out['anchor_hash']}（已在 <la> 追加 > 审计注记；原解析器忽略该行）")
+            print("  下一步：--verify --expected-tip <初锚头> 送审自验")
+        elif out.get("resumed"):
+            print(f"✓ 初锚注记已补写（对账收编，未产生第二个创世锚）：头 {out['anchor_hash'][:16]}…")
         return E_OK
     ctx = cact.AnchorContext(args.ledger, args.anchor, args.custodian_dir,
                              host_label=host, path_label=path)

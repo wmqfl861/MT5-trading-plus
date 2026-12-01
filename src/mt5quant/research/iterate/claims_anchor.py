@@ -25,13 +25,10 @@
   同路径换成新的文件对象，即使逐字节相同，实例凭据也不符。标签在本模块规范化并拒绝
   嫌疑串——提交进 git 的锚文件与文档不得出现主机名、本机绝对路径、账号、服务器名。
 - **连接纪律**：一律裸 ``sqlite3``——``mode=ro`` 只读 + 显式 ``BEGIN`` 快照；``mode=rw``
-  只对已存在文件（建表绝不新建台账）。**不用** ``Ledger(create=False)``（它仍执行
-  schema 与迁移）、**不用** ``OfficialTrialLedger._claims()/claims()`` 作查验入口。
-- **复用**：``scripts/ledger_anchor.py`` 的链头/事件高水位/前缀重放/锚文件解析（只调用，
-  不复制算法）；封存快照用 SQLite backup API，关闭目标后散列（"备份镜像 SHA"）。
-
-行数说明（D71）：本模块拆自原单一 claims_anchor——摘要口径、库身份、锚对象与锚文件
-I/O、台账锚互引各占一段，均 ≤300 行；拆分边界见上文模块图。
+  只对已存在文件（建表绝不新建台账）。**不用** ``Ledger(create=False)``（仍执行 schema
+  与迁移）、**不用** ``OfficialTrialLedger._claims()/claims()`` 作查验入口。
+- **复用**：``scripts/ledger_anchor.py`` 的链头/事件高水位/前缀重放/锚文件解析（只调用）；
+  封存快照用 SQLite backup API，关闭目标后散列（"备份镜像 SHA"）。拆分边界见上文模块图。
 """
 from __future__ import annotations
 
@@ -201,6 +198,32 @@ def sealed_snapshot(src_path, dest_path) -> dict:
     blob = dest.read_bytes()
     return {"sha256": hashlib.sha256(blob).hexdigest(), "bytes": len(blob),
             "utc": utc_now(), "method": BACKUP_METHOD, "label": dest.name}
+
+
+def sealed_snapshot_adopting(src_path, dest_path) -> dict:
+    """带孤儿对账的封存（评审 2026-12-02 建议 3）：目标已存在（"快照已写、锚未落"的
+    中断遗留）时生成当前库镜像比对孤儿 SHA——相符即收编（``--verify`` 只按 SHA 复验
+    封存物），不符即拒绝并给出人工处置指引。临时镜像固定命名并清理。"""
+    dest = Path(dest_path)
+    if not dest.exists():
+        return sealed_snapshot(src_path, dest)
+    have = dest.read_bytes()
+    tmp = dest.with_name(dest.name + f".adopt-{os.getpid()}.tmp")
+    if tmp.exists():
+        os.remove(tmp)
+    fresh = sealed_snapshot(src_path, tmp)
+    try:
+        if fresh["sha256"] != hashlib.sha256(have).hexdigest():
+            raise ClaimsAnchorError(
+                f"封存快照 {dest.name} 已存在（上次中断的孤儿）且与当前库镜像 SHA 不符"
+                f"（孤儿 {hashlib.sha256(have).hexdigest()[:12]}… ≠ 本次 "
+                f"{fresh['sha256'][:12]}…）——人工处置：核对两份镜像的来源（孤儿对应"
+                "哪次状态）后二选一保留，再重跑；不得静默覆盖")
+        return {"sha256": fresh["sha256"], "bytes": len(have), "utc": fresh["utc"],
+                "method": BACKUP_METHOD, "label": dest.name, "adopted": True}
+    finally:
+        if tmp.exists():
+            os.remove(tmp)
 
 
 # ---------------------------------------------------------------- 锚对象与锚文件

@@ -8,18 +8,18 @@
 
 | 模块 | 行数 | 职责（裁决对应节） |
 | --- | --- | --- |
-| `src/mt5quant/research/iterate/claims_anchor.py` | 275 | 核心基元：v1 规范化摘要（`canonical`/`rows_digest`，空摘要常量）、锚对象与 `anchor_hash`、锚文件 JSONL I/O、库实例凭据（受控主机标签/规范路径标签/`st_dev`/`st_ino`）、`mode=ro`+显式 `BEGIN` 快照、`mode=rw` 只对已存在文件、封存快照（backup API，"备份镜像 SHA"）、台账锚解析与 `>` 注记（§2/3/4） |
+| `src/mt5quant/research/iterate/claims_anchor.py` | 298 | 核心基元：v1 规范化摘要（`canonical`/`rows_digest`，空摘要常量）、锚对象与 `anchor_hash`、锚文件 JSONL I/O、库实例凭据（受控主机标签/规范路径标签/`st_dev`/`st_ino`）、`mode=ro`+显式 `BEGIN` 快照、`mode=rw` 只对已存在文件、封存快照（backup API，"备份镜像 SHA"）、台账锚解析与 `>` 注记（§2/3/4） |
 | `claims_schema.py` | 106 | schema 凭据与 `:memory:` 参考：源 DDL 及 SHA、实际 `sqlite_schema.sql` 及 SHA、`user_version`/`application_id` 实值、11 列/两键/触发器核验（§2） |
-| `claims_setup.py` | 227 | `--create-empty`（备份→`<pre>.pre.json`→`BEGIN IMMEDIATE` 内执行**原** `_CLAIMS_DDL`）、`--check-empty`、`--init`（领取初锚，互引台账锚组尾哈希，追加 `>` 注记；二次初始化拒绝）（§1/2/4/5） |
-| `claims_history.py` | 214 | `--verify` ①核历史：逐条复算、序号/前驱、九个不可变字段逐字节相同（裁决"题列八个"+实际 schema SQL SHA，从严）、状态机与时间规则、跳步/删行/终态互换/残缺/截短拒绝（§2） |
+| `claims_setup.py` | 300 | `--create-empty`（备份→`<pre>.pre.json`→`BEGIN IMMEDIATE` 内执行**原** `_CLAIMS_DDL`）、`--check-empty`、`--init`（领取初锚：互引台账锚组尾哈希 + **新鲜度断言**——最近一组 (rows, head, events≤) ≠ 当前三表即拒，`--allow-stale` 显式豁免留痕；落锚后注记缺失的对账补注记恢复；二次初始化不产生第二个创世锚）（§1/2/4/5） |
+| `claims_history.py` | 217 | `--verify` ①核历史：逐条复算、序号/前驱、两组不可变比对（领取行八字段逐字节 + 九项锚身份凭据 `IMMUTABLE_FIELDS`，见 §6.1 分清）、状态机与时间规则（**同状态改写已填时间原文也拒绝**，评审必改 1）、跳步/删行/终态互换/残缺/截短拒绝（§2） |
 | `claims_verify.py` | 233 | `--verify` ②核现状（单只读快照、逐字段等于最新锚、表不存在单独报错）③核三链（按 `events≤` 前缀重放——**复用** `scripts/ledger_anchor.py` 的 `_replay_head_at`，不复制算法；不倒退；整链与后缀完整）④实例凭据 + 封存快照复验 + 未决分类（§2/3） |
 | `claims_custody.py` | 109 | 保管域操作日志 `ops.jsonl`（追加式、自链哈希）：register/bind/confirm/cancel；一次性放行编号登记态查询（§2） |
-| `claims_actions.py` | 300 | 状态锚动作：`anchor_claim`/`anchor_release`/`anchor_finish` + 生产适配层 `on_released` 发放钩子 + `cancel_pending`（只对账撤销未执行待办）（§2/5） |
-| `scripts/research/b2_claims_anchor.py` | 236 | CLI：裁决第 5 节的接口约定（七模式互斥 + `--custody-cancel`） |
+| `claims_actions.py` | 300 | 状态锚动作：`anchor_claim`/`anchor_release`/`anchor_finish` + 生产适配层 `on_released` 发放钩子 + `cancel_pending`；`seal()` 封存快照带孤儿对账（SHA 相符收编/不符拒并给人工处置指引，评审建议 3）（§2/5） |
+| `scripts/research/b2_claims_anchor.py` | 244 | CLI：裁决第 5 节的接口约定（七模式互斥 + `--custody-cancel` + `--allow-stale`） |
 
 适配层改动（`official.py`，T242-a 的 `primary_n_outside_round` 一带未动）：
 - 构造参数新增 `sandbox: bool = False`（**缺省=生产语义**）与 `on_released=None`；
-- 生产模式下缺表一律抛 `ClaimsTableMissingError`（`claims()` 不再静默返回 `[]`；懒建表只在显式 `sandbox=True` 发生）；
+- 生产模式下缺表一律抛 `ClaimsTableMissingError`（`claims()` 不再静默返回 `[]`；懒建表只在显式 `sandbox=True` 发生）；**构造时即查表 fail-fast**（评审建议 7：不等整轮计算后的汇总阶段才抛；轮次校验在前，错误优先级不变）。彩排命令 `b2_iterate.py` 的 rehearsal 模式构造时用沙盒语义，real 模式保持生产语义；
 - `release_holdout`：生产模式未注册钩子 → **写库之前**拒绝发放；钩子在 COMMIT 之后、本方法返回之前同步调用 `on_released(claim_id)`（裁决第 5 节：先手工 release 再调 loader 仍被拒，现状保留）；
 - `data.py` **零改动**（`load_holdout` 经 `ledger.release_holdout` 间接触发钩子，读数前锚已落）。
 
@@ -34,6 +34,7 @@
 ## 3. 保管域（独立保管域目录）
 
 - **建议位置（占位符，主会话替换）**：`<生产根>\custodian\b2-claims\`——必须在生产库与工作树**之外**（回退工作树不能一并回退保管回执，裁决第 4 节）。结构：`ops.jsonl`（自链操作日志）+ `snapshots\snap-seq<N>.sqlite`（每次锚定的封存 SQLite 镜像，"备份镜像 SHA"，供 `--verify` 按 SHA 复验）。
+- **孤儿封存快照的处置（评审建议 3）**：上次在"快照已写、锚未落"处中断留下的 `snap-seq<N>.sqlite`，重跑同一命令时按 SHA 对账——与当前库镜像相符即收编（`--verify` 只按 SHA 复验封存物，不受影响）；不符即拒绝并给人工处置指引（核对两份镜像来源后二选一保留，不得静默覆盖）。
 - 待办登记在动作**前**（`register`：前一锚头 + 唯一操作号 + 固定身份/claim_id + 书面放行编号），确认在锚落**后**（`confirm`：新 seq + 新头哈希）；`--verify` 报未决待办（退出码 4）。
 - 恢复 = **重跑同一条动作命令**：它只对账（身份/claim_id/放行编号/前一锚头）和补证（补绑定/补锚/补确认），绝不登记新待办。未执行的待办可 `--custody-cancel --op-id … --reason …` 撤销（仅当领取表与最新锚完全一致）；已提交的差异不可撤销，只能补证。
 
@@ -69,7 +70,7 @@
 
 1. **未锚后缀**：原台账三条链在 B2 锚定后的合法增长不归本锚管（`--verify` 只核前缀重放 + 整链完整性 + 不倒退）；共享合法前缀、后缀不同的换库由实例凭据（`st_ino`）拦截——就地覆盖且所有受核状态完全相同时，仅据应用快照无法证明曾发生覆写（裁决第 3 节原文照录）。
 2. **事件高水位**：初锚记录实测 `events_le`；旧台账锚文件（现 18 组，无 `events≤` 列）的历史口径保留，B2 锚只与自己的 `events_le` 比较。
-3. **时间原文**：锚内时间戳取系统时钟 UTC（`datetime.now(timezone.utc).isoformat()`），非递减按时刻判；时钟回拨会让新锚比上一锚更早——`--verify` 报"时间倒退"，须人工裁决。
+3. **时间原文**：锚内时间戳取系统时钟 UTC（`datetime.now(timezone.utc).isoformat()`）。"按时刻非递减"只约束**领取行内的记录时间**（`claimed_utc ≤ released_utc ≤ finished_utc`）；锚对象自身的 `utc` 是系统时钟原文，不参与序比较——时钟回拨不会让合法锚被拒。已填记录时间的原文一旦入锚永久固定，同状态改写时间原文也被拒绝（独立评审 2026-12-02 必改 1）。
 4. **单行约束**：B2 固定身份终生只准 0 或 1 行写进了核验（行数 >1 即损坏）；若未来裁决允许多身份行，须改 `claims_history.check_step` 并升 `format_version`。
 5. **`scripts/` 导入**：`claims_anchor.ledger_anchor_module()` 按仓库布局（`parents[4]/scripts/ledger_anchor.py`）加载 T88 前缀重放；包安装形态（非仓库运行）不可用——本仓库研究代码始终在仓库内运行。
 6. **并发**：保管域动作假定唯一保管入口串行执行（待办登记的前一锚头核对会把并发落锚拦下）；两个进程抢领由台账 `UNIQUE(holdout_identity)` + `BEGIN IMMEDIATE` 保证恰一行（演练①）。
@@ -78,5 +79,5 @@
 
 ## 6. 需要主会话/裁决注意的两点
 
-1. **不可变字段第九项**：裁决写"题列八个不可变字段逐字节相同"但未列名单；本实现核九项（格式版本、host/path 标签、st_dev、st_ino、两个 PRAGMA、源 DDL SHA、实际 schema SQL SHA）——比八项更严，方向安全；若原提案的八个名单与此不符，请指出（放宽须改 `claims_history.IMMUTABLE_FIELDS` 并说明）。
+1. **两组"不可变字段"要分清（独立评审 2026-12-02 必改 2 后的口径）**：裁决"题列八个不可变字段逐字节相同"指的是**领取行的八个基础列**（`claim_id`、`holdout_identity`、`content_sha256`、`round_id`、`purpose`、`custodian`、`frozen_ref`、`claimed_utc`），分别落在两处比对——历史行级 `claims_history.check_step`（`DDL_COLUMNS[:8]` 循环；同状态下的已填时间原文固定也在 `_check_transition`）与现状侧 `claims_verify._check_state_ahead`（同样 `DDL_COLUMNS[:8]`）。**另有一组九项"锚身份凭据"**（`claims_history.IMMUTABLE_FIELDS`：格式版本、host/path 标签、st_dev、st_ino、两个 PRAGMA、源 DDL SHA、实际 schema SQL SHA）——这是本实现从严加的"相邻锚之间锚身份不得变"，不是裁决所指的那八个；后人不得按本文档把行级比对放宽成九项，也不得把身份凭据误当行级八字段。
 2. **`--verify` 未决的退出码**：裁决只说"普通核验报未决"；本实现给未决单列退出码 4（1 仍留给损坏），便于恢复脚本分流。若要求未决并入 1，改 `scripts/research/b2_claims_anchor.py` 的 `E_PENDING` 即可。

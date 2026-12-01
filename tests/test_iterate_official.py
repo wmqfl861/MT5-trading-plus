@@ -44,7 +44,7 @@ def test_round_must_be_registered_and_open(tmp_path):
     with pytest.raises(OfficialLedgerError):
         OfficialTrialLedger(str(path), round_id=ROUND)
     open_round(path)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         assert ad.budget() == 8 and ad.used() == 0 and ad.round_id == ROUND
     with Ledger(str(path)) as led:
         led.record_round_close(ROUND)
@@ -59,7 +59,7 @@ def test_round_must_be_registered_and_open(tmp_path):
 def test_reserve_goes_through_official_ledger_and_budget_comes_from_round(tmp_path):
     path = tmp_path / "ledger.sqlite"
     open_round(path, budget=8)
-    with OfficialTrialLedger(str(path), round_id=ROUND, actor="b2-test") as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, actor="b2-test", sandbox=True) as ad:
         first = ad.reserve("key-1", identity_digest="d1")
         assert first["stage"] == "started" and first["actor"] == "b2-test"
         assert ad.reserve("key-1")["reservation_id"] == first["reservation_id"]   # 幂等
@@ -77,7 +77,7 @@ def test_reserve_goes_through_official_ledger_and_budget_comes_from_round(tmp_pa
 def test_stage_machine_is_the_official_one(tmp_path):
     path = tmp_path / "ledger.sqlite"
     open_round(path)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         rid = ad.reserve("k")["reservation_id"]
         assert ad.advance(rid, "reached_primary")["stage"] == "reached_primary"
         with pytest.raises(ValueError):
@@ -97,7 +97,7 @@ def test_stage_machine_is_the_official_one(tmp_path):
 def test_runs_and_gates_are_recorded_with_round_and_backstop(tmp_path):
     path = tmp_path / "ledger.sqlite"
     open_round(path, budget=1)
-    with OfficialTrialLedger(str(path), round_id=ROUND, actor="b2-test") as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, actor="b2-test", sandbox=True) as ad:
         rid = ad.reserve("k1")["reservation_id"]
         run_id = ad.record_run(**run_kw(1))
         ad.record_gate(run_id, "B2.g0", True, {"probes": 100})
@@ -189,7 +189,7 @@ def test_primary_n_code_fingerprint_and_stored_payload(tmp_path):
         for i in (1, 2):
             led.record_run(**{**run_kw(i), "card_id": f"C-OTHER-{i}", "round_id": "R-OTHER",
                              "round_trial_budget": None})
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         assert ad.primary_n_outside_round() == {
             "n": 2, "project_n_dedup_rounds": 2, "lineage_n_dedup": 0, "this_round_dedup_runs": 0,
             "note": "起点不含本轮自己的 run（去重并集只取一次）；本轮非 voided 占位由编排器另加"}
@@ -250,7 +250,7 @@ def test_runner_refuses_ledger_whose_budget_is_not_the_preregistered_one(tmp_pat
     open_round(path, budget=20)
     from mt5quant.research.iterate import round1 as proto
     cards = {s: (f"C-{s}", 1) for s in proto.EVALUABLE_SLOTS}
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         with pytest.raises(runner.ProtocolError, match="预算"):
             runner.run_round1(data_root=str(tmp_path), ledger=ad, sessions_path="x",
                               git={}, log=lambda *_: None, card_map=cards)

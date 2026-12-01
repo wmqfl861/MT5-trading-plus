@@ -21,7 +21,7 @@ from mt5quant.research.iterate.claims_anchor import (
     read_claim_rows,
     ro_connect,
     rows_digest,
-    sealed_snapshot,
+    sealed_snapshot_adopting,
     snapshot_chains,
     utc_now,
 )
@@ -88,7 +88,8 @@ class AnchorContext:
             raise CustodyError(f"落锚前对账失败：当前 {len(rows)} 行、状态"
                                f" {[r['status'] for r in rows]} ≠ 待办规定的 {expect_status}")
         seq = int(latest["seq"]) + 1
-        snap = sealed_snapshot(self.db, Path(self.cdir) / "snapshots" / f"snap-seq{seq}.sqlite")
+        snap = sealed_snapshot_adopting(self.db, Path(
+            self.cdir) / "snapshots" / f"snap-seq{seq}.sqlite")
         conn = ro_connect(self.db)
         try:
             chains, schema = snapshot_chains(conn), read_schema_credential(conn)
@@ -227,8 +228,8 @@ def anchor_release(ctx: AnchorContext, *, claim_id: str, release_ref: str,
         with _adapter(ctx, round_id, on_released=make_release_hook(
                 ctx, round_id=round_id, sink=sink)) as ad:
             ad.release_holdout(claim_id)
-        sealed = sink or {"anchor_seq": None, "anchor_hash": None, "claim_id": claim_id,
-                          "status": "released"}
+        sealed = sink or {"anchor_seq": None, "anchor_hash": None,
+                          "claim_id": claim_id, "status": "released"}
     return {"action": "release", "resumed": resumed, **sealed}
 
 

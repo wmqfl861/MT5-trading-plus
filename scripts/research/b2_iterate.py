@@ -76,8 +76,9 @@ def precheck(args, data_root: str | None = None) -> None:
 def open_ledger(args):
     if args.official_ledger:
         from mt5quant.research.iterate.official import OfficialTrialLedger
+        sandbox = args.mode == "rehearsal"   # 彩排指向正式台账=沙盒语义（缺表懒建/无钩子发放）；
         return OfficialTrialLedger(args.official_ledger, round_id=args.round_id, actor=ACTOR,
-                                   create=False)
+                                   create=False, sandbox=sandbox)  # real 模式保持生产语义（构造即查表）
     from mt5quant.research.iterate.ledger import ShadowTrialLedger
     return ShadowTrialLedger(args.shadow_ledger, round_id=args.round_id,
                              max_trials=None if os.path.exists(args.shadow_ledger) else 8,

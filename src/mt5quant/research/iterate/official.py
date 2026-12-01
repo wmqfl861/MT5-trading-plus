@@ -132,7 +132,8 @@ class OfficialTrialLedger:
     def __init__(self, path: str, *, round_id: str, actor: str = "b2-iterate",
                  create: bool = False, sandbox: bool = False, on_released=None):
         """``sandbox=True`` 才允许懒建领取表、且发放可以没有锚钩子（测试/彩排）；
-        缺省为生产语义：缺表即停、发放必须注册 ``on_released`` 钩子（T243-a）。"""
+        缺省为生产语义：构造时即查领取表（缺表 fail-fast，不等整轮算完的汇总）、
+        缺表即停、发放必须注册 ``on_released`` 钩子（T243-a；独立评审 2026-12-02 必改 7）。"""
         if not round_id:
             raise ValueError("必须给出已开启的 round_id")
         if on_released is not None and not callable(on_released):
@@ -157,6 +158,11 @@ class OfficialTrialLedger:
                 f"轮次 {self.round_id} 已{row['status']}——关闭的轮次不能再运行")
         self._budget = int(row["trial_budget"])
         self._claims_conn: sqlite3.Connection | None = None
+        if not self._sandbox and not self._claims_table_exists():
+            self._ledger.close()
+            raise ClaimsTableMissingError(
+                "b2_holdout_claims 表不存在——生产语义构造即停（fail-fast：不等整轮"
+                "计算后的汇总；建表走库外锚工具 b2_claims_anchor.py --create-empty）")
 
     # ---- 生命周期 ----
     def close(self) -> None:

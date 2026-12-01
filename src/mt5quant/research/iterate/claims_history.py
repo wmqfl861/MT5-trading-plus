@@ -123,20 +123,21 @@ def records_of(obj: dict, res, tag: str) -> dict:
 
 def _check_transition(old: dict, new: dict, tag: str, res) -> None:
     o, n = old["status"], new["status"]
+    # 已填时间原文永久固定——先于"同状态提前返回"判定（同状态也拒绝改写时间原文）
+    for f in ("released_utc", "finished_utc"):
+        if old[f] is not None and new[f] != old[f]:
+            res.problems.append(f"{tag}: 已填时间原文被改（{f}：{old[f]!r} → {new[f]!r}）")
     if n == o:
         return
     if n not in (_NEXT.get(o, ()) or ()):
         res.problems.append(f"{tag}: 非法状态迁移 {o} → {n}（跳步/终态互换/回退）")
         return
-    for f in ("released_utc", "finished_utc"):       # 已填值原文永久固定
-        if old[f] is not None and new[f] != old[f]:
-            res.problems.append(f"{tag}: 已填时间原文被改（{f}）")
     seen = None
     for t in map(parse_utc, (old["claimed_utc"], new["released_utc"], new["finished_utc"])):
         if t is None:
             continue
         if seen is not None and t < seen:
-            res.problems.append(f"{tag}: 时间倒退（须按时刻非递减）")
+            res.problems.append(f"{tag}: 记录时间倒退（claimed/released/finished 须按时刻非递减）")
         seen = t
 
 

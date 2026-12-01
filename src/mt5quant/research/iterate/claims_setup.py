@@ -29,6 +29,7 @@ from mt5quant.research.iterate.claims_anchor import (
     FORMAT_VERSION,
     GENESIS,
     ClaimsAnchorError,
+    anchor_hash,
     append_anchor,
     append_audit_note,
     build_anchor,
@@ -37,6 +38,7 @@ from mt5quant.research.iterate.claims_anchor import (
     ledger_anchor_module,
     ledger_anchor_tip,
     normalize_path_label,
+    read_anchor_file,
     read_claim_rows,
     ro_connect,
     rw_connect_existing,
@@ -183,16 +185,42 @@ def check_empty(ledger_path, pre_path=None, *, host_label: str, path_label: str)
     return {"chains": chains, "pragmas": pragmas, "ledger": identity, "pre_note": note}
 
 
+def _la_is_fresh(la_path, chains: dict) -> str | None:
+    """台账锚文件最近一组是否与当前三表状态一致（裁决 B-4 顺序：先锚至当前再写初锚）。
+    返回 None = 新鲜；否则返回不符描述。旧格式锚行无 events≤ 列（None）→ 该项不作比较
+    （保留其历史口径），rows/head 仍严格比对。"""
+    entries = ledger_anchor_module()._read_entries(Path(la_path))
+    stale = []
+    for t, cur in chains.items():
+        mine = [e for e in entries if e["table"] == t]
+        if not mine:
+            stale.append(f"{t}: 锚文件没有该表的锚定记录")
+            continue
+        last = mine[-1]
+        if last["rows"] != cur["rows"]:
+            stale.append(f"{t}: 行数 {cur['rows']} ≠ 最近锚 {last['rows']}")
+        if last["head"] != cur["head"]:
+            stale.append(f"{t}: 链头 {str(cur['head'])[:12]}… ≠ 最近锚"
+                         f" {str(last['head'])[:12]}…")
+        if last["events"] is not None and last["events"] != cur["events_le"]:
+            stale.append(f"{t}: events≤ {cur['events_le']} ≠ 最近锚 {last['events']}")
+    return "；".join(stale) if stale else None
+
+
 def init_genesis(ledger_path, la_path, ba_path, *, custodian_dir, host_label: str,
-                 path_label: str, la_label: str, ba_label: str) -> dict:
-    """领取初锚（仅首次）；随后在 <la> 末尾追加 ``>`` 审计注记（领取锚路径 + 初锚序号
-    + 完整哈希）。再次初始化不得产生第二个创世锚。"""
+                 path_label: str, la_label: str, ba_label: str,
+                 allow_stale: bool = False) -> dict:
+    """领取初锚（仅首次）；随后在 <la> 末尾追加 ``>`` 审计注记。再次初始化不得产生
+    第二个创世锚。新鲜度断言（评审 2026-12-02 建议 8）：台账锚最近一组 (rows, head,
+    events≤) 与当前三表不符即拒绝（``allow_stale=True`` 显式豁免并留痕）；初锚已落
+    而 ``>`` 注记缺失（落锚与注记之间中断）→ 对账收编：核已有创世锚自洽后补写注记，
+    不产生第二个创世锚（评审建议 4）。"""
     ba = Path(ba_path)
-    if ba.exists():
-        raise ClaimsAnchorError(f"领取锚文件已存在，拒绝二次初始化（不得产生第二个创世锚）：{ba}")
     la = Path(la_path)
     if not la.is_file():
         raise ClaimsAnchorError(f"台账锚文件不存在：{la}")
+    if ba.exists():
+        return _resume_genesis_note(la, ba, ba_label)
     la_hash, _la_ts = ledger_anchor_tip(la)
     la_problems = ledger_anchor_module().verify_anchor(la, Path(ledger_path))
     if la_problems:
@@ -210,6 +238,15 @@ def init_genesis(ledger_path, la_path, ba_path, *, custodian_dir, host_label: st
         raise ClaimsAnchorError("表非空——初锚只登记空表（先建空表再 --init）")
     if rows_digest(records) != EMPTY_ROWS_SHA256:
         raise ClaimsAnchorError("空表摘要不符——拒绝写初锚")
+    stale = _la_is_fresh(la, chains)
+    if stale:
+        if not allow_stale:
+            raise ClaimsAnchorError(
+                "台账锚最近一组与当前三表状态不符（初锚须引用锚至当前的组尾哈希；"
+                "先重跑 scripts/ledger_anchor.py 刷新再 --init；确需豁免用 "
+                f"--allow-stale 并留痕）：{stale}")
+        print(f"  ⚠ --allow-stale 豁免：台账锚最近一组与当前三表不符——{stale}"
+              "（留痕：本行输出须收录送签件）")
     cdir = Path(custodian_dir)
     snap = sealed_snapshot(ledger_path, cdir / "snapshots" / "snap-seq0.sqlite")
     obj = build_anchor(seq=0, ledger=identity, chains=chains, schema=schema,
@@ -225,3 +262,39 @@ def init_genesis(ledger_path, la_path, ba_path, *, custodian_dir, host_label: st
                           f" ledger_anchor_tip={la_hash}")
     return {"anchor_hash": ah, "seq": 0, "anchor": obj,
             "ledger_anchor_tip": la_hash, "audit_note": True}
+
+
+def _resume_genesis_note(la: Path, ba: Path, ba_label: str) -> dict:
+    """初锚已落而 ``>`` 注记缺失的中断续办：只对账（已有创世锚自洽、标签相符）与
+    补证（补注记）；注记已在则如实报告"已完成"。绝不写第二条锚。"""
+    entries = read_anchor_file(ba)
+    if len(entries) != 1 or entries[0]["torn"]:
+        raise ClaimsAnchorError(
+            f"领取锚文件已存在且不止一条/残缺（{len(entries)} 条）——拒绝二次初始化"
+            "（不得产生第二个创世锚）；若确为中断遗留，人工核查后处置")
+    obj = entries[0]["anchor"]
+    ah = entries[0]["anchor_hash"]
+    ev = obj.get("evidence") or {}
+    ref = obj.get("ledger_anchor_ref") or {}
+    if (obj.get("seq") != 0 or obj.get("prev_anchor") != GENESIS
+            or obj.get("records") != [] or obj.get("rows_sha256") != EMPTY_ROWS_SHA256
+            or ev.get("action") != "genesis" or anchor_hash(obj) != ah):
+        raise ClaimsAnchorError("已存在的初锚不满足创世锚口径（seq/前驱/空摘要/自哈希）"
+                                "——拒绝二次初始化，人工核查")
+    want_label = normalize_path_label(ba_label)
+    existing = la.read_text(encoding="utf-8")
+    if ah in existing:
+        return {"anchor_hash": ah, "seq": 0, "anchor": obj,
+                "ledger_anchor_tip": ref.get("last_anchor_hash"),
+                "audit_note": False, "resumed": False,
+                "note": "创世锚与 > 注记均已存在——无变更"}
+    for line in existing.splitlines():        # 不得并挂两个领取锚
+        if line.startswith("> b2-claims-anchor:") and ah not in line:
+            raise ClaimsAnchorError("台账锚文件已有指向其他领取锚的注记——人工核查")
+    append_audit_note(la, f"> b2-claims-anchor: {want_label} seq=0 anchor_hash={ah}"
+                          f" utc={obj.get('utc')}"
+                          f" ledger_anchor_tip={ref.get('last_anchor_hash')}")
+    return {"anchor_hash": ah, "seq": 0, "anchor": obj,
+            "ledger_anchor_tip": ref.get("last_anchor_hash"),
+            "audit_note": True, "resumed": True,
+            "note": "初锚已落而注记缺失——对账后补写 > 注记（未产生第二个创世锚）"}

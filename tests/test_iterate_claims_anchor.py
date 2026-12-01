@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -106,8 +107,9 @@ def _db_rows(sb):
         conn.close()
 
 
-def _append_forge(sb, records, *, action="finish", final_status=None, claim_id=None):
-    """手工锻造一条锚（历史拒绝用例的直接构造）。"""
+def _append_forge(sb, records, *, action="finish", final_status=None, claim_id=None,
+                  ledger_override=None):
+    """手工锻造一条锚（历史拒绝用例的直接构造）；ledger_override 供身份凭据变异用。"""
     entries = ca.read_anchor_file(sb["ba"])
     latest = entries[-1]["anchor"]
     conn = ca.ro_connect(sb["db"])
@@ -115,7 +117,8 @@ def _append_forge(sb, records, *, action="finish", final_status=None, claim_id=N
         chains, schema = ca.snapshot_chains(conn), cschema.read_schema_credential(conn)
     finally:
         conn.close()
-    obj = ca.build_anchor(seq=latest["seq"] + 1, ledger=latest["ledger"], chains=chains,
+    ledger = {**latest["ledger"], **(ledger_override or {})}
+    obj = ca.build_anchor(seq=latest["seq"] + 1, ledger=ledger, chains=chains,
                           schema=schema, records=records,
                           snapshot=dict(latest["snapshot"]),
                           evidence={"action": action, "op_id": "forge", "claim_id": claim_id,
@@ -167,11 +170,13 @@ def test_genesis_shape_and_second_init_refused(sb):
     assert entries[0]["anchor_hash"] == ca.anchor_hash(g)
     note = Path(sb["la"]).read_text(encoding="utf-8").splitlines()[-1]
     assert note.startswith("> b2-claims-anchor:") and entries[0]["anchor_hash"] in note
-    with pytest.raises(ca.ClaimsAnchorError, match="二次初始化"):
-        csetup.init_genesis(sb["db"], sb["la"], sb["ba"], custodian_dir=sb["cust"],
-                        host_label=HOST, path_label=PLABEL, la_label="sandbox/la.md",
-                        ba_label="sandbox/ba.jsonl")
-    assert len(ca.read_anchor_file(sb["ba"])) == 1
+    la_before = Path(sb["la"]).read_text(encoding="utf-8")
+    again = csetup.init_genesis(sb["db"], sb["la"], sb["ba"], custodian_dir=sb["cust"],
+                                host_label=HOST, path_label=PLABEL, la_label="sandbox/la.md",
+                                ba_label="sandbox/ba.jsonl")
+    assert again["resumed"] is False and "均已存在" in again["note"]   # 恢复语义：如实报告
+    assert len(ca.read_anchor_file(sb["ba"])) == 1                     # 不得产生第二个创世锚
+    assert Path(sb["la"]).read_text(encoding="utf-8") == la_before     # 注记也不重复
 
 
 def test_create_empty_refusals_and_resume(tmp_path):
@@ -359,22 +364,19 @@ def test_instance_identity_rejects_replaced_or_mislabeled(sb):
 
 # ---------------------------------------------------------------- 适配层：缺表即停与发放钩子
 
-def test_production_missing_table_stops_every_claim_entry(tmp_path, store):
+def test_production_missing_table_fails_fast_at_construction(tmp_path, store):
+    """评审 2026-12-02 建议 7：生产语义构造时即查领取表（不等整轮计算后的汇总）。"""
     db = tmp_path / "ledger.sqlite"
     _open_round(db)
-    with OfficialTrialLedger(str(db), round_id=ROUND) as ad:      # 缺省 = 生产语义
-        with pytest.raises(ClaimsTableMissingError):
-            ad.claims()
-        with pytest.raises(ClaimsTableMissingError):
-            ad.claim_record("b2h-x")
-        with pytest.raises(ClaimsTableMissingError):
-            ad.claim_holdout(str(store), "XAUUSD", "H1", frozen_ref="f", custodian="c")
-        with pytest.raises(ClaimsTableMissingError):
-            ad.release_holdout("b2h-x")
-        with pytest.raises(ClaimsTableMissingError):
-            ad.finish_holdout("b2h-x", "revealed")
-    with OfficialTrialLedger(str(db), round_id=ROUND, sandbox=True) as ad:   # 显式沙盒才懒建
+    with pytest.raises(ClaimsTableMissingError, match="构造即停"):
+        OfficialTrialLedger(str(db), round_id=ROUND)              # 缺省 = 生产语义
+    # 建好表后生产构造放行（仍零领取）；入口级缺表守卫保留为纵深防御
+    csetup.create_empty(str(db), str(tmp_path / "pre.sqlite"), host_label=HOST,
+                        path_label=PLABEL)
+    with OfficialTrialLedger(str(db), round_id=ROUND) as ad:
         assert ad.claims() == []
+    # 沙盒不受构造检查约束；仍可懒建领取
+    with OfficialTrialLedger(str(db), round_id=ROUND, sandbox=True) as ad:
         claim = ad.claim_holdout(str(store), "XAUUSD", "H1", frozen_ref="f", custodian="c",
                                  purpose="sandbox")
         assert claim.status == "claimed"
@@ -532,3 +534,147 @@ def test_cli_verify_exit_codes(sb):
     r = _cli(sb, "--anchor-release", "--anchor", sb["ba"], "--custodian-dir", sb["cust"],
              "--claim-id", "b2h-nope", "--release-ref", "RR-CLI", "--round-id", ROUND)
     assert r.returncode == 1 and "无可锚定" in r.stdout
+
+# ---------------------------------------------------------------- 评审 2026-12-02 必改 1/2
+
+def test_history_same_status_time_tamper_rejected(sb):
+    """必改 1：相邻锚同状态但 released_utc 原文被改 → 历史拒绝（不再被提前返回放过）。"""
+    claim = _claim(sb)
+    cid = claim["claim_id"]
+    cact.anchor_release(_ctx(sb), claim_id=cid, release_ref="RR-T1", round_id=ROUND)  # seq2
+    base = dict(_db_rows(sb)[0])
+    tampered = {**base, "released_utc": "2020-01-01T00:00:00+00:00"}
+    _append_forge(sb, [tampered], action="release", claim_id=cid)                    # 同状态、改时间
+    assert any("已填时间原文被改（released_utc" in p for p in _verify(sb).problems)
+
+
+def test_history_base_column_tamper_rejected(sb):
+    """必改 2a：相邻锚改领取行八字段之一（purpose）→ 历史拒绝。"""
+    cid = _claim(sb)["claim_id"]
+    base = dict(_db_rows(sb)[0])
+    _append_forge(sb, [{**base, "purpose": "TAMPERED"}], claim_id=cid)
+    assert any("的 purpose 被改" in p for p in _verify(sb).problems)
+
+
+def test_history_identity_fields_tamper_rejected(sb):
+    """必改 2b（变异 c 的第三处）：相邻锚改九项身份凭据之一（ledger/st_ino）→ 历史拒绝。"""
+    cid = _claim(sb)["claim_id"]
+    base = dict(_db_rows(sb)[0])
+    _append_forge(sb, [base], claim_id=cid, ledger_override={"st_ino": 1})
+    assert any("不可变字段 ledger/st_ino 被改" in p for p in _verify(sb).problems)
+
+
+def test_present_base_column_tamper_rejected(sb):
+    """必改 2c（演练④-a 口径）：现状表改八字段之一（purpose）→ 现状拒绝。"""
+    cid = _claim(sb)["claim_id"]
+    conn = sqlite3.connect(sb["db"])
+    try:
+        conn.execute("UPDATE b2_holdout_claims SET purpose='TAMPERED' WHERE claim_id=?", (cid,))
+        conn.commit()
+    finally:
+        conn.close()
+    assert any("基础列 purpose 被改" in p for p in _verify(sb).problems)
+
+
+# ---------------------------------------------------------------- 评审 2026-12-02 建议 3
+
+def test_orphan_snapshot_adopted_then_refused_on_divergence(sb, store):
+    """建议 3：seal 在"快照已写、锚未落"处中断留下孤儿快照——孤儿与已提交状态同源
+    （SHA 相符）→ 对账收编；孤儿与当前状态不符 → 拒绝并给人工处置指引。"""
+    cid = _claim(sb)["claim_id"]
+    _register_release(sb, cid, "op-orphan", "RR-O")
+    with OfficialTrialLedger(sb["db"], round_id=ROUND, sandbox=True) as ad:
+        ad.release_holdout(cid)                       # 动作已提交（模拟中断第一步）
+    snap2 = Path(sb["cust"]) / "snapshots" / "snap-seq2.sqlite"
+    orphan = ca.sealed_snapshot(sb["db"], snap2)      # 快照已写（第二步），锚未落 → 中断
+    out = cact.anchor_release(_ctx(sb), claim_id=cid, release_ref="RR-O", round_id=ROUND)
+    assert out["status"] == "released" and out["resumed"] is True
+    latest = ca.read_anchor_file(sb["ba"])[-1]["anchor"]
+    assert latest["snapshot"]["sha256"] == orphan["sha256"]           # 收编：SHA 即孤儿
+    assert _verify(sb).ok
+    # 分叉孤儿：来自不同状态的镜像（sb2 的建表前备份）→ 拒绝并给人工处置指引；
+    # 清走孤儿后同一命令续办成功
+    sb2 = _second_sandbox(sb["tmp"], store)
+    cid2 = _claim(sb2)["claim_id"]
+    _register_release(sb2, cid2, "op-orphan2", "RR-O2")
+    with OfficialTrialLedger(sb2["db"], round_id=ROUND, sandbox=True) as ad:
+        ad.release_holdout(cid2)
+    shutil.copyfile(sb2["pre"], Path(sb2["cust"]) / "snapshots" / "snap-seq2.sqlite")
+    with pytest.raises(ca.ClaimsAnchorError, match="人工处置"):
+        cact.anchor_release(_ctx(sb2), claim_id=cid2, release_ref="RR-O2", round_id=ROUND)
+    os.remove(Path(sb2["cust"]) / "snapshots" / "snap-seq2.sqlite")
+    out2 = cact.anchor_release(_ctx(sb2), claim_id=cid2, release_ref="RR-O2", round_id=ROUND)
+    assert out2["status"] == "released" and _verify(sb2).ok
+
+
+# ---------------------------------------------------------------- 评审 2026-12-02 建议 4/8
+
+def _second_sandbox(tmp_path, store):
+    """同一 tmp 下再起一台完整沙盒（初锚齐备），供分叉孤儿用例使用。"""
+    sub = tmp_path / "sb2"
+    sub.mkdir(exist_ok=True)
+    root = synthetic.make_synthetic_store(sub / "store")
+    _open_round(sub / "ledger.sqlite")
+    la = sub / "la.md"
+    _la_module().write_anchor(la, str(sub / "ledger.sqlite"))
+    csetup.create_empty(str(sub / "ledger.sqlite"), str(sub / "pre.sqlite"),
+                        host_label=HOST, path_label=PLABEL)
+    cust = sub / "custodian"
+    csetup.init_genesis(str(sub / "ledger.sqlite"), la, sub / "ba.jsonl",
+                        custodian_dir=cust, host_label=HOST, path_label=PLABEL,
+                        la_label="sandbox/la.md", ba_label="sandbox/ba.jsonl")
+    return {"root": root, "db": str(sub / "ledger.sqlite"), "tmp": sub, "la": str(la),
+            "ba": str(sub / "ba.jsonl"), "cust": str(cust), "pre": str(sub / "pre.sqlite")}
+
+
+def _fresh_sandbox_no_genesis(tmp_path, store):
+    """台账+轮次+la+空表，但尚无初锚（建议 4/8 的用例基座）。"""
+    _open_round(tmp_path / "ledger.sqlite")
+    la = tmp_path / "la.md"
+    _la_module().write_anchor(la, str(tmp_path / "ledger.sqlite"))
+    csetup.create_empty(str(tmp_path / "ledger.sqlite"), str(tmp_path / "pre.sqlite"),
+                        host_label=HOST, path_label=PLABEL)
+    return {"db": str(tmp_path / "ledger.sqlite"), "la": str(la),
+            "ba": str(tmp_path / "ba.jsonl"), "cust": str(tmp_path / "custodian"),
+            "tmp": tmp_path}
+
+
+def _init(sb, **kw):
+    return csetup.init_genesis(sb["db"], sb["la"], sb["ba"], custodian_dir=sb["cust"],
+                               host_label=HOST, path_label=PLABEL,
+                               la_label="sandbox/la.md", ba_label="sandbox/ba.jsonl", **kw)
+
+
+def test_genesis_note_recovery_and_already_done(tmp_path, store):
+    """建议 4：初锚已落而 > 注记缺失（中断）→ 对账收编补注记；不产生第二个创世锚。"""
+    sb = _fresh_sandbox_no_genesis(tmp_path, store)
+    first = _init(sb)
+    lines_before = Path(sb["la"]).read_text(encoding="utf-8").splitlines()
+    Path(sb["la"]).write_text("\n".join(lines_before[:-1]) + "\n", encoding="utf-8")  # 模拟注记丢失
+    resumed = _init(sb)
+    assert resumed["resumed"] is True and resumed["anchor_hash"] == first["anchor_hash"]
+    assert len(ca.read_anchor_file(sb["ba"])) == 1                       # 没有第二个创世锚
+    assert Path(sb["la"]).read_text(encoding="utf-8").splitlines()[-1] == lines_before[-1]
+    la_before = Path(sb["la"]).read_text(encoding="utf-8")
+    again = _init(sb)
+    assert again["resumed"] is False and "均已存在" in again["note"]
+    assert Path(sb["la"]).read_text(encoding="utf-8") == la_before       # 第三次不再追加
+    # 两条锚的文件 → 拒绝二次初始化（不得并挂）
+    _append_forge(sb, [], claim_id=None)
+    with pytest.raises(ca.ClaimsAnchorError, match="不止一条"):
+        _init(sb)
+
+
+def test_init_staleness_refused_and_allow_stale_escapes(tmp_path, store):
+    """建议 8：台账锚最近一组 ≠ 当前三表 → 拒绝；--allow-stale 显式豁免并留痕。"""
+    sb = _fresh_sandbox_no_genesis(tmp_path, store)
+    with Ledger(sb["db"]) as led:                        # la 写完后台账又前进 → 最近一组落后
+        led.record_run(card_id="C0", card_version=1, strategy="s", params={"k": 0},
+                       symbol="X", timeframe="H1", data_first=None, data_last=None,
+                       data_sha256="c" * 64, engine_version="e", cost_model_version="v",
+                       gates_hash="", metrics={}, actor="t")
+    with pytest.raises(ca.ClaimsAnchorError, match="最近一组与当前三表状态不符"):
+        _init(sb)
+    assert not Path(sb["ba"]).exists()                    # 拒绝时不落任何锚
+    out = _init(sb, allow_stale=True)
+    assert out["seq"] == 0 and Path(sb["ba"]).is_file()
