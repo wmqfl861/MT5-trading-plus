@@ -351,6 +351,16 @@ def write_shard(out_dir: Path, scenario_id: str, stage: int, rep_lo: int,
     封存规范字节的 SHA-256（审核①三轮：失败 rep 永不入 records，失败集合
     = expected_reps − completed，由 shard_inventory 验证）。"""
     spec = gen.SCENARIOS[scenario_id]
+    # 第1项（审核①四轮）：入口 int 归一——sorted(records) 依赖调用方给整数
+    # 键，此处显式转换并拒绝不可转的键
+    norm: dict = {}
+    for k, v in records.items():
+        try:
+            norm[int(k)] = v
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"write_shard：rep 键 {k!r} 不可转为整数——"
+                             "分片记录键须为整数 rep 编号") from exc
+    records = norm
     rep_keys = {str(r): [rep_key(scenario_id, hyp, r) for hyp in range(1, spec.h + 1)]
                 for r in sorted(records)}
     payload = {"meta": {"scenario": scenario_id, "stage": stage,

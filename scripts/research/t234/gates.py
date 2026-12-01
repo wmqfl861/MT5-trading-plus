@@ -348,7 +348,9 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
     completion_reason = None
     if rep_keys is not None:
         keys = sorted(int(k) for k in rep_keys)
-        if len(keys) != len(set(rep_keys)):
+        if len(keys) != len(set(keys)):
+            # 第1项（审核①四轮）：去重用**整数键**——[0, "0", 2, 3, …] 的
+            # 原始键有 500 个、整数键只有 499 个，须判 duplicate_rep_keys
             completion_reason = "duplicate_rep_keys"
         elif len(rep_keys) != len(reps):
             # F7（评审第三轮）：rep_keys 与传入 records 的键集一致性——

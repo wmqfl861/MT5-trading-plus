@@ -372,6 +372,17 @@ def test_full_stage2_keys_require_extend_history():
     assert rep2["stage"] == 2
 
 
+def test_duplicate_int_keys_with_string_duplicates():
+    """第1项（审核①四轮）：去重用**整数键**——[0, "0", 2, 3, …] 原始键
+    500 个、整数键 499 个 → completion_reason 恰为 duplicate_rep_keys
+    （旧实现 set(rep_keys) 会漏判成 rep_keys_not_a_full_stage）。"""
+    raw_keys = [0, "0", *range(2, 500)]
+    reps = [_neg_rep(False, 6) for _ in range(499)]
+    rep = t234gates.false_positive_report(reps, m_min=5, rep_keys=raw_keys)
+    assert rep["verdict"] == "INCOMPLETE"
+    assert rep["completion_reason"] == "duplicate_rep_keys"
+
+
 def test_rep_keys_mismatch_records_intercepted():
     """F7（评审第三轮）：rep_keys 与传入 records 的键集一致性——500 条
     records 声明 1,000 键（键集自查可过、首段 pass）→ 先拦截

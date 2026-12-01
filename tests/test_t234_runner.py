@@ -411,6 +411,23 @@ def test_shard_saves_independent_audit_quantities(tmp_path):
         assert "retained_trigger_days" in rec2 and "distance_groups" in rec2
 
 
+def test_write_shard_normalizes_int_keys_and_rejects_bad(tmp_path):
+    """第1项（审核①四轮）：write_shard 入口 int 归一——字符串整数键
+    ("0","1") 与整数键产生同一分片字节；不可转的键（"abc"）拒绝。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    p_int = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                               records={0: out})
+    import tempfile as _tf
+    with _tf.TemporaryDirectory() as td:
+        p_str = runner.write_shard(Path(td), "S-3", stage=1, rep_lo=0, rep_hi=1,
+                                   records={"0": out})
+        # 字符串整数键与整数键 → 同一 canonical 字节 → 同一自哈希
+        assert runner.load_shard(p_str)["sha256"] == runner.load_shard(p_int)["sha256"]
+    with pytest.raises(ValueError):
+        runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                           records={"abc": out})
+
+
 def test_shard_resources_and_failure_convention(tmp_path):
     """审核①三轮：每片资源记录（墙钟/峰值内存/输出字节/状态）入分片与
     清单；失败约定写明并在清单可验证——failed = expected − completed。"""
