@@ -134,6 +134,21 @@ def test_positive_report_role_not_gated_for_report_only():
     assert rep2["verdict"] == "PASS"
 
 
+def test_p1_overdetect_warn_from_actual_summary():
+    """第2项（审核①二轮）：P1（功效不足对照）从实际汇总验过检 WARN——
+    55 次无 overdetect、56 次有；两者都保留 not_gated（该行不要求 50%）。"""
+    reps_55 = [_pos_rep(h1_rejected=(i < 55), h1_retained=60) for i in range(200)]
+    rep = t234gates.positive_report(reps_55, planned_n=55,
+                                    role="power_insufficient")
+    assert rep["verdict"] == "not_gated"
+    assert "overdetect" not in rep["warns"]  # 55 次：尾概率 .05545 不 WARN
+    reps_56 = [_pos_rep(h1_rejected=(i < 56), h1_retained=60) for i in range(200)]
+    rep2 = t234gates.positive_report(reps_56, planned_n=55,
+                                     role="power_insufficient")
+    assert rep2["verdict"] == "not_gated"  # 仍不作门
+    assert "overdetect" in rep2["warns"]   # 56 次：尾概率 .03956 → WARN
+
+
 def test_positive_report_capacity_rejection_two_denominators():
     """修3（审核①裁决第 3 项）：容量不足而 h1 实际被拒——原始拒绝保留，
     detect_all 分子计 1、detect_testable 分子计 0；各条留对数照录。"""

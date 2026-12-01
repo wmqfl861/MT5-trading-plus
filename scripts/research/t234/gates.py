@@ -226,6 +226,12 @@ def positive_report(reps: list, planned_n: int | None = None,
         verdict = ("PASS" if detect_must_pass(det_all, main_den)
                    else "FAIL_power")
     warns: list[str] = []
+    if role == "power_insufficient" and n_total == expected_reps:
+        # 行 1 的过检 WARN（审核①二轮第 2 项接线）：针对已知上界
+        # .2247903453，200 次实测检出 ≥ 56 记 WARN（55 次尾概率 .05545）；
+        # 该行不要求证明 50%，verdict 恒为 not_gated
+        if overdetect_warn(det_all):
+            warns.append("overdetect")
     signout = "allowed"
     if must_like(role) and unavailability > AVAILABILITY_LIMIT:
         warns.append("untestable_over_20pct")
