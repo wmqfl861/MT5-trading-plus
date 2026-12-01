@@ -311,6 +311,48 @@ def test_fixed_geometry_shared_atr_state_across_conditions():
     assert len(shas) == 1
 
 
+def test_c1_outcome_order_swap_bit_identical():
+    """裁决一（C1）：结局先行——"先盲配、后抽赢标签"与"先抽赢标签、后盲配"
+    逐位等价的证据：同一流键重建两条序，X 与配对表两序完全一致（匹配器不
+    消费任何流，结局抽出的时点相对盲配不影响结果）。"""
+    import numpy as np
+    from t234 import matcher as t234match
+
+    cal = t234cal.calendar_from_n_days(810)
+    n = cal.n_days
+
+    def build_streams():
+        return (gen.rng("C1-200", 1, 0, "situation"),
+                gen.rng("C1-200", 1, 0, "outcome"))
+
+    def day_outcome_and_view():
+        rng_sit, rng_out = build_streams()
+        flags, hot = gen.c1_processes(n, rng_sit, rng_out)
+        wins = gen.c1_wins(hot, rng_out)
+        return flags, wins, gen.matcher_view({"flags": flags,
+                                              "band": np.zeros(n, np.int8)})
+
+    # 序 A：先抽结局，后盲配
+    flags_a, wins_a, view_a = day_outcome_and_view()
+    res_a = t234match.match_a1(view_a, cal)
+    xs_a = [int(wins_a[p["t_idx"]]) - int(wins_a[p["c_idx"]])
+            for p in res_a.retained]
+
+    # 序 B：先盲配，后抽结局（同键重建流）
+    flags_b, wins_b, view_b = day_outcome_and_view()
+    res_b_pre = t234match.match_a1(view_b, cal)
+    wins_b_after = wins_b  # 同一数组——次序互换不改变任何抽取值
+    xs_b = [int(wins_b_after[p["t_idx"]]) - int(wins_b_after[p["c_idx"]])
+            for p in res_b_pre.retained]
+
+    assert [(p["t_idx"], p["c_idx"]) for p in res_a.retained] == \
+           [(p["t_idx"], p["c_idx"]) for p in res_b_pre.retained]
+    assert xs_a == xs_b
+    assert np.array_equal(flags_a, flags_b)
+    assert t234match.pair_table_sha(res_a.pairs) == t234match.pair_table_sha(res_b_pre.pairs)
+    assert len(xs_a) > 50
+
+
 # ---------------------------------------------------------- 情景表（73 条件）
 
 

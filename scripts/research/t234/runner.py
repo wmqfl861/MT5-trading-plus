@@ -147,6 +147,20 @@ def _run_a1_scenario(spec, cal, rep) -> dict:
             "permutation": gen.rng(spec.scenario, hyp, rep, "permutation"),
         }
         state = gen.build_state(spec, cal, rep, streams)
+        # 结局先行（审核①裁决一、C1；v4 §2.1）：潜在结局在盲配**之前**按原键
+        # 预生成——注入档 = 全日历逐日阈值化（X 只依赖触发日潜变量，逐日
+        # 阈值化与逐对阈值化逐位等价）；结局先行档 = 全日历赢标签。匹配器
+        # 只见 flags/band，拿不到任何结局。
+        if spec.outcome_mode == "injected":
+            day_outcome = gen.pair_diffs(state["truth_zeta"],
+                                         np.arange(cal.n_days, dtype=np.int64),
+                                         spec.pi_d, hyp_dp)
+        elif spec.structure == "c1":
+            day_outcome = gen.c1_wins(state["hot"], streams["outcome"])
+        elif spec.structure == "c2":
+            day_outcome = gen.c2_wins(state["band"], streams["outcome"])
+        else:
+            raise ValueError(f"结局模式不支持：{spec.outcome_mode}")
         res = t234match.match_a1(gen.matcher_view(state), cal)
         # §5.4 停止规则：跨档对数 > 0 即 INVALID、立即停止（评审 S6 接线；
         # enforce_band=True 下结构性为 0，出现即匹配器缺陷）
@@ -156,18 +170,10 @@ def _run_a1_scenario(spec, cal, rep) -> dict:
                 f"{spec.scenario}, rep={rep}）——匹配器缺陷，按 §5.4 立即停止")
         retained = res.retained
         if spec.outcome_mode == "injected":
-            trig_idx = np.array([p["t_idx"] for p in retained], dtype=np.int64)
-            xs = ([int(v) for v in gen.pair_diffs(state["truth_zeta"], trig_idx,
-                                                  spec.pi_d, hyp_dp)]
-                  if len(trig_idx) else [])
-        elif spec.structure == "c1":
-            wins = gen.c1_wins(state["hot"], streams["outcome"])
-            xs = [int(wins[p["t_idx"]]) - int(wins[p["c_idx"]]) for p in retained]
-        elif spec.structure == "c2":
-            wins = gen.c2_wins(state["band"], streams["outcome"])
-            xs = [int(wins[p["t_idx"]]) - int(wins[p["c_idx"]]) for p in retained]
+            xs = [int(day_outcome[p["t_idx"]]) for p in retained]
         else:
-            raise ValueError(f"结局模式不支持：{spec.outcome_mode}")
+            xs = [int(day_outcome[p["t_idx"]]) - int(day_outcome[p["c_idx"]])
+                  for p in retained]
         rec = _inject_record(spec, cal, hyp, rep, res, xs,
                              perm_rng=streams["permutation"])
         rec["delta_p"] = hyp_dp  # 逐条记录实际植入效应（审核①裁决第 1 项）
