@@ -1,0 +1,45 @@
+B2 迭代线第四轮评审（对 2e97fa7）的探针存档：mutations.txt
+原名：out-mut4.txt；来源：python -B -u probe_mut4.py <评审临时目录>（评审方 18 处内存变异；一次一个 pytest 进程）
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+start 2026-12-01 08:10:11 UTC
+B2 第四轮评审 — 评审方的定向变异（内存变异；一次一个 pytest 进程）
+X1 唐奇安 trend_target：计时窗口多含一根（720 → 721）
+   KILLED by test_iterate_features.py[donchian_window_definition or donchian_finite_window_is_invariant]: 1 failed, 57 deselected in 2.45s (3.9s)；变红：test_donchian_window_definition_timer_reset_priority_and_reentry
+X2 唐奇安 donchian_window：不把对侧突破并进出场印（预期等价：BS ⟹ XL）
+   SURVIVED —— test_iterate_features.py[donchian_window_definition or donchian_finite_window_is_invariant] 2 passed, 57 deselected in 64.47s (0:01:04) (66.1s)
+X3 fold_runs：窗内仍持仓的成交不含恰在测试窗首根出场的那笔
+   SURVIVED —— test_iterate_round1.py[pure_long_requires or in_fold_known_gap or nonzero_cost] 3 passed, 48 deselected in 166.55s (0:02:46) (168.2s)
+X4 EntryGate 不拦（缺口后立即可以开仓）
+   KILLED by test_iterate_walkforward.py[fold_runs_reset]: 1 failed, 11 deselected in 3.20s (4.8s)；变红：test_fold_runs_reset_signals_atr_and_cross_gap_returns
+X5 fold_segments：切口提前一根（缺口前最后一根被划到缺口后那段）
+   KILLED by test_iterate_walkforward.py[fold_segments_split or fold_runs_reset]: 1 failed, 10 deselected in 2.40s (3.9s)；变红：test_fold_segments_split_at_known_gaps_only_inside_the_slice
+X6 oos_returns（G3 口径）：少带测试窗首根之前的那一根（序列整体错后一根）
+   KILLED by test_iterate_walkforward.py[oos_returns_g3_is_bitwise or fold_returns_match]: 1 failed, 10 deselected in 2.52s (4.2s)；变红：test_fold_returns_match_run_g3
+X7 续跑时已有 run 也重写一条
+   KILLED by test_iterate_round1.py[resume_backfills]: 1 failed, 49 deselected in 24.45s (26.2s)；变红：test_resume_backfills_missing_diagnostic_gates_without_new_trials
+X8 首规格经济标准不过也不评估改进规格
+   KILLED by test_iterate_round1.py[improvement_spec_only or order_and_sealing]: 1 failed, 1 passed, 49 deselected in 18.85s (20.5s)；变红：test_improvement_spec_only_when_first_fails_its_dev_standard
+X9 开发段标准：不再要求对照的 G0 通过
+   KILLED by test_iterate_round1.py[conjunction or tr1_control]: 1 failed, 49 deselected in 2.78s (4.4s)；变红：test_dev_standard_is_a_conjunction_of_g0_net_and_sharpe_diff
+X10 历史均值：中位数把没有 bar 的月（0 根）也算进去
+   SURVIVED —— test_iterate_features.py[hist_mean_month_rules or coverage_median] 2 passed, 57 deselected in 2.64s (4.2s)
+X11 G3 口径的日收益按日求和而不是复合
+   KILLED by test_iterate_stats.py[daily_returns_compounded]: 1 failed, 12 deselected in 2.18s (3.8s)；变红：test_daily_returns_compounded_and_sharpe_difference_daily_argument
+X12 薄桶摘要：薄桶小时也标成可开
+   KILLED by test_iterate_spread_input.py[spread_summary_reports]: 1 failed, 13 deselected in 2.26s (3.8s)；变红：test_spread_summary_reports_coverage_removal_tradable_fallback_and_fingerprints
+X13 延迟一根变体其实没延迟
+   KILLED by test_iterate_round1.py[fold_variants]: 1 failed, 50 deselected in 2.83s (4.4s)；变红：test_fold_variants_are_what_they_say
+X14 spread-only 断言不看滑点事件小时
+   SURVIVED —— test_iterate_round1.py[spread_only_assertion] 1 passed, 50 deselected in 3.23s (4.7s)
+X15 关卡补齐的条件写反（缺的不补、有的重写）
+   KILLED by test_iterate_round1.py[resume_backfills or diag_gate_is_backfilled]: 1 failed, 48 deselected in 23.98s (25.5s)；变红：test_resume_backfills_missing_diagnostic_gates_without_new_trials
+X16 重放分支不带已知缺口重算（有折内缺口时重放必然对不上）
+   SURVIVED —— test_iterate_round1.py[in_fold_known_gap or same_command_twice] 2 passed, 49 deselected in 163.63s (0:02:43) (165.3s)
+X17 诊断关卡从不落盘
+   KILLED by test_iterate_round1.py[tr2_n_and_dsr or diag_gate_is_backfilled]: 1 failed, 49 deselected in 11.07s (12.7s)；变红：test_tr2_n_and_dsr_are_identical_across_clean_run_replay_and_resume
+X18 post_gap 标记恒为假（缺口后的段不设防）
+   KILLED by test_iterate_walkforward.py[fold_runs_reset or fold_segments_split]: 1 failed, 10 deselected in 2.35s (3.8s)；变红：test_fold_segments_split_at_known_gaps_only_inside_the_slice
+
+合计 18 处：生效 18，被杀 13，存活 5（X2, X3, X10, X14, X16），没有生效 0
+exit=0
+end 2026-12-01 08:19:01 UTC

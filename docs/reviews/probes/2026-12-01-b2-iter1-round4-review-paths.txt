@@ -1,0 +1,91 @@
+B2 迭代线第四轮评审（对 2e97fa7）的探针存档：paths.txt
+原名：paths-all.txt；来源：python -B classify_paths.py <各 pathprobe 日志>（按是否在系统临时目录下归类、归一化；临时目录之外的真实路径不打印，只计数）
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+=== paths-baseline.log ===
+sqlite 连接 56 次；parquet 读取 127 次；系统临时目录之外 1 个（类型 {'parquet': 1}，路径不打印）
+形如 data/research/ledger 的路径：0 个
+    12  parquet  tmp      \pytest-of-*/pytest-N\test_resume_backfills_missing_N\store\bars\xauusd\hN\data.parquet
+    10  parquet  tmp      \pytest-of-*/pytest-N\test_dev_standard_requires_posN\store\bars\xauusd\hN\data.parquet
+     8  parquet  tmp      \pytest-of-*/pytest-N\test_trN_n_and_dsr_are_identicN\store\bars\xauusd\hN\data.parquet
+     4  parquet  tmp      \pytest-of-*/pytest-N\test_synthetic_marker_gates_thN\marked\bars\xauusd\hN\data.parquet
+     4  parquet  tmp      \pytest-of-*/pytest-N\test_same_command_twice_replayN\store\bars\xauusd\hN\data.parquet
+     4  parquet  tmp      \pytest-of-*/pytest-N\test_resume_after_crash_in_theN\store\bars\xauusd\hN\data.parquet
+     4  parquet  tmp      \pytest-of-*/pytest-N\test_recording_failure_after_pN\store\bars\xauusd\hN\data.parquet
+     4  parquet  tmp      \pytest-of-*/pytest-N\test_failed_slot_is_terminal_aN\store\bars\xauusd\hN\data.parquet
+     4  parquet  tmp      \pytest-of-*/pytest-N\test_replay_mismatch_is_refuseN\store\bars\xauusd\hN\data.parquet
+     4  parquet  tmp      \pytest-of-*/pytest-N\test_trN_replay_refuses_when_tN\store\bars\xauusd\hN\data.parquet
+     4  parquet  tmp      \pytest-of-*/pytest-N\test_trN_diag_mismatch_is_refuN\store\bars\xauusd\hN\data.parquet
+     4  parquet  tmp      \pytest-of-*/pytest-N\test_diag_gate_is_backfilled_oN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_dev_view_only_contains_deN\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_dev_view_start_bound_is_iN\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_synthetic_marker_gates_thN\plain\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_claim_from_another_ledgerN\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_holdout_claim_once_releasN\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_lockbox_json_alone_boundsN\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_nat_rows_are_refused_not_N\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_loaded_dev_frame_is_identN\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_holdout_read_via_officialN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_roundN_end_to_end_with_shN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_roundN_end_to_end_with_ofN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_order_and_sealing_ruleN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_improvement_spec_only_wheN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_both_routing_specs_pass_sN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_reserve_happens_before_anN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_data_fingerprint_is_part_N\stor<id>\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_data_fingerprint_is_part_N\storeN\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_exception_leaves_reservatN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_nonzero_cost_component_isN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_spread_only_assertion_is_N\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_trN_control_gN_failure_stN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_trN_candidate_gN_failure_N\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_trN_forced_all_in_rehearsN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_trN_improvement_with_gN_fN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_dsr_diagnostics_use_the_gN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_pure_long_requires_actualN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_refuses_when_spread_waterN\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_in_fold_known_gap_resets_N\store\bars\xauusd\hN\data.parquet
+     2  parquet  tmp      \pytest-of-*/pytest-N\test_in_fold_known_gap_resets_N\plain\bars\xauusd\hN\data.parquet
+     1  parquet  tmp      \pytest-of-*/pytest-N\test_read_failure_after_releasN\bars\xauusd\hN\data.parquet
+     1  parquet  tmp      \pytest-of-*/pytest-N\test_torn_snapshot_is_refusedN\bars\xauusd\hN\data.parquet
+     1  parquet  OUTSIDE  <不在系统临时目录>
+    10  sqlite   tmp      \pytest-of-*/pytest-N\test_resume_backfills_missing_N\ledger.sqlite
+     8  sqlite   tmp      \pytest-of-*/pytest-N\test_holdout_claim_is_atomic_aN\ledger.sqlite
+     5  sqlite   tmp      \pytest-of-*/pytest-N\test_diag_gate_is_backfilled_oN\ledger.sqlite
+     4  sqlite   tmp      \pytest-of-*/pytest-N\test_round_must_be_registered_N\ledger.sqlite
+     4  sqlite   tmp      \pytest-of-*/pytest-N\test_trN_replay_refuses_when_tN\ledger.sqlite
+     3  sqlite   tmp      \pytest-of-*/pytest-N\test_reserve_goes_through_offiN\ledger.sqlite
+     3  sqlite   tmp      \pytest-of-*/pytest-N\test_runs_and_gates_are_recordN\ledger.sqlite
+     3  sqlite   tmp      \pytest-of-*/pytest-N\test_primary_n_code_fingerprinN\ledger.sqlite
+     3  sqlite   tmp      \pytest-of-*/pytest-N\test_holdout_read_via_officialN\ledger.sqlite
+     3  sqlite   tmp      \pytest-of-*/pytest-N\test_roundN_end_to_end_with_ofN\ledger.sqlite
+     2  sqlite   tmp      \pytest-of-*/pytest-N\test_stage_machine_is_the_offiN\ledger.sqlite
+     2  sqlite   tmp      \pytest-of-*/pytest-N\test_runner_refuses_ledger_whoN\ledger.sqlite
+     2  sqlite   tmp      \pytest-of-*/pytest-N\test_trN_n_and_dsr_are_identicN\ledger.sqlite
+     2  sqlite   tmp      \pytest-of-*/pytest-N\test_rehearsal_with_official_lN\ledger.sqlite
+     2  sqlite   tmp      \pytest-of-*/pytest-N\test_card_map_must_cover_all_sN\ledger.sqlite
+=== paths-probeR4.log ===
+sqlite 连接 81 次；parquet 读取 0 次；系统临时目录之外 0 个
+形如 data/research/ledger 的路径：0 个
+    11  sqlite   tmp      \bN-rN-zuxeNo\proberN_lkfsuNb_\aN_gateN.sqlite
+    11  sqlite   tmp      \bN-rN-zuxeNo\proberN_zNpNcoui\aN_gateN.sqlite
+     6  sqlite   tmp      \bN-rN-zuxeNo\proberN_lkfsuNb_\aN_clean.sqlite
+     6  sqlite   tmp      \bN-rN-zuxeNo\proberN_lkfsuNb_\aN_diag.sqlite
+     6  sqlite   tmp      \bN-rN-zuxeNo\proberN_zNpNcoui\aN_clean.sqlite
+     6  sqlite   tmp      \bN-rN-zuxeNo\proberN_zNpNcoui\aN_diag.sqlite
+     5  sqlite   tmp      \bN-rN-zuxeNo\proberN_lkfsuNb_\b_clean.sqlite
+     5  sqlite   tmp      \bN-rN-zuxeNo\proberN_lkfsuNb_\aN_eval.sqlite
+     5  sqlite   tmp      \bN-rN-zuxeNo\proberN_zNpNcoui\b_clean.sqlite
+     5  sqlite   tmp      \bN-rN-zuxeNo\proberN_zNpNcoui\aN_eval.sqlite
+     3  sqlite   tmp      \bN-rN-zuxeNo\proberN_ilzNwgrN\b_clean.sqlite
+     2  sqlite   tmp      \bN-rN-zuxeNo\proberN_lkfsuNb_\b_cand_gN.sqlite
+     2  sqlite   tmp      \bN-rN-zuxeNo\proberN_lkfsuNb_\b_ctrl_gN.sqlite
+     2  sqlite   tmp      \bN-rN-zuxeNo\proberN_lkfsuNb_\b_force.sqlite
+     2  sqlite   tmp      \bN-rN-zuxeNo\proberN_zNpNcoui\b_cand_gN.sqlite
+     2  sqlite   tmp      \bN-rN-zuxeNo\proberN_zNpNcoui\b_ctrl_gN.sqlite
+     2  sqlite   tmp      \bN-rN-zuxeNo\proberN_zNpNcoui\b_force.sqlite
+=== paths-probeB4.log ===
+sqlite 连接 6 次；parquet 读取 0 次；系统临时目录之外 0 个
+形如 data/research/ledger 的路径：0 个
+     2  sqlite   tmp      \bN-rN-zuxeNo\probebN_NyNmnbNt\lin.sqlite
+     2  sqlite   tmp      \bN-rN-zuxeNo\probebN_NvaNyN\lin.sqlite
+     2  sqlite   tmp      \bN-rN-zuxeNo\probebN_ifdrrnNq\lin.sqlite
