@@ -341,6 +341,9 @@ def build_state(spec: "ScenarioSpec", cal: t234cal.Calendar, rep: int,
         flags, hot = c1_processes(n, streams["situation"], streams["outcome"])
         state["flags"] = flags
         state["hot"] = hot  # 结局侧（估计端不可见）
+        # C1 仍按 §2.4 画 ATR 链（匹配器的同档约束用；赢率只随热状态、
+        # 热状态来自独立流——规格正确的匹配器下 E[X]=0 不变）
+        state["band"] = atr_chain(n, streams["atr"])
     else:
         state["flags"] = situation_chain(n, spec.r, spec.l_s, streams["situation"])
         band = atr_chain(n, streams["atr"])
