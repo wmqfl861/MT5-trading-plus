@@ -174,12 +174,17 @@ def overdetect_warn(k: int) -> bool:
 
 
 def positive_outcome(detected: int, n_reps: int = POS_N,
-                     capacity_insufficient: int = 0) -> dict:
+                     capacity_insufficient: int = 0,
+                     role: str = "must") -> dict:
     """正对照一次检出的门结果：主分母固定 200（容量不足不缩减分母）；
-    必须行 CP95 下界 < 50% → FAIL_power。"""
+    **必须行**（role="must"）CP95 下界 < 50% → FAIL_power；其余 role
+    （只报／功效不足对照／诊断）不作门，verdict = "not_gated"（评审 S5）。"""
     lo = detect_cp95_lower(detected, n_reps)
-    verdict = "PASS" if detect_must_pass(detected, n_reps) else "FAIL_power"
-    return {"detected": detected, "n_reps": n_reps,
+    if role == "must":
+        verdict = "PASS" if detect_must_pass(detected, n_reps) else "FAIL_power"
+    else:
+        verdict = "not_gated"  # 只报行不作门（§4.7 role 契约）
+    return {"detected": detected, "n_reps": n_reps, "role": role,
             "detect_all": {"num": detected, "den": n_reps, "lo": lo,
                            "hi": detect_report80_hi(detected, n_reps)},
             "capacity_insufficient": capacity_insufficient,
@@ -209,7 +214,12 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
 
     reps 元素：{"rejected": bool, "m_nz": int, "capacity_insufficient": bool}
     （untestable_struct 由 m_nz 现算，不信任外部标记）。
-    """
+
+    **rep 序契约（评审 S4）**：`reps` 必须按 rep 编号**升序**排列——首段判定
+    取前 `stage1_n` 个（= rep 0…499），其余为追加段；调用方（runner 的分片
+    合并产物）保证升序。"""
+    warns_vocabulary = {"untestable_over_20pct", "capacity", "availability",
+                        "overdetect"}
     n_total = len(reps)
     struct = [max(0, int(r.get("m_nz", 0))) < m_min for r in reps]
     capacity = [bool(r.get("capacity_insufficient", False)) for r in reps]
@@ -248,17 +258,22 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
             d2 = final_decision(k_test, n_testable)
             verdict = {"pass": "PASS", "fail_cp": "FAIL_CP",
                        "fail_point": "FAIL_point", "na": "NA_struct"}[d2]
-    if d1 == "fail_point":
-        warns.append("stage1_point_over")
+    # 首段点门超限已由 verdict=FAIL_point 承载，不再另发 warn（评审 S1：
+    # warns 词表对齐 §4.7 {untestable_over_20pct, capacity, availability,
+    # overdetect}）
 
     availability_rate = (n_union / n_total) if n_total else 0.0
     if must_verify and availability_rate > AVAILABILITY_LIMIT:
         warns.append("untestable_over_20pct")
+        warns.append("availability")
         signout = "blocked_availability"
     else:
         signout = "allowed"
     if any(capacity):
         warns.append("capacity")
+    if not set(warns) <= warns_vocabulary:
+        raise ValueError(f"warns 越出 §4.7 词表："
+                         f"{sorted(set(warns) - warns_vocabulary)}")
     return {
         "n_total": n_total, "n_testable": n_testable,
         "n_untestable_struct": n_struct, "n_untestable_capacity": n_capacity,

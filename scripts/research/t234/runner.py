@@ -145,6 +145,12 @@ def _run_a1_scenario(spec, cal, rep) -> dict:
         }
         state = gen.build_state(spec, cal, rep, streams)
         res = t234match.match_a1(gen.matcher_view(state), cal)
+        # §5.4 停止规则：跨档对数 > 0 即 INVALID、立即停止（评审 S6 接线；
+        # enforce_band=True 下结构性为 0，出现即匹配器缺陷）
+        if res.cross_band_pairs > 0:
+            raise RuntimeError(
+                f"INVALID：跨档对数 {res.cross_band_pairs} > 0（scenario="
+                f"{spec.scenario}, rep={rep}）——匹配器缺陷，按 §5.4 立即停止")
         retained = res.retained
         if spec.outcome_mode == "injected":
             trig_idx = np.array([p["t_idx"] for p in retained], dtype=np.int64)
@@ -280,7 +286,8 @@ def list_shards(out_dir: Path, scenario_id: str, stage: int) -> list:
 
 
 def merge_shards(paths: list, expected_reps: list) -> dict:
-    """合并分片：检查无重（MergeError）无漏（MergeError），返回 rep → 记录。"""
+    """合并分片：检查无重（MergeError）、无漏（MergeError）、**无多余**——
+    expected 之外的越界 rep 同样拒绝（评审 S3），返回 rep → 记录。"""
     merged: dict[int, dict] = {}
     for path in paths:
         payload = load_shard(path)
@@ -292,6 +299,9 @@ def merge_shards(paths: list, expected_reps: list) -> dict:
     missing = sorted(set(expected_reps) - set(merged))
     if missing:
         raise MergeError(f"缺 {len(missing)} 个 rep：{missing[:10]}…")
+    extra = sorted(set(merged) - set(expected_reps))
+    if extra:
+        raise MergeError(f"多 {len(extra)} 个 expected 之外的 rep：{extra[:10]}…")
     return merged
 
 

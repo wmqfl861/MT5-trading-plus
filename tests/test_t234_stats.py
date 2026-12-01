@@ -199,10 +199,15 @@ def test_de_structures_ordering_and_tail_bounds():
     de = {k: v["de"] for k, v in accs.items()}
     assert de["ar5"] > de["ar2"] > 1.0
     assert de["b10"] > de["b3"] > 1.0
+    gl_nodes = {16, 32, 64, 128, 256, 512}
     for acc in accs.values():
         assert acc["total_abs_err_bound"] <= 1e-12
         assert acc["quad_max_abs_err"] + acc["tail_bound"] <= acc["total_abs_err_bound"] + 1e-18
         assert acc["quad_nodes"] and acc["quad_orders"]  # 节点/加阶分别记账
+        # S2（评审）：记账用真实收敛——终止节点数在加阶序列内且不全为 16
+        assert set(acc["quad_nodes"]) <= gl_nodes
+        assert max(acc["quad_nodes"]) > 16  # 首阶不止
+        assert all(1 <= o <= 6 for o in acc["quad_orders"])
     # 尾界：D2 块 10 的保守尾界 = 20×0.9^301 = 3.37306986699×10⁻¹³
     assert abs(accs["b10"]["tail_bound"] - 20 * 0.9**301) < 1e-24
     assert accs["b10"]["tail_bound"] < 1e-12

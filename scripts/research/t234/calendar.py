@@ -23,6 +23,8 @@ import math
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
+import numpy as np
+
 # ---------------------------------------------------------------- 冻结常量
 
 CAL_START = date(2017, 1, 2)  # 首个交易日（周一）
@@ -185,7 +187,6 @@ def fixed_geometry_marks(cal: Calendar) -> dict:
                          for pos in (FIXED_GEOMETRY_MARK_DAYS
                                      if mi < FIXED_GEOMETRY_MONTHS - 1
                                      else FIXED_GEOMETRY_LAST_MONTH_MARKS)]
-    import numpy as np
 
     return {
         "flags": np.array(flags, dtype=np.int8),

@@ -99,6 +99,27 @@ def test_merge_detects_duplicate_and_missing(tmp_path):
         runner.merge_shards([paths[0]], expected_reps=list(range(4)))  # 漏
 
 
+def test_merge_rejects_extra_reps_beyond_expected(tmp_path):
+    """S3（评审）：合并拒绝 expected 之外的越界 rep。"""
+    recs, paths = _write_two_shards(tmp_path)  # rep 0..3
+    with pytest.raises(runner.MergeError):
+        runner.merge_shards(paths, expected_reps=list(range(2)))  # 多 2、3
+
+
+def test_runner_wires_c2_invalid_stop_rule(monkeypatch):
+    """S6（评审）：跨档对数 > 0 即 INVALID 在运行层接线——出现即 §5.4 立即停止。"""
+    from t234 import matcher as t234match
+
+    def _fake(view, cal, hour=13, enforce_band=True):
+        res = t234match.MatchResult()
+        res.cross_band_pairs = 1
+        return res
+
+    monkeypatch.setattr(t234match, "match_a1", _fake)
+    with pytest.raises(RuntimeError, match="INVALID"):
+        runner.run_scenario_rep("N0-200", 0)
+
+
 def test_shard_hash_sealed_tamper_detected(tmp_path):
     _, paths = _write_two_shards(tmp_path)
     payload = json.loads(paths[0].read_text(encoding="utf-8"))

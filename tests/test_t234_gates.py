@@ -111,6 +111,14 @@ def test_fail_power_verdict_for_must_row():
     assert reps["verdict"] != "FAIL_power"
 
 
+def test_positive_outcome_role_not_gated_for_report_only():
+    """S5（评审）：positive_outcome 区分 role——只报行不作门。"""
+    rep = t234gates.positive_outcome(detected=20, n_reps=200, role="report_only")
+    assert rep["verdict"] == "not_gated"  # 检出远低于 50% 也不产 FAIL_power
+    rep = t234gates.positive_outcome(detected=113, n_reps=200, role="must")
+    assert rep["verdict"] == "PASS"
+
+
 # ---------------------------------------------------------- 分母与可用率
 
 
@@ -166,7 +174,7 @@ def test_untestable_over_20pct_blocks_pass_signout():
     rep = t234gates.false_positive_report(reps, m_min=5, must_verify=True)
     assert rep["signout"] == "blocked_availability"
     assert rep["verdict"] == "PASS"  # 统计判定本身过（0/380 可检误报）
-    assert "untestable_over_20pct" in rep["warns"]
+    assert rep["warns"] == ["availability", "untestable_over_20pct"]  # S1 词表对齐
     # 20% 恰好不阻签（> 20% 才阻）
     reps2 = [_neg_rep(False, 4, untestable_struct=True) for _ in range(100)]
     reps2 += [_neg_rep(False, 6) for _ in range(400)]

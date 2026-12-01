@@ -180,7 +180,11 @@ def _Phi(x: float) -> float:
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
 
-def _rect_prob_err(a: float, b: float, r: float, tol: float = 2e-16) -> tuple[float, float]:
+GL_TRIAL_NODES = (16, 32, 64, 128, 256, 512)
+
+
+def _rect_prob_err(a: float, b: float, r: float,
+                   tol: float = 2e-16) -> tuple[float, float, int]:
     """R(a,b;r) = P(Z1≤a, Z2≤b)，二元标准正态相关 r。
 
     r = 0 时闭式 Φ(a)Φ(b)（精确分解，D0 的 DE 因此恰为 1）。
@@ -192,7 +196,7 @@ def _rect_prob_err(a: float, b: float, r: float, tol: float = 2e-16) -> tuple[fl
     if not -1.0 < r < 1.0:
         raise ValueError(f"相关系数须在 (−1,1)：{r}")
     if r == 0.0:
-        return _Phi(a) * _Phi(b), 0.0
+        return _Phi(a) * _Phi(b), 0.0, GL_TRIAL_NODES[0]
     s = math.sqrt(max(1e-300, 1.0 - r * r))
     ell = 4.0
 
@@ -206,23 +210,24 @@ def _rect_prob_err(a: float, b: float, r: float, tol: float = 2e-16) -> tuple[fl
     prev = None
     err = float("inf")
     val = 0.0
-    orders = []
-    for n in (16, 32, 64, 128, 256, 512):
+    n_used = GL_TRIAL_NODES[-1]
+    for n in GL_TRIAL_NODES:
         nodes, weights = leggauss(n)
         # fsum：精确舍入求和——记录的 |I_2n − I_n| 只反映截断，不含求和噪声
         val = math.fsum(w * integrand(t) for t, w in zip(nodes, weights))
-        orders.append(n)
+        n_used = n
         if prev is not None:
             err = abs(val - prev)
             if err < tol:
                 break
         prev = val
-    return _Phi(a) * _Phi(b) + val, err
+    # 返回 (值, |I_2n−I_n|, 实际终止节点数)——记账用真实收敛阶（评审 S2）
+    return _Phi(a) * _Phi(b) + val, err, n_used
 
 
 def rect_prob(a: float, b: float, r: float, tol: float = 2e-16) -> float:
     """R(a,b;r) 的公开入口（校验/手算对照用）。"""
-    val, _err = _rect_prob_err(a, b, r, tol)
+    val, _err, _n = _rect_prob_err(a, b, r, tol)
     return val
 
 
@@ -284,19 +289,21 @@ def de_injected(structure: str, pi_d: float, delta_p: float,
         if r == 0.0:
             continue  # 潜相关精确为 0 → ρ_k = 0
         b_dn = norm_ppf(1.0 - c_dn) if c_dn > 0.0 else math.inf
-        p_pp, e1 = _rect_prob_err(a_up, a_up, r, tol)
+        p_pp, e1, n1 = _rect_prob_err(a_up, a_up, r, tol)
         if c_dn > 0.0:
-            p_mm, e2 = _rect_prob_err(-b_dn, -b_dn, r, tol)
-            r_ab, e3 = _rect_prob_err(a_up, b_dn, r, tol)  # 对称：R(a,b)=R(b,a)
+            p_mm, e2, n2 = _rect_prob_err(-b_dn, -b_dn, r, tol)
+            r_ab, e3, n3 = _rect_prob_err(a_up, b_dn, r, tol)  # 对称：R(a,b)=R(b,a)
             # P(Z1≤a, Z2≥b) = P(Z1≤a) − P(Z1≤a, Z2≤b)；P₋₊ 用同一 R 值
             p_pm = c_up - r_ab
             p_mp = c_up - r_ab
         else:
             p_mm = p_pm = p_mp = 0.0
             e2 = e3 = 0.0
+            n2 = n3 = n1
         quad_err = max(quad_err, e1, e2, e3)
-        quad_nodes.append(max(16, 16))
-        quad_orders.append(len(quad_orders) + 1)
+        # 该滞后的实际终止节点数与加阶次数（评审 S2）
+        quad_nodes.append(max(n1, n2, n3))
+        quad_orders.append(GL_TRIAL_NODES.index(max(n1, n2, n3)) + 1)
         e_up = p_pp + p_mm - p_pm - p_mp  # E[g1 g2]
         rho = (e_up - mu * mu) / var
         de += 2.0 * rho
