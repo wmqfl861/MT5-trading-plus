@@ -1322,9 +1322,9 @@ def test_stage_inventory_verifies_record_rep_identity(tmp_path):
     """逐行（记录身份）：记录内 rep=0 写在键 2 下须被拒——键、记录内
     rep 与片头三方一致才可入并集。"""
     out = runner.run_scenario_rep("S-3", 0)
-    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=3,
-                           records={2: out},  # out 内部 rep=0
-                           resources={2: dict(_OK_RES)})
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=3,
+                       records={2: out},  # out 内部 rep=0
+                       resources={2: dict(_OK_RES)})
     with pytest.raises(ValueError, match="记录|rep"):
         runner.stage_inventory(tmp_path, "S-3", 1)
 
@@ -1332,9 +1332,9 @@ def test_stage_inventory_verifies_record_rep_identity(tmp_path):
 def test_stage_inventory_verifies_shard_header_range(tmp_path):
     """逐行（片头区间）：键 10 落在片头声明区间 [0,3) 之外须被拒。"""
     out = runner.run_scenario_rep("S-3", 0)
-    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=3,
-                           records={2: dict(out, rep=2), 10: dict(out, rep=10)},
-                           resources={2: dict(_OK_RES), 10: dict(_OK_RES)})
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=3,
+                       records={2: dict(out, rep=2), 10: dict(out, rep=10)},
+                       resources={2: dict(_OK_RES), 10: dict(_OK_RES)})
     with pytest.raises(ValueError, match="区间|越界|片头"):
         runner.stage_inventory(tmp_path, "S-3", 1)
 
@@ -1364,11 +1364,11 @@ def test_shard_inventory_rejects_stop_resource_without_stop_record(tmp_path):
     """逐行（读端 schema·停止类）：资源里的 sealed_stop 键没有对应
     stop_records 须被拒（三类尝试互相核齐）。"""
     out = runner.run_scenario_rep("S-3", 0)
-    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
-                           records={0: out},
-                           resources={0: dict(_OK_RES),
-                                      "9": {"status": "sealed_stop",
-                                            "reason": "deterministic_error"}})
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: out},
+                       resources={0: dict(_OK_RES),
+                                  "9": {"status": "sealed_stop",
+                                        "reason": "deterministic_error"}})
     with pytest.raises(ValueError, match="停止|stop"):
         runner.shard_inventory(tmp_path)
 
@@ -1521,3 +1521,283 @@ def test_fill_missing_rejects_non_integer_rep_keys():
     with pytest.raises(ValueError, match="非整数"):
         runner.fill_missing(Path(tempfile.gettempdir()), "S-3", stage=1,
                             missing=[-0.5])
+
+
+# ===========================================================================
+# codex 审核①第四次绑定（对 417bb67）+ 评审②九轮 F11——判别用例
+# ===========================================================================
+
+
+def test_gate_inputs_rejects_h4_envelope_truncated_to_one_record():
+    """bind4（完整负族接口）：按注册表核原 H——H=4 的包只剩一条内层记录
+    不得按 H=1 放行。"""
+    env = {"scenario": "H-200-b10", "rep": 0,
+           "records": [{"rejected": False, "m_nz": 8,
+                        "capacity_insufficient": False,
+                        "not_testable_struct": False, "hypothesis_id": 1}],
+           "family": {"can_start": False, "adjusted": {}, "rejected_ids": []},
+           "pair_table_sha": "0" * 64}
+    with pytest.raises(ValueError, match="H=4|注册表"):
+        runner.gate_inputs_from_records([env])
+
+
+def test_gate_inputs_rejects_can_start_only_family():
+    """bind4：保留四条但单给 {"can_start": true}（无调整值）——不得计族
+    拒绝，须核观察到的完整 Holm 结果。"""
+    env = _h4_env("H-200-b10", 0)
+    env["family"] = {"can_start": True}
+    with pytest.raises(ValueError, match="调整值|Holm"):
+        runner.gate_inputs_from_records([env])
+
+
+def test_gate_inputs_rejects_incomplete_hypothesis_ids():
+    """bind4：H=4 的四条内层记录假设 ID 全集须为 {1..4}（缺/重复即拒）。"""
+    env = _h4_env("H-200-b10", 0)
+    env["records"][3]["hypothesis_id"] = 1  # 全集变 {1,2,3}
+    with pytest.raises(ValueError, match="假设 ID|hypothesis"):
+        runner.gate_inputs_from_records([env])
+
+
+def test_gate_inputs_accepts_consistent_h4_family():
+    """bind4（正例）：H=4 四条 ID 齐全 + adjusted 覆盖/有限/在 [0,1] +
+    rejected_ids 与调整值一致 → 照常转换。"""
+    env = _h4_env("H-200-b10", 0)
+    env["family"] = {"can_start": True,
+                     "adjusted": {**{f"h{i}": 0.9 for i in range(1, 5)},
+                                  "h1": 0.001},
+                     "rejected_ids": ["h1"]}
+    flat = runner.gate_inputs_from_records([env])
+    assert flat[0]["rejected"] is True
+
+
+def test_resume_plan_blocks_unregistered_shard_cross_condition(tmp_path,
+                                                               monkeypatch):
+    """bind4（运行级续算·未登记新片，单独用例）：续 S-3/stage1 时同目录
+    S-6/stage2 的未登记新片须可见并拒绝——磁盘枚举与登记项不得先按
+    条件+阶段过滤。"""
+    _write_two_shards(tmp_path)
+    runner.write_shard(tmp_path, "S-6", stage=2, rep_lo=500, rep_hi=501,
+                       records={500: runner.run_scenario_rep("S-6", 500)})
+    mp = _native_manifest(tmp_path)
+    # 重启后又写一张未登记的新片（他条件他阶段）
+    runner.write_shard(tmp_path, "S-6", stage=2, rep_lo=501, rep_hi=502,
+                       records={501: runner.run_scenario_rep("S-6", 501)})
+    monkeypatch.setattr(runner, "run_identity", lambda: "c0ffee00")
+    with pytest.raises(runner.ProtocolMismatchError, match="未登记"):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)),
+                           manifest=runner.read_manifest(mp))
+
+
+def test_resume_plan_detects_registered_completed_keys_drift(tmp_path,
+                                                             monkeypatch):
+    """bind4（运行级续算·登记完成键漂移，单独用例）：manifest 登记的完成
+    键集合与分片实际不符须被识别（摘要/指纹均一致、只有登记漂移）。"""
+    _write_two_shards(tmp_path)
+    mp = _native_manifest(tmp_path)
+    bad = runner.read_manifest(mp)
+    name = sorted(bad["shards"])[0]
+    bad["shards"][name]["keys"] = [0, 9]  # 只漂移登记项
+    monkeypatch.setattr(runner, "run_identity", lambda: "c0ffee00")
+    with pytest.raises(runner.ProtocolMismatchError, match="完成键集合"):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)),
+                           manifest=bad)
+
+
+def test_resume_plan_checks_run_id_and_signature_identity(tmp_path,
+                                                          monkeypatch):
+    """bind4（运行身份）：manifest 的 run_id 与 signature_v2_sha256 参与
+    身份比较——不符即另立运行身份。"""
+    _write_two_shards(tmp_path)
+    mp = _native_manifest(tmp_path)
+    monkeypatch.setattr(runner, "run_identity", lambda: "c0ffee00")
+    good = runner.read_manifest(mp)
+    with pytest.raises(runner.ProtocolMismatchError, match="run_id"):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)), manifest=good,
+                           run_id="other-run")
+    with pytest.raises(runner.ProtocolMismatchError, match="签件|signature"):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)), manifest=good,
+                           signature_sha256="f" * 64)
+    plan = runner.resume_plan(tmp_path, "S-3", stage=1,
+                              expected_reps=list(range(4)), manifest=good,
+                              run_id="run-1", signature_sha256="s" * 64)
+    assert plan["missing"] == []
+
+
+def _four_field_ok():
+    return {"status": "ok", "wall_seconds": 0.1,
+            "peak_tracemalloc_bytes": 1024, "output_bytes": 64}
+
+
+def _four_field_stop(reason="deterministic_error"):
+    return {"status": "sealed_stop", "reason": reason, "wall_seconds": 0.2,
+            "peak_tracemalloc_bytes": 2048, "output_bytes": 0}
+
+
+def test_resume_plan_blocks_stop_in_other_condition_or_stage(tmp_path,
+                                                             monkeypatch):
+    """bind4（运行级续算）：续 S-3/stage1 时 S-6/stage2 的封存停止片须可见
+    ——重启后首个新 rep 之前阻断。"""
+    _write_two_shards(tmp_path)
+    p2 = runner.write_shard(tmp_path, "S-6", stage=2, rep_lo=500, rep_hi=501,
+                            records={},
+                            resources={"500": _four_field_stop()})
+
+    def mutate(payload):
+        payload["meta"]["stop_records"] = [
+            {"rep": 500, "reason": "deterministic_error", "detail": "x"}]
+
+    _rewrite_meta(p2, mutate)
+    mp = _native_manifest(tmp_path)
+    monkeypatch.setattr(runner, "run_identity", lambda: "c0ffee00")
+    with pytest.raises(RuntimeError, match="封存|停止"):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)),
+                           manifest=runner.read_manifest(mp))
+
+
+def test_stage_inventory_rejects_stop_key_outside_shard_header(tmp_path):
+    """bind4（阶段清单）：片头 [0,5) 写停止键 9（9 在阶段范围内）须被拒
+    ——失败键、停止键也核片头区间。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=5,
+                           records={i: dict(out, rep=i) for i in range(5)},
+                           resources={i: _four_field_ok() for i in range(5)})
+
+    def mutate(payload):
+        payload["meta"]["stop_records"] = [
+            {"rep": 9, "reason": "deterministic_error", "detail": "x"}]
+        payload["meta"]["resources"]["9"] = _four_field_stop()
+
+    _rewrite_meta(p, mutate)
+    with pytest.raises(ValueError, match="区间|越界|片头"):
+        runner.stage_inventory(tmp_path, "S-3", 1)
+
+
+def test_stage_inventory_rejects_copied_inner_records(tmp_path):
+    """bind4（阶段清单）：rep 0 的内层假设记录复制到多个外层键（键 2/10
+    的包内层 rep=0）须被拒——内层记录身份核。"""
+    out = runner.run_scenario_rep("S-3", 0)  # 内层 records[0].rep == 0
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=11,
+                       records={2: dict(out, rep=2), 10: dict(out, rep=10)},
+                       resources={2: _four_field_ok(), 10: _four_field_ok()})
+    with pytest.raises(ValueError, match="内层|假设|记录"):
+        runner.stage_inventory(tmp_path, "S-3", 1)
+
+
+def test_stage_inventory_enforces_schema_independently(tmp_path):
+    """bind4：stage_inventory 独立使用时也执行 schema 核验（有尝试无资源
+    即拒；跨片重复键核仍先于 schema 核）。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: out})  # schema=1 却无资源
+    with pytest.raises(ValueError, match="资源"):
+        runner.stage_inventory(tmp_path, "S-3", 1)
+
+
+def test_write_shard_rejects_non_integer_rep_keys(tmp_path):
+    """bind4：write_shard 对 -0.5 这类非整数键拒绝（int(-0.5)==0 截断成
+    合法 rep 0）。字符串整数键的归一保持不变。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    with pytest.raises(ValueError, match="非整数|截断"):
+        runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                           records={-0.5: out})
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                           records={"0": out})  # 字符串整数键照常归一
+    assert runner.load_shard(p)["records"]["0"]["rep"] == 0
+
+
+def test_fill_missing_precheck_sealed_stop_persists_credential(tmp_path):
+    """bind4：越界预检的 SealedStop 也写**持久停止凭据片**（stop_records
+    落盘，无成功键）——不止内存异常。"""
+    with pytest.raises(runner.SealedStop):
+        runner.fill_missing(tmp_path, "S-3", stage=1, missing=[500])
+    shards = runner.list_shards(tmp_path, "S-3", 1)
+    assert len(shards) == 1
+    payload = runner.load_shard(shards[0])
+    assert payload["records"] == {}
+    stops = payload["meta"]["stop_records"]
+    assert stops and stops[0]["reason"] == "rep_out_of_range"
+    assert payload["meta"]["resources"]["500"]["status"] == "sealed_stop"
+
+
+def test_fill_missing_blocked_by_any_sealed_stop_in_stage(tmp_path,
+                                                          monkeypatch):
+    """bind4：键 7 已封存停止后，另一次仅请求 [8] 也不得开跑——停止是
+    该条件/阶段的运行级终态。"""
+    def flaky(sid, rep):
+        raise runner.SealedStop("deterministic_error", rep=rep, detail="模拟")
+
+    monkeypatch.setattr(runner, "run_rep_with_resources", flaky)
+    with pytest.raises(runner.SealedStop):
+        runner.fill_missing(tmp_path, "S-3", stage=1, missing=[7])
+
+    def boom(sid, rep):
+        raise AssertionError("存在封存停止凭据——不得开跑任何新 rep")
+
+    monkeypatch.setattr(runner, "run_rep_with_resources", boom)
+    with pytest.raises(RuntimeError, match="另立运行身份"):
+        runner.fill_missing(tmp_path, "S-3", stage=1, missing=[8])
+
+
+def test_run_rep_attaches_measured_resources_on_all_sealed_paths(
+        monkeypatch):
+    """bind4：基类 SealedStop（无自带资源）、KeyError、ValueError 三条转
+    停止路径都把实测资源（墙钟/峰值/输出字节）挂回异常——读端四字段核的
+    上游保障。"""
+    def base_stop(sid, rep):
+        raise runner.SealedStop("external_seal", rep=rep, detail="x")
+
+    monkeypatch.setattr(runner, "run_scenario_rep", base_stop)
+    with pytest.raises(runner.SealedStop) as ei:
+        runner.run_rep_with_resources("S-3", 1)
+    for f in ("wall_seconds", "peak_tracemalloc_bytes", "output_bytes",
+              "status"):
+        assert f in ei.value.resources, f
+
+    def missing_key(sid, rep):
+        raise KeyError("'NOPE-1'")
+
+    monkeypatch.setattr(runner, "run_scenario_rep", missing_key)
+    with pytest.raises(runner.SealedStop) as ei:
+        runner.run_rep_with_resources("S-3", 1)
+    assert ei.value.reason == "unknown_condition"
+    for f in ("wall_seconds", "peak_tracemalloc_bytes", "output_bytes",
+              "status"):
+        assert f in ei.value.resources, f
+
+    def bad_value(sid, rep):
+        raise ValueError("非有限月和（模拟）")
+
+    monkeypatch.setattr(runner, "run_scenario_rep", bad_value)
+    with pytest.raises(runner.SealedStop) as ei:
+        runner.run_rep_with_resources("S-3", 1)
+    assert ei.value.reason == "deterministic_error"
+    for f in ("wall_seconds", "peak_tracemalloc_bytes", "output_bytes",
+              "status"):
+        assert f in ei.value.resources, f
+
+
+def test_shard_inventory_rejects_incomplete_resource_fields(tmp_path):
+    """bind4（读端）：schema=1 的每条资源记录须四项齐全（墙钟/峰值/输出
+    字节/status）——缺字段即拒。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: out},
+                       resources={0: {"status": "ok"}})  # 缺三项实测
+    with pytest.raises(ValueError, match="字段|资源"):
+        runner.shard_inventory(tmp_path)
+
+
+def test_fill_missing_stage2_requires_extend_decision(tmp_path):
+    """F11（评审②九轮）：S-6 首段 500 键全 pass → 请求 stage2 补片须抛
+    ValueError（"未触发追加"）——原实现绿、删 extend 显式核的变异红。"""
+    envs = [_fake_env("S-6", k, rejected=False) for k in range(500)]
+    runner.write_shard(tmp_path, "S-6", stage=1, rep_lo=0, rep_hi=500,
+                       records={k: envs[k] for k in range(500)},
+                       resources={k: _four_field_ok() for k in range(500)})
+    with pytest.raises(ValueError, match="未触发追加"):
+        runner.fill_missing(tmp_path, "S-6", stage=2, missing=[500])

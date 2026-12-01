@@ -301,3 +301,24 @@ def test_sign_flip_test_rejects_all_nan_perm_vectors():
     fine = t234stats.sign_flip_test(sums, m_min=5,
                                     perm_vectors=np.ones((10000, 14), dtype=np.int64))
     assert fine["branch"] == "sampled" and 0.0 < fine["p"] <= 1.0
+
+
+def test_sign_flip_test_rejects_non_pm1_vectors():
+    """bind4：抽样分支按方案 §3.2 合法符号向量的定义校验——元素只允许
+    ±1；全零（以及任何其它值）不得给出 p=1/10001（14 正月和取 8 个 +1、
+    6 个 −1 时精确尾概率为 1619/4096，全零向量曾给 1/10001 改变结论）。"""
+    import pytest
+
+    sums = {(2021, m): float(m) for m in range(1, 15)}  # 14 个非零月和
+    zeros = np.zeros((10000, 14))
+    with pytest.raises(ValueError, match="±1|符号"):
+        t234stats.sign_flip_test(sums, m_min=5, perm_vectors=zeros)
+    bad = np.ones((10000, 14))
+    bad[0, 0] = 2.0  # 单个非 ±1 元素
+    with pytest.raises(ValueError, match="±1|符号"):
+        t234stats.sign_flip_test(sums, m_min=5, perm_vectors=bad)
+    # 合法 ±1 向量照常（全 +1 → k=10000 → p=(10000+1)/10001=1.0）
+    fine = t234stats.sign_flip_test(sums, m_min=5,
+                                    perm_vectors=np.ones((10000, 14),
+                                                         dtype=np.int64))
+    assert fine["branch"] == "sampled" and abs(fine["p"] - 1.0) < 1e-12
