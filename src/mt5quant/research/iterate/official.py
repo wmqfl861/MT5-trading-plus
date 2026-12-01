@@ -22,15 +22,26 @@
 - **关卡补齐**（裁决六 A 节）：成功 run 落盘后、诊断关卡写全前中断，续跑时按 ``gates_of`` 补写
   缺的关卡，不新增 run 也不占名额；多重检验诊断作为第三条诊断关卡 ``B2.diagnostics`` 落盘，
   重放时逐项核对。
-- **留出段领取**（裁决三 D、五第 7 项）：同库的一张只记领取的表 ``b2_holdout_claims``
-  （裁决允许；表结构留在适配层，**生产建表、审计与锚定归主会话，发放归独立保管方**）。
-  UNIQUE(holdout_identity) 约束的是整项 B2 的固定身份（品种/周期/两段区间），内容指纹
-  （导出段内容哈希）、冻结卡/规格、保管方另记在行里作绑定；发放数据之前
-  ``release_holdout`` 原子地把 claimed 记为 released（只能一次），之后结算为 revealed 或
-  failed；三种非 claimed 状态都阻止再次领取。不占用 G5 的 lockbox_uses。
+- **留出段领取**（裁决三 D、五第 7 项；T243-a 改生产语义）：同库的一张只记领取的表
+  ``b2_holdout_claims``（表结构留在适配层，**生产建表、审计与锚定归主会话**：建表、
+  复核与锚定走库外锚工具 ``scripts/research/b2_claims_anchor.py`` 与
+  ``claims_anchor/claims_schema/claims_setup/claims_history/claims_verify/
+  claims_custody/claims_actions`` 七模块，见 docs/research/t243-claims-anchor-2026-12-01.md）。UNIQUE(holdout_identity)
+  约束的是整项 B2 的固定身份（品种/周期/两段区间），内容指纹（导出段内容哈希）、
+  冻结卡/规格、保管方另记在行里作绑定；发放数据之前 ``release_holdout`` 原子地把
+  claimed 记为 released（只能一次），之后结算为 revealed 或 failed；三种非 claimed
+  状态都阻止再次领取。不占用 G5 的 lockbox_uses。
+  **生产缺表即停（T243-a，裁决第 1 节）**：懒建表只允许在显式 ``sandbox=True`` 下发生；
+  缺省（生产语义）下表不存在时领取入口一律抛 ``ClaimsTableMissingError``，
+  ``claims()`` 不再静默返回 ``[]``。
+  **发放锚钩子（T243-a，裁决第 5 节）**：``on_released(claim_id) -> None`` 在
+  ``release_holdout`` 的 COMMIT 之后、返回给读行情的下一行之前同步调用——生产适配器
+  在这里完成发放锚与持久回执；生产模式未注册钩子则拒绝发放；沙盒可无钩子。
+  先手工 release 再调 loader 仍被拒（现状保留）。
   如实说明：这张表**不在**正式台账的哈希链、chain_meta 快照与 git 锚里——直接删行可让
-  同一身份再领（评审 RS2）；堵这个洞要由主会话在建表与锚定时处理，列在预注册草案的
-  "开轮前须由主会话处理"清单。
+  同一身份再领（评审 RS2）；库外锚与保管域（T243-a）把每次领取/发放/结算锚进独立
+  链式锚文件，生产模式 ``claims()`` 缺表即停，删除已锚行会与最新锚不符被 ``--verify``
+  报出。
 
 正式台账本身由主会话操作（开轮、锚定、查询）；研究代码只在拿到已开启的
 round_id 后调用本层。测试与彩排用临时库。
@@ -96,6 +107,10 @@ class OfficialLedgerError(RuntimeError):
     """正式台账不可用、轮次未开启或已关闭。"""
 
 
+class ClaimsTableMissingError(OfficialLedgerError):
+    """生产语义下 b2_holdout_claims 表不存在——领取入口即停（T243-a：缺表不再懒建/静默）。"""
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -115,11 +130,17 @@ class OfficialTrialLedger:
     ledger_kind = OFFICIAL_LEDGER_UID
 
     def __init__(self, path: str, *, round_id: str, actor: str = "b2-iterate",
-                 create: bool = False):
+                 create: bool = False, sandbox: bool = False, on_released=None):
+        """``sandbox=True`` 才允许懒建领取表、且发放可以没有锚钩子（测试/彩排）；
+        缺省为生产语义：缺表即停、发放必须注册 ``on_released`` 钩子（T243-a）。"""
         if not round_id:
             raise ValueError("必须给出已开启的 round_id")
+        if on_released is not None and not callable(on_released):
+            raise ValueError("on_released 须为可调用对象 on_released(claim_id) -> None")
         self.round_id = str(round_id)
         self.actor = str(actor)
+        self._sandbox = bool(sandbox)
+        self._on_released = on_released
         try:
             self._ledger = Ledger(path, create=create)
         except FileNotFoundError as e:
@@ -259,8 +280,18 @@ class OfficialTrialLedger:
         return self.gates_of(rid).get(DIAG_GATE)
 
     # ---- 留出段领取（同库只记领取的表） ----
+    def _claims_table_exists(self) -> bool:
+        return self._ledger.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name="
+            "'b2_holdout_claims'").fetchone() is not None
+
     def _claims(self) -> sqlite3.Connection:
         if self._claims_conn is None:
+            if not self._claims_table_exists():
+                if not self._sandbox:
+                    raise ClaimsTableMissingError(
+                        "b2_holdout_claims 表不存在——生产领取入口即停（建表走库外锚工具 "
+                        "b2_claims_anchor.py --create-empty，不经本适配层懒建）")
             conn = sqlite3.connect(self._ledger.path, timeout=30.0)
             conn.isolation_level = None
             conn.row_factory = sqlite3.Row
@@ -270,13 +301,12 @@ class OfficialTrialLedger:
             self._claims_conn = conn
         return self._claims_conn
 
-    def _claims_table_exists(self) -> bool:
-        return self._ledger.conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name="
-            "'b2_holdout_claims'").fetchone() is not None
-
     def claim_record(self, claim_id: str) -> dict | None:
         if not self._claims_table_exists():
+            if not self._sandbox:
+                raise ClaimsTableMissingError(
+                    "b2_holdout_claims 表不存在——生产领取入口即停（claims()/claim_record"
+                    " 缺表不再静默返回空）")
             return None
         r = self._ledger.conn.execute(
             "SELECT claim_id, holdout_identity, content_sha256, purpose, custodian,"
@@ -291,6 +321,10 @@ class OfficialTrialLedger:
 
     def claims(self, identity: str | None = None) -> list[HoldoutClaim]:
         if not self._claims_table_exists():
+            if not self._sandbox:
+                raise ClaimsTableMissingError(
+                    "b2_holdout_claims 表不存在——生产领取入口即停（claims() 缺表不再"
+                    "静默返回 []；建表与锚定由主会话经库外锚工具执行）")
             return []
         sql = ("SELECT claim_id FROM b2_holdout_claims"
                + ("" if identity is None else " WHERE holdout_identity=?"))
@@ -339,8 +373,15 @@ class OfficialTrialLedger:
                             claimed_at=now)
 
     def release_holdout(self, claim_id: str) -> None:
-        """发放数据之前原子地记为 released（裁决五第 7 项）：只能从 claimed 且只此一次。"""
-        conn = self._claims()
+        """发放数据之前原子地记为 released（裁决五第 7 项）：只能从 claimed 且只此一次。
+        T243-a：生产模式必须先注册 ``on_released`` 钩子，未注册即拒绝发放（在写库之前）；
+        钩子在 COMMIT 之后、本方法返回之前同步调用——生产适配器用它完成发放锚与持久
+        回执（裁决第 5 节：先手工 release 再调 loader 仍被拒，等 loader 返回再锚则已读数）。"""
+        conn = self._claims()     # 生产缺表在此即停（ClaimsTableMissingError）；沙盒懒建
+        if not self._sandbox and self._on_released is None:
+            raise HoldoutAccessError(
+                "生产模式下发放必须先注册发放锚钩子 on_released（在 release_holdout 的"
+                " COMMIT 之后同步完成发放锚与持久回执）——未注册即拒绝发放")
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
             "UPDATE b2_holdout_claims SET status=?, released_utc=? WHERE claim_id=?"
@@ -351,6 +392,8 @@ class OfficialTrialLedger:
                 f"凭证 {claim_id} 不存在或不是 claimed（{self.claim_status(claim_id)!r}）"
                 "——不能发放")
         conn.execute("COMMIT")
+        if self._on_released is not None:
+            self._on_released(claim_id)   # COMMIT 之后、返回（读行情的下一行）之前
 
     def finish_holdout(self, claim_id: str, status: str) -> None:
         """结算：只能从 released 到 revealed 或 failed；不可逆。"""

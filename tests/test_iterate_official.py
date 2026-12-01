@@ -133,8 +133,8 @@ def test_holdout_claim_is_atomic_across_connections_and_counts_once(tmp_path):
     path = tmp_path / "ledger.sqlite"
     open_round(path)
     root = _store(tmp_path)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as a, \
-            OfficialTrialLedger(str(path), round_id=ROUND) as b:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as a, \
+            OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as b:
         assert a.claims() == []                                  # 还没建表也算没有领取
         claim = a.claim_holdout(root, "XAUUSD", "H1", purpose="two-year review", **CUSTODY)
         assert claim.status == "claimed" and claim.ledger == "official-sqlite"
@@ -162,7 +162,7 @@ def test_holdout_claim_is_atomic_across_connections_and_counts_once(tmp_path):
         with pytest.raises(ValueError):                           # 评审 TS2 之外的基本校验：没有保管方
             a.claim_holdout(root, "XAUUSD", "H1", purpose="p", frozen_ref="f", custodian="")
     # 重开（跨进程/跨轮的形态）：仍然拒绝；不占用 G5 的 lockbox_uses；哈希链完好
-    with OfficialTrialLedger(str(path), round_id=ROUND) as again:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as again:
         assert [c.status for c in again.claims(claim.identity)] == ["failed"]
         with pytest.raises(HoldoutAlreadyClaimedError):
             again.claim_holdout(root, "XAUUSD", "H1", purpose="later round", **CUSTODY)
@@ -285,7 +285,7 @@ def test_holdout_read_via_official_ledger_claim(tmp_path):
     open_round(path)
     identity = data.holdout_identity("XAUUSD", "H1")
     content = data.series_identity(root, "XAUUSD", "H1")["export_sha256"]
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         claim = ad.claim_holdout(root, "XAUUSD", "H1", purpose="custodian review",
                                  frozen_ref="card:v", custodian="custodian")
         assert claim.identity == identity and claim.content_sha256 == content   # 都由库算（TS5）

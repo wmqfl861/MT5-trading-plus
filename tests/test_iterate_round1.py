@@ -156,7 +156,7 @@ def test_round1_end_to_end_with_official_ledger_in_a_temp_db(tmp_path):
     root = make_store(tmp_path / "store")
     path = tmp_path / "ledger.sqlite"
     open_round(path)
-    with OfficialTrialLedger(str(path), round_id=ROUND, actor="b2-test") as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, actor="b2-test", sandbox=True) as ad:
         summary = runner.run_round1(
             data_root=root, ledger=ad, sessions_path=SESSIONS,
             out_path=str(tmp_path / "s.json"), log=lambda *_: None, git=GIT,
@@ -638,7 +638,7 @@ def test_tr2_n_and_dsr_are_identical_across_clean_run_replay_and_resume(tmp_path
     root = make_store(tmp_path / "store")
     path = tmp_path / "ledger.sqlite"
     open_round(path)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         kw = dict(data_root=root, ledger=ad, sessions_path=SESSIONS, log=lambda *_: None, git=GIT,
                   card_map=CARD_MAP, **REH)
         clean = runner.run_round1(**kw)
@@ -672,7 +672,7 @@ def test_tr2_replay_refuses_when_the_formal_n_changed_underneath(tmp_path, monke
     root = make_store(tmp_path / "store")
     path = tmp_path / "ledger.sqlite"
     open_round(path)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         clean = runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS, log=lambda *_: None,
                                   git=GIT, card_map=CARD_MAP, **REH)
         assert clean["prior_exposure"]["n_trials_for_dsr"] == 80
@@ -686,7 +686,7 @@ def test_tr2_replay_refuses_when_the_formal_n_changed_underneath(tmp_path, monke
                        data_last="2023-10-23T23:00:00", data_sha256="v2:abc", engine_version="A-1.7",
                        cost_model_version="spread-only", gates_hash="g" * 64, metrics={"ok": True},
                        strategy_sha="s" * 64, round_id="R-LATER", round_trial_budget=None)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         assert ad.primary_n_outside_round()["n"] == 1                      # 起点变了
         with pytest.raises(runner.ProtocolError, match="诊断"):
             runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS, log=lambda *_: None,
@@ -738,7 +738,7 @@ def test_resume_backfills_missing_diagnostic_gates_without_new_trials(tmp_path, 
         return real_gate(self, run_id, gate, passed, details)
     monkeypatch.setattr(OfficialTrialLedger, "record_gate", crash_gate)
     kw = dict(data_root=root, sessions_path=SESSIONS, log=lambda *_: None, git=GIT, card_map=CARD_MAP, **REH)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         with pytest.raises(RuntimeError, match="crash before gate"):
             runner.run_round1(ledger=ad, **kw)
     monkeypatch.setattr(OfficialTrialLedger, "record_gate", real_gate)
@@ -751,7 +751,7 @@ def test_resume_backfills_missing_diagnostic_gates_without_new_trials(tmp_path, 
         assert conn.execute("SELECT stage FROM trial_reservations").fetchall() == [("reached_primary",)]
     finally:
         conn.close()
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         resumed = runner.run_round1(ledger=ad, **kw)
         assert resumed["ledger"]["resumed_slots"] == [proto.NO_ROUTE] and resumed["ledger"]["used"] == 6
         assert resumed["decision"]["sealed_routing_spec"] == "route_er035"
@@ -784,7 +784,7 @@ def test_diag_gate_is_backfilled_on_replay_when_missing(tmp_path, monkeypatch):
         return real_gate(self, run_id, gate, passed, details)
     monkeypatch.setattr(OfficialTrialLedger, "record_gate", crash_diag_gate)
     kw = dict(data_root=root, sessions_path=SESSIONS, log=lambda *_: None, git=GIT, card_map=CARD_MAP, **REH)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         with pytest.raises(RuntimeError, match="diagnostics gate"):
             runner.run_round1(ledger=ad, **kw)
     monkeypatch.setattr(OfficialTrialLedger, "record_gate", real_gate)
@@ -796,7 +796,7 @@ def test_diag_gate_is_backfilled_on_replay_when_missing(tmp_path, monkeypatch):
         assert conn.execute("SELECT COUNT(*) FROM gates WHERE gate=?", (DIAG_GATE,)).fetchone()[0] == 0
     finally:
         conn.close()
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         replay = runner.run_round1(ledger=ad, **kw)
         assert len(replay["ledger"]["replayed_slots"]) == 6 and replay["ledger"]["used"] == 6
     conn = sqlite3.connect(str(path))
@@ -941,7 +941,7 @@ def test_rehearsal_with_official_ledger_needs_the_explicit_switch(tmp_path, monk
     root = make_store(tmp_path / "store")
     path = tmp_path / "ledger.sqlite"
     open_round(path)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         with pytest.raises(runner.ProtocolError, match="allow-official-in-rehearsal"):
             runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS, log=lambda *_: None,
                               git=GIT, card_map=CARD_MAP, mode="rehearsal")
@@ -952,7 +952,7 @@ def test_card_map_must_cover_all_slots_before_any_reservation(tmp_path):
     root = make_store(tmp_path / "store")
     path = tmp_path / "ledger.sqlite"
     open_round(path)
-    with OfficialTrialLedger(str(path), round_id=ROUND, actor="b2-test") as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, actor="b2-test", sandbox=True) as ad:
         for missing in ("buy_hold", "hist_mean_baseline", "no_route"):
             with pytest.raises(runner.ProtocolError, match=missing):
                 runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS,
@@ -1137,7 +1137,7 @@ def test_mr1_illegal_known_gaps_entry_is_refused_fail_closed(tmp_path, monkeypat
     # 正式台账路径同样拒绝，且在任何占位之前
     path = tmp_path / "ledger.sqlite"
     open_round(path)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         with pytest.raises(runner.ProtocolError, match="known_gaps"):
             runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS, log=lambda *_: None, git=GIT,
                               card_map=CARD_MAP, **REH)
@@ -1528,7 +1528,7 @@ def test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint(tmp_
     assert shadow.used() == 0 and len(shadow.rows()) == 1             # 只读过 header：无留痕、无占位
     path = tmp_path / f"ledger-{word}.sqlite"
     open_round(path)
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         with pytest.raises(runner.ProtocolError, match=word):
             runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS,
                               log=lambda *_: None, git=GIT, card_map=CARD_MAP, mode="real", **kwargs)
@@ -1547,7 +1547,7 @@ def test_real_entry_accepts_the_frozen_spec(tmp_path):
     (tmp_path / "store" / "synthetic.json").unlink()               # 真实入口要求无合成标记
     path = tmp_path / "ledger.sqlite"
     open_round(path, budget=20)                                       # 预算 20：规格检查之后的下一道守卫
-    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+    with OfficialTrialLedger(str(path), round_id=ROUND, sandbox=True) as ad:
         # 规格检查通过后才会走到后面的前置条件（预算不符触发下一道，证明没被规格拦住）
         with pytest.raises(runner.ProtocolError) as ei:
             runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS,
