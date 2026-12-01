@@ -428,12 +428,12 @@ def _forge_neg_env(sid: str, rep: int, *, rejected: bool = False,
 
 
 def _forge_pos_env(sid: str, rep: int, *, h: int = 1,
-                   h1_rejected: bool = True) -> dict:
+                   h1_rejected: bool = True, retained: int = 200) -> dict:
     inner = [{"rejected": bool(h1_rejected if i == 0 else False),
               "m_nz": 6, "capacity_insufficient": False,
               "not_testable_struct": False, "hypothesis_id": i + 1,
-              "pairs_retained": 200, "scenario": sid, "rep": int(rep)}
-             for i in range(h)]
+              "pairs_retained": int(retained), "scenario": sid,
+              "rep": int(rep)} for i in range(h)]
     adjusted = {f"h{i}": (0.001 if (i == 1 and h1_rejected) else 0.9)
                 for i in range(1, h + 1)}
     fam = {"adjusted": adjusted,
@@ -553,8 +553,9 @@ def run_evidence(run_id: str, signature: str) -> dict:
     for sid in d2_pos:
         spec = gen.SCENARIOS[sid]
         _seed_stage(d3, sid, 1, runner.rep_range(sid, 1),
-                    lambda s, r, sp=spec: _forge_pos_env(s, r, h=sp.h,
-                                                         h1_rejected=True))
+                    lambda s, r, sp=spec: _forge_pos_env(
+                        s, r, h=sp.h, h1_rejected=True,
+                        retained=sp.planned_n or 200))
     _seed_stage(d3, "A2-1000", 1, runner.rep_range("A2-1000", 1),
                 _forge_a2_env)
     r1 = run_batch(1, rid, signature, only=d2_neg)
