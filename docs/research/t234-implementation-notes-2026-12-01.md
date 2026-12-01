@@ -13,13 +13,13 @@
 | `scripts/research/t234/calendar.py` | `8fe871a205451a7fd39f8f0a2c6bf35e4b3e5258369800eccb909f2e867f8a26` | §2.4 日历与时槽、§4.4 固定几何、§4.6 稀疏档 |
 | `scripts/research/t234/generator.py` | `d7b95d209fdd74358e845ca6f7c259c9315efbc6d6e0c4bf2610c757e802873d` | §2.4 种子/链、§2.1 两模式、§2.5 情景表、§3.3 A-2 |
 | `scripts/research/t234/matcher.py` | `9e00c986c008fa62bc1cf1de74206642d247f7e38615243ba0162dcc5164f299` | §2.3 R0 与跨月主口径、§4.3 错档断言 |
-| `scripts/research/t234/stats.py` | `315919743b9a6e80954721a8bc0e5735bea1aa7eb414be41c58e5b25de35eac3` | §3.2 翻号、§3.4 Holm、§2.2 DE |
+| `scripts/research/t234/stats.py` | `315919743b9a6e80954721a8bc0e5735bea1aa7eb414be41c58e5b25de35eac3`（未变） | §3.2 翻号、§3.4 Holm、§2.2 DE |
 | `scripts/research/t234/gates.py` | `bc931ed4033450a8d0b37851fa6d16c02c0274b7a743837930209bc88b536380` | §4.1 两段门、§4.2 检出门、§4.7 记账 |
 | `scripts/research/t234/runner.py` | `095b5fe84ec44da90d55874173802c4d88fa18afb2ad4a41f8a5bfa94e814206` | §5.2–5.4 分片/续算/合并/manifest/计时 |
 
 - **哈希表维护规则（评审 F1 后补）**：本表哈希由一次性脚本从当前 HEAD 字节重算写回（六模块逐个 `sha256`）；**每次改码提交后必须重跑这一步再更新本文档**，防止表过期（d6f3de9 改 generator.py 未刷新本表的教训）；评审修正全部落完后的最终值见本文末"F1 收尾刷新"节。
 - 依赖：标准库 + numpy（PCG64/leggauss）+ pandas（prob_mode 宿主与 manifest 软件版本）；`stats.py` 以文件路径只读装载 `src/mt5quant/validation/prob_mode.py` 复用 `holm()`（该模块只 import numpy/pandas——读码核实），源码 SHA-256 = **`30da71bda3281fad0aa281a16c826cca0964e52dd69d4d301a6e28b1bd0e7719`（Git blob 原始字节；评审 F6——旧工作树 CRLF 值 `6080b2…` 撤销）**。
-- 方案 v4 SHA-256 = `8183e12def86496bf845e4ec831c44114dfc4d0a63e6c9b4187c5ae747039977`。
+- 方案 v4 SHA-256 = **`5fce6fad39b06f037a8703f0c6c6f14851b1103c01fc30f72d222073cc319f44`（Git blob 原始字节；评审 F7 后本表哈希对象统一为 blob）**——工作树 CRLF 字节哈希 `8183e12d…` 只作历史注记。
 - 真值隔离：`generator.matcher_view()` 只放行 `flags`/`band`；`tests/test_t234_generator.py::test_truth_isolation_view` 与 `tests/test_t234_matcher.py::test_matcher_blind_to_outcomes`（投毒结局字段后配对表逐位不变）为守门用例。估计端拿不到 truth 流。
 
 ## 2. 固定状态日历（rep = −1）
@@ -454,17 +454,17 @@
 没有启动 73 条件矩阵；没有读任何真实行情；没有联网、没有 `pip install`、没有 `import MetaTrader5`；没有改 `src/`、`scripts/bt.py`、`config/`、手册、蓝图或 STATUS。评审签字栏（Spec／Quality 两栏）留给独立代码评审人。
 
 
-## 9. 哈希收尾（哈希对象 = Git blob 原始字节；评审 F6 + 审核①二轮第 3 项后的最终值）
+## 9. 哈希收尾（哈希对象 = **Git blob 原始字节**；审核①四轮第 2 项刷新后的最终值）
 
-评审 F6（实现哈希口径）与审核①二轮第 3 项（DE 修正）全部落完后，按 §1 维护规则重算：
+评审 F6、审核①二轮第 3 项与四轮第 1 项（整数键归一）全部落完后，按 §1 维护规则重算（stats 未变；gates、runner 随第 1 项刷新）：
 
 | 文件 | SHA-256（**Git blob 原始字节**） |
 | --- | --- |
 | `scripts/research/t234/calendar.py` | `8fe871a205451a7fd39f8f0a2c6bf35e4b3e5258369800eccb909f2e867f8a26` |
 | `scripts/research/t234/generator.py` | `d7b95d209fdd74358e845ca6f7c259c9315efbc6d6e0c4bf2610c757e802873d` |
 | `scripts/research/t234/matcher.py` | `9e00c986c008fa62bc1cf1de74206642d247f7e38615243ba0162dcc5164f299` |
-| `scripts/research/t234/stats.py` | `c736f78ea07ca0eb68ed9311b6d41c0570fece07d9f5c87de9739c3b2ec8fe18` |
-| `scripts/research/t234/gates.py` | `d257bf23064e0576f1e0de3367b53c0fcd592706dad4e8c9560f5f11c94063b2` |
-| `scripts/research/t234/runner.py` | `b856dcf236994b12b711dbce7288673f4411739f231bbd7c95b231ecc0fdafb6` |
+| `scripts/research/t234/stats.py` | `315919743b9a6e80954721a8bc0e5735bea1aa7eb414be41c58e5b25de35eac3` |
+| `scripts/research/t234/gates.py` | `61c6c40dfabdcfdefdfac3145aeb991441dc63c501b7d69dac4a92d038a227f9` |
+| `scripts/research/t234/runner.py` | `06bccd6d003b0aedd3e9c288430e022c36d57fabe3514de10937aabe757225f3` |
 
 holm 宿主 blob = `30da71bda3281fad0aa281a16c826cca0964e52dd69d4d301a6e28b1bd0e7719`；方案 v4 blob = `5fce6fad39b06f037a8703f0c6c6f14851b1103c01fc30f72d222073cc319f44`。审核①修正提交链：修1 `9f314b5` → 修2 `f0e9b23` → 修3 `57966df` → 修4 `d0d9580` → 修5 `42bbe14` → 修7 `53ad7f5` → 修8 `6abafb3` → 裁决一 C1 `a6bd6d2` → 裁决二 C2 `d28af76` → 签件 v2 `0e62d5f` → F6 `e382a6c` → 审核①二轮第1–8项与签件更正（`656930f`…`3f7ae31`）→ 评审 F7+S8 本提交 → 审核①三轮（资源记录/失败约定/键规范化 + F8 补写 §5b 与 runner 死代码清理）本提交。
