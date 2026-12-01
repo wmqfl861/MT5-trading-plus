@@ -1,6 +1,7 @@
 """决策适配器 v2（T237-2，规格 docs/research/t237-p2-offline-engineering-spec-2026-12-01.md
-§3 决策适配器规格 + §12 实现任务书；第四份裁决第三部分第 1–2–3–5 项、
-第五份裁决第三部分 ①②③⑤"给实现者"钉住的点）。
+§3 决策适配器规格 + §12 实现任务书；第四份裁决第三部分第 1–2–3–5 项、第五份裁决
+第三部分 ①②③⑤"给实现者"钉住的点；**多原因优先序已按第六份裁决（2026-12-01）
+第二部分①修订批准冻结**）。
 
 职责（且只有这些）：
 - `trade_key(...)`：按规格 §3.2 的 15 字段构造**可哈希元组**——品种、卡版本、
@@ -13,8 +14,8 @@
   `lower_net_j − 2c_j ≥ 0`（任一别名缺价或不过 → 关闭整键，其余键继续竞争，
   第四份裁决第 2 项／裁决②）、双向同时过门取 A0、待入场只消费"未成交记零后的
   无条件净 EV 下界"（裁决③——适配器**不算** EV、**不算** `p_fill × lower_cond`）、
-  多原因并存按冻结的优先序常量取一个（规格 §3.1 的提案序，待 codex 定）、
-  白名单外候选只旁注、持仓期无新开仓与实际空仓分别计（裁决⑤）。
+  多原因并存按第六份裁决冻结的优先序常量取一个、白名单外候选只旁注、
+  持仓期无新开仓与实际空仓分别计（裁决⑤）。
 - `aggregate_counts(...)`：对一串时点表做 §3.6 的分类计数（和 = 入分母时点数）
   与 §3.3 的三个诊断计数。
 
@@ -25,8 +26,9 @@
   不 import MetaTrader5、不读任何行情；
 - 不实现 schema v2（T237-3）、不接 T78/live_runner（T237-5）、
   不接真实动作目录与待入场下界提供者（T237-6）；
-- 不写策略状态机（那是 `LevelDecisionV2`，T237-4）——`holding`/`warmup` 由
-  调用方传入，适配器只按其取值分流。
+- 不写策略状态机（那是 `LevelDecisionV2`，T237-4）——`holding`/`warmup`/
+  `feature_unavailable` 由调用方传入，适配器只按其取值分流；
+  非法 OHLC 在输入层拒绝（第六份裁决①），不属于原因码词表，本适配器不接收行情。
 - 不改 `decision.py::choose`/`ev_lower` 的任何现有输出（旧卡逐位不变，
   用例 9 是合入门槛）。
 
@@ -70,28 +72,34 @@ A0_REASON_CODES: tuple[str, ...] = (
 )
 
 #: 原因码词表共 11 项（§3.6）：入场码模板 + 上面十个 A0 码。入场码用
-#: `enter_reason(action)` 生成（`enter_<动作>`）。
+#: `enter_reason(action)` 生成（`enter_<动作>`）。非法 OHLC 在输入层拒绝
+#: （第六份裁决①），不是原因码。
 REASON_VOCABULARY: tuple[str, ...] = ("enter_<action>",) + A0_REASON_CODES
 
-#: 多原因并存时最终决定行的优先序——**提案，待 codex 定**（规格 §3.1：裁决⑤只
-#: 要求"冻结多原因优先序"，具体顺序裁决未给；本序替 codex 拟：先状态机、
-#: 再"已定价的判定"、再"不可定价"、最后"无候选"；特征故障排在其可能覆盖的
-#: 候选级原因之后——§3.1："若已按第 4 类记了候选级原因，则本类不覆盖它们"）。
-#: 顺序改动只动这一个常量。
+#: 多原因并存时最终决定行的优先序——第六份裁决（2026-12-01）第二部分①修订后
+#: **批准冻结**（早前"提案，待 codex 定"的顺序已被取代）。合格时点依次判：
+#: 已持仓 → 必需特征故障 → 开放键双向冲突 → 有开放键则入场（`enter_<动作>`，
+#: 不是弃权，故不在此常量内）→ 有完整定价键但均不过门 → 不可定价 → 无适用
+#: 候选；不可定价内部固定 `A0_pending_unpriced > A0_no_model_row > A0_no_cost`
+#: （即本常量里三者的相对顺序）。全局必需特征故障是**时点级事实**，须经
+#: `decide_timepoint(feature_unavailable=True)` 显式输入（或在共同决策入口
+#: 识别），不能先因查表失败记成缺模型——特征故障时不得记 `A0_no_model_row`。
 FINAL_REASON_PRIORITY: tuple[str, ...] = (
     "A0_already_holding",
+    "A0_feature_unavailable",
     "A0_opposite_conflict",
     "A0_ev_below",
     "A0_pending_unpriced",
     "A0_no_model_row",
     "A0_no_cost",
-    "A0_feature_unavailable",
     "A0_no_trigger",
 )
 
-#: 候选级原因（`ActionQuote.candidate_reason` 的合法取值；§12 任务书四项 +
-#: `A0_feature_unavailable`——§3.1 优先序第 5 档"特征故障导致全体候选不可定价"
-#: 需要在候选上落点，见模块文档的接口出入说明）。
+#: 候选级原因（`ActionQuote.candidate_reason` 的合法取值）。`A0_feature_unavailable`
+#: 是特征故障候选的行级标记，只允许出现在 `decide_timepoint(feature_unavailable=True)`
+#: 的时点（全局必需特征故障是显式输入——第六份裁决①；没有它就只能把查表失败
+#: 记成 `A0_no_model_row`，正是裁决禁止的记法——所以保留这个码保住行级事实，
+#: 最终决定行由优先序第 2 档统一记 `A0_feature_unavailable`）。
 CANDIDATE_REASON_CODES: tuple[str, ...] = (
     "A0_no_model_row",
     "A0_no_cost",
@@ -153,15 +161,35 @@ def _require_int(value, name: str, *, minimum: int | None = None,
 
 
 def _normalize_timepoint(value, name: str) -> str:
-    """时间点规范化：tz-aware datetime → UTC 的 'YYYY-MM-DDTHH:MM:SSZ'；
-    字符串原样保留（调用方保证同一体系内的写法一致）。naive datetime 拒绝。"""
-    if isinstance(value, str):
-        return _require_str(value, name)
+    """时间点规范化（评审 S4）：先**解析**再规范化——tz-aware datetime 或
+    RFC 3339 时间串（须带 UTC 偏移，`Z` 或 ±hh:mm）统一折叠为
+    'YYYY-MM-DDTHH:MM:SS[.ffffff]Z'（有亚秒才带小数节）。同一时刻的异写法
+    （如 '…T13:00:00Z' 与 '…T08:00:00-05:00'）规范化后同键，不会成异键；
+    naive datetime、无偏移或解析不了的时间串一律拒绝（fail-closed）。"""
     if isinstance(value, datetime):
         if value.tzinfo is None or value.tzinfo.utcoffset(value) is None:
             raise ValueError(f"{name} 须为带时区的时间戳（UTC），收到 {value!r}")
-        return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    raise ValueError(f"{name} 须为字符串或 tz-aware datetime，收到 {value!r}")
+        dt = value
+    elif isinstance(value, str):
+        s = _require_str(value, name)
+        text = s[:-1] + "+00:00" if s.endswith("Z") else s
+        try:
+            dt = datetime.fromisoformat(text)
+        except ValueError:
+            raise ValueError(
+                f"{name} 须为 RFC 3339 时间串（须带偏移）或 tz-aware "
+                f"datetime，收到 {value!r}") from None
+        if dt.tzinfo is None or dt.tzinfo.utcoffset(dt) is None:
+            raise ValueError(
+                f"{name} 须带 UTC 偏移（RFC 3339），收到 {value!r}")
+    else:
+        raise ValueError(
+            f"{name} 须为 RFC 3339 时间串或 tz-aware datetime，收到 {value!r}")
+    dt = dt.astimezone(timezone.utc)
+    base = dt.strftime("%Y-%m-%dT%H:%M:%S")
+    if dt.microsecond:
+        base += f".{dt.microsecond:06d}"
+    return base + "Z"
 
 
 def _require_rule_value(value, name: str) -> str | float:
@@ -169,6 +197,17 @@ def _require_rule_value(value, name: str) -> str | float:
     if isinstance(value, str):
         return _require_str(value, name)
     return _require_finite(value, name)
+
+
+def _require_cost(c_j, cost_source, cost_unit) -> None:
+    _require_finite(c_j, "c_j")
+    if c_j < 0:
+        raise ValueError(f"c_j 须 ≥ 0，收到 {c_j!r}")
+    _require_str(cost_source, "cost_source")
+    if cost_unit != _COST_UNIT:
+        raise ValueError(
+            f"cost_unit 必须是 {_COST_UNIT!r}（门是 2c_j 的 R 口径），"
+            f"收到 {cost_unit!r}")
 
 
 # --------------------------------------------------------------- trade_key
@@ -179,11 +218,17 @@ class TradeKey(NamedTuple):
 
     同键的候选是**别名**（同一笔交易）：全部留行、执行与收益各记一次。
     字段集合由裁决①钉死——未来开盘价与实际成交根 `e′` 没有落点，永不进键。
+    与 T236-c／T237-3 共用字段表的对应：`decision_utc` ↔ `timepoint_utc`
+    （决策时点/信息时点）；`symbol`、`card_version`、`entry_kind`、
+    `entry_policy_hash` 同名直对；`horizon_bars`/`expiry_rule`/`cancel_rule`/
+    `gap_rule`/`reentry_rule` 即"等待期限、取消规则和 K 由版本化键或规则
+    引用给出"的键内落点（映射表见 docs/research/t237-2-adapter-2026-12-01.md）。
     """
 
     symbol: str                    # 品种
     card_version: str              # 卡版本
-    timepoint_utc: str             # 信息时点（UTC，决策时点）
+    timepoint_utc: str             # 信息时点（UTC，决策时点；共用字段表的
+                                   # decision_utc）
     side: int                      # 方向 +1 / −1
     entry_kind: str                # market_next_open ｜ pending
     entry_rule_hash: str           # 决策时已知的入场规则的规范化哈希
@@ -246,20 +291,26 @@ class ActionQuote:
       `lower_net`）、`c_j`（平均来回成本，R）与成本来源/单位须同时在场，
       单位必须 "R"（门是 `2c_j` 的 R 口径算术）。
     - **待入场**：`lower_net` 必须是"未成交记零后的**无条件**净 EV 下界"
-      `lower_net_uncond`（裁决③）；门上成本 `c_j` 与该下界同一机会分母——
-      "同源"由调用方保证，构造函数校验配对齐全。只有两个边际下界
-      （`p_fill` 与条件 EV）时**不许**构造已定价候选：记
-      `candidate_reason="A0_pending_unpriced"`，并把两个边际放进
-      `pending_marginals`（**纯旁注**，适配器永不读它做算术——无论条件收益
-      正负都弃权）。
+      `lower_net_uncond`（裁决③；共用字段表同名）；门上成本 `c_j`（= 共用
+      字段表的 `c_opportunity`）与该下界同一机会分母——"同源"由调用方保证
+      （`denominator_id`/`weighting` 由调用方持有，适配器以 `cost_source`
+      照录），构造函数校验配对齐全。只有两个边际下界（`p_fill` 与条件 EV）
+      时**不许**构造已定价候选：记 `candidate_reason="A0_pending_unpriced"`，
+      并把 `p_fill_lower` 与条件下界放进 `pending_marginals`（**纯旁注**，
+      适配器永不读它做算术——无论条件收益正负都弃权，第六份裁决②同句重申）。
     - **未定价**：必须给候选级原因之一；`lower_net` 必须缺省。
       `A0_pending_unpriced` 只属于待入场候选（立即候选没有成交质量问题）。
     - `catalog_excluded=True`：白名单外候选——只旁注，不产生原因码、不抹掉
-      本来合格的时点（裁决⑤）。
+      本来合格的时点（裁决⑤；共用字段表的 `exclusion_reason` 是其机会层落点，
+      "只有决策时已知的机械失格可记排除"）。
 
     记录列（`p_*`/`se_*`/`r_*`/`lower`/`guard`/`radius`/`layer`/版本/`n_obs`）
     照录自查询结果，适配器不解释、不用于决策；它们进时点表是为了满足
-    裁决④"概率行与下界分别标明版本、日数、回退层"在行上的可追溯。
+    裁决④"概率行与下界分别标明版本、日数、回退层"在行上的可追溯（对应共用
+    字段表"模型可复算性"层：D40/D61 各自的 version/target_cell/selected_layer、
+    日数或行数、成本单位与来源——行级落点为 `prob_version`/`estimator_version`/
+    `layer`/`n_obs`/`cost_source`；`target_cell` 由调用方按（局面,动作,特征）
+    在查询处对应）。
     """
 
     situation: str
@@ -269,8 +320,8 @@ class ActionQuote:
     # —— 定价与门槛 ——
     lower_net: float | None = None  # 净 EV 下界（R，含成本）；待入场 =
                                     # lower_net_uncond（未成交记零后的无条件界）
-    c_j: float | None = None        # 平均来回成本（R）
-    cost_source: str | None = None  # 成本来源（追溯字段，裁决④）
+    c_j: float | None = None        # 平均来回成本（R）；待入场 = c_opportunity
+    cost_source: str | None = None  # 成本来源（追溯字段，裁决④；含分母/权重标识）
     cost_unit: str | None = None    # 成本单位；必须 "R"
     # —— 候选级原因与旁注 ——
     candidate_reason: str | None = None
@@ -376,17 +427,6 @@ class ActionQuote:
                 f"catalog_excluded 须为 bool，收到 {self.catalog_excluded!r}")
 
 
-def _require_cost(c_j, cost_source, cost_unit) -> None:
-    _require_finite(c_j, "c_j")
-    if c_j < 0:
-        raise ValueError(f"c_j 须 ≥ 0，收到 {c_j!r}")
-    _require_str(cost_source, "cost_source")
-    if cost_unit != _COST_UNIT:
-        raise ValueError(
-            f"cost_unit 必须是 {_COST_UNIT!r}（门是 2c_j 的 R 口径），"
-            f"收到 {cost_unit!r}")
-
-
 # --------------------------------------------------------------- 输出结构
 
 
@@ -400,11 +440,14 @@ class CandidateRow:
     trade_key: TradeKey
     entry_kind: str                  # 从键取（单一事实来源，§3.1 列）
     quote: ActionQuote               # 原始候选（含全部记录列）
-    gate_pass: bool                  # 过门 bool（§3.1 列；未评估 → False）
-    gate_evaluated: bool             # 是否真的做了门判定
+    gate_pass: bool                  # 过门 bool（§3.1 列；未评估/键关闭 → False）
+    gate_evaluated: bool             # 行的门算术是否真的被计算
+    gate_threshold: float | None     # 门槛 2c_j（R；§3.1 列，可复算；无 c_j → None）
     key_open: bool | None            # 折叠后整键是否开放（未评估 → None）
     alias_of: int | None             # 指向代表行的下标；代表/无折叠 → None
-    is_alias_representative: bool
+    is_alias_representative: bool    # 仅当同键有 ≥2 条已定价别名时，代表行为
+                                     # True（评审 S3）；单候选行与未定价行
+                                     # 恒为 False——它们没有折叠可言
     candidate_reason: str | None
     catalog_excluded: bool
 
@@ -436,8 +479,9 @@ class TimepointTable:
 
 def decide_timepoint(quotes: Sequence[ActionQuote], *, tie_order,
                      holding: bool = False, warmup: bool = False,
+                     feature_unavailable: bool = False,
                      timepoint_utc=None) -> TimepointTable:
-    """对一个决策时点做出恰好一项最终决定（规格 §3.1–§3.5）。
+    """对一个决策时点做出恰好一项最终决定（规格 §3.1–§3.5；第六份裁决①）。
 
     参数
     ----
@@ -450,25 +494,42 @@ def decide_timepoint(quotes: Sequence[ActionQuote], *, tie_order,
         状态机的持仓状态（调用方传入——适配器不写状态机）。
     warmup:
         本时点是否在预热期内（True → `A0_warmup`，不入分母）。
+    feature_unavailable:
+        本时点的**全局必需特征故障**（第六份裁决①：须作为显式输入或在共同
+        决策入口识别，不能先因查表失败记成缺模型——特征故障时不得记
+        `A0_no_model_row`）。True 时时点最终记 `A0_feature_unavailable`
+        （入分母，优先序第 2 档）；与任何已定价候选矛盾（全局特征故障下
+        不可能有已定价候选）→ `ValueError`。
     timepoint_utc:
         可选显式时点（空候选时点用）；给出时须与候选键里的时点一致。
 
-    规则（按实现顺序，对应 FINAL_REASON_PRIORITY 的提案序）：
+    规则（按实现顺序，= FINAL_REASON_PRIORITY 的裁决序）：
     1. 预热 → `A0_warmup`，不入分母（不做门判定）；
     2. 持仓 → `A0_already_holding`，入分母（候选根本不参与估计）；
-    3. 已定价候选按 `trade_key` 分组折叠：代表取 `lower_net` 最低、平手按
-       登记序（输入序，规格 §3.3 的"目录/登记序"在适配器层的落点）；
-       **逐别名**核 `lower_net_j − 2c_j ≥ 0`，任一别名缺价或不过 → 关闭整键
-       （裁决②；缺价候选本就进不了分组，键关闭由"未定价候选不进组"与
-       "组内任一不过门"共同达成）；其余键继续竞争；
-    4. 开放键同向取代表下界最高（平手按 tie_order，再按键字典序）；
+    3. 全局必需特征故障 → `A0_feature_unavailable`，入分母（候选行保留各自
+       的行级原因；非法 OHLC 在输入层拒绝，不属于原因码——裁决①）；
+    4. 已定价候选按 `trade_key` 分组折叠：同键别名全部留行、`alias_of` 指代表
+       （同键别名可跨局面与动作——键不含动作字段，它是"同一笔交易"的标识，
+       评审 S1）。代表取 `lower_net` 最低、平手按**目录序**（tie_order 中动作
+       的位置），再按（局面, 动作, 输入序）兜底——内容+目录序，输入排列不
+       影响结果（裁决①）；最终入场码以代表的动作命名（同一笔交易，动作标签
+       取目录序最前者）。**完整定价键** = 键内非白名单外成员全部
+       已定价；对完整定价键**逐别名**核 `lower_net_j − 2c_j ≥ 0`，任一不过 →
+       关闭整键；含缺价成员的键不是完整定价键，一律不开放（裁决②："缺价或
+       有一项不过就不开放该键"；混合用例③）；
+    5. 开放键同向取代表下界最高（平手按 tie_order，再按键字典序）；
        双向同时过门 → `A0_opposite_conflict`（关闭键不参与，§3.4）；
-    5. 有已定价候选但全不过门 → `A0_ev_below`（已定价的判定压过未定价旁注）；
-    6. 只有未定价候选 → 按 FINAL_REASON_PRIORITY 的子序汇总；
-    7. 无任何适用候选（含只有白名单外候选）→ `A0_no_trigger`。
+    6. 有完整定价键但均不过门 → `A0_ev_below`（已定价的判定压过不可定价，
+       混合用例②）；
+    7. 只有不完整/不可定价候选 → 不可定价，按固定子序汇总
+       `A0_pending_unpriced > A0_no_model_row > A0_no_cost`（裁决①，
+       混合用例③）；
+    8. 无任何适用候选（含只有白名单外候选）→ `A0_no_trigger`（混合用例④）。
     """
-    if not isinstance(holding, bool) or not isinstance(warmup, bool):
-        raise TypeError("holding 与 warmup 须为 bool")
+    if not isinstance(holding, bool) or not isinstance(warmup, bool) \
+            or not isinstance(feature_unavailable, bool):
+        raise TypeError(
+            "holding、warmup 与 feature_unavailable 须为 bool")
     # tie_order：冻结序，fail-closed 校验
     if isinstance(tie_order, str) or not isinstance(tie_order, Sequence):
         raise TypeError(f"tie_order 须为字符串序列，收到 {tie_order!r}")
@@ -505,49 +566,77 @@ def decide_timepoint(quotes: Sequence[ActionQuote], *, tie_order,
     if len(weekdays) > 1:
         raise ValueError(f"候选的 weekday 不一致：{sorted(weekdays)!r}")
 
-    # 下标一律以 quotes 为基准，行序 = 输入序（登记序）
+    # 下标一律以 quotes 为基准；行序 = 输入序，但判定只依赖候选内容
+    # （输入排列不影响结果——第六份裁决①）。
     priced_idx = [i for i, q in enumerate(quotes)
                   if q.candidate_reason is None and not q.catalog_excluded]
     unpriced_idx = [i for i, q in enumerate(quotes)
                     if q.candidate_reason is not None and not q.catalog_excluded]
     n_excluded = sum(1 for q in quotes if q.catalog_excluded)
     unpriced_set = set(unpriced_idx)
+    priced_set = set(priced_idx)
 
-    # 同键分组（白名单外不参与、只旁注；未定价候选属于同键——缺价关闭整键，
-    # 裁决②："缺价或有一项不过就不开放该键"）。代表只在已定价别名里取
-    # （lower_net 最低、平手按登记序）；预热/持仓只做标注，不做门判定。
+    # 全局特征故障的一致性（第六份裁决①，fail-closed）：
+    if feature_unavailable and priced_idx:
+        raise ValueError(
+            "feature_unavailable=True 与已定价候选矛盾（全局必需特征故障下"
+            "不可能有已定价候选；fail-closed）")
+    if not feature_unavailable \
+            and any(quotes[i].candidate_reason == "A0_feature_unavailable"
+                    for i in unpriced_idx):
+        raise ValueError(
+            "候选记了 A0_feature_unavailable 但未声明全局特征故障"
+            "（feature_unavailable=True）——特征故障须显式输入，"
+            "不能先因查表失败记成缺模型（第六份裁决①）")
+
+    # 同键分组（白名单外不参与、只旁注；未定价候选属于同键）。**完整定价键**
+    # = 非白名单外成员全部已定价（第六份裁决①混合用例③）。键不含动作字段——
+    # 同键别名可跨局面与动作（键是"同一笔交易"的标识；评审 S1），代表只在
+    # 已定价别名里取：`lower_net` 最低、平手按**目录序**（tie_order 里动作的
+    # 位置），再按（局面, 动作, 输入序）——内容+目录序，输入排列不影响结果；
+    # 最终入场码以代表的动作命名（同一笔交易，动作标签取目录序最前者）。
     groups: dict[TradeKey, list[int]] = {}
     for i, q in enumerate(quotes):
         if not q.catalog_excluded:
             groups.setdefault(q.trade_key, []).append(i)
     alias_of: dict[int, int] = {}
     rep_of_key: dict[TradeKey, int | None] = {}
+    key_complete: dict[TradeKey, bool] = {}
     for key, idxs in groups.items():
-        priced_sub = [i for i in idxs if i not in unpriced_set]
-        if priced_sub:
-            order = sorted(priced_sub, key=lambda i: (quotes[i].lower_net, i))
+        members_priced = [i for i in idxs if i in priced_set]
+        key_complete[key] = len(members_priced) == len(idxs)
+        if members_priced:
+            order = sorted(members_priced,
+                           key=lambda i: (quotes[i].lower_net,
+                                          tie_index[quotes[i].action],
+                                          quotes[i].situation,
+                                          quotes[i].action, i))
             rep_of_key[key] = order[0]
             for i in order[1:]:
                 alias_of[i] = order[0]
         else:
             rep_of_key[key] = None
 
-    evaluated = not (warmup or holding)
+    evaluated = not (warmup or holding or feature_unavailable)
     key_open: dict[TradeKey, bool] = {}
     gate_pass: dict[int, bool] = {}
     if evaluated:
         for key, idxs in groups.items():
-            # 逐别名核门（裁决②）：任一别名缺价或 lower_net_j − 2c_j < 0
-            # → 关闭整键；其余不同键继续竞争
-            ok = (not any(i in unpriced_set for i in idxs)
-                  and all(quotes[i].lower_net
-                          - GATE_MULTIPLIER * quotes[i].c_j >= 0.0
-                          for i in idxs if i not in unpriced_set))
+            if not key_complete[key]:
+                # 含缺价成员的键：不是完整定价键，一律不开放（混合用例③）；
+                # 键内已定价成员的行也记不开放（gate_pass=False）
+                key_open[key] = False
+                for i in idxs:
+                    if i in priced_set:
+                        gate_pass[i] = False
+                continue
+            # 逐别名核门（裁决②）：任一别名 lower_net_j − 2c_j < 0 → 关闭整键
+            ok = all(quotes[i].lower_net
+                     - GATE_MULTIPLIER * quotes[i].c_j >= 0.0
+                     for i in idxs)
             key_open[key] = ok
-            for i in idxs:
-                if i in unpriced_set:
-                    continue         # 未定价行不产生门判定（候选级原因在行上）
-                gate_pass[i] = ok    # 开放键每个别名都过了门；关闭键全 False
+            for i in idxs:               # 开放键每个别名都过了门；关闭键全 False
+                gate_pass[i] = ok
 
     open_keys = [k for k, ok in key_open.items() if ok] if evaluated else []
     n_open = len(open_keys)
@@ -556,14 +645,17 @@ def decide_timepoint(quotes: Sequence[ActionQuote], *, tie_order,
     same_side_multi = any(
         sum(1 for k in open_keys if quotes[rep_of_key[k]].side == s) >= 2
         for s in sides_open)
+    n_complete_keys = sum(1 for v in key_complete.values() if v)
 
-    # —— 最终决定（优先序，见 FINAL_REASON_PRIORITY）——
+    # —— 最终决定（优先序 = FINAL_REASON_PRIORITY，第六份裁决①）——
     selected = None
     in_denominator = not warmup
     if warmup:
         final_decision, final_reason = "A0", "A0_warmup"
     elif holding:
         final_decision, final_reason = "A0", "A0_already_holding"
+    elif feature_unavailable:
+        final_decision, final_reason = "A0", "A0_feature_unavailable"
     elif opposite:
         final_decision, final_reason = "A0", "A0_opposite_conflict"
     elif n_open > 0:
@@ -575,9 +667,11 @@ def decide_timepoint(quotes: Sequence[ActionQuote], *, tie_order,
                                   str(k)))
         final_decision = final_reason = enter_reason(quotes[rep_of_key[best]].action)
         selected = best
-    elif priced_idx:
+    elif evaluated and n_complete_keys > 0:
+        # 有完整定价键但均不过门（混合用例②）
         final_decision, final_reason = "A0", "A0_ev_below"
     elif unpriced_idx:
+        # 只有不完整/不可定价候选：不可定价，固定子序（混合用例③）
         final_decision = "A0"
         final_reason = next(code for code in FINAL_REASON_PRIORITY
                             if code in {quotes[i].candidate_reason
@@ -588,16 +682,22 @@ def decide_timepoint(quotes: Sequence[ActionQuote], *, tie_order,
     rep_set = set(alias_of.values())
     rows = []
     for idx, q in enumerate(quotes):
-        priced_participant = (q.candidate_reason is None
-                              and not q.catalog_excluded)
-        if priced_participant and evaluated:
-            gate_eval, gp, ko = True, gate_pass[idx], key_open[q.trade_key]
-        elif q.candidate_reason is not None and evaluated \
-                and not q.catalog_excluded:
-            # 未定价别名：键因缺价而关闭（key_open=False），自身不做门判定
-            gate_eval, gp, ko = False, False, key_open[q.trade_key]
+        threshold = (GATE_MULTIPLIER * q.c_j) if q.c_j is not None else None
+        if q.candidate_reason is None and not q.catalog_excluded:
+            if evaluated:
+                gate_eval, gp, ko = True, gate_pass[idx], key_open[q.trade_key]
+            else:
+                # 预热/持仓/特征故障时不做门判定（裁决⑤/第六份裁决①）
+                gate_eval, gp, ko = False, False, None
+        elif q.candidate_reason is not None and not q.catalog_excluded:
+            if evaluated:
+                # 未定价成员：所在键不是完整定价键（key_open=False）或已关闭，
+                # 自身不做门判定（候选级原因保留在行上——裁决①）
+                gate_eval, gp, ko = False, False, key_open[q.trade_key]
+            else:
+                gate_eval, gp, ko = False, False, None
         else:
-            # 白名单外不产生门判定；预热/持仓时不做门判定（裁决⑤）
+            # 白名单外只旁注，不产生门判定
             gate_eval, gp, ko = False, False, None
         rows.append(CandidateRow(
             situation=q.situation,
@@ -608,6 +708,7 @@ def decide_timepoint(quotes: Sequence[ActionQuote], *, tie_order,
             quote=q,
             gate_pass=gp,
             gate_evaluated=gate_eval,
+            gate_threshold=threshold,
             key_open=ko,
             alias_of=alias_of.get(idx),
             is_alias_representative=(idx in rep_set),

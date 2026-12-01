@@ -104,8 +104,10 @@ def mk_quote(**over) -> ActionQuote:
 
 def mk_unpriced(reason, **over):
     """无定价候选（候选级原因必填；构造函数拒绝无原因的无定价候选）。"""
-    return mk_quote(lower_net=None, c_j=None, cost_source=None,
-                    cost_unit=None, candidate_reason=reason, **over)
+    kw = dict(lower_net=None, c_j=None, cost_source=None,
+              cost_unit=None, candidate_reason=reason)
+    kw.update(over)
+    return mk_quote(**kw)
 
 
 # ------------------------------------------------- 用例 1：概率变化改变决定
@@ -189,7 +191,10 @@ def test_gate_boundary_exact_zero_passes():
 
 
 def test_case2_missing_price_closes_key_but_legal_other_key_survives():
-    """(iii) 同键一个别名缺概率行 → 整键关闭；旁边合法异键仍可选。"""
+    """(iii) 同键一个别名缺概率行 → 整键关闭；旁边合法异键仍可选。
+
+    即第六份裁决①混合用例①：缺价别名关闭整个键，旁边另有合格异键时仍可入场。
+    """
     kbad = mk_key(entry_policy_hash="policy-hash-1")
     kgood = mk_key(entry_policy_hash="policy-hash-2")
     q_missing = mk_unpriced("A0_no_model_row", trade_key=kbad, situation="S1")
@@ -311,12 +316,19 @@ def test_reason_vocabulary_is_the_11_codes():
     assert enter_reason("A3") == "enter_A3"
 
 
-def test_priority_constant_is_frozen_proposal():
-    """多原因优先序实现为模块常量（规格 §3.1 的提案序，待 codex 定）。"""
+def test_priority_constant_frozen_by_ruling6():
+    """多原因优先序：第六份裁决（2026-12-01）第二部分①修订后批准冻结。
+
+    合格时点依次判：已持仓 → 必需特征故障 → 开放键双向冲突 → 有开放键则
+    入场（`enter_<动作>`，不是弃权，故不在常量内）→ 有完整定价键但均不过门
+    → 不可定价 → 无适用候选；不可定价内部固定
+    pending_unpriced > no_model_row > no_cost。
+    """
     assert FINAL_REASON_PRIORITY == (
-        "A0_already_holding", "A0_opposite_conflict", "A0_ev_below",
+        "A0_already_holding", "A0_feature_unavailable",
+        "A0_opposite_conflict", "A0_ev_below",
         "A0_pending_unpriced", "A0_no_model_row", "A0_no_cost",
-        "A0_feature_unavailable", "A0_no_trigger")
+        "A0_no_trigger")
     assert GATE_MULTIPLIER == 2.0
 
 
@@ -356,7 +368,8 @@ def test_priority_priced_judgement_beats_unpriced_annotation():
 
 
 def test_unpriced_summary_sub_order_frozen():
-    """第 4 档内部按提案子序汇总：pending_unpriced > no_model_row > no_cost。"""
+    """不可定价内部固定子序（第六份裁决①）：
+    pending_unpriced > no_model_row > no_cost。"""
     kp = mk_key(entry_kind="pending", entry_rule_hash="limit-L")
     t = decide_timepoint([mk_unpriced("A0_no_cost"),
                           mk_unpriced("A0_no_model_row"),
@@ -368,17 +381,114 @@ def test_unpriced_summary_sub_order_frozen():
     assert t2.final_reason == "A0_no_model_row"
     t3 = decide_timepoint([mk_unpriced("A0_no_cost")], tie_order=TIE)
     assert t3.final_reason == "A0_no_cost"
-    # 特征故障：第 5 档，被第 4 档的候选级原因压住
-    t4 = decide_timepoint([mk_unpriced("A0_no_cost"),
-                           mk_unpriced("A0_feature_unavailable")], tie_order=TIE)
-    assert t4.final_reason == "A0_no_cost"
-    t5 = decide_timepoint([mk_unpriced("A0_feature_unavailable")], tie_order=TIE)
-    assert t5.final_reason == "A0_feature_unavailable"
-    assert t5.in_denominator is True
+
+
+def test_feature_failure_is_explicit_timepoint_level_input():
+    """全局必需特征故障是显式输入（第六份裁决①），优先序第 2 档。
+
+    特征故障不得先因查表失败记成缺模型：行级标记 A0_feature_unavailable
+    只允许在显式 flag 下出现；flag 与已定价候选矛盾即拒绝。
+    """
+    q_feat = mk_quote(trade_key=mk_key(entry_policy_hash="p-feat"),
+                      lower_net=None, c_j=None, cost_source=None,
+                      cost_unit=None, candidate_reason="A0_feature_unavailable")
+    # flag + 特征故障行：时点记 A0_feature_unavailable，入分母，行保留行级原因
+    tbl = decide_timepoint([q_feat], tie_order=TIE, feature_unavailable=True)
+    assert tbl.final_reason == "A0_feature_unavailable"
+    assert tbl.final_decision == "A0"
+    assert tbl.in_denominator is True
+    assert tbl.rows[0].candidate_reason == "A0_feature_unavailable"  # 行保留原因
+    assert tbl.rows[0].gate_evaluated is False
+    # 特征故障紧随已持仓（第 1 档压过第 2 档）
+    tbl2 = decide_timepoint([q_feat], tie_order=TIE, holding=True,
+                            feature_unavailable=True)
+    assert tbl2.final_reason == "A0_already_holding"
+    assert tbl2.in_denominator is True
+    # 无 flag 却记特征故障行 → 拒绝（不得静默落别的码）
+    with pytest.raises(ValueError):
+        decide_timepoint([q_feat], tie_order=TIE)
+    # flag 与已定价候选矛盾 → 拒绝（全局特征故障下不可能有已定价候选）
+    q_priced = mk_quote(trade_key=mk_key(entry_policy_hash="p-ok"))
+    with pytest.raises(ValueError):
+        decide_timepoint([q_priced], tie_order=TIE, feature_unavailable=True)
+    assert aggregate_counts([tbl])["reason_counts"] == \
+        {"A0_feature_unavailable": 1}
+
+
+def test_ruling6_mixed_case_2_complete_priced_fail_and_pending_unpriced():
+    """混合用例②：完整定价键不过门 + 待入场键缺联合下界 → 最终 A0_ev_below，
+    待入场行保留 A0_pending_unpriced。"""
+    kc = mk_key(entry_policy_hash="p-complete")
+    kp = mk_key(entry_policy_hash="p-pend", entry_kind="pending",
+                entry_rule_hash="limit-L")
+    q_fail = mk_quote(trade_key=kc, lower_net=0.05, c_j=0.05)   # .05−.10 < 0
+    q_pend = mk_quote(trade_key=kp, lower_net=None, c_j=None,
+                      cost_source=None, cost_unit=None,
+                      candidate_reason="A0_pending_unpriced",
+                      pending_marginals=(0.6, 0.30))    # 乘积 .18 本可过门但非联合有效
+    tbl = decide_timepoint([q_fail, q_pend], tie_order=TIE)
+    assert tbl.final_reason == "A0_ev_below"
+    assert tbl.final_decision == "A0"
+    assert tbl.rows[0].gate_evaluated is True
+    assert tbl.rows[0].gate_pass is False
+    assert tbl.rows[1].candidate_reason == "A0_pending_unpriced"  # 行保留原因
+    assert tbl.rows[1].gate_pass is False
+    assert tbl.n_open_keys == 0
+
+
+def test_ruling6_mixed_case_3_half_priced_key_is_not_complete():
+    """混合用例③：同键一条别名有价、另一条缺价 → 该键不是完整定价键，
+    不能充当完整定价键；时点落不可定价（A0_no_model_row），不是 A0_ev_below。"""
+    k = mk_key()
+    q_priced = mk_quote(trade_key=k, situation="S1", lower_net=0.30, c_j=0.05)
+    q_missing = mk_unpriced("A0_no_model_row", trade_key=k, situation="S2")
+    tbl = decide_timepoint([q_priced, q_missing], tie_order=TIE)
+    assert tbl.final_reason == "A0_no_model_row"
+    assert tbl.final_decision == "A0"
+    assert tbl.n_open_keys == 0
+    assert tbl.rows[0].gate_pass is False               # 键不开放
+    assert tbl.rows[0].key_open is False
+    assert tbl.rows[0].gate_evaluated is True
+    assert tbl.rows[1].candidate_reason == "A0_no_model_row"
+    assert tbl.rows[1].gate_evaluated is False
+
+
+def test_result_invariant_under_input_permutation():
+    """输入排列不影响结果（第六份裁决①）：final/selected/键开放与行级原因
+    的多重集在排列下不变。"""
+    kc = mk_key(entry_policy_hash="p-complete")          # 完整定价、不过门
+    kg = mk_key(entry_policy_hash="p-good")              # 完整定价、过门（多头）
+    kp = mk_key(entry_policy_hash="p-pend", entry_kind="pending",
+                entry_rule_hash="limit-L")               # 待入场缺联合下界
+    q_fail = mk_quote(trade_key=kc, lower_net=0.05, c_j=0.05)
+    q_good = mk_quote(trade_key=kg, lower_net=0.14, c_j=0.05)
+    q_pend = mk_quote(trade_key=kp, lower_net=None, c_j=None,
+                      cost_source=None, cost_unit=None,
+                      candidate_reason="A0_pending_unpriced",
+                      pending_marginals=(0.6, 0.30))
+    base = decide_timepoint([q_fail, q_good, q_pend], tie_order=TIE)
+    assert (base.final_decision, base.final_reason) == ("enter_A3", "enter_A3")
+    assert base.selected_trade_key == kg
+    for order in ([q_pend, q_good, q_fail], [q_good, q_fail, q_pend],
+                  [q_fail, q_pend, q_good]):
+        tbl = decide_timepoint(order, tie_order=TIE)
+        assert (tbl.final_decision, tbl.final_reason) == \
+            (base.final_decision, base.final_reason)
+        assert tbl.selected_trade_key == base.selected_trade_key
+        assert tbl.n_open_keys == base.n_open_keys == 1
+        assert tbl.opposite_conflict is False
+        sig = sorted((r.situation, r.action, r.candidate_reason or "",
+                      str(r.key_open)) for r in tbl.rows)
+        assert sig == sorted((r.situation, r.action, r.candidate_reason or "",
+                              str(r.key_open)) for r in base.rows)
 
 
 def test_catalog_excluded_only_annotated():
-    """白名单外候选只旁注：不产生原因码、不抹掉本来合格的时点。"""
+    """白名单外候选只旁注：不产生原因码、不抹掉本来合格的时点。
+
+    即第六份裁决①混合用例④：过滤后无适用候选且其余前置均正常时记
+    A0_no_trigger。
+    """
     kx = mk_key(entry_policy_hash="p-x")
     q_excluded = mk_quote(trade_key=kx, catalog_excluded=True)
     tbl = decide_timepoint([q_excluded], tie_order=TIE)
@@ -427,6 +537,65 @@ def test_final_tie_frozen_tie_order_then_key_order():
     qy = mk_quote(trade_key=ky, lower_net=0.12)
     tbl2 = decide_timepoint([qy, qx], tie_order=("A3",))
     assert tbl2.selected_trade_key == kx             # 键字典序取先
+
+
+def test_same_key_cross_action_representative_by_catalog_order():
+    """评审 S1：键不含动作字段，同键别名可跨动作；代表平手按目录序取先，
+    最终入场码以代表的动作命名；输入排列不影响结果。"""
+    k = mk_key()
+    qa3 = mk_quote(trade_key=k, situation="S1", action="A3", lower_net=0.12)
+    qa1 = mk_quote(trade_key=k, situation="S2", action="A1", lower_net=0.12)
+    tbl = decide_timepoint([qa3, qa1], tie_order=TIE)      # 平手 → A1（目录序先）
+    assert tbl.final_decision == "enter_A1"
+    reps = [i for i, r in enumerate(tbl.rows) if r.is_alias_representative]
+    assert reps == [1]                                     # 代表 = A1 行
+    assert tbl.rows[0].alias_of == 1
+    tbl2 = decide_timepoint([qa1, qa3], tie_order=TIE)     # 排列不变
+    assert tbl2.final_decision == "enter_A1"
+    assert tbl2.rows[0].is_alias_representative is True    # A1 行仍是代表
+    assert tbl2.rows[0].alias_of is None
+    assert tbl2.rows[1].alias_of == 0
+    # 下界不同时仍取最低者（与动作目录序无关）
+    qa3_low = mk_quote(trade_key=k, situation="S1", action="A3", lower_net=0.11)
+    tbl3 = decide_timepoint([qa1, qa3_low], tie_order=TIE)
+    assert tbl3.final_decision == "enter_A3"
+
+
+def test_candidate_row_gate_threshold_column():
+    """评审 S2：候选行带显式门槛列 2c_j（可复算）；无 c_j → None。"""
+    q = mk_quote(c_j=0.05)
+    tbl = decide_timepoint([q], tie_order=TIE)
+    assert tbl.rows[0].gate_threshold == pytest.approx(0.10)
+    # 未定价但照录成本 → 照记门槛
+    q_cost_only = mk_unpriced("A0_no_model_row", c_j=0.06,
+                              cost_source="synthetic:flat-0.06R",
+                              cost_unit="R")
+    tbl2 = decide_timepoint([q_cost_only], tie_order=TIE)
+    assert tbl2.rows[0].gate_threshold == pytest.approx(0.12)
+    # 无成本 → None
+    q_nc = mk_unpriced("A0_no_cost")
+    tbl3 = decide_timepoint([q_nc], tie_order=TIE)
+    assert tbl3.rows[0].gate_threshold is None
+
+
+def test_timepoint_string_parsed_then_normalized():
+    """评审 S4：字符串时点先解析再规范化——同刻异写法不成异键。"""
+    k_z = mk_key(timepoint_utc="2026-12-01T13:00:00Z")
+    k_offset = mk_key(timepoint_utc="2026-12-01T08:00:00-05:00")  # 同一刻
+    k_dt = mk_key(timepoint_utc=datetime(2026, 12, 1, 13, tzinfo=timezone.utc))
+    assert k_z == k_offset == k_dt
+    assert k_z.timepoint_utc == "2026-12-01T13:00:00Z"
+    # 亚秒保留（不同亚秒是不同时刻，不得折叠）
+    k_ms = mk_key(timepoint_utc="2026-12-01T13:00:00.500000Z")
+    assert k_ms.timepoint_utc == "2026-12-01T13:00:00.500000Z"
+    assert k_ms != k_z
+    # naive 串与解析不了的串拒绝
+    with pytest.raises(ValueError):
+        mk_key(timepoint_utc="2026-12-01T13:00:00")        # 无偏移
+    with pytest.raises(ValueError):
+        mk_key(timepoint_utc="not-a-time")
+    with pytest.raises(ValueError):
+        mk_key(atr_ref_bar_time="2026-12-01 13:00 UTC")    # 非 RFC 3339
 
 
 # ------------------------------------------------------- 三个诊断计数
@@ -642,6 +811,13 @@ def test_decide_timepoint_fail_closed():
         decide_timepoint([q1], tie_order=TIE, holding=1)
     with pytest.raises(TypeError):           # warmup 须为 bool
         decide_timepoint([q1], tie_order=TIE, warmup=1)
+    with pytest.raises(TypeError):           # feature_unavailable 须为 bool
+        decide_timepoint([q1], tie_order=TIE, feature_unavailable=1)
+    q_feat = mk_quote(trade_key=mk_key(entry_policy_hash="p-feat"),
+                      lower_net=None, c_j=None, cost_source=None,
+                      cost_unit=None, candidate_reason="A0_feature_unavailable")
+    with pytest.raises(ValueError):          # 特征故障须显式声明（裁决①）
+        decide_timepoint([q_feat], tie_order=TIE)
 
 
 def test_output_structures_frozen():
