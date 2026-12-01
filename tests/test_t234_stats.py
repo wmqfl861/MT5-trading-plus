@@ -35,6 +35,14 @@ def _months(n):
 # ---------------------------------------------------------- 零月与并列
 
 
+def test_sign_flip_test_rejects_non_finite_month_sums():
+    import pytest
+    with pytest.raises(ValueError):
+        t234stats.sign_flip_test({(2020, 1): float('nan'), (2020, 2): 1,
+                                  (2020, 3): 1, (2020, 4): 1, (2020, 5): 1},
+                                 m_min=5)
+
+
 def test_zero_months_compress_and_p_is_one():
     res = t234stats.sign_flip_test({(2020, 1): 0, (2020, 2): 0}, m_min=5)
     assert res["m_pairs"] == 2

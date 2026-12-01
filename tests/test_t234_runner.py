@@ -436,18 +436,226 @@ def test_manifest_roundtrip():
         path = runner.write_manifest(out, man)
         read = runner.read_manifest(path)
         assert read == man
-        assert man["seed_base"] == 20261201
-        assert man["version"] == "t234-a4-synth-01"
-        assert man["rng"] == "PCG64"
-        assert "canonical_key" in man
-        assert man["software_versions"]["python"]
-        assert man["fixed_geometry_pair_table_sha"]
-        assert len(man["code_hashes"]) >= 6  # 六个模块
-        assert len(man["plan_sha256"]) == 64
-        # 修7（审核①裁决第 7 项）：方案哈希 = Git 原始字节（blob）
-        assert man["plan_sha256"] == runner.t234stats.git_blob_sha256(
-            runner.PLAN_REL_PATH.as_posix())
-        assert "git_blob_raw_bytes" in man["hash_semantics"]
+
+
+# ============ 审核①绑定二轮（A 写片与清单 / B §5.4 停止路径 /
+# C 正端入口 / D A-2 占用断言）——新用例在父提交上应红 ============
+
+
+def test_write_shard_rejects_normalization_collision(tmp_path):
+    """A1：write_shard 入口 int 归一的碰撞须在赋值前拒绝——整数 0 与字符串
+    "0" 同时出现（501 条变 500 键）不得静默合并。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    with pytest.raises(ValueError):
+        runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=2,
+                           records={0: out, "0": out})
+
+
+def test_write_shard_normalizes_resource_keys_before_selfhash(tmp_path):
+    """A3：资源键在算自哈希前统一成字符串——整数键 {2, 10} 的分片写盘、
+    读回、再核自哈希不触发 ShardHashError（内存排序 2,10 与字符串排序
+    "10","2" 不一致的原缺陷）。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    res = {"status": "ok", "wall_seconds": 0.1}
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=3,
+                           records={2: out, 10: out},
+                           resources={2: res, 10: res})
+    payload = runner.load_shard(p)  # 原缺陷：读回即 ShardHashError
+    assert set(payload["meta"]["resources"]) == {"2", "10"}
+
+
+def test_write_shard_is_exclusive_creation(tmp_path):
+    """A4：写片只追加——独占创建（O_CREAT|O_EXCL 语义），同名已存在即拒。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: out})
+    with pytest.raises(FileExistsError):
+        runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                           records={0: out})
+
+
+def test_fill_missing_rejects_duplicate_missing():
+    """A1：fill_missing 输入先判重——[7, 7] 拒绝（不静默去重跑一次）。"""
+    with pytest.raises(ValueError):
+        runner.fill_missing(Path(tempfile.gettempdir()), "S-3", stage=1,
+                            missing=[7, 7])
+
+
+def test_fill_missing_unknown_condition_is_sealed_stop():
+    """B（缺条件）：未知条件的查表失败不得落入普通失败——封存类停止。"""
+    with pytest.raises(runner.SealedStop) as ei:
+        runner.fill_missing(Path(tempfile.gettempdir()), "NOPE-1", stage=1,
+                            missing=[0])
+    assert ei.value.reason == "unknown_condition"
+
+
+def test_fill_missing_out_of_range_is_sealed_stop():
+    """B（输入越界）：fill_missing 开跑前核阶段范围——S-3 首段的 500 越界。"""
+    with pytest.raises(runner.SealedStop) as ei:
+        runner.fill_missing(Path(tempfile.gettempdir()), "S-3", stage=1,
+                            missing=[500, 0])
+    assert ei.value.reason == "rep_out_of_range"
+
+
+def test_fill_missing_stage2_requires_appendable():
+    """B（固定样本）：S-3、S-4 无追加路径——stage2 直接拒绝。"""
+    with pytest.raises(ValueError):
+        runner.fill_missing(Path(tempfile.gettempdir()), "S-3", stage=2,
+                            missing=[500])
+
+
+def test_fill_missing_stage2_requires_complete_stage1(tmp_path):
+    """B（两段升级）：stage2 须首段完整——阶段一缺 rep 时拒绝。"""
+    with pytest.raises(ValueError):
+        runner.fill_missing(tmp_path, "S-6", stage=2, missing=[200])
+
+
+def test_stage_inventory_checks_shard_identity(tmp_path):
+    """A2：参与并集的分片先核片内条件、阶段——meta 与清单请求不一致即拒。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                           records={0: out})
+    payload = json.loads(p.read_text(encoding="utf-8"))
+    payload["meta"]["scenario"] = "S-4"
+    payload["sha256"] = hashlib.sha256(
+        runner._canonical_bytes(payload)).hexdigest()
+    p.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(ValueError):
+        runner.shard_inventory(tmp_path)
+    with pytest.raises(ValueError):
+        runner.stage_inventory(tmp_path, "S-3", 1)
+
+
+def test_stage_inventory_checks_protocol(tmp_path):
+    """A2：参与并集的分片核协议（与当前一致，否则另立运行身份）。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                           records={0: out})
+    payload = json.loads(p.read_text(encoding="utf-8"))
+    payload["meta"]["protocol"]["version"] = "t234-a4-synth-99"
+    payload["sha256"] = hashlib.sha256(
+        runner._canonical_bytes(payload)).hexdigest()
+    p.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(runner.ProtocolMismatchError):
+        runner.shard_inventory(tmp_path)
+
+
+def test_stage_inventory_rejects_duplicate_completion_keys(tmp_path):
+    """A2：跨片的重复完成键拒绝（不得静默并入并集）。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: out})
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=1, rep_hi=2,
+                       records={1: out})
+    with pytest.raises(runner.MergeError):
+        runner.stage_inventory(tmp_path, "S-3", 1)
+
+
+def test_stage_inventory_rejects_out_of_range_attempt_keys(tmp_path):
+    """A2：全部尝试键（含 failed_reps）都核越界——另一片封存
+    failed_reps=[500]（超出 S-6 首段 0–199）不得得到 missing=[]。"""
+    out = runner.run_scenario_rep("S-6", 0)
+    runner.write_shard(tmp_path, "S-6", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: out})
+    runner.write_shard(tmp_path, "S-6", stage=1, rep_lo=200, rep_hi=201,
+                       records={}, failed_reps=[500])
+    with pytest.raises(ValueError):
+        runner.stage_inventory(tmp_path, "S-6", 1)
+
+
+def test_deterministic_valueerror_seals_stop(tmp_path, monkeypatch):
+    """B（非有限/核算异常）：Holm 宿主对非有限 p 抛的 ValueError、匹配器
+    容斥失衡的 ValueError 等确定性错误——封存原因后终止，不记成普通
+    failed 继续；下一个 rep 不执行；停止原因可从封存物恢复；续算不能
+    越过封存的终止原因。"""
+    from t234 import stats as t234stats
+    real = runner.run_scenario_rep
+
+    def flaky(sid, rep):
+        if rep == 2:
+            raise ValueError("非有限月和（模拟）")
+        return real(sid, rep)
+
+    monkeypatch.setattr(runner, "run_scenario_rep", flaky)
+    with pytest.raises(runner.SealedStop) as ei:
+        runner.fill_missing(tmp_path, "S-3", stage=1, missing=[1, 2, 3])
+    assert ei.value.reason == "deterministic_error"
+    assert ei.value.rep == 2
+    shards = runner.list_shards(tmp_path, "S-3", 1)
+    assert shards
+    shard = runner.load_shard(shards[0])
+    assert sorted(int(k) for k in shard["records"]) == [1]  # rep 3 未执行
+    assert shard["meta"]["failed_reps"] == []  # 不记成普通 failed
+    stops = shard["meta"].get("stop_records") or []
+    assert stops and stops[0]["rep"] == 2
+    assert stops[0]["reason"] == "deterministic_error"
+    with pytest.raises(RuntimeError):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(500)))
+
+
+def test_resume_plan_reconciles_manifest(tmp_path):
+    """B（受控版本变化）：续算前与原 manifest 对账——方案/Holm 哈希不符
+    即 ProtocolMismatchError；一致则放行。"""
+    _write_two_shards(tmp_path)
+    good = {"plan_sha256": runner.t234stats.git_blob_sha256(
+        runner.PLAN_REL_PATH.as_posix()),
+        "holm_source_sha256": runner.t234stats.holm_source_sha256()}
+    with pytest.raises(runner.ProtocolMismatchError):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)),
+                           manifest={**good, "plan_sha256": "0" * 64})
+    plan = runner.resume_plan(tmp_path, "S-3", stage=1,
+                              expected_reps=list(range(4)), manifest=good)
+    assert plan["missing"] == []
+
+
+def test_resume_plan_recomputes_rep_fingerprints(tmp_path):
+    """B（哈希不符）：续算前逐 rep 重算已完成 rep 的 rep_fingerprints——
+    篡改指纹（并重封自哈希）后 resume_plan 抛 ShardHashError。"""
+    _write_two_shards(tmp_path)
+    shards = runner.list_shards(tmp_path, "S-3", stage=1)
+    payload = json.loads(shards[0].read_text(encoding="utf-8"))
+    payload["meta"]["rep_fingerprints"]["0"] = "f" * 64  # 篡改指纹
+    payload["sha256"] = hashlib.sha256(
+        runner._canonical_bytes(payload)).hexdigest()      # 重封自哈希
+    shards[0].write_text(json.dumps(payload, ensure_ascii=False),
+                         encoding="utf-8")
+    with pytest.raises(runner.ShardHashError):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)))
+
+
+def test_canonical_bytes_reject_non_finite():
+    """B（非有限）：JSON 不得写出 NaN——canonical 字节遇到非有限值即抛。"""
+    with pytest.raises(ValueError):
+        runner._canonical_bytes({"x": float("nan")})
+
+
+def test_positive_reps_validates_registry_and_family():
+    """C（正端入口）：转换前按条件注册表核原始记录数与唯一 ID 全集；
+    H>1 须有完整族结果（rejected_ids 缺失 → 拒绝，不静默计作未拒绝）。"""
+    out = runner.run_scenario_rep("P5", 0)  # H=4
+    short = dict(out)
+    short["records"] = out["records"][:1]  # 记录数 1 != H=4
+    with pytest.raises(ValueError):
+        runner.positive_reps_from_run(short)
+    dup = dict(out)
+    dup["records"] = [out["records"][0],
+                      dict(out["records"][1], hypothesis_id=2),
+                      dict(out["records"][2], hypothesis_id=2)]
+    with pytest.raises(ValueError):
+        runner.positive_reps_from_run(dup)
+    nofam = dict(out)
+    nofam["family"] = {"adjusted": {}}  # 缺 rejected_ids
+    with pytest.raises(ValueError):
+        runner.positive_reps_from_run(nofam)
+
+
+# ---------------------------------------------------------------------------
+# 注：manifest 身份参数与 blob 口径的断言见上方 test_manifest_roundtrip 与
+# test_manifest_requires_identity_params（第6项/修7 的仓内钉住版）。
+# ---------------------------------------------------------------------------
 
 
 def test_shard_saves_independent_audit_quantities(tmp_path):

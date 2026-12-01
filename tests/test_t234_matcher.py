@@ -343,6 +343,24 @@ def test_a2_daily_diff_equal_weight_across_hours():
 # ---------------------------------------------------------- 固定 339 对几何
 
 
+def test_occupancy_assertion_helpers_detect_violations():
+    from pytest import raises
+    a1_pairs = [{'t_idx': 5, 'c_idx': 3, 'hour': 13},
+                {'t_idx': 7, 'c_idx': 3, 'hour': 13}]  # 对照日 3 复用
+    with raises(ValueError):
+        t234match.assert_occupancy_a1(a1_pairs)
+    a1_ok = [{'t_idx': 5, 'c_idx': 3, 'hour': 13},
+             {'t_idx': 7, 'c_idx': 9, 'hour': 13}]
+    t234match.assert_occupancy_a1(a1_ok)  # 合法不抛
+    a2_ok = [{'t_idx': 5, 'c_idx': 3, 'hour': 13},
+             {'t_idx': 3, 'c_idx': 8, 'hour': 17}]  # 同日不同小时合法（保留规则）
+    t234match.assert_occupancy_a2(a2_ok)
+    a2_bad = [{'t_idx': 5, 'c_idx': 3, 'hour': 13},
+              {'t_idx': 3, 'c_idx': 8, 'hour': 13}]  # (3,13) 槽复用
+    with raises(ValueError):
+        t234match.assert_occupancy_a2(a2_bad)
+
+
 def test_fixed_geometry_matcher_produces_339_pairs():
     cal = t234cal.fixed_geometry_calendar()
     state = gen.fixed_geometry_state(cal, gen.rng("P28", 1, -1, "atr"))
