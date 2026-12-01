@@ -1673,11 +1673,50 @@ def _declared_continues_family(card, cards_dir) -> tuple[tuple, str]:
     return fams, f"按候选登记 {p.name} 声明（≠卡自身谱系时以声明为准）"
 
 
+def _load_candidate_with_lineage(path) -> tuple:
+    """候选登记的**装载器外读法**（T242/codex B-2）：读 TOML 原文 → 取出
+    新顶层键 continues_families → 其余字典交钉死的 validate_candidate →
+    双谱系经 cards.continues_families_from_toml 校验（空/漏/多/重复/与
+    旧单串冲突均拒）。返回 (Candidate（path 已回填）, 声明元组, 完整原件
+    sha256——预筛绑定完整原件、含新键)。声明非法 → ValueError；
+    附录 C 模式违规 → CandidateError（钉死装载器原语义，逐字节不变）。"""
+    import dataclasses
+    import tomllib
+    p = Path(path)
+    raw = p.read_bytes()
+    data = tomllib.loads(raw.decode("utf-8"))
+    lineage = cards.continues_families_from_toml(data)
+    candidate = dataclasses.replace(
+        cand.validate_candidate(
+            {k: v for k, v in data.items() if k != "continues_families"},
+            source=str(p)),
+        path=str(p))
+    return candidate, lineage, hashlib.sha256(raw).hexdigest()
+
+
+def _frozen_lineage_guard(candidate, lineage) -> tuple:
+    """codex B-2：本轮组合候选（runner.FROZEN_COMPOSITE_CANDIDATE）的谱系
+    声明必须在读行情、占位之前与冻结双谱系一致——空声明、缺族、多族
+    （重复/与旧单串冲突在 cards 归一化里已拒）都在这里拒绝。其余候选
+    不作冻结等值要求（旧单族照常读取；无声明 = 全新机制）。"""
+    from mt5quant.research.iterate.runner import (
+        FROZEN_COMPOSITE_CANDIDATE, FROZEN_CONTINUES_FAMILIES)
+    if candidate.id != FROZEN_COMPOSITE_CANDIDATE:
+        return lineage
+    if tuple(sorted(lineage)) != tuple(sorted(FROZEN_CONTINUES_FAMILIES)):
+        raise ValueError(
+            f"组合候选 {candidate.id} 的谱系声明 {sorted(lineage) or '（空）'} "
+            f"≠ 冻结双谱系 {sorted(FROZEN_CONTINUES_FAMILIES)}"
+            "——空声明/缺族/多族在读行情、占位之前拒绝（codex B-2）")
+    return lineage
+
+
 def _v3_n_composition(ledger, card, cards_dir) -> dict:
-    """关卡 v3 主检验 N 的组成（T85 冻结 L1：rounds_lineage =
-    ledger.primary_test_n 的门槛部分）。轮次内 + 候选声明谱系的轮次外
-    历史（T242：多谱系按跨族并集，跨族重复只计一次）；其余历史只报告。
-    来源注记随组成一并落关卡 details。"""
+    """关卡 v3 主检验 N 的组成（T242/codex B-3：与 B2 编排器共用
+    Ledger.primary_composition 唯一组成实现——跨轮 ∪ 延续谱系轮外的
+    八元键并集，同键跨轮内/轮外与跨族重复都只计一次；T85 冻结 L1 的
+    rounds_lineage 门槛即本组成）。其余历史只报告。来源注记随组成一并落
+    关卡 details。"""
     fams, source = _declared_continues_family(card, cards_dir)
     comp = dict(ledger.primary_test_n(list(fams)))
     comp["continues_family_source"] = source
@@ -2340,7 +2379,13 @@ def cmd_candidate_check(args) -> int:
     path = Path(value) if value.lower().endswith(".toml") \
         else Path(args.candidates_dir) / f"{value}.toml"
     try:
-        candidate = cand.load_candidate(path)
+        # T242/codex B-2：装载器外读法——双谱系声明与冻结卫兵在解析数据
+        # 根（读行情）之前完成；预筛绑定完整原件 sha（含 continues_families）
+        candidate, _lineage, _source_sha = _load_candidate_with_lineage(path)
+        _lineage = _frozen_lineage_guard(candidate, _lineage)
+    except ValueError as e:
+        print(f"✗ {Path(path).name}：{e}")
+        return 1
     except cand.CandidateError as e:
         print(f"✗ {e}")
         return 1
@@ -3863,7 +3908,11 @@ def _h_declared(ledger, card, *, actor, event_side=None):
     """H research declaration, checked before baseline/fitting/permutation."""
     if actor == "calibration" or getattr(card, "prob", None) or not card.candidate:
         return None
-    candidate = cand.load_candidate(Path(card.path).parent.parent / "candidates" / f"{card.candidate}.toml")
+    # T242/codex B-2：七卡入口同样走装载器外读法 + 冻结卫兵（组合候选的
+    # 声明缺陷在基线运行/占位之前拒绝）
+    candidate, _lineage, _sha = _load_candidate_with_lineage(
+        Path(card.path).parent.parent / "candidates" / f"{card.candidate}.toml")
+    _lineage = _frozen_lineage_guard(candidate, _lineage)
     declared = candidate.declared
     evaluation = json.loads(ledger.round(card.round)["evaluation_json"]).get(card.candidate, {})
     if evaluation.get("mode") == "event":

@@ -90,19 +90,21 @@ def test_cross_family_duplicate_within_declared_families(tmp_path):
     led.close()
 
 
-def test_primary_test_n_reports_intersection_on_straddle(tmp_path):
-    """评审建议④：同键跨轮内/轮外时，primary_test_n 保持预写公式（两成分
-    相加，数值不变）并回报 lineage_rounds_intersection——n − 交集 = 真并集
-    （official.primary_n_outside_round 的口径），两路差异随返回值可审计。"""
+def test_primary_test_n_union_matches_official_on_straddle(tmp_path):
+    """codex B-3（阻断项）：同键跨轮内/轮外（交集非零）时，正式
+    primary_test_n 与 B2 编排器的 primary_n_outside_round 共用
+    primary_composition 这一个组成实现——两路的组成、并集 N 与交集逐项
+    相等（相加实现会在 n=2 上暴露，并集=1；4ed9e3d 前的相加口径被裁决
+    取代）。"""
     led = Ledger(tmp_path / "l.sqlite")
     record(led, run_n=1, card_id="H002-v1", round_id="R1")   # 身份 X（轮内）
     record(led, run_n=1, card_id="H002-v1")                  # 同键 X 的轮外历史
     n = led.primary_test_n(["H002", "H005"])
     assert n["project_n_dedup_rounds"] == 1 and n["lineage_n_dedup"] == 1
-    assert n["n"] == 2                               # 预写公式（数值不变）
     assert n["lineage_rounds_intersection"] == 1     # X 同键跨轮内/轮外
-    keys = led.lineage_rounds_key_sets(["H002", "H005"])
-    assert len(keys["union"]) == n["n"] - n["lineage_rounds_intersection"] == 1
+    assert n["n"] == 1                               # 并集：相加会被交集掩盖成 2
+    comp = led.primary_composition(["H002", "H005"])
+    assert comp["n"] == n["n"] and comp["lineage_rounds_intersection"] == 1
     led.close()
 
 
@@ -391,13 +393,74 @@ def test_b2_and_bt_v3_same_composition_and_dual_n(tmp_path, monkeypatch):
         "n": comp["n"], "project_n_dedup_rounds": comp["project_n_dedup_rounds"],
         "lineage_n_dedup": comp["lineage_n_dedup"]}
     used = summary["ledger"]["used"]
-    # 双 N：主口径 = 起点 + 74 + 本轮占位；保守口径 = 起点 + 296 + 本轮占位
-    assert pe["n_trials_for_dsr"] == comp["n"] + 74 + used
-    assert pe["n_trials_for_dsr_conservative"] == comp["n"] + 296 + used
+    # codex B-3 两列 N：判定列 = 并集 + 296 + u；披露列 = 并集 + 74 + u
+    assert pe["n_trials_judgment"] == comp["n"] + 296 + used
+    assert pe["n_trials_disclosure"] == comp["n"] + 74 + used
     d = summary["slots"]["route_er035"]["diagnostic"]
-    assert d["n_trials"] == pe["n_trials_for_dsr"]
-    assert d["n_trials_conservative"] == pe["n_trials_for_dsr_conservative"]
+    assert d["n_trials_judgment"] == pe["n_trials_judgment"]
+    assert d["n_trials_disclosure"] == pe["n_trials_disclosure"]
     assert d["formal_primary_n_outside_round"] == comp["n"]
+    # 重放：同一条命令重算核对（组成、两列 N、两列 DSR 逐项相同）
+    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        replay = runner.run_round1(
+            data_root=root, ledger=ad, sessions_path=SESSIONS,
+            out_path=None, log=lambda *_: None, git=GIT, rehearse_all=True,
+            card_map=CARD_MAP, continues_families=("H002", "H005"), **REH)
+    pre = lambda x: {k: v for k, v in x["prior_exposure"].items()
+                     if k != "this_round_dedup_runs_at_start"}  # noqa: E731
+    assert pre(replay) == pre(summary)   # 起点字段剔除：重放开始时本轮 run 已在库
+    dj = replay["slots"]["route_er035"]["diagnostic"]
+    assert (dj["n_trials_judgment"], dj["n_trials_disclosure"]) ==         (d["n_trials_judgment"], d["n_trials_disclosure"])
+    assert dj["dsr_v0_judgment"] == d["dsr_v0_judgment"]
+    assert dj["dsr_v0_disclosure"] == d["dsr_v0_disclosure"]
+    # 正式组成（含本轮 7 条 run 的身份）= 起点 + u；两列 N 由同一组成推出
+    with Ledger(str(path)) as led:
+        comp_after = bt_module._v3_n_composition(led, card, cards_dir)
+    assert comp_after["n"] == comp["n"] + used
+    assert pe["n_trials_judgment"] == comp_after["n"] + 296
+    assert pe["n_trials_disclosure"] == comp_after["n"] + 74
+
+
+def test_resume_replay_share_composition_and_two_n_columns(
+        tmp_path, monkeypatch):
+    """codex B-3 沙盒（续跑 + 重放）：崩溃中断（第一槽关卡前）→ 续跑补齐
+    → 再重放——三遍的组成、两列 N（N_j/N_d）与两列 DSR 逐项相同；交集
+    非零的组成等价由 straddle 用例覆盖。"""
+    from tests.test_iterate_round1 import CARD_MAP, REH, make_store, open_round
+    root = make_store(tmp_path / "store")
+    path = tmp_path / "ledger.sqlite"
+    open_round(path)
+    real_gate = OfficialTrialLedger.record_gate
+    state = {"n": 0}
+
+    def crash_gate(self, run_id, gate, passed, details):
+        state["n"] += 1
+        if state["n"] == 1:
+            raise RuntimeError("crash before gate call 1")
+        return real_gate(self, run_id, gate, passed, details)
+
+    kw = dict(data_root=root, sessions_path=SESSIONS, log=lambda *_: None,
+              git=GIT, rehearse_all=True, card_map=CARD_MAP,
+              continues_families=("H002", "H005"), **REH)
+    monkeypatch.setattr(OfficialTrialLedger, "record_gate", crash_gate)
+    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        with pytest.raises(RuntimeError, match="crash before gate"):
+            runner.run_round1(ledger=ad, **kw)
+    monkeypatch.setattr(OfficialTrialLedger, "record_gate", real_gate)
+    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        resumed = runner.run_round1(ledger=ad, **kw)
+        replay = runner.run_round1(ledger=ad, **kw)
+    pe_r, pe_p = replay["prior_exposure"], resumed["prior_exposure"]
+    assert pe_r["n_trials_judgment"] == pe_p["n_trials_judgment"]
+    assert pe_r["n_trials_disclosure"] == pe_p["n_trials_disclosure"]
+    assert pe_r["formal_primary_n_outside_round"] ==         pe_p["formal_primary_n_outside_round"]
+    dj = replay["slots"]["route_er035"]["diagnostic"]
+    dp = resumed["slots"]["route_er035"]["diagnostic"]
+    assert (dj["dsr_v0_judgment"], dj["dsr_v0_disclosure"]) ==         (dp["dsr_v0_judgment"], dp["dsr_v0_disclosure"])
+    # 与共享组成函数一致：N_j = 并集 + 296 + u、N_d = 并集 + 74 + u
+    n_union = pe_r["formal_primary_n_outside_round"]["n"] + pe_r["this_round_non_voided"]
+    assert pe_r["n_trials_judgment"] == n_union + 296
+    assert pe_r["n_trials_disclosure"] == n_union + 74
 
 
 def test_b2_cli_reads_the_declaration_from_the_cards(tmp_path):

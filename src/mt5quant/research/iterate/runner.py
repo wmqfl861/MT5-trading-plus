@@ -254,8 +254,11 @@ def load_known_gaps(data_root: str, symbol: str, timeframe: str, times: pd.Serie
 FROZEN_SYMBOL = "XAUUSD"                 # 预注册的交易范围（裁决 A1 预审表：冻结交易范围与试次身份）
 FROZEN_TIMEFRAME = "H1"
 # 本轮组合候选延续的双谱系（裁决 A1 预审表：评审员点 5，空谱系的验收；
-# 与组合候选登记 research/candidates/C910.toml 的 continues_family 同一声明）
+# 与组合候选登记 research/candidates/C910.toml 的 continues_families 同一声明）
 FROZEN_CONTINUES_FAMILIES = ("H002", "H005")
+# 本轮组合候选的登记 id（codex B-2：正式 bt 的 candidate check 与七卡入口
+# 对这一个 id 强制"声明 = 冻结双谱系"——空声明/缺族/多族在读行情、占位前拒绝）
+FROZEN_COMPOSITE_CANDIDATE = "C910"
 FROZEN_SPEC_NOTE = ("trial_identity 固定登记 0.01 手、10000 初资、XAUUSD/H1；真实路径的实跑规格必须与"
                     "登记身份相同，偏离在产生任何足迹（留痕、占位、run）之前拒绝（T240 项 3）")
 
@@ -538,21 +541,26 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
 
     # 5) 多重检验诊断（G3 口径序列）、封存判定、汇总
     used = int(ledger.used())
-    n_main = max(2, n0 + proto.PRIOR_EXPOSURE_N + used)
-    n_conservative = max(2, n0 + proto.PRIOR_EXPOSURE_CONSERVATIVE_N + used)
+    # codex B-3（裁决 2026-12-01）：两列 N——判定列 N_j = 并集 + 296 + u、
+    # 披露列 N_d = 并集 + 74 + u（并集 = primary_composition 的跨轮 ∪ 两族
+    # 轮外成功研究身份；u = 本轮非 voided 占位数；N_eff = max(2, N)）。
+    # 14（成本口径版本数）不作乘数，74 与 296 不叠加；两列各报 DSR，结论
+    # 分歧按 N_j 判。
+    n_judgment = max(2, n0 + proto.PRIOR_EXPOSURE_CONSERVATIVE_N + used)
+    n_disclosure = max(2, n0 + proto.PRIOR_EXPOSURE_N + used)
     series_b2 = {k: v["oos_series"] for k, v in results.items()}
     series_g3 = {k: v["oos_series_g3"]["ret"].to_numpy() for k, v in results.items()}
-    mt = multiple_testing(series_g3, n_trials=n_main)
-    mt_conservative = multiple_testing(series_g3, n_trials=n_conservative)
+    mt = multiple_testing(series_g3, n_trials=n_judgment)
+    mt_disclosure = multiple_testing(series_g3, n_trials=n_disclosure)
     diags: dict[str, dict] = {}
     for k, v in results.items():
-        dsr = v3_primary_dsr_null_variance(series_g3[k], n_trials=n_main, cfg=cfg)
-        dsr_cons = v3_primary_dsr_null_variance(series_g3[k], n_trials=n_conservative, cfg=cfg)
+        dsr_j = v3_primary_dsr_null_variance(series_g3[k], n_trials=n_judgment, cfg=cfg)
+        dsr_d = v3_primary_dsr_null_variance(series_g3[k], n_trials=n_disclosure, cfg=cfg)
         dev_b2 = _dev_standard(v, results.get(proto.NO_ROUTE))
         dev_g3 = _dev_standard(v, results.get(proto.NO_ROUTE), series_key="oos_series_g3")
         v["diagnostic"] = {
-            "dsr_v0": dsr, "dsr_v0_conservative_n": dsr_cons,
-            "n_trials": n_main, "n_trials_conservative": n_conservative,
+            "dsr_v0_judgment": dsr_j, "dsr_v0_disclosure": dsr_d,
+            "n_trials_judgment": n_judgment, "n_trials_disclosure": n_disclosure,
             "formal_primary_n_outside_round": n0,
             "dsr_series_convention": "g3(equity pct_change, stitched)",
             "sharpe_diff_vs_no_route": (None if k == proto.NO_ROUTE else
@@ -588,8 +596,9 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
             "b2": "delta_equity / initial_capital (fixed-lot development comparison; dev standard; daily sum)",
             "g3": "equity pct_change stitched via the same pandas call as bt (formal G3; all DSR/V3-labelled "
                   "diagnostics; daily returns compounded for its dev-standard column)"},
-        "prior_exposure": {"note": PRIOR_EXPOSURE_NOTE, "n_increment": proto.PRIOR_EXPOSURE_N,
-                           "n_increment_conservative": proto.PRIOR_EXPOSURE_CONSERVATIVE_N,
+        "prior_exposure": {"note": PRIOR_EXPOSURE_NOTE,
+                           "n_increment_disclosure": proto.PRIOR_EXPOSURE_N,
+                           "n_increment_judgment": proto.PRIOR_EXPOSURE_CONSERVATIVE_N,
                            "formal_primary_n_outside_round": {
                                k: n_outside[k] for k in ("n", "project_n_dedup_rounds", "lineage_n_dedup")},
                            "continues_families": list(n_outside.get("continues_families") or []),
@@ -597,8 +606,12 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
                                n_outside.get("lineage_rounds_intersection", 0)),
                            "this_round_dedup_runs_at_start": int(n_outside.get("this_round_dedup_runs", 0)),
                            "this_round_non_voided": used, "not_stacked": True,
-                           "n_trials_for_dsr": n_main, "n_trials_for_dsr_conservative": n_conservative,
-                           "n_eff": max(2, n_main), "n_eff_conservative": max(2, n_conservative)},
+                           "n_columns_note": ("判定列 N_j = 并集 + 296 + u；披露列 N_d = 并集 + 74 + u；"
+                                              "14 不作乘数、74 与 296 不叠加；两列各报 DSR，"
+                                              "结论分歧按 N_j 判（codex B-3）"),
+                           "n_trials_judgment": n_judgment, "n_trials_disclosure": n_disclosure,
+                           "n_eff_judgment": max(2, n_judgment),
+                           "n_eff_disclosure": max(2, n_disclosure)},
         "data": {**view.describe(), "rows_used": int(len(bars)), "data_sha256": data_sha,
                  "qualification": q_info,
                  "known_gaps": [[a.isoformat(), b.isoformat()] for a, b in known_gaps],
@@ -621,7 +634,7 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
                    "replayed_slots": replayed, "resumed_slots": resumed},
         "card_map": {k: list(v) for k, v in cards.items()} if cards else None,
         "slots": results, "runs": runs, "multiple_testing": mt,
-        "multiple_testing_conservative_n": mt_conservative,
+        "multiple_testing_disclosure": mt_disclosure,
         "reconciliation_with_formal_g3": {
             "applicable": not gaps_in_folds,
             "note": ("无折内缺口：G3 口径的逐折序列与正式 run_g3 的分段是同一个 pandas 调用；"
@@ -641,7 +654,7 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
         "elapsed_s": round(time.perf_counter() - t_start, 3)}
     summary = _jsonable(summary)
     tail = (f"预算 {used}/{ledger.budget()}；重放 {len(replayed)}、续跑 {len(resumed)}；封存 {sealed}；"
-            f"停止 {stopped or '无'}；N 主 {n_main} / 保守 {n_conservative}；"
+            f"停止 {stopped or '无'}；N 判定 {n_judgment} / 披露 {n_disclosure}；"
             f"留出段领取 {summary['ledger']['holdout_claims']}；G5 0；耗时 {summary['elapsed_s']}s")
     if out_path:
         d = os.path.dirname(os.path.abspath(out_path))
@@ -656,9 +669,11 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
 
 def _diag_record(v: dict) -> dict:
     d = v["diagnostic"]
-    return {"n_trials": d["n_trials"], "n_trials_conservative": d["n_trials_conservative"],
+    return {"n_trials_judgment": d["n_trials_judgment"],
+            "n_trials_disclosure": d["n_trials_disclosure"],
             "formal_primary_n_outside_round": d["formal_primary_n_outside_round"],
-            "dsr_v0": d["dsr_v0"], "dsr_v0_conservative_n": d["dsr_v0_conservative_n"],
+            "dsr_v0_judgment": d["dsr_v0_judgment"],
+            "dsr_v0_disclosure": d["dsr_v0_disclosure"],
             "n_oos": int(v["oos_g3"]["bars"]), "sharpe_g3": v["oos_g3"]["sharpe_g3"]}
 
 

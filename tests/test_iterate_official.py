@@ -196,7 +196,8 @@ def test_primary_n_code_fingerprint_and_stored_payload(tmp_path):
             "lineage_rounds_intersection": 0, "continues_families": [],
             "this_round_dedup_runs": 0,
             "note": "起点 = 跨轮（不含本轮）∪ 延续谱系轮外的八元键并集"
-                    "（跨族/跨集重复只计一次，T242）；本轮非 voided 占位由编排器另加"}
+                    "（跨族/跨集重复只计一次；codex B-3 唯一组成实现）；"
+                    "本轮非 voided 占位由编排器另加"}
         assert ad.primary_n() == 2                                  # 旧口径此刻也等于 2
         ad.reserve("k1")
         assert not ad.has_run("C900-1") and ad.stored_payload("C900-1") is None
