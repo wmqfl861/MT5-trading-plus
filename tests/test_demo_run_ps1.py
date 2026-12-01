@@ -37,6 +37,10 @@ T224 加了假网关（同一个目录的 _t224_fake_gateway.py）：Demo 模式
 T225 给假网关加了账户台账（fake_roles 的 account 参数）：持仓明细、活动挂单明细、
 查不了的查询都可以由测试给出，启动脚本的全新启动验空（账户零持仓零挂单、新 live
 目录里没有残留控制文件）于是也能离线验证。
+T226（宣布部署完成之前的核对）：假角色照样写真实角色第一轮留下的东西——运行器的目标意图
+expected-<magic>.json、对账成功轮的 reconcile_clean；四个反例开关（一起来就退出、对账一直
+不 clean、不写意图、心跳的 deployment_sha 是假的）见 fake_roles 的参数。run_ps1 的 prelude
+在调脚本之前点源一个 .ps1，用 global 函数盖住 Get-Date（可控时钟）或 Add-Content（故障注入）。
 """
 from __future__ import annotations
 
@@ -156,7 +160,7 @@ volume_lots = 0.01
 
 
 def run_ps1(*args: str, timeout: float = 120.0, env: dict | None = None,
-            script: Path | None = None) -> subprocess.CompletedProcess:
+            script: Path | None = None, prelude: Path | None = None) -> subprocess.CompletedProcess:
     """powershell 跑脚本（拒绝路径/PrecheckOnly，均无副作用）。
 
     经 -Command 包一层设置 [Console]::OutputEncoding=UTF-8：PS 5.1 管道
@@ -171,13 +175,17 @@ def run_ps1(*args: str, timeout: float = 120.0, env: dict | None = None,
     落临时文件再读回来：假角色会继承 PowerShell 的标准句柄，用管道收集要等它们都退出。
     script 缺省是仓库里的 demo_run.ps1；T224 的内容核对要对着另一棵树的 HEAD 做，
     那几条测试给一个拷贝出去的部署树里的那一份。
+    prelude（T226）：一个 .ps1 文件，在调脚本之前先点源进同一个会话——里面定义的
+    global 函数会盖住同名 cmdlet（Get-Date、Add-Content），脚本在子作用域里看到的
+    就是它们。只用来给"实际生产路径"注入可控时钟或故障，被测的脚本本身一字不改。
     """
     def _q(s: str) -> str:
         if s.startswith("-") and all(c.isalnum() or c == "-" for c in s):
             return s
         return "'" + s.replace("'", "''") + "'"
+    before = (". " + _q(str(prelude)) + "; ") if prelude is not None else ""
     inner = ("try { [Console]::OutputEncoding=[Text.Encoding]::UTF8 } "
-             "catch { }; & " + _q(str(script or SCRIPT)) + " "
+             "catch { }; " + before + "& " + _q(str(script or SCRIPT)) + " "
              + " ".join(_q(a) for a in args)
              + " 6>&1 2>&1")
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
@@ -828,7 +836,8 @@ def _read_jsonl(path: Path) -> list[dict]:
 
 @contextlib.contextmanager
 def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting_terminal="",
-               gateway="", account=""):
+               gateway="", account="", exit_now="", reconcile_dirty=False, no_intent="",
+               wrong_sha=False, go_bad="", go_bad_file="", reconcile_wait_bad=""):
     """demo_run.ps1 启动的角色换成假角色（tests/fake_roles）：真解释器、真 argv、真的
     Start-Process 和登记，脚本不跑——每个进程每秒往 <DataDir>/live 写自己角色的心跳。
 
@@ -843,6 +852,15 @@ def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting
     account（T225）：假网关的账户台账（account_book 写的 JSON 文件）的路径——持仓明细、活动挂单
     明细、查不了的查询都在里面；文件还不存在的时候账户是空的。假网关每次被问都重读它，所以两次
     启动之间可以改账户。
+    T226 的四项（最终核对的反例）：exit_now 是一起来就退出的角色键；reconcile_dirty 让对账的
+    心跳一直不带 reconcile_clean；no_intent 是不写 expected-<magic>.json 的运行器键；wrong_sha
+    让所有心跳里的 deployment_sha 是一个假的 SHA（和本次部署的不一致）。
+    T226 评审之后的三项（角色起先是好的、后来变坏——最终核对里"再核一遍心跳"的反例）：
+    go_bad 是 ``<角色键>:<方式>:<延迟秒>``（方式 degraded / stale，见 _t222_fake_role.py），什么时候
+    开始算由 go_bad_file 定：给了就是这个文件出现的时候（两次启动之间由用例写进去，或由
+    trigger_after_deploy_ready_prelude 在启动器打印某一行之后写进去），没给就是对账的心跳出现的
+    时候（那时风控已经过了 T222 的核对）；reconcile_wait_bad 是对账要等到哪个角色的心跳坏了才
+    clean——最终核对要等对账 clean 才能结束，所以这个次序不靠机器快慢。
     退出时写停机文件，等这次启动登记过的启动器都走了；等不走的（用例自己失败时）按 PID
     结束整棵树——只结束这次启动登记过的那些。假角色自己也有寿命上限（T222_FAKE_LIFETIME）。
     """
@@ -851,7 +869,14 @@ def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting
     env.update(PYTHONPATH=str(FAKE_ROLES), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
                T222_FAKE_ROLES="1", T222_FAKE_STOP=str(stop), T222_FAKE_LIFETIME="240",
                T222_FAKE_STALL=stall, T222_FAKE_DEGRADED=degraded,
-               T222_FAKE_FOREIGN_PID=foreign_pid, T222_FAKE_WAITING_TERMINAL=waiting_terminal)
+               T222_FAKE_FOREIGN_PID=foreign_pid, T222_FAKE_WAITING_TERMINAL=waiting_terminal,
+               T222_FAKE_EXIT=exit_now, T222_FAKE_NO_INTENT=no_intent,
+               T222_FAKE_GO_BAD=go_bad, T222_FAKE_GO_BAD_FILE=str(go_bad_file),
+               T222_FAKE_RECONCILE_WAIT_BAD=reconcile_wait_bad)
+    if reconcile_dirty:
+        env["T222_FAKE_RECONCILE_DIRTY"] = "1"
+    if wrong_sha:
+        env["T222_FAKE_WRONG_SHA"] = "1"
     queries_file = tmp_path / "gateway-queries.jsonl"
     if gateway:
         Path(gateway).write_text("{}", encoding="utf-8")
@@ -883,22 +908,23 @@ def two_magics(tmp_path) -> Path:
     return cfg_dir
 
 
-def launch(tmp_path, roles, *extra, cfg_dir=None) -> subprocess.CompletedProcess:
+def launch(tmp_path, roles, *extra, cfg_dir=None, prelude=None) -> subprocess.CompletedProcess:
     """PaperSoak 模式走完整启动分支（假角色），数据目录是 precheck_artifact_args 的那一个。"""
     return run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir or two_magics(tmp_path)),
                    "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
                    *precheck_artifact_args(tmp_path), *extra,
-                   timeout=180, env=roles.env)
+                   timeout=180, env=roles.env, prelude=prelude)
 
 
-def demo_launch(tmp_path, roles, cfg_dir=None, *extra) -> subprocess.CompletedProcess:
+def demo_launch(tmp_path, roles, cfg_dir=None, *extra, prelude=None) -> subprocess.CompletedProcess:
     """Demo 模式走完整启动分支（T224；假网关 + 假角色，不连终端）：真的 DEMO 保险丝和网关预检
-    流程、真的 Start-Process/登记/就绪核对/证据留存。网关配置是假网关夹具建的那个 {} 文件。"""
+    流程、真的 Start-Process/登记/就绪核对/证据留存。网关配置是假网关夹具建的那个 {} 文件。
+    prelude（T226 评审后）：调脚本之前先点源的 .ps1（run_ps1）。"""
     return run_ps1("-Mode", "Demo", "-ConfigDir", str(cfg_dir or two_magics(tmp_path)),
                    "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
                    "-GatewayConfig", str(tmp_path / "gateway.json"),
                    *precheck_artifact_args(tmp_path), *extra,
-                   timeout=180, env=roles.env)
+                   timeout=180, env=roles.env, prelude=prelude)
 
 
 def ready_labels(out: str) -> list[str]:
@@ -1773,10 +1799,11 @@ def fixed_deployment(base: Path) -> tuple[Path, str]:
     return dep, sha
 
 
-def fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir) -> subprocess.CompletedProcess:
+def fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir, *extra, prelude=None) -> subprocess.CompletedProcess:
     """固定部署（带 -DeploymentSha）的 Demo 正式启动：被测的是部署树里那一份 demo_run.ps1，假网关 +
     假角色。除部署树里的 config\\risk.toml 和仓库的 config\\sessions.toml（只读）之外，路径都在临时
-    目录下，部署树自己一直是干净的。同一个用例要启动两次，策略配置目录由调用方建好传进来。"""
+    目录下，部署树自己一直是干净的。同一个用例要启动两次，策略配置目录由调用方建好传进来。
+    prelude（T226）：调脚本之前先点源的 .ps1（run_ps1）。"""
     return run_ps1("-Mode", "Demo", "-ConfigDir", str(cfg_dir),
                    "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
                    "-GatewayConfig", str(tmp_path / "gateway.json"),
@@ -1784,7 +1811,8 @@ def fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir) -> subprocess.Complete
                    "-SessionsConfig", str(REPO_ROOT / "config" / "sessions.toml"),
                    "-DeploymentSha", sha, "-MinFreeGB", "0",
                    *precheck_artifact_args(tmp_path),
-                   timeout=300, env=roles.env, script=dep / "scripts" / "demo_run.ps1")
+                   timeout=300, env=roles.env, script=dep / "scripts" / "demo_run.ps1",
+                   prelude=prelude)
 
 
 def _stop_registered_trees(data: Path) -> None:
@@ -1962,3 +1990,601 @@ def test_demo_run_wires_demo_mode_retention_and_fails_closed():
     assert 'save_run_evidence.ps1' in src and "-RunIndex" in src
     assert "锚点证据留存不完整" in src
     assert 'if ($Mode -eq "Demo") {\n        Write-Host ""' in src
+
+
+# ------------------------------------------------ T226：宣布部署完成之前的核对、部分启动失败的处置、唯一的完成时刻
+# 拿到 PID、登记成功、四个角色都能工作，是三个不同的时刻。以往启动末尾没有逐个角色的最终核对：对账一起来
+# 就退出，或者一直只发不带 reconcile_clean 的心跳，启动照样"成功"、写运行窗、留存锚点证据、退出码 0。现在
+# 四个角色都起来之后，在 instances.lock 内再做一次最终核对（上限同 -ReadinessTimeoutSec），全部通过才取完成
+# 时刻、写运行窗：
+#   · 四棵登记的进程树都在，形状是 supervisor 认的那一种（启动器 → 解释器 + conhost）：启动器的 PID 和创建
+#     时刻对得上登记，命令行和登记的 argv 一致；解释器的命令行（首项除外）和登记一致、映像是 Python；别的
+#     后代一律算不对；树里没有 terminal64.exe 之类的东西；
+#   · 心跳里的 worker PID 属于登记的树，心跳不早于登记的启动时刻（T222 的就绪核对原样再用），心跳里的
+#     deployment_sha 就是本次部署的；
+#   · 两个运行器都已完成一轮（T222）；风控的心跳带 risk_cycle_ok（T222）；对账的心跳带 reconcile_clean=True，
+#     并且本次配置的每个 magic 的 expected-<magic>.json 都在——对账进程读不到某个 magic 的意图时不会报错，
+#     只对读到的那些判 clean；
+#   任一项在上限内不成立：点名哪个角色、哪一条，非零退出。
+# 启动阶段（第一个角色启动之后）的任何失败都走同一套处置：不停任何进程、登记不动、输出里列出已启动角色的
+# PID 和创建时刻、写 killSwitch（风控下一轮写 halt、开仓腿被拒；平仓、减仓、全平照常可用）、运行窗里不留
+# 这次启动的记录。登记文件和运行窗改成原子替换。完成时刻只取一次（含小数秒），原串写进运行窗和启动器清单，
+# 并打印一行 deploy_completed_utc=<原串> 供部署记录照录。
+
+
+def utc(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def completion_line(out: str) -> str | None:
+    """启动输出里供部署记录照录的那一行的值（deploy_completed_utc=<原串>）；没有这一行就是 None。"""
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("deploy_completed_utc=")]
+    assert len(lines) <= 1, f"deploy_completed_utc= 打印了 {len(lines)} 次\n{out}"
+    return lines[0].split("=", 1)[1] if lines else None
+
+
+def deploy_not_ready(out: str) -> list[str]:
+    """× deploy-not-ready 行点名的角色。"""
+    return re.findall(r"deploy-not-ready (.+?)：\d+ 秒内", flat(out))
+
+
+def assert_preserved_and_blocked(data: Path, out: str, *, listed: list[dict]):
+    """部分启动失败的处置（派工 C）：输出写明现场已保留、按维护流程处置；已启动的角色逐个列出启动器 PID
+    和创建时刻（$listed 是应当被点名的登记项——含登记失败、只在这段输出里留了身份的那种）；killSwitch 在；
+    不停任何进程由调用方按 PID 再核。"""
+    said = flat(out)
+    assert "现场已保留" in said and "按维护流程处置" in said, out
+    assert (data / "live" / "killSwitch").exists(), "启动失败了，killSwitch 不在——角色还能开新仓\n" + out
+    for entry in listed:
+        assert f"启动器 PID {entry['pid']} " in said, f"没有列出 {entry}\n" + out
+        assert entry["started_utc"] in said, f"没有列出 {entry} 的创建时刻\n" + out
+
+
+def assert_no_completion_anchor(data: Path, log_dir: Path, out: str, *, copies=True):
+    """没有可用的完成锚点：运行窗里没有这次启动的记录（全新启动时文件根本不存在）、没有本次清单、没有打印
+    完成时刻；copies（缺省）时留存目录里也没有任何证据副本。"""
+    live = data / "live"
+    assert not (live / "run-manifest.json").exists(), "失败了的启动在运行窗里留了记录"
+    assert not list(log_dir.glob("demo-run-*.json")), list(log_dir.glob("demo-run-*.json"))
+    if copies:
+        assert not list((live / "evidence").glob("run-*/*.json")), list((live / "evidence").glob("run-*/*"))
+    assert completion_line(out) is None, out
+
+
+def test_t226_launcher_fails_when_the_reconcile_leaves_right_after_registration(tmp_path):
+    """【6c95ac8 上红】假对账角色拿到 PID 之后立即退出（启动器跟着退出）。以往启动照样成功：写运行窗、留存锚点
+    证据、退出码 0。现在最终核对等不到对账的进程树：报启动失败、点名对账和那一条；运行窗里没有这次的成功
+    记录；先起的三个角色被保全（登记里留着、输出里列出 PID 和创建时刻、进程都还在）且被阻止开新仓（killSwitch
+    在）；零交易请求。"""
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", exit_now="reconcile") as roles:
+        proc = demo_launch(tmp_path, roles, two_magics(tmp_path), "-ReadinessTimeoutSec", "6")
+        out, queries = out_text(proc), roles.queries()
+        entries = read_instances(data)["instances"]
+        launchers = _launchers(data)
+        alive = {pid: _process_alive(pid) for pid in launchers}
+    assert proc.returncode != 0, "对账一起来就退出，启动却成功了\n" + _diag(proc)
+    assert deploy_not_ready(out) == ["reconcile"], out
+    assert "reconcile" in flat(out) and "启动器 PID" in flat(out) and "不在进程表里" in flat(out), out
+    assert sorted(e["kind"] for e in entries) == ["reconcile", "risk", "runner", "runner"]
+    assert_preserved_and_blocked(data, out, listed=entries)
+    assert_no_completion_anchor(data, log_dir, out)
+    running = [e for e in entries if e["kind"] != "reconcile"]
+    assert len(running) == 3 and all(alive[e["pid"]] for e in running), (entries, alive)   # 不停任何进程
+    assert trade_requests(queries) == []
+
+
+def test_t226_launcher_fails_while_the_reconcile_never_reports_clean(tmp_path):
+    """【6c95ac8 上红】假对账角色一直活着、心跳一直新鲜，但只发不带 reconcile_clean 的心跳（查不了持仓、意图读
+    不出来的轮次写的就是这种）：到上限报启动失败、点名对账和"没有报告 reconcile_clean"；处置同上一条。"""
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", reconcile_dirty=True) as roles:
+        proc = demo_launch(tmp_path, roles, two_magics(tmp_path), "-ReadinessTimeoutSec", "6")
+        out = out_text(proc)
+        entries = read_instances(data)["instances"]
+        alive = {pid: _process_alive(pid) for pid in _launchers(data)}
+    assert proc.returncode != 0, "对账一直没有 reconcile_clean，启动却成功了\n" + _diag(proc)
+    assert deploy_not_ready(out) == ["reconcile"], out
+    assert "reconcile_clean" in flat(out), out
+    assert len(entries) == 4 and all(alive[e["pid"]] for e in entries), (entries, alive)
+    assert_preserved_and_blocked(data, out, listed=entries)
+    assert_no_completion_anchor(data, log_dir, out)
+
+
+def test_t226_launcher_fails_when_the_reconcile_has_not_seen_every_configured_intent(tmp_path):
+    """【6c95ac8 上红】"对账已见到两个目标意图"：第二个 magic 的运行器不写 expected-<magic>.json，对账照样报
+    reconcile_clean=True（它只对读到的意图判）。启动失败、点名对账和缺的那个意图文件；运行窗没有记录；
+    处置同第一条。"""
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json",
+                    no_intent=f"runner:{MAGIC_B}") as roles:
+        proc = demo_launch(tmp_path, roles, two_magics(tmp_path), "-ReadinessTimeoutSec", "6")
+        out = out_text(proc)
+        entries = read_instances(data)["instances"]
+    assert proc.returncode != 0, "对账没见到第二个 magic 的意图，启动却成功了\n" + _diag(proc)
+    assert deploy_not_ready(out) == ["reconcile"], out
+    assert f"expected-{MAGIC_B}.json" in flat(out), out
+    assert_preserved_and_blocked(data, out, listed=entries)
+    assert_no_completion_anchor(data, log_dir, out)
+
+
+def test_t226_a_runner_that_never_completes_a_round_also_blocks_new_positions(tmp_path):
+    """【6c95ac8 上红】T222 的启动失败（两个 magic 只有一个完成一轮）现在也走同一套处置：登记留着、两个启动器
+    都还在、输出列出 PID 和创建时刻，killSwitch 在。父提交上只报失败、不阻止开新仓。"""
+    data = _data_dir(tmp_path)
+    with fake_roles(tmp_path, data, stall=f"runner:{MAGIC_B}") as roles:
+        proc = launch(tmp_path, roles, "-ReadinessTimeoutSec", "6")
+        out = out_text(proc)
+        entries = read_instances(data)["instances"]
+        alive = {pid: _process_alive(pid) for pid in _launchers(data)}
+    assert proc.returncode != 0, _diag(proc)
+    assert f"role-not-ready runner {MAGIC_B}" in flat(out), out
+    assert len(entries) == 2 and all(alive[e["pid"]] for e in entries), (entries, alive)
+    assert_preserved_and_blocked(data, out, listed=entries)
+    assert_no_completion_anchor(data, tmp_path / "demo", out)
+
+
+def add_content_hold_prelude(path: Path, registry: Path) -> Path:
+    """故障注入（T226）：点源之后，demo_run.ps1 每追加一行 PID 历史就数一次；第二次（第二个运行器启动之后、
+    写登记之前）用不共享删除的读句柄把 instances.json 占住——就像有人正好在读登记。原子替换撞上这种句柄会
+    被拒；句柄留到会话结束才放。被测的脚本本身没有任何测试钩子。"""
+    path.write_text(
+        "function global:Add-Content {\n"
+        "    Microsoft.PowerShell.Management\\Add-Content @args\n"
+        "    $global:T226Adds = 1 + [int]$global:T226Adds\n"
+        "    if ($global:T226Adds -eq 2) {\n"
+        "        $global:T226Hold = [IO.File]::Open('" + str(registry).replace("'", "''") +
+        "', [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    return path
+
+
+def transient_hold_prelude(path: Path, registry: Path, hold_ms=1200) -> Path:
+    """同上，只是句柄只占 1.2 秒：一个恰好在读登记的进程（demo_check、人工），读完就放手。"""
+    path.write_text(
+        "Add-Type -TypeDefinition @\"\n"
+        "using System; using System.IO; using System.Threading;\n"
+        "public static class T226TransientHold {\n"
+        "    static Timer kept;\n"
+        "    public static void ReleaseAfter(FileStream stream, int ms) {\n"
+        "        kept = new Timer(delegate { try { stream.Close(); } catch (Exception) { } }, null, ms, Timeout.Infinite);\n"
+        "    }\n"
+        "}\n"
+        "\"@\n"
+        "function global:Add-Content {\n"
+        "    Microsoft.PowerShell.Management\\Add-Content @args\n"
+        "    $global:T226Adds = 1 + [int]$global:T226Adds\n"
+        "    if ($global:T226Adds -eq 2) {\n"
+        "        $global:T226Hold = [IO.File]::Open('" + str(registry).replace("'", "''") +
+        "', [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)\n"
+        "        [T226TransientHold]::ReleaseAfter($global:T226Hold, " + str(hold_ms) + ")\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    return path
+
+
+def test_t226_a_reader_that_lets_go_of_the_registry_within_the_budget_does_not_fail_the_launch(tmp_path):
+    """【6c95ac8 上红】第二次写登记时恰有人在读 instances.json，1.2 秒后放手：原子替换稍候重试，换上了，启动照常
+    成功（登记里两个运行器都在、没有临时文件、运行窗有记录）。父提交的整文件重写撞上读句柄立刻失败，启动失败。"""
+    data = _data_dir(tmp_path)
+    prelude = transient_hold_prelude(tmp_path / "hold-registry.ps1", data / "live" / "instances.json")
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, prelude=prelude)
+        out = out_text(proc)
+        entries = read_instances(data)["instances"]
+        leftovers = [p.name for p in (data / "live").glob("instances.json.*.tmp")]
+    assert proc.returncode == 0, "短暂的读句柄让启动失败了\n" + _diag(proc)
+    assert sorted(e["magic"] for e in entries if e["kind"] == "runner") == [MAGIC, MAGIC_B], entries
+    assert sorted(e["kind"] for e in entries) == ["reconcile", "risk", "runner", "runner"] and leftovers == [], (entries, leftovers)
+    assert len(read_run_manifest(data)["runs"]) == 1 and "role-not-ready" not in flat(out), out
+    assert not (data / "live" / "killSwitch").exists()
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z", completion_line(out) or ""), out
+
+
+def test_t226_a_failed_second_registry_write_leaves_the_whole_old_registry_and_blocks_new_positions(tmp_path):
+    """【6c95ac8 上红】第二次写登记时注入失败（读句柄占着 instances.json）：登记文件仍是完整的旧内容（第一个运行器
+    那一条，不是半截），没有留下临时文件；启动失败；处置同 C——两个运行器都在、都还活着，输出里两个的 PID 和
+    创建时刻都在（第二个登记里没有，身份只在输出和 PID 历史里）；killSwitch 在；运行窗没有记录。父提交上整文件
+    重写撞上同一个句柄也会失败、登记也是完整的旧内容，但不写 killSwitch、不列身份。"""
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    prelude = add_content_hold_prelude(tmp_path / "hold-registry.ps1", data / "live" / "instances.json")
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, "-ReadinessTimeoutSec", "6", prelude=prelude)
+        out = out_text(proc)
+        entries = read_instances(data)["instances"]
+        leftovers = [p.name for p in (data / "live").glob("instances.json.*.tmp")]
+        second = re.search(rf"runner {MAGIC_B}\s+启动器 PID (\d+)\s+创建时刻 (\S+)", flat(out))
+        started = [e["pid"] for e in entries] + ([int(second.group(1))] if second else [])
+        alive = {pid: _process_alive(pid) for pid in started}
+    assert proc.returncode != 0, "第二次写登记失败了，启动却成功了\n" + _diag(proc)
+    assert [(e["kind"], e["magic"]) for e in entries] == [("runner", MAGIC)], f"登记不是完整的旧内容：{entries}"
+    assert leftovers == [], leftovers
+    assert "role-not-ready" not in flat(out) and "deploy-not-ready" not in flat(out), out
+    said = flat(out)
+    assert second, "第二个运行器的登记没写进去，输出里却没有它的身份\n" + out
+    second_pid, second_started = int(second.group(1)), second.group(2)
+    assert_preserved_and_blocked(data, out, listed=entries + [{"pid": second_pid, "started_utc": second_started}])
+    assert "未写进登记" in said, said                                   # 说得出哪一条只在输出里
+    assert len(alive) == 2 and all(alive.values()), alive               # 不停任何进程
+    assert second_pid not in {e["pid"] for e in entries}
+    lines = (log_dir / "pids.txt").read_text(encoding="utf-8-sig").splitlines()
+    assert sorted(line.split("\t")[0] for line in lines) == sorted(str(pid) for pid in alive), lines
+    assert_no_completion_anchor(data, log_dir, out)
+
+
+def test_t226_a_failed_evidence_copy_fails_the_start_and_blocks_new_positions(tmp_path):
+    """【6c95ac8 上红】最后复制证据时注入失败（run-0 的 manifest.json 那个位置被一个目录占着）：启动失败（非零），
+    四个角色都还在，处置同 C——killSwitch 在、输出列出身份、现场已保留；运行窗里没有这次启动的记录（已经追加的
+    那一条回滚掉）、本次清单也删掉，没有可用的完成锚点。父提交上只返回非零：运行窗照留记录、不阻止开新仓。"""
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    (data / "live" / "evidence" / "run-0" / "manifest.json").mkdir(parents=True)
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+        proc = demo_launch(tmp_path, roles)
+        out = out_text(proc)
+        entries = read_instances(data)["instances"]
+        alive = {pid: _process_alive(pid) for pid in _launchers(data)}
+    assert proc.returncode != 0, "证据复制失败了，启动却成功了\n" + _diag(proc)
+    assert "锚点证据留存不完整" in flat(out) and "evidence run-0/manifest.json retention failed" in out, out
+    assert len(entries) == 4 and all(alive[e["pid"]] for e in entries), (entries, alive)
+    assert_preserved_and_blocked(data, out, listed=entries)
+    assert_no_completion_anchor(data, log_dir, out, copies=False)
+    assert (data / "live" / "evidence" / "run-0" / "manifest.json").is_dir()     # 留存件不完整：成不了锚点
+
+
+def test_t226_a_failed_evidence_copy_on_a_restart_restores_the_run_manifest(tmp_path):
+    """【6c95ac8 上红】恢复 / 重启路径上的同一种失败：固定部署第一次启动成功，第二次启动时四个角色都活着（全部
+    跳过，运行窗追加一条 restart），复制 run-1 的证据失败——运行窗回到启动之前的字节（完整的旧内容），killSwitch
+    在，四个角色都还在，输出写明现场已保留。父提交上运行窗留着新追加的那一条、不阻止开新仓。"""
+    dep, sha = fixed_deployment(tmp_path)
+    cfg_dir = two_magics(tmp_path)
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+        first = fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir)
+        assert first.returncode == 0, "空账户的全新启动就失败了\n" + _diag(first)
+        before = (data / "live" / "run-manifest.json").read_bytes()
+        manifests_before = sorted(p.name for p in log_dir.glob("demo-run-*.json"))
+        (data / "live" / "evidence" / "run-1" / "launcher.json").mkdir(parents=True)
+        second = fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir)
+        out = out_text(second)
+        entries = read_instances(data)["instances"]
+        alive = {pid: _process_alive(pid) for pid in _launchers(data)}
+    assert second.returncode != 0, "证据复制失败了，重启却成功了\n" + _diag(second)
+    assert "锚点证据留存不完整" in flat(out) and "run-1" in flat(out), out
+    assert (data / "live" / "run-manifest.json").read_bytes() == before, "运行窗没有回到启动之前的内容"
+    assert sorted(p.name for p in log_dir.glob("demo-run-*.json")) == manifests_before   # 第二次的清单删掉了
+    assert len(entries) == 4 and all(alive[e["pid"]] for e in entries), (entries, alive)
+    assert_preserved_and_blocked(data, out, listed=entries)
+    assert completion_line(out) is None, out
+
+
+def clock_prelude(path: Path, step_ticks=10000) -> Path:
+    """可控时钟（T226）：点源之后 demo_run.ps1 里每一次 Get-Date 都是"真实时钟和上一次读数里较晚的那个，再往前
+    step_ticks 个 tick（100 纳秒）"。单调、永不往回拨，也不早于任何真实的时刻——登记里的启动时刻取的是进程真实的
+    创建时刻（$p.StartTime，不经这个钟），完成时刻必须不早于它们；原来那个"真实的这一秒 + 固定小数"的钟会把
+    时间挪回本秒的开头，比它晚启动的对账就跑到完成时刻之后去了（评审 M1）。两次读数永远不是同一个串，所以
+    "完成时刻取了两次"（评审变异 M07）在这里藏不住。秒还是真的，角色心跳的新鲜度不受影响。被测的脚本本身不改。"""
+    path.write_text(
+        "function global:Get-Date {\n"
+        "    param([string]$Format)\n"
+        "    $now = [DateTime]::UtcNow\n"
+        "    if ($null -ne $global:T226Clock -and $global:T226Clock -ge $now) { $now = $global:T226Clock }\n"
+        "    $t = $now.AddTicks(" + str(step_ticks) + ")\n"
+        "    $global:T226Clock = $t\n"
+        "    if ($Format) { return $t.ToString($Format, [Globalization.CultureInfo]::InvariantCulture) }\n"
+        "    return $t\n"
+        "}\n", encoding="utf-8")
+    return path
+
+
+def formal_descriptor_module():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("t226_formal_descriptor", REPO_ROOT / "scripts" / "formal_descriptor.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.mark.parametrize("step_ticks", [1, 10000], ids=["1tick", "1ms"])
+def test_t226_the_completion_time_is_taken_once_printed_and_written_verbatim(tmp_path, step_ticks):
+    """【6c95ac8 上红】唯一的部署完成时刻：固定部署的实际启动路径（真的 demo_run.ps1、真的 Start-Process、真的登记
+    和证据留存），时钟单调、带小数秒、每次读数都不同。四个角色通过最终核对之后只取一次：打印 deploy_completed_utc=
+    <原串>；运行窗这次启动的 started_utc、启动器清单的 started_utc 和它是逐字相同的同一个串（父提交上运行窗是整秒、
+    启动器清单另取了一次钟、也没有可照录的那一行；时钟每次读数都不同，所以"取两次"在这里也对不上）；登记里每个
+    角色真实的启动时刻不晚于它，启动器清单里每个进程的时刻（都是更早的读数）严格早于它；留存的三份副本和原件逐字节
+    相同。部署记录照录打印的那一行：formal_descriptor.py 的两个正则在这一行里恰好各认出一个 SHA、一个 UTC 时刻，
+    而且就是打印的原串；启动器清单的时刻不晚于完成时刻（描述符生成器筛锚点的条件）。"""
+    dep, sha = fixed_deployment(tmp_path)
+    cfg_dir = two_magics(tmp_path)
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+        proc = fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir,
+                                 prelude=clock_prelude(tmp_path / "clock.ps1", step_ticks))
+        out = out_text(proc)
+    assert proc.returncode == 0, _diag(proc)
+    assert deploy_not_ready(out) == [] and "role-not-ready" not in flat(out), out
+    raw = completion_line(out)
+    assert raw is not None, "没有打印 deploy_completed_utc=\n" + out
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z", raw), raw
+    runs = read_run_manifest(data)["runs"]
+    assert len(runs) == 1 and runs[0]["started_utc"] == raw, runs
+    launcher_files = list(log_dir.glob("demo-run-Demo-*.json"))
+    assert len(launcher_files) == 1, launcher_files
+    launcher = json.loads(launcher_files[0].read_text(encoding="utf-8-sig"))
+    assert launcher["started_utc"] == raw, launcher["started_utc"]
+    for copy, source in (("manifest", data / "live" / "run-manifest.json"), ("launcher", launcher_files[0]),
+                         ("instances", data / "live" / "instances.json")):
+        assert (data / "live" / "evidence" / "run-0" / f"{copy}.json").read_bytes() == source.read_bytes()
+        assert f"evidence run-0/{copy}.json sha256={hashlib.sha256(source.read_bytes()).hexdigest()}" in out
+    entries = read_instances(data)["instances"]
+    assert len(entries) == 4 and all(utc(e["started_utc"]) <= utc(raw) for e in entries), entries
+    stamps = [p["started_utc"] for p in launcher["processes"]]
+    assert len(stamps) == 4 and len(set(stamps)) == 4, stamps                   # 单调的钟：每次读数都不同
+    assert all(utc(p) < utc(raw) for p in stamps), stamps                       # 完成时刻是最后的一次读数
+    # 部署记录照录这一行
+    pids = "、".join(f"{e['kind']}{' ' + str(e['magic']) if e['magic'] else ''} pid={e['pid']}" for e in entries)
+    record = f"| 04:35 | 部署完成：SHA {sha}，deploy_completed_utc={raw}；启动器 PID：{pids}；解释器 PID 另列 |"
+    fd = formal_descriptor_module()
+    assert fd.SHA_RE.findall(record) == [sha]
+    assert fd.UTC_RE.findall(record) == [raw]
+    # 描述符生成器筛锚点的条件：启动器清单的时刻不晚于部署记录里的完成时刻（父提交上清单的时刻晚于整秒的那一个）
+    assert fd._utc(launcher["started_utc"], "launcher") <= fd._utc(fd.UTC_RE.findall(record)[0], "deploy record")
+    assert not (data / "live" / "killSwitch").exists()
+
+
+def test_t226_final_check_refuses_a_heartbeat_whose_deployment_sha_is_not_this_deployment_s(tmp_path):
+    """【6c95ac8 上红】四个角色都"就绪"（T222 的两项核对都过），但心跳里的 deployment_sha 不是本次部署的：最终核对
+    逐个点名四个角色和这一条，启动失败，处置同 C（父提交上启动成功）。"""
+    dep, sha = fixed_deployment(tmp_path)
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", wrong_sha=True) as roles:
+        proc = fixed_demo_launch(tmp_path, roles, dep, sha, two_magics(tmp_path), "-ReadinessTimeoutSec", "6")
+        out = out_text(proc)
+        entries = read_instances(data)["instances"]
+    assert proc.returncode != 0, "心跳的 deployment_sha 不是本次部署的，启动却成功了\n" + _diag(proc)
+    assert sorted(deploy_not_ready(out)) == sorted([f"runner {MAGIC}", f"runner {MAGIC_B}", "risk", "reconcile"]), out
+    assert "deployment_sha" in flat(out) and "role-not-ready" not in flat(out), out
+    assert_preserved_and_blocked(data, out, listed=entries)
+    assert_no_completion_anchor(data, log_dir, out)
+
+
+# ---- T226 评审之后补的（docs/reviews/2026-11-30-t226-review.md 的 S2、S3、S5、S6、S8） ----
+# 角色起先是好的、后来才变坏（_t222_fake_role.py 的 T222_FAKE_GO_BAD）：最终核对里"再核一遍心跳"的那一步、
+# 和"各自都过了之后同一刻再整查一遍"的那一步，只有这种角色才考得到。
+#
+# 这几条不靠机器快慢（CI #502 上 S3 那条就是靠时序才红的）。两样东西把次序钉死：
+#   · 对账要等到变坏的那个角色的心跳真的坏了，才写带 reconcile_clean 的心跳（T222_FAKE_RECONCILE_WAIT_BAD）——
+#     最终核对要等对账 clean 才能结束，所以"那个角色已经坏了"一定发生在最终核对结束之前；
+#   · S3 那条还要"风控先通过一次"：prelude 盖住 Write-Host，启动器打印 [OK] deploy-ready risk 那一行之后才写
+#     触发文件，假风控见到文件才变坏——所以风控一定是在最终核对里通过过一轮之后才坏的。
+# 于是最终核对只有在"对账 clean"之后才可能返回真，而那时风控的心跳已经是坏的：有整查那一遍就抓到，没有就
+# 放行（变异）。用例断言的是可观察的输出：[OK] deploy-ready risk 在前，[!] …整查一遍…risk… 在后，再是
+# × deploy-not-ready risk。
+
+def trigger_after_deploy_ready_prelude(path: Path, trigger: Path, label: str) -> Path:
+    """点源之后，启动器每打印一行都照原样打印；打印的是 [OK] deploy-ready <label>（最终核对里那个角色刚通过）
+    时写下触发文件（只写一次）。被测的脚本本身不改。"""
+    path.write_text(
+        "function global:Write-Host {\n"
+        "    Microsoft.PowerShell.Utility\\Write-Host @args\n"
+        "    foreach ($a in $args) {\n"
+        "        if ($a -is [string] -and $a.Contains('deploy-ready " + label + "') -and -not (Test-Path -LiteralPath '" +
+        str(trigger).replace("'", "''") + "')) {\n"
+        "            [IO.File]::WriteAllText('" + str(trigger).replace("'", "''") + "', 'go')\n"
+        "        }\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("role_key, reason", [
+    ("risk", "risk cycle not completed"), (f"runner:{MAGIC}", "still waiting for the terminal")])
+def test_t226_final_check_rejects_a_role_that_was_ready_and_then_went_bad(tmp_path, role_key, reason):
+    """【改前改后都绿；评审 S2，钉住变异 M15】角色先通过 T222 的核对（对账因此才起得来），对账的心跳一出现它就变坏
+    ——风控的心跳不再带 risk_cycle_ok、运行器的心跳回到"还在等交易终端"（进程还在、树是完整的、SHA 是对的）。
+    对账要等它真的坏了才 clean，所以最终核对结束之前它一定已经坏了：再核一遍心跳的那一步要抓到，点名它和那一条。
+    把那一步去掉（M15）这条就死。"""
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    label = role_key.replace(":", " ")
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", go_bad=f"{role_key}:degraded:0",
+                    reconcile_wait_bad=role_key) as roles:
+        proc = demo_launch(tmp_path, roles, two_magics(tmp_path), "-ReadinessTimeoutSec", "8")
+        out = out_text(proc)
+        entries = read_instances(data)["instances"]
+    assert proc.returncode != 0, f"{label} 变坏之后启动却成功了\n" + _diag(proc)
+    assert f"[OK] role-ready {label}" in flat(out) and "role-not-ready" not in flat(out), out   # 先过了 T222 的核对
+    assert deploy_not_ready(out) == [label] and reason in flat(out), out
+    assert_preserved_and_blocked(data, out, listed=entries)
+    assert_no_completion_anchor(data, log_dir, out)
+
+
+def test_t226_final_check_looks_at_every_role_together_once_more_at_the_end(tmp_path):
+    """【56b1160 上红】评审 S3：风控在最终核对里通过了一轮（启动器打印了 [OK] deploy-ready risk，prelude 这时才写触发
+    文件），假风控见到文件立刻变坏；对账等风控的心跳坏了才 clean。各自都过了之后要对全部角色整查一遍——这一遍发现
+    风控又没过（[!] …整查一遍…risk…），到上限报启动失败、点名风控。改前一个角色过了就不再看，对账 clean 之后就
+    返回真、启动成功。次序由触发文件和"对账等风控坏"钉死，不靠机器快慢。"""
+    data = _data_dir(tmp_path)
+    log_dir = tmp_path / "demo"
+    trigger = tmp_path / "risk-passed-once"
+    prelude = trigger_after_deploy_ready_prelude(tmp_path / "after-deploy-ready.ps1", trigger, "risk")
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", go_bad="risk:degraded:0", go_bad_file=trigger,
+                    reconcile_wait_bad="risk") as roles:
+        proc = demo_launch(tmp_path, roles, two_magics(tmp_path), "-ReadinessTimeoutSec", "10", prelude=prelude)
+        out = out_text(proc)
+        entries = read_instances(data)["instances"]
+    assert proc.returncode != 0, "风控在最终核对中间变坏了，启动却成功了\n" + _diag(proc)
+    said = flat(out)
+    assert trigger.exists(), "启动器没有打印 [OK] deploy-ready risk，触发文件没写\n" + out
+    assert "[OK] role-ready risk" in said and "role-not-ready" not in said, out
+    assert "[OK] deploy-ready risk" in said, out                           # 风控在最终核对里先通过了一轮
+    again = re.search(r"\[!\] 各自都通过之后再整查一遍，(.+?)又没过", said)
+    assert again and again.group(1).startswith("risk（risk cycle not completed）"), out   # 整查那一遍抓到它
+    assert said.index("[OK] deploy-ready risk") < again.start() < said.index("deploy-not-ready"), out
+    assert deploy_not_ready(out) == ["risk"], out
+    assert_preserved_and_blocked(data, out, listed=entries)
+    assert_no_completion_anchor(data, log_dir, out)
+
+
+def test_t226_final_check_is_the_only_check_of_a_skipped_role_with_a_stale_heartbeat(tmp_path):
+    """【改前改后都绿；评审 S2 的另一半】恢复 / 重启路径上因存活而跳过的角色这一次不经过 T222 的核对（对账本来就不
+    等），最终核对是这次启动对它唯一的检查：两次启动之间存活的对账心跳变陈旧（ts 是 600 秒前，进程和树都还在）——
+    再启动一次全部跳过，最终核对抓到，启动失败、点名对账；处置同 C（四个角色都还在）。"""
+    dep, sha = fixed_deployment(tmp_path)
+    cfg_dir = two_magics(tmp_path)
+    data = _data_dir(tmp_path)
+    trigger = tmp_path / "go-stale"
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", go_bad="reconcile:stale:0",
+                    go_bad_file=trigger) as roles:
+        first = fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir)
+        assert first.returncode == 0, "空账户的全新启动就失败了\n" + _diag(first)
+        trigger.write_text("stale now", encoding="utf-8")
+        time.sleep(2)                                   # 假对账每 0.25 秒看一次触发文件，变坏时立刻重写心跳
+        second = fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir, "-ReadinessTimeoutSec", "8")
+        out = out_text(second)
+        entries = read_instances(data)["instances"]
+        alive = {pid: _process_alive(pid) for pid in _launchers(data)}
+    assert second.returncode != 0, "存活的对账心跳陈旧，重启却成功了\n" + _diag(second)
+    said = flat(out)
+    assert "跳过对账进程" in said and "role-not-ready" not in said, out
+    assert deploy_not_ready(out) == ["reconcile"] and "heartbeat not fresh" in said, out
+    assert len(entries) == 4 and all(alive[e["pid"]] for e in entries), (entries, alive)
+    assert_preserved_and_blocked(data, out, listed=entries)
+
+
+def failing_start_process_prelude(path: Path) -> Path:
+    """故障注入（评审 S5）：第一个角色还没起，Start-Process 就失败——这次启动一个角色都没有。"""
+    path.write_text("function global:Start-Process { throw 't226 injected: Start-Process failed' }\n", encoding="utf-8")
+    return path
+
+
+def test_t226_no_kill_switch_when_not_a_single_role_was_started(tmp_path):
+    """【56b1160 上红】评审 S5：第一个角色还没起启动就失败了——登记是空的，没有东西要保护：不写 killSwitch（全新目录里
+    留下一个 killSwitch，下一次全新启动会被 T225 的残留核对拒绝），输出说明不写；运行窗没有记录，退出码非零。
+    改前照写。"""
+    data = _data_dir(tmp_path)
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, prelude=failing_start_process_prelude(tmp_path / "fail-start.ps1"))
+        out = out_text(proc)
+    assert proc.returncode != 0, _diag(proc)
+    said = flat(out)
+    assert "一个角色都没有起" in said and "不写 killSwitch" in said, out
+    assert not (data / "live" / "killSwitch").exists(), "一个角色都没起，却写了 killSwitch\n" + out
+    assert not (data / "live" / "instances.json").exists() and not (data / "live" / "run-manifest.json").exists()
+    assert "已启动的角色" not in said, said
+    assert completion_line(out) is None
+
+
+def test_t226_a_successful_start_says_when_the_risk_control_is_still_stopped(tmp_path):
+    """【56b1160 上红】评审 S8（探针 P4）：固定部署第一次启动成功；live\\ 里留下 killSwitch 和 halt.json（失败的启动
+    留下的就是这两样）；再启动一次——四个角色都活着、全部跳过，启动成功。这时输出里要有一行 [!] 说风控处于停机状态
+    （点名这两个文件）：部署其实停着，启动器的"完成"不是"在开仓"。改前一个字都不提。"""
+    dep, sha = fixed_deployment(tmp_path)
+    cfg_dir = two_magics(tmp_path)
+    data = _data_dir(tmp_path)
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json") as roles:
+        first = fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir)
+        assert first.returncode == 0, "空账户的全新启动就失败了\n" + _diag(first)
+        assert "风控处于停机状态" not in flat(out_text(first))
+        (data / "live" / "killSwitch").write_text("", encoding="utf-8")
+        (data / "live" / "halt.json").write_text("{}", encoding="utf-8")
+        second = fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir)
+        out = out_text(second)
+    assert second.returncode == 0, _diag(second)
+    said = flat(out)
+    warning = [ln for ln in said.split("  [!]") if ln.startswith(" 风控处于停机状态")]
+    assert len(warning) == 1 and "killSwitch、halt.json" in warning[0] and "部署并没有在开仓" in warning[0], out
+    assert completion_line(out) is not None and deploy_not_ready(out) == [], out
+    assert [run["kind"] for run in read_run_manifest(data)["runs"]] == ["start", "restart"]
+
+
+def test_t226_command_line_comparison_is_case_sensitive_except_for_paths(tmp_path):
+    """【56b1160 上红】评审 S6：Test-SameArgv 的口径同 supervisor 的 _argv_matches——非路径参数逐字比（区分大小写：
+    PowerShell 的 -eq 对字符串不分大小写，--PAPER 和 --paper 会被判同），绝对路径规范之后不区分大小写。
+    直接调脚本里的函数，不起任何角色。"""
+    proc = launcher_functions_probe(tmp_path, """
+$expected = @('python', '-u', 'x.py', '--paper')
+$flag = Test-SameArgv @('python', '-u', 'x.py', '--PAPER') $expected $false
+$word = Test-SameArgv @('python', '-u', 'x.py', '--PAPER2') $expected $false
+$path = Test-SameArgv @('python', '-u', 'C:\\X\\Py.PY', '--paper') @('python', '-u', 'C:\\x\\py.py', '--paper') $false
+$rest = Test-SameArgv @('other', '-u', 'x.py', '--paper') $expected $true
+Write-Host ("SAME={0}|{1}|{2}|{3}" -f $flag, $word, $path, $rest)
+""")
+    assert "SAME=False|False|True|True" in flat(out_text(proc)), out_text(proc)
+
+
+STOP_MARKER = "# ---- Stop shares the supervisor's full-tree identity"
+
+
+def launcher_functions_probe(tmp_path: Path, body: str) -> subprocess.CompletedProcess:
+    """只跑 demo_run.ps1 的函数定义段（文件开头到 -Stop 分支之前的那一段：参数校验、Add-Type、各核对函数），
+    再接上 $body。不启动任何角色，不碰任何登记。"""
+    src = SCRIPT.read_text(encoding="utf-8-sig")
+    assert STOP_MARKER in src, "demo_run.ps1 的结构变了：找不到 -Stop 分支的分隔注释"
+    probe = tmp_path / "probe-functions.ps1"
+    probe.write_text(src.split(STOP_MARKER, 1)[0] + "\n" + body, encoding="utf-8-sig")
+    return run_ps1("-Mode", "PaperSoak", script=probe)
+
+
+def test_t226_final_check_names_a_registered_pid_that_now_belongs_to_another_process(tmp_path):
+    """【6c95ac8 上红（函数还不存在）】"开始时间一致"这一条：登记里的启动器 PID 还在进程表里，但创建时刻对不上登记
+    （PID 被别的进程复用了）——最终核对说得出是哪一个、对不上，不把它当成登记的那个角色，也不再看它的命令行。
+    直接调脚本里的 Get-RegisteredTree（给一张手写的进程表），不起任何角色。"""
+    proc = launcher_functions_probe(tmp_path, """
+$table = @{ 4242 = @{ parent = 0; created = ([DateTime]"2026-11-30T10:00:00Z").ToUniversalTime(); cmd = 'x'; exe = 'y' } }
+$entry = @{ pid = 4242; started_utc = "2026-11-30T11:00:00.0000000Z" }
+$r = Get-RegisteredTree $entry $table @('python', '-u', 'x.py')
+Write-Host ("ISSUES=" + ($r.issues -join ' | ') + " PIDS=" + (@($r.pids) -join ','))
+""")
+    said = flat(out_text(proc))
+    assert "ISSUES=启动器 PID 4242 上已经是别的进程" in said and "PIDS=" in said, said
+    assert "2026-11-30T10:00:00" in said and "2026-11-30T11:00:00" in said, said   # 两个创建时刻都报出来
+
+
+@pytest.mark.parametrize("spelling", ["CONFIG\\RISK.TOML", "config\\..\\config\\risk.toml", "config//./risk.toml"])
+def test_t226_risk_config_path_spelling_is_normalised_before_the_comparison(tmp_path, spelling):
+    """【改前改后都绿；评审 S1】同一个 config\\risk.toml 的三种写法——全大写、中间带 ..、正斜杠加 .——-PrecheckOnly
+    都通过身份核对（判等先取规范绝对路径、忽略大小写）。行为原来就是对的，这里补回归保护：把判等改成区分
+    大小写、或去掉规范化的，会死在这里。"""
+    proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(strategy_dir(tmp_path)),
+                   "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
+                   "-RiskConfig", spelling, *precheck_artifact_args(tmp_path), "-PrecheckOnly")
+    assert proc.returncode == 0, f"{spelling}：同一个文件的另一种写法被拒了\n" + _diag(proc)
+    out = flat(out_text(proc))
+    assert "risk-config-identity" in out and "[X]" not in out, out
+
+
+def test_t226_static_pins_for_the_launch_tail():
+    """【6c95ac8 上红】静态钉：最终核对排在最后一个角色（对账）启动之后、完成时刻之前；完成时刻只取一次（打印一
+    行），运行窗和启动器清单写的是同一个变量，运行窗不再取整秒；登记和运行窗都经原子替换写入，不再整文件重写；
+    启动阶段的失败处置写 killSwitch、不停进程。"""
+    src = SCRIPT.read_text(encoding="utf-8-sig")
+    assert src.index('Start-DemoProcess "reconcile"') < src.index("Wait-DeploymentReady $") \
+        < src.index('"deploy_completed_utc="') , "最终核对、完成时刻的先后不对"
+    assert sum(1 for ln in src.splitlines() if "deploy_completed_utc=" in ln and "Write-Host" in ln) == 1
+    assert src.count("started_utc = $script:DeployCompletedUtc") == 2          # 运行窗一条、启动器清单一条
+    assert "Get-UtcStamp" not in src                                          # 整秒的那个函数删掉了
+    assert "function Write-TextAtomic" in src and "MoveFileEx" in src
+    assert "function Write-InstancesFile" in src and "Write-TextAtomic $path" in src
+    assert "[IO.File]::WriteAllText($path, ($obj" not in src                 # 整文件重写登记的那一行没有了
+    assert "function Invoke-PartialStartFailure" in src
+    tail = src.split("function Invoke-PartialStartFailure", 1)[1].split("    function Append-PidLine", 1)[0]
+    assert '"killSwitch"' in tail and "现场已保留" in tail and "按维护流程处置" in tail
+    # 评审 S4：先写 killSwitch，再取进程表、列身份；S5：一个角色都没起就不写
+    assert tail.index("[IO.FileMode]::CreateNew") < tail.index("Get-ProcessTable")
+    assert "这次一个角色都没有起" in tail and "不写 killSwitch" in tail
+    # 评审 S3：各自都过了之后对全部角色整查一遍（$again），这一遍也全过（唯一的 return $true）才算通过；
+    # S8：启动成功而风控停着时说一声，排在完成时刻那一行之前
+    final = src.split("function Wait-DeploymentReady", 1)[1].split("# ---- T225", 1)[0]
+    assert final.index("$again = New-Object") < final.index("return $true") < final.index("deploy-not-ready")
+    assert final.count("return $true") == 1 and "各自都通过之后再整查一遍" in final
+    assert src.index("[!] 风控处于停机状态") < src.index('"deploy_completed_utc="')
+    assert "Stop-Process" not in src and "taskkill" not in src

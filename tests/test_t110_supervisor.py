@@ -1047,3 +1047,135 @@ def test_an_ordinary_restart_is_registered_and_the_unhealthy_alert_is_as_before(
     assert json.loads((live / "ops-restarts.jsonl").read_text())["utc"] == NOW.isoformat()
     line = (live / "alerts.log").read_text(encoding="utf-8").splitlines()[-1]
     assert "\tSUPERVISOR\t" in line and "restart_latched" not in line
+
+
+# ---- T226: the risk config a role is restarted with is the deployment's own config/risk.toml ----
+#
+# T224 made demo_run.ps1 refuse any -RiskConfig that is not <deployment>/config/risk.toml and byte-for-byte the blob
+# HEAD tracks (a checkout that turned every LF into CRLF is the same file). The supervisor made no such check: a
+# registry written before T224 -- one that runs risk_process.py with risk-demo.toml (daily loss cap 0.5 USD) -- was
+# restarted exactly as registered, again and again. Now every round's deployment verification makes the same two
+# checks, the path and the blob at HEAD, so before any restart. --stop is exempt from it: stopping is the safe
+# action and must stay possible whatever the config is.
+
+def published(tmp_path):
+    """The supervisor fixture, with its deployment directory turned into a detached, clean one-commit git
+    repository holding the three role scripts and config/risk.toml -- the fixture's risk config, now published
+    in the tree and registered as the --risk-config of every role."""
+    import shutil
+    import subprocess
+    from dataclasses import replace
+    mod, cfg, p, live, entries = setup(tmp_path)
+    repo = Path(cfg.directory)
+    (repo / "scripts").mkdir(parents=True)
+    for name in mod.SCRIPTS.values():
+        (repo / "scripts" / name).write_text("", encoding="utf-8")
+    risk = repo / "config" / "risk.toml"
+    risk.parent.mkdir()
+    shutil.copyfile(cfg.risk_config, risk)
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+    git("init", "-q")
+    git("add", "scripts", "config")
+    git("-c", "user.name=T110 fixture", "-c", "user.email=t110@example.invalid", "commit", "-qm", "fixture")
+    sha = git("rev-parse", "HEAD")
+    git("checkout", "--detach", "-q", sha)
+    old = cfg.risk_config
+    cfg = replace(cfg, sha=sha, risk_config=str(risk))
+    for entry in entries:
+        entry["deployment_sha"] = sha
+        entry["argv"] = [str(risk) if arg == old else arg for arg in entry["argv"]]
+        p.items[entry["pid"]]["argv"] = entry["argv"]        # the fake processes run the registered command lines
+        key = str(entry["magic"]) if entry["kind"] == "runner" else entry["kind"]
+        fresh(live, key, entry["pid"], sha, NOW)
+    (live / "instances.json").write_text(json.dumps({"schema_version": 1, "instances": entries}), encoding="utf-8")
+    return mod, cfg, p, live, entries, git
+
+
+def registered_with(module, cfg, p, live, entries, path):
+    """The same deployment registered with `path` as every role's --risk-config, the way a registry written
+    before T224 looks: all roles agree with the supervisor's own argument. The fake process table gets the
+    same command lines."""
+    from dataclasses import replace
+    cfg = replace(cfg, risk_config=str(path))
+    roles = module.components(cfg)
+    for entry in entries:
+        entry["argv"] = module.command(cfg, roles[str(entry["magic"]) if entry["kind"] == "runner" else entry["kind"]])
+        p.items[entry["pid"]]["argv"] = entry["argv"]
+    (live / "instances.json").write_text(json.dumps({"schema_version": 1, "instances": entries}), encoding="utf-8")
+    return cfg
+
+
+def test_t226_a_registered_risk_config_that_is_not_the_published_one_is_never_restarted_from(tmp_path):
+    """【6c95ac8 上红】The registry and the supervisor agree on risk-demo.toml (a pre-T224 deployment) and the risk
+    process is gone: the round is refused before anything is restarted -- the refusal names config/risk.toml, a
+    halt and one SUPERVISOR_REFUSED alert are written, nothing is launched or ended, no restart is registered.
+    The maintenance stop of the same deployment still works: it does not require the identity."""
+    import shutil
+    mod, cfg, p, live, entries, _ = published(tmp_path)
+    other = tmp_path / "elsewhere" / "risk-demo.toml"
+    other.parent.mkdir()
+    shutil.copyfile(ROOT / "config" / "risk-demo.toml", other)
+    cfg = registered_with(mod, cfg, p, live, entries, other)
+    old = next(e for e in entries if e["kind"] == "risk")
+    del p.items[old["pid"]]
+    result = mod.supervise(cfg, p, now=NOW)
+    assert result["restarted"] == [] and p.started == [] and p.killed == []
+    assert result["refused"] is True and "config/risk.toml" in result["reason"], result
+    assert json.loads((live / "halt.json").read_text(encoding="utf-8"))["owner"] == "supervisor"
+    alerts = (live / "alerts.log").read_text(encoding="utf-8")
+    assert "SUPERVISOR_REFUSED" in alerts and "config/risk.toml" in alerts
+    assert not (live / "ops-restarts.jsonl").exists()
+    # Stopping is the safe action: the same arguments, the same registry, the stop goes ahead.
+    (live / "killSwitch").touch()
+    stopped = mod.stop_deployment(cfg, p)
+    assert stopped["refused"] is False, stopped
+    assert sorted(stopped["stopped"]) == sorted(
+        str(e["magic"]) if e["kind"] == "runner" else e["kind"] for e in entries if e["kind"] != "risk")
+    assert not p.items
+
+
+def test_t226_risk_config_identity_follows_the_t224_rules(tmp_path, monkeypatch):
+    """【6c95ac8 上红】The identity check on its own, over a real repository: the published file is accepted as the
+    checkout has it (CRLF against an LF blob here, or LF); a copy outside the tree, an edited working copy, a file
+    HEAD does not track, are each refused by name; git not answering about the blob is undeterminable, never a
+    verdict."""
+    import subprocess
+    from dataclasses import replace
+    mod, cfg, _, _, _, git = published(tmp_path)
+    risk = Path(cfg.risk_config)
+    mod._risk_config_identity(cfg)                                    # the published file, as checked out
+
+    outside = tmp_path / "outside" / "risk.toml"
+    outside.parent.mkdir()
+    outside.write_bytes(risk.read_bytes())
+    with pytest.raises(ValueError, match="not the deployment's config/risk.toml"):
+        mod._risk_config_identity(replace(cfg, risk_config=str(outside)))
+
+    original = risk.read_bytes()
+    risk.write_bytes(original.replace(b"0.5", b"5.5"))
+    with pytest.raises(ValueError, match="differs from the blob at HEAD"):
+        mod._risk_config_identity(cfg)
+    risk.write_bytes(original)
+    mod._risk_config_identity(cfg)
+
+    real = mod.subprocess.run
+
+    def run(argv, *args, **kwargs):
+        if list(argv[3:4]) == ["ls-tree"]:
+            raise subprocess.TimeoutExpired(argv, 15)
+        return real(argv, *args, **kwargs)
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    with pytest.raises(mod.DeploymentUndeterminable, match="git ls-tree"):
+        mod._risk_config_identity(cfg)
+    monkeypatch.setattr(mod.subprocess, "run", real)
+    mod._risk_config_identity(cfg)
+
+    # Last, because it moves HEAD: a later commit that does not track config/risk.toml any more
+    # (the working copy is still there).
+    git("rm", "-q", "--cached", "config/risk.toml")
+    git("-c", "user.name=T110 fixture", "-c", "user.email=t110@example.invalid", "commit", "-qm", "untracked")
+    with pytest.raises(ValueError, match="not tracked at HEAD"):
+        mod._risk_config_identity(replace(cfg, sha=git("rev-parse", "HEAD")))

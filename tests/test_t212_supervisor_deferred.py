@@ -128,24 +128,35 @@ def test_an_existing_halt_is_not_lifted_while_the_deployment_is_unverifiable(tmp
 
 def configured(tmp_path):
     """The supervisor fixture, with its deployment directory turned into a detached,
-    clean one-commit git repository holding the three role scripts."""
+    clean one-commit git repository holding the three role scripts and config/risk.toml.
+
+    T226: the real verifier also requires that the risk config the roles are registered
+    with is the deployment's own config/risk.toml, tracked at HEAD. So the fixture's risk
+    config is published in the tree, committed, and registered for every role."""
+    import shutil
     module, cfg, p, live, entries = setup(tmp_path)
     repo = Path(cfg.directory)
     (repo / "scripts").mkdir(parents=True)
     for name in ("live_runner.py", "risk_process.py", "live_reconcile.py"):
         (repo / "scripts" / name).write_text("", encoding="utf-8")
+    risk = repo / "config" / "risk.toml"
+    risk.parent.mkdir()
+    shutil.copyfile(cfg.risk_config, risk)
 
     def git(*args):
         return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
                               text=True).stdout.strip()
     git("init", "-q")
-    git("add", "scripts")
+    git("add", "scripts", "config")
     git("-c", "user.name=T212 fixture", "-c", "user.email=t212@example.invalid", "commit", "-qm", "fixture")
     sha = git("rev-parse", "HEAD")
     git("checkout", "--detach", "-q", sha)
-    cfg = replace(cfg, sha=sha)
+    old = cfg.risk_config
+    cfg = replace(cfg, sha=sha, risk_config=str(risk))
     for entry in entries:
         entry["deployment_sha"] = sha
+        entry["argv"] = [str(risk) if arg == old else arg for arg in entry["argv"]]
+        p.items[entry["pid"]]["argv"] = entry["argv"]        # the fake processes run the registered command lines
         key = str(entry["magic"]) if entry["kind"] == "runner" else entry["kind"]
         fresh(live, key, entry["pid"], sha, NOW)
     (live / "instances.json").write_text(json.dumps({"schema_version": 1, "instances": entries}), encoding="utf-8")
@@ -280,8 +291,13 @@ def status_times_out(subcommand):
     return subprocess.TimeoutExpired(["git"], 15) if subcommand == "status" else None
 
 
-# A round that reuses the cached verdict, then verifies in full before a restart.
-REUSED_THEN_FULL = ["rev-parse", "symbolic-ref", "rev-parse", "symbolic-ref", "status"]
+# A round that reuses the cached verdict, then verifies in full before a restart. Every check reads HEAD's
+# SHA and detached state and the blob of config/risk.toml at HEAD (T226); only the full one runs "git status".
+REUSED_THEN_FULL = ["rev-parse", "symbolic-ref", "ls-tree",
+                    "rev-parse", "symbolic-ref", "status", "ls-tree"]
+# The same round when the full check runs out of time at "git status": the verifier asks for the blob only
+# after "git status" answered, so that round never gets to it.
+REUSED_THEN_UNANSWERED = REUSED_THEN_FULL[:-1]
 
 
 def cached_verdict(module, cfg, live):
@@ -315,7 +331,7 @@ def test_rounds_whose_check_before_the_restart_cannot_finish_count_toward_the_li
         healthy_roles(live, cfg, NOW + timedelta(minutes=count - 1))
         seen = len(calls.calls)
         result = module.supervise(cfg, p, now=NOW + timedelta(minutes=count - 1))
-        assert calls.calls[seen:] == REUSED_THEN_FULL
+        assert calls.calls[seen:] == REUSED_THEN_UNANSWERED
         assert result["refused"] is False and result["undeterminable"] == count
         assert result["deferred"] == ["risk"] and result["restarted"] == []
         assert state_of(live)["undeterminable"] == count         # the reused verdict has not cleared it
@@ -323,7 +339,7 @@ def test_rounds_whose_check_before_the_restart_cannot_finish_count_toward_the_li
     healthy_roles(live, cfg, NOW + timedelta(minutes=2))
     seen = len(calls.calls)
     third = module.supervise(cfg, p, now=NOW + timedelta(minutes=2))
-    assert calls.calls[seen:] == REUSED_THEN_FULL
+    assert calls.calls[seen:] == REUSED_THEN_UNANSWERED
     assert third["refused"] is True and "3 times in a row" in third["reason"]
     assert third["undeterminable"] == 3 and third["deferred"] == [] and third["restarted"] == []
     assert p.started == [] and p.killed == []

@@ -1,0 +1,102 @@
+T226 分支上通过的输出存档
+============================
+日期：2026-11-30
+被测代码：分支 t226-deploy-completion 的工作树（基于 main 6c95ac8a48c5d2eb2c836c1747f05919663a9660）；跑这些测试时改动还没有提交，
+文件字节和之后的提交相同（sha256，按工作副本的 CRLF 字节计）：
+  9cad8c42134ae91b390b78b9f2d2845ea79a99a2a14c88eb02fe9b4cc0020139  scripts/demo_run.ps1
+  2a27e4531d0dc11b35bc5b515f6137b1309ab3d8bdfe943b956dd1023de9b9a0  scripts/live_supervisor.py
+  b44f1505796bf73392dbd425a2a2d594131faafe45e0148c641a82b7d240db51  tests/test_demo_run_ps1.py
+  884ac0e9c6e2f335f4917b3e31307e887fc50642ea6319fe36244b149d432d64  tests/fake_roles/_t222_fake_role.py
+  b9ab6914c3e1f1efe9d71c08753b60331fc5c11907b6cbf89bd76f66672c3b06  tests/test_t110_supervisor.py
+  986433850e158ac02b46d723616eefceb0ff7dbdb272c16732f206fcad123837  tests/test_t180_formal_evidence.py
+  a456da6cb1b8ef678340a7e8245aacbb3b4bf4aceb278d932dbd405d098d322e  tests/test_t212_supervisor_deferred.py
+后五个和父提交存档（2026-11-30-t226-parent-red.txt）里换入的是同一批文件（sha256 相同）：那边的 13 + 2 + 2 条红在这里全绿，
+那边的 3 + 21 + 3 条对照在这里也绿。
+环境：Windows，Python 3.12.10，Windows PowerShell 5.1.22621.1037，git 2.56.0.windows.2，环境变量 PYTHONUTF8=1，解释器是主工作区的 .venv
+（本机路径略去）；一次一个 pytest 进程，每次只给一个文件名，串行；-B 不写字节码，-p no:cacheprovider 不写缓存。
+命令的形式（在分支工作树根目录）：<venv>\Scripts\python.exe -B -m pytest <文件> -q -p no:cacheprovider --tb=short
+每节先列命令、起止 UTC、退出码和 pytest 的最后一行，再附该次运行的输出原样（通过时只有进度点和最后一行；本机路径换成占位符）。
+
+  1. tests/test_demo_run_ps1.py        22:56:15–23:09:08 UTC  106 passed in 772.07s (0:12:52)   退出码 0
+  2. tests/test_t222_startup_readiness.py  77 passed in 58.46s                                退出码 0
+  3. tests/test_t110_supervisor.py      47 passed in 69.42s (0:01:09)                          退出码 0
+  4. tests/test_t180_formal_evidence.py 13 passed in 41.76s                                    退出码 0
+  5. tests/test_t211_supervisor_identity.py  26 passed in 3.81s                                退出码 0
+  6. tests/test_t212_supervisor_deferred.py  23 passed in 20.32s                               退出码 0
+  7. tests/test_t220_restart_cap.py     63 passed in 52.15s                                    退出码 0
+tests/test_repo_hygiene.py、tests/test_p6_docs.py 在本存档和父提交存档 git add 之后、提交之前又各跑一次，结果见运维日志的
+自报（卫生测试扫描的正是入库的文件，它的输出不放进被它扫描的文件里）。
+
+开发中在分支上先跑过新测试，抓到并改掉的问题记在这里（那几次运行不算通过的证据，不附）：
+  · Get-RoleDeployIssues 起初写成 return ,($issues.ToArray())：一条也没通不过的角色，调用方 @(...) 接到的是"装着空数组的
+    数组"，Count 是 1，每个角色都被判成没通过、原因又打不出来。改成逐条输出之后才对。
+  · 原因列表直接放进 -f 的参数里被格式化成 System.Object[]；先 -join 成字符串再传。
+  · 把映像名改成 Split-Path -LiteralPath … -Leaf：PS 5.1 的 Split-Path 的 -LiteralPath 参数集里没有 -Leaf（"Parameter set cannot
+    be resolved"），异常被 catch 吞掉、映像名成了空串，所有解释器都被判成"不是 Python 的进程"。改用 [IO.Path]::GetFileName。
+  · 测试自己的两处：demo_launch 的第三个位置参数是 cfg_dir，"-ReadinessTimeoutSec" 被当成了配置目录；假进程表的命令行
+    没有跟着登记项一起换成发布的风控配置路径（t110 的 published()、t212 的 configured()）。
+
+
+===== 第 1 次运行：<venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider --tb=short =====
+
+start 2026-11-30T22:56:15Z
+........................................................................ [ 67%]
+..................................                                       [100%]
+106 passed in 772.07s (0:12:52)
+rc=0
+end 2026-11-30T23:09:08Z
+
+
+===== 第 2 次运行：<venv>\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider --tb=short =====
+
+start 2026-11-30T23:09:31Z
+........................................................................ [ 93%]
+.....                                                                    [100%]
+77 passed in 58.46s
+rc=0
+end 2026-11-30T23:10:31Z
+
+
+===== 第 3 次运行：<venv>\Scripts\python.exe -B -m pytest tests/test_t110_supervisor.py -q -p no:cacheprovider --tb=short =====
+
+start 2026-11-30T23:10:39Z
+...............................................                          [100%]
+47 passed in 69.42s (0:01:09)
+rc=0
+end 2026-11-30T23:11:50Z
+
+
+===== 第 4 次运行：<venv>\Scripts\python.exe -B -m pytest tests/test_t180_formal_evidence.py -q -p no:cacheprovider --tb=short =====
+
+start 2026-11-30T23:11:58Z
+.............                                                            [100%]
+13 passed in 41.76s
+rc=0
+end 2026-11-30T23:12:41Z
+
+
+===== 第 5 次运行：<venv>\Scripts\python.exe -B -m pytest tests/test_t211_supervisor_identity.py -q -p no:cacheprovider --tb=short =====
+
+start 2026-11-30T23:12:48Z
+..........................                                               [100%]
+26 passed in 3.81s
+rc=0
+end 2026-11-30T23:12:53Z
+
+
+===== 第 6 次运行：<venv>\Scripts\python.exe -B -m pytest tests/test_t212_supervisor_deferred.py -q -p no:cacheprovider --tb=short =====
+
+start 2026-11-30T23:13:01Z
+.......................                                                  [100%]
+23 passed in 20.32s
+rc=0
+end 2026-11-30T23:13:23Z
+
+
+===== 第 7 次运行：<venv>\Scripts\python.exe -B -m pytest tests/test_t220_restart_cap.py -q -p no:cacheprovider --tb=short =====
+
+start 2026-11-30T23:13:31Z
+...............................................................          [100%]
+63 passed in 52.15s
+rc=0
+end 2026-11-30T23:14:24Z
