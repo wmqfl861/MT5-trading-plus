@@ -1,0 +1,6 @@
+# 逐字节重放夹具（T237-1）：blob 字节 = 工作树字节，禁一切换行转换。
+# 理由：core.autocrlf=true 的 Windows 检出会把 LF 物化成 CRLF，破坏
+# tests/test_t237_1_p2v2_fixtures.py 的"重生成 == 仓库夹具（逐字节）"断言；
+# 先例是根 .gitattributes 的 S8b 行尾政策（research/*.toml text eol=lf）。
+# 本文件是 tests/ 下的新增文件（T237-1 只写 tests/ 与两份文档）。
+* -text
