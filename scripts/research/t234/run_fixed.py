@@ -735,10 +735,12 @@ def run_evidence(run_id: str, signature: str) -> dict:
     mp_bytes_before = (d / "manifest.json").read_bytes()
     before = sorted(p.name for p in d.glob("shard-*.json"))
     s6_keys_before = runner.stage_inventory(d, "S-6", 1)["completed_keys"]
-    p1_name = sorted(n for n in man["shards"]
-                     if n.startswith("shard-P1-stage1"))[0]
-    stop_res = man["shards"][p1_name]["resources"].get("3", {})
-    stop_reason = stop_res.get("reason")
+    p1_stop_name = next(n for n, info in man["shards"].items()
+                        if n.startswith("shard-P1-stage1")
+                        and any(v.get("status") == "sealed_stop"
+                                for v in (info.get("resources")
+                                          or {}).values()))
+    stop_reason = man["shards"][p1_stop_name]["resources"]["3"].get("reason")
     assert stop_reason == "deterministic_error"  # 指定停止原因
     blocked = None
     try:
