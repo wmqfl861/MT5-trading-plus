@@ -1977,7 +1977,12 @@ class Ledger:
         T242/裁决点 5：continues_family 接受旧单串或谱系列表（组合候选
         双谱系声明）——lineage 成分按跨族并集计（跨族重复只计一次）；
         谱系声明同时以 continues_families（列表）返回，与
-        official.primary_n_outside_round / B2 编排器共读同一声明。"""
+        official.primary_n_outside_round / B2 编排器共读同一声明。
+        T242/评审 4ed9e3d 建议④：lineage_rounds_intersection = 同一八元键
+        同时出现在轮内与延续谱系轮外的身份数——本函数的 n 保持预写公式
+        （两成分相加，T85/§4.1，数值不变）；该交集 >0 时 n 比真并集恰多
+        intersection（official.primary_n_outside_round 按真并集取），
+        随返回值列出使两路差异可审计。"""
         rows = self.conn.execute(
             f"SELECT {self._RUN_COLS_FOR_STATS} FROM runs").fetchall()
         fams = normalize_continues_families(continues_family)
@@ -1988,17 +1993,22 @@ class Ledger:
             r for r in rows
             if not (r["round_id"] if "round_id" in r.keys() else None)
             and (not famset or family_of(r["card_id"]) not in famset)]
+        keys = research_key_sets(rows, fams)
         return {
             "n": int(rounds_n + lineage_n),
             "continues_family": "+".join(fams),
             "continues_families": list(fams),
             "project_n_dedup_rounds": int(rounds_n),
             "lineage_n_dedup": int(lineage_n),
+            "lineage_rounds_intersection": len(keys["intersection"]),
             "pre_round_other_n_dedup": int(self._dedup_n(
                 other_rows, only_research=True)),
             "note": ("主检验 N = 轮次内（跨轮累计）+ 延续谱系的轮次外历史"
                      "（多谱系按并集，跨族重复只计一次，T242）；"
-                     "pre_round_other_n_dedup 只报告不进门槛（T85/§4.1）"),
+                     "pre_round_other_n_dedup 只报告不进门槛（T85/§4.1）；"
+                     "lineage_rounds_intersection>0 时 n 比并集口径恰多"
+                     "该值（起点不含本轮的并集见 official."
+                     "primary_n_outside_round，T242 建议④）"),
         }
 
     def lineage_rounds_key_sets(self, families=(), *,

@@ -36,13 +36,24 @@ READER_UNKNOWN = "未知"          # 阅览者列的显式取值（不能省略�
 _OPTIONAL_COLS = ("verdict_code_sha", "run_class", "round_id")
 
 
+def _ro_uri(path) -> str:
+    """mode=ro 的 SQLite URI（对账工具唯一允许的打开方式；独立评审
+    4ed9e3d 建议③：URI 单独成函数，测试钉死它必须带 mode=ro——注意
+    `PRAGMA query_only` 对 mode=ro 连接返回 0（它是连接级开关、不反映
+    VFS 只读态），不能用作判定）。"""
+    return f"file:{Path(path).resolve().as_posix()}?mode=ro"
+
+
 def open_ledger_ro(path) -> sqlite3.Connection:
     """只读连接（mode=ro URI：绝不触发迁移、绝不写台账文件；与
     scripts/ledger_anchor.py、scripts/preflight_integrity.py 同一范式）。"""
     p = Path(path)
     if not p.is_file():
         raise SystemExit(f"✗ 台账不存在：{p.name}（只读对账不创建文件）")
-    conn = sqlite3.connect(f"file:{p.resolve().as_posix()}?mode=ro", uri=True)
+    uri = _ro_uri(p)
+    if "mode=ro" not in uri:            # 双保险：构造被改坏时在这里拒绝
+        raise SystemExit("✗ 台账 URI 不含 mode=ro——对账工具只允许只读打开")
+    conn = sqlite3.connect(uri, uri=True)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -350,6 +361,29 @@ def markdown_report(payload: dict, *, ledger_name: str, ledger_sha256: str,
         ]
         for name, old, new, note in pairs:
             lines.append(f"| {name} | {old} | {new} | {note} |")
+        lines += [
+            "",
+            "## 登记侧待裁决（组合候选 C910 的引用核对）",
+            "",
+            "- **mechanism_class 枚举缺口**：附录 C 八类枚举（trend/reversal/"
+            "flow_calendar/risk_premium/volatility/cross_asset/event/"
+            "price_levels）没有\"组合/路由\"类——C910.toml 按趋势类（trend）"
+            "登记属近似（路由的趋势腿是主方向来源）；影响预筛条件 5（机制"
+            "空缺）的归类与 P 线报告的按类分组。是否扩枚举或改类别，待 "
+            "A1/主会话裁决（C910.toml 顶部注记引用的即本条）。",
+            "- **双谱系键的装载器裁决（CI #581）**：candidates.py 是 T217 "
+            "验收快照钉死的五个研究侧文件之一，其装载器拒未知的顶层字段"
+            "（_TOP_KEYS 白名单）——C910 用新顶层键 `continues_families` "
+            "（列表）承载双谱系声明、旧键 `continues_family` 填声明首族"
+            "（\"H002\"）；四处消费者（bt、B2 编排器、正式台账、对账）不经"
+            "装载器、直接读 TOML 原文并经 cards.continues_families_from_toml "
+            "归一，不受影响。放宽 _TOP_KEYS（一行改动）属装载器裁决，待"
+            "主会话定；裁决前 `bt candidate check C910` 与按附录 C 的严格"
+            "装载会拒绝本登记（P 线机制扫描有原始 TOML 回退，不受影响）。",
+            "- **阅览者**：本台账只记执行方，全部身份的阅览者列都是"
+            "'" + READER_UNKNOWN + "'（见对账证据一节）——缺记录不能当成"
+            "无人看过；无法进一步收窄。",
+        ]
         lines.append("")
     return "\n".join(lines)
 

@@ -158,6 +158,44 @@ def normalize_continues_families(value, *, context: str = "continues_family") ->
     return tuple(out)
 
 
+def continues_families_from_toml(data: dict) -> tuple:
+    """从候选登记的**原始 TOML dict** 读双谱系声明并归一（T242/CI #581 改法：
+    candidates.py 是 T217 验收快照钉死的五个研究侧文件之一，装载器不认识
+    新顶层键 continues_families——解析与校验只在 cards（不在钉死清单）做
+    这一遍；消费者（bt._declared_continues_family、B2 编排器等）直接从
+    候选 TOML 读原始 dict 后调本函数，不经钉死的装载器）。
+
+    - 新键 ``continues_families``（字符串列表）给定时：逐元素归一（形如
+      H012、重复拒绝）；若同时给出旧键 ``continues_family``（单串），单串
+      必须是列表元素之一，否则拒绝（两处声明打架 = 登记写错）；
+    - 只给旧键：旧语义（单族，T85/K1 逐位兼容）；
+    - 都不给：全新机制（空元组）。
+    声明非法 → ValueError（消息含键名，调用方可包自己的错误类型）。
+    """
+    if not isinstance(data, dict):
+        raise ValueError("候选登记必须是 TOML 表")
+    new = data.get("continues_families")
+    old = data.get("continues_family")
+    if new is None:
+        return normalize_continues_families(old)
+    fams = normalize_continues_families(new, context="continues_families")
+    if not fams:
+        raise ValueError(
+            "continues_families 显式给出时不能是空列表（全新机制省略该键，"
+            "不要写 []——fail-closed）")
+    if isinstance(old, str):
+        if old.strip() and old.strip() not in fams:
+            raise ValueError(
+                f"continues_family {old.strip()!r} 不在 continues_families "
+                f"{list(fams)} 内——两处声明必须一致（旧单串须为列表元素"
+                "之一），否则登记自相矛盾（fail-closed）")
+    elif old is not None:
+        raise ValueError(
+            f"continues_family 必须是谱系 id 字符串（形如 H012），收到 "
+            f"{old!r}——双谱系列表请写在 continues_families")
+    return fams
+
+
 @dataclass(frozen=True)
 class Card:
     """一张已通过模式校验的假设卡（字段见附录 A v2）。"""

@@ -1,10 +1,12 @@
 # C910（组合候选，T242/裁决 2026-12-01 B 节第 3 行）：B2 首轮的固定状态路由组合——
 # ER24 状态路由在趋势族（唐奇安 20/4 有限窗，延续 H002 谱系）与震荡族
 # （20/2σ 均值回归有限窗，延续 H005 谱系）之间二选一。双谱系声明
-# continues_family = ["H002","H005"] 是预注册内容：候选装载器、正式台账
-# （lineage_n_dedup / primary_test_n）、B2 编排器（primary_n_outside_round）
-# 与正式 bt（_v3_n_composition / rounds_lineage 试验夏普）四处共读同一份
-# 声明；对本候选，空声明或漏一族在读数与占位之前拒绝（裁决点 5）。
+# continues_families = ["H002","H005"] 是预注册内容（旧单串 continues_family
+# 填声明首族作兼容）：正式台账（lineage_n_dedup / primary_test_n）、B2 编排器
+# （primary_n_outside_round）与正式 bt（_v3_n_composition / rounds_lineage
+# 试验夏普）直接从本 TOML 原文共读同一份声明（candidates.py 是 T217 钉死
+# 文件，装载器不认识新键——见 continues_families 行的注记）；对本候选，
+# 空声明或漏一族在读数与占位之前拒绝（裁决点 5）。
 # 机制规格（两族定义、ER24 阈值 0.35/0.50、无路由对照、名额清单、判定与
 # 停止规则）全部在 B2 预注册草案
 # docs/research/b2-prereg-draft-round1-2026-11-30.md（§4-§7），本登记不重复。
@@ -14,7 +16,8 @@ mechanism_class = "trend"   # 八类枚举里没有"组合/路由"类；按趋�
 status = "registered"       # 研究状态（预筛五项待 U15 成本冻结后由 bt candidate check 签出——开轮前九步第 7 步）；登记 ≠ 通过
 symbols = ["XAUUSD"]
 holding = "H1"              # 首轮交易范围冻结为黄金 H1（裁决 A1 预审表）
-continues_family = ["H002", "H005"]   # T242 双谱系声明（旧单串仍兼容）：两族轮外成功研究身份按八元键取并集，跨族重复只计一次
+continues_family = "H002"   # 旧单串（T85/K1，钉死装载器认识的形态）：按裁决口径填声明首族；完整双谱系声明在下一键
+continues_families = ["H002", "H005"]   # T242 双谱系声明（唯一权威）：bt/B2 编排器直接读本键并经 cards.continues_families_from_toml 归一（两族轮外成功研究身份按八元键取并集，跨族重复只计一次）。注意：candidates.py 是 T217 验收快照钉死的文件、装载器暂不认识本顶层键（load_candidate 会报"未知顶层字段"拒绝）——放宽 _TOP_KEYS 是一行改动，待主会话/协调者裁决（CI #581 报告）；四处消费者不经装载器、直接读原始 TOML，不受影响
 observed_in_sample = "docs/research/b2-exposure-disclosure-2026-11-30.md（§1.5/§2：H002 谱系 97 次研究运行、H005 谱系 142 次，全部读到 2025-10-23——拟定两年留出段对本组合的两族机制都不是盲的；逐次运行的身份对账见 docs/research/b2-identity-reconciliation-2026-12-01.md，mode=ro 重算，438/97/142 不直接代入 N）"
 mechanism = "趋势与震荡状态由 er24 = |Δc24|/Σ|Δc24| 判别：er24 ≥ 阈值走同向趋势族（唐奇安 20/4 有限窗：480 根突破印起算、96 根出场印、720 根时间止损复位），否则走震荡族（20 根收盘 ±2σ 的支撑印/退出印、96 根最长持有）；24/120 根收益波动比 ≥ 1.5 空仓。送钱方：在通道边界与统计边界被动成交的止损单与迟到的配置盘（H002/H005 两谱系机制的组合；两族规格与 B2 预注册草案 §4-§5 一字不改）。路由阈值 0.35/0.50 是裁决给出的预注册起点，不是从任何收益里挑的。"
 notes = "本轮七张正式卡都映射到本候选（single_spec 卡，裁决 B 节第 5 步）；ER24 阈值本身没跑过（披露 §1.5）。lineage N 的取数对象 = 两谱系轮外成功研究身份与跨轮成功研究身份的八元键并集（跨族重复只计一次），由 ledger.primary_test_n / official.primary_n_outside_round 按本声明重算——既往核查里的 97 / 142 / 438 是运行行数，不直接代入 N。H002/H005 两谱系的既往人工核查：docs/ops/phase-f-log.md §24；运行只记执行方（bt-screen/bt-gate）不记阅览者——缺记录不能当成无人看过，逐身份阅览者一律记'未知'。"

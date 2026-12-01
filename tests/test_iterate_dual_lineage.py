@@ -1,12 +1,19 @@
-"""T242：双谱系声明（组合候选 continues_family = ["H002","H005"]）的沙盒用例
-（裁决 2026-12-01 评审员点 5）：
+"""T242：双谱系声明（组合候选 continues_families = ["H002","H005"]）的沙盒用例
+（裁决 2026-12-01 评审员点 5；CI #581 后声明走新顶层键、旧单串 continues_family
+兼容，解析只在 cards——candidates.py 是 T217 钉死文件）：
 
-- 跨族重复：同一身份（八元键）同时出现在 H002 与 H007 谱系的卡里 → 并集只计一次；
+- 跨族重复：同一身份（八元键）同时出现在声明族内/外的卡里 → 并集只计一次
+  （声明族内的重复是评审建议①的变异补刀：逐族相加必红）；
 - 跨轮重复：同一身份在两个轮次里各有成功行 → 跨轮集合只计一次；
 - 空声明 / 漏一族：真实入口在读数与占位之前拒绝（与冻结规格检查同一位点）；
-- 旧单串兼容：候选装载器、ledger、official、bt 四处对单串声明行为逐位不变；
-- B2 编排器与正式 bt 的 V3 从同一声明得到相同的组成与双 N（断言两路相等）；
-- 对账工具（mode=ro）在合成台账上逐身份列阅览者="未知"、并集与排除项。
+- 旧单串兼容：ledger、official、bt 四处对单串声明行为逐位不变；装载器
+  （钉死）保持 str 字段，新键在放宽裁决前被它拒绝（事实钉）；
+- B2 编排器与正式 bt 的 V3 从同一声明得到相同的组成与双 N（断言两路相等；
+  前提=交集为 0；交集非零时 primary_test_n 回报 intersection 使差异可审计，
+  评审建议④）；
+- B2 CLI：多候选同声明放行、不同声明在碰台账之前 SystemExit（评审必改）；
+- 对账工具（mode=ro）在合成台账上逐身份列阅览者="未知"、并集与排除项；
+  连接只读性钉住（评审建议③）。
 
 全部用合成台账 / 临时正式库，不读任何真实行情、不写正式台账。"""
 import json
@@ -16,7 +23,6 @@ from datetime import datetime, timezone
 
 import pytest
 
-from mt5quant.research.cards import normalize_continues_families
 from mt5quant.research.candidates import CandidateError, load_candidate
 from mt5quant.research.iterate.identity_recon import (
     READER_UNKNOWN, collect, markdown_report, open_ledger_ro)
@@ -63,6 +69,60 @@ def test_cross_family_duplicate_identity_counted_once(tmp_path):
     assert len(keys["lineage"]) == 2 and len(keys["rounds"]) == 0
     assert len(keys["union"]) == 2
     led.close()
+
+
+def test_cross_family_duplicate_within_declared_families(tmp_path):
+    """评审建议①（变异 b2 的补刀）：重复身份挂在**声明族内部**（H002×
+    H005，两族都在声明里）→ 并集只计一次——把 lineage_n_dedup 改成逐族
+    相加的实现在这里必红（原用例的重复挂在 H002×H007，H007 不在声明族，
+    逐族相加不敏）。"""
+    led = Ledger(tmp_path / "l.sqlite")
+    record(led, run_n=1, card_id="H002-v1")            # 身份 X（H002）
+    record(led, run_n=1, card_id="H005-v2")            # 同键 X（H005，声明族内）
+    record(led, run_n=2, card_id="H007-v1")            # 身份 Y（声明外，不计）
+    assert led.lineage_n_dedup(["H002", "H005"]) == 1  # 并集；逐族相加会得 2
+    assert led.lineage_n_dedup(["H002"]) == 1
+    assert led.lineage_n_dedup(["H005"]) == 1
+    keys = led.lineage_rounds_key_sets(["H002", "H005"])
+    assert len(keys["lineage"]) == 1 and len(keys["union"]) == 1
+    n = led.primary_test_n(["H002", "H005"])
+    assert n["lineage_n_dedup"] == 1 and n["n"] == n["project_n_dedup_rounds"] + 1
+    led.close()
+
+
+def test_primary_test_n_reports_intersection_on_straddle(tmp_path):
+    """评审建议④：同键跨轮内/轮外时，primary_test_n 保持预写公式（两成分
+    相加，数值不变）并回报 lineage_rounds_intersection——n − 交集 = 真并集
+    （official.primary_n_outside_round 的口径），两路差异随返回值可审计。"""
+    led = Ledger(tmp_path / "l.sqlite")
+    record(led, run_n=1, card_id="H002-v1", round_id="R1")   # 身份 X（轮内）
+    record(led, run_n=1, card_id="H002-v1")                  # 同键 X 的轮外历史
+    n = led.primary_test_n(["H002", "H005"])
+    assert n["project_n_dedup_rounds"] == 1 and n["lineage_n_dedup"] == 1
+    assert n["n"] == 2                               # 预写公式（数值不变）
+    assert n["lineage_rounds_intersection"] == 1     # X 同键跨轮内/轮外
+    keys = led.lineage_rounds_key_sets(["H002", "H005"])
+    assert len(keys["union"]) == n["n"] - n["lineage_rounds_intersection"] == 1
+    led.close()
+
+
+def test_ledger_connection_is_pinned_read_only(tmp_path):
+    """评审建议③：对账连接必须 mode=ro——URI 构造钉死必须含 mode=ro，
+    行为上连接拒绝写（attempt to write a readonly database）。注：PRAGMA
+    query_only 对 mode=ro 连接返回 0（它是连接级开关，不反映 VFS 只读
+    态，实测），不能用作判定——所以钉 URI 与写拒绝两道。"""
+    path = tmp_path / "l.sqlite"
+    with Ledger(path) as led:
+        record(led)
+    from mt5quant.research.iterate.identity_recon import _ro_uri
+    assert "mode=ro" in _ro_uri(path)
+    conn = open_ledger_ro(path)
+    try:
+        assert int(conn.execute("PRAGMA query_only").fetchone()[0]) == 0
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            conn.execute("CREATE TABLE _ro_probe(x)")
+    finally:
+        conn.close()
 
 
 def test_cross_round_identity_counted_once_and_intersection(tmp_path):
@@ -142,10 +202,7 @@ def test_real_entry_refuses_partial_lineage_before_any_touch(tmp_path):
 
 # --------------------------------------------------------------- 旧单串兼容
 
-def test_single_string_declaration_compatible_everywhere(tmp_path):
-    """旧单串声明四处兼容：装载器 → ("H012",)；ledger 单串与单元素列表
-    同数；primary_test_n 的 continues_family 展示串与旧值一致。"""
-    body = """
+_C700_BODY = """
 id = "C700"
 title = "旧单串声明（T85 形态）"
 mechanism_class = "trend"
@@ -170,11 +227,15 @@ exit_hour_ny = 16
 overnight_nights = 0.0
 expected_sharpe = 0.2
 """
-    p = tmp_path / "C700.toml"
-    p.write_text(body, encoding="utf-8")
-    c = load_candidate(p)
-    assert c.continues_family == ("H012",)
-    assert normalize_continues_families("H012") == ("H012",)
+
+
+def test_single_string_declaration_compatible_everywhere(tmp_path):
+    """旧单串声明兼容（CI #581 后）：ledger/official/bt 对单串行为逐位
+    不变；钉死的装载器（candidates.py，T217 验收快照）保持 str 字段语义
+    （其行为由 test_research_candidates.py 钉）——双谱系列表走新顶层键
+    continues_families，由 cards.continues_families_from_toml 解析
+    （消费者直接读原始 TOML，不经装载器）。"""
+    from mt5quant.research.cards import continues_families_from_toml
     led = Ledger(tmp_path / "l.sqlite")
     record(led, card_id="H012-v1")
     record(led, card_id="H012-v2")             # 同身份（同参数）的另一次运行
@@ -183,11 +244,56 @@ expected_sharpe = 0.2
     n2 = led.primary_test_n(["H012"])
     assert n1 == n2 and n1["continues_family"] == "H012"
     assert n1["continues_families"] == ["H012"]
+    assert n1["lineage_rounds_intersection"] == 0
     led.close()
-    with pytest.raises(CandidateError, match="continues_family"):
-        (tmp_path / "bad.toml").write_text(body.replace('"H012"', '["H012-v1"]'),
-                                           encoding="utf-8")
-        load_candidate(tmp_path / "bad.toml")
+    # 原始 TOML 读法：只给旧单串 = 旧语义（单族）；都不给 = 全新机制
+    assert continues_families_from_toml({"continues_family": "H012"}) == ("H012",)
+    assert continues_families_from_toml({}) == ()
+    # 钉死的装载器对旧单串照常装载（str 字段，逐位不变）
+    p = tmp_path / "C700.toml"
+    p.write_text(_C700_BODY, encoding="utf-8")
+    assert load_candidate(p).continues_family == "H012"
+
+
+def test_continues_families_key_with_legacy_consistency_rule():
+    """CI #581 改法：新顶层键 continues_families（列表）承载双谱系声明，
+    解析只在 cards（不在 T217 钉死清单）做一遍；与旧单串同给时单串必须
+    是列表元素之一，否则拒绝（两处声明打架 = 登记写错，fail-closed）。"""
+    from mt5quant.research.cards import continues_families_from_toml as f
+    assert f({"continues_families": ["H002", "H005"]}) == ("H002", "H005")
+    assert f({"continues_families": ["H002", "H005"],
+              "continues_family": "H002"}) == ("H002", "H005")
+    with pytest.raises(ValueError, match="不在 continues_families"):
+        f({"continues_families": ["H002", "H005"], "continues_family": "H007"})
+    with pytest.raises(ValueError, match="谱系 id 字符串"):
+        f({"continues_families": ["H002", "H005"],
+           "continues_family": ["H002"]})
+    with pytest.raises(ValueError, match="空列表"):
+        f({"continues_families": []})
+    with pytest.raises(ValueError, match="continues_families"):
+        f({"continues_families": ["H002-v1"]})
+    with pytest.raises(ValueError, match="重复"):
+        f({"continues_families": ["H002", "H002"]})
+
+
+def test_pinned_loader_rejects_unknown_top_level_key(tmp_path):
+    """CI #581 事实钉：candidates.py 是 T217 验收快照钉死的五个研究侧文件
+    之一（规范化文本 sha256 fb788db8…），其装载器按 _TOP_KEYS 白名单拒
+    未知顶层字段——continues_families 在放宽裁决前会被 load_candidate
+    拒绝（协调者要求的核点已实证：顶层也拒；本测试把当前行为钉成可见
+    证据，待装载器裁决；四处消费者直接读原始 TOML，不经此路径）。"""
+    p = tmp_path / "C701.toml"
+    p.write_text(_C700_BODY.replace(
+        'id = "C700"', 'id = "C701"').replace(
+        'continues_family = "H012"',
+        'continues_family = "H002"\ncontinues_families = ["H002", "H005"]'),
+        encoding="utf-8")
+    with pytest.raises(CandidateError, match="未知顶层字段.*continues_families"):
+        load_candidate(p)
+    # 去掉新键即恢复可装载（旧单串语义）
+    p.write_text(_C700_BODY.replace('id = "C700"', 'id = "C701"'),
+                 encoding="utf-8")
+    assert load_candidate(p).continues_family == "H012"
 
 
 # ------------------------------------- B2 编排器与正式 bt V3 从同一声明两路相等
@@ -249,7 +355,8 @@ def test_b2_and_bt_v3_same_composition_and_dual_n(tmp_path, monkeypatch):
     cdir = tmp_path / "candidates"
     cdir.mkdir()
     (cdir / "C911.toml").write_text(
-        'continues_family = ["H002","H005"]\n', encoding="utf-8")
+        'continues_family = "H002"\n'            # 旧单串（须为列表元素之一）
+        'continues_families = ["H002","H005"]\n', encoding="utf-8")
 
     from mt5quant.research.cards import load_card
     from tests.test_research_bt_script import load_bt
@@ -263,11 +370,16 @@ def test_b2_and_bt_v3_same_composition_and_dual_n(tmp_path, monkeypatch):
         assert comp["lineage_n_dedup"] == 3              # Z、Z2、W（Z 的跨族重复计一）
         assert comp["n"] == comp["project_n_dedup_rounds"] + comp["lineage_n_dedup"]
         assert comp["pre_round_other_n_dedup"] == 1      # H999（只报告）
+        assert comp["lineage_rounds_intersection"] == 0  # 评审建议④：前提——无跨集身份
     with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
         out = ad.primary_n_outside_round(["H002", "H005"])
         assert out["continues_families"] == comp["continues_families"]
         assert out["project_n_dedup_rounds"] == comp["project_n_dedup_rounds"]
         assert out["lineage_n_dedup"] == comp["lineage_n_dedup"]
+        # 评审建议④：两路相等的前提是交集为 0（该库无同键跨轮内/轮外的
+        # 身份）；交集非零时的差异由 test_primary_test_n_reports_
+        # intersection_on_straddle 量化（n − 交集 = 并集）
+        assert out["lineage_rounds_intersection"] == 0 == comp["lineage_rounds_intersection"]
         assert out["n"] == comp["n"]                     # 轮未写行 → 两路相等
         summary = runner.run_round1(
             data_root=root, ledger=ad, sessions_path=SESSIONS,
@@ -313,6 +425,51 @@ def test_b2_cli_reads_the_declaration_from_the_cards(tmp_path):
     (cdir2 / "C911.toml").write_text("id = \"C911\"\n", encoding="utf-8")
     with pytest.raises(SystemExit):
         declared_families_from_card_map({"s": ("H802", 1)}, cards_dir, cdir2)
+
+
+def test_b2_cli_multiple_candidates_same_declaration_pass(tmp_path):
+    """评审必改（反逻辑修复的放行侧）：不同候选声明**相同**谱系 → 放行，
+    返回该声明（4ed9e3d 的实现会在这里误报冲突）。"""
+    from scripts.research.b2_iterate import declared_families_from_card_map
+    cards_dir = tmp_path / "cards"
+    cards_dir.mkdir()
+    (cards_dir / "H802.toml").write_text(_CARD, encoding="utf-8")
+    (cards_dir / "H803.toml").write_text(
+        _CARD.replace("H802", "H803").replace(
+            'candidate = "C911"', 'candidate = "C912"'), encoding="utf-8")
+    cands = tmp_path / "cands"
+    cands.mkdir()
+    (cands / "C911.toml").write_text(
+        'id = "C911"\ncontinues_families = ["H002", "H005"]\n', encoding="utf-8")
+    (cands / "C912.toml").write_text(
+        'id = "C912"\ncontinues_families = ["H002", "H005"]\n', encoding="utf-8")
+    card_map = {"route_er035": ("H802", 1), "trend_only": ("H803", 1)}
+    fams = declared_families_from_card_map(card_map, cards_dir, cands)
+    assert fams == ("H002", "H005")
+
+
+def test_b2_cli_conflicting_declarations_refused_before_ledger(tmp_path):
+    """评审必改（反逻辑修复的拒绝侧）：不同候选声明**不同**谱系 → 在打开
+    台账之前 SystemExit（main() 里本辅助先于 open_ledger 调用，且辅助本身
+    不接触台账——拒绝消息是声明冲突、列候选 id 与'+'.join(声明)，不再把
+    候选 id 当元组拆成单字）。"""
+    from scripts.research.b2_iterate import declared_families_from_card_map
+    cards_dir = tmp_path / "cards"
+    cards_dir.mkdir()
+    (cards_dir / "H802.toml").write_text(_CARD, encoding="utf-8")
+    (cards_dir / "H803.toml").write_text(
+        _CARD.replace("H802", "H803").replace(
+            'candidate = "C911"', 'candidate = "C912"'), encoding="utf-8")
+    cands = tmp_path / "cands"
+    cands.mkdir()
+    (cands / "C911.toml").write_text(
+        'id = "C911"\ncontinues_families = ["H002", "H005"]\n', encoding="utf-8")
+    (cands / "C912.toml").write_text(
+        'id = "C912"\ncontinues_families = ["H002"]\n', encoding="utf-8")
+    card_map = {"route_er035": ("H802", 1), "trend_only": ("H803", 1)}
+    with pytest.raises(SystemExit,
+                       match="声明冲突.*H002 ← C912；H002\\+H005 ← C911"):
+        declared_families_from_card_map(card_map, cards_dir, cands)
 
 
 # --------------------------------------------------------------- 对账工具（mode=ro）

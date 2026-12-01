@@ -1649,13 +1649,15 @@ def _canonical_calendar(raw) -> dict:
 
 
 def _declared_continues_family(card, cards_dir) -> tuple[tuple, str]:
-    """候选登记声明的 continues_family（T85/K1；R14 §3 语义提示：候选
-    声明的延续谱系与卡自身 family 不同时，**按候选声明取**——lineage
-    N 是候选延续的历史谱系，不是卡自己的谱系）。返回 (谱系元组, 来源)；
-    无候选/候选登记缺失/未声明 → ((), 说明)。声明值非法 → ValueError。
-    T242：声明接受旧单串或列表（组合候选双谱系，如 ["H002","H005"]），
-    解析与候选装载器/正式台账/B2 编排器共用一份实现
-    （cards.normalize_continues_families）。"""
+    """候选登记声明的谱系（T85/K1；R14 §3 语义提示：候选声明的延续谱系
+    与卡自身 family 不同时，**按候选声明取**——lineage N 是候选延续的
+    历史谱系，不是卡自己的谱系）。返回 (谱系元组, 来源)；无候选/候选
+    登记缺失/未声明 → ((), 说明)。声明值非法 → ValueError。
+    T242/CI #581：本函数**直接从候选 TOML 原文读声明**（不经钉死的
+    candidates.py 装载器——candidates.py 是 T217 验收快照钉死的文件，
+    不认识新顶层键 continues_families）；解析与校验只有一份实现
+    （cards.continues_families_from_toml：新键列表优先，旧键单串兼容，
+    两键同给时单串须为列表元素之一）。"""
     if not card.candidate:
         return (), "卡不带 candidate（轮次制之前）——lineage 按全新机制计"
     p = Path(cards_dir).parent / "candidates" / f"{card.candidate}.toml"
@@ -1665,7 +1667,7 @@ def _declared_continues_family(card, cards_dir) -> tuple[tuple, str]:
     with open(p, "rb") as f:
         data = tomllib.load(f)
     try:
-        fams = cards.normalize_continues_families(data.get("continues_family", ""))
+        fams = cards.continues_families_from_toml(data)
     except ValueError as e:
         raise ValueError(f"{p}：{e}（T85/K1；T242：组合候选声明列表）") from e
     return fams, f"按候选登记 {p.name} 声明（≠卡自身谱系时以声明为准）"
@@ -5680,6 +5682,12 @@ def cmd_gate(args) -> int:
                 f"- N = 轮次内 + 延续谱系 = {comp['n']}"
                 + (f"（N_eff = max(N, n_min) = {v3.get('n_eff')}）"
                    if v3.get("n_eff") is not None else "（事件分支不吃 n_min）")
+                + (f"\n- 同键跨轮内/轮外身份交集"
+                   f"（lineage_rounds_intersection）："
+                   f"{comp['lineage_rounds_intersection']}——>0 时 n 比并集"
+                   "口径恰多该值（起点不含本轮的真并集见 B2 编排器的"
+                   "primary_n_outside_round，T242 建议④）"
+                   if comp.get("lineage_rounds_intersection") else "")
                 + "\n")
         print(report)
         if args.out:

@@ -51,12 +51,17 @@ def main(argv=None) -> int:
         REPO_ROOT, "docs", "research", f"b2-identity-reconciliation-{today}.md")
 
     ledger_name = os.path.basename(args.ledger)
+    digest_before = sha256_file(args.ledger)   # 读前快照哈希（独立评审建议③）
     conn = open_ledger_ro(args.ledger)
     try:
         payload = collect(conn, families=fams)
     finally:
         conn.close()
-    digest = sha256_file(args.ledger)
+    digest_after = sha256_file(args.ledger)
+    if digest_after != digest_before:
+        raise SystemExit("✗ 台账在读期间发生变化（读前/读后 sha256 不一致）"
+                         "——证据与快照不符，拒绝出具对账")
+    digest = digest_before                     # 报告哈希 = 实际所读的快照
     payload["meta"]["ledger_file"] = ledger_name
     payload["meta"]["ledger_sha256"] = digest
     # 既往披露的**已报告**数字（对照用，不参与任何计算；来源：

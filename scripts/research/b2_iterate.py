@@ -87,12 +87,38 @@ def open_ledger(args):
 def declared_families_from_card_map(card_map: dict, cards_dir, candidates_dir) -> tuple:
     """真实入口从卡表读组合候选的谱系声明（T242：候选装载器、正式台账、
     B2 编排器和 bt **共读同一份声明**——编排器不在命令行复写，而是按
-    card_map 的卡号读卡文件 → candidate 字段 → 候选登记的 continues_family）。
+    card_map 的卡号读卡文件 → candidate 字段 → 候选 TOML 原文的
+    continues_families/continues_family，经 cards.continues_families_from_toml
+    归一；CI #581 后**不经钉死的 candidates.py 装载器**——它不认识新顶层键）。
     全部被引用候选的声明必须一致且非空，否则在打开台账之前 SystemExit
-    （本轮是组合候选 ["H002","H005"]——空声明或漏一族不允许进占位）。"""
-    from mt5quant.research.cards import load_card, CardError
-    from mt5quant.research.candidates import load_candidate, CandidateError
-    seen: dict = {}
+    （本轮是组合候选 ["H002","H005"]——空声明或漏一族不允许进占位）。
+    独立评审对 4ed9e3d 的必改：**按候选 id 记录、比较声明集合**——不同
+    候选声明不同谱系必须拒绝（此前按声明元组作键，恰好把两种情形判反）。"""
+    import tomllib
+
+    from mt5quant.research.cards import (
+        CardError, continues_families_from_toml, load_card)
+
+    def _read_candidate(cand_id: str) -> tuple:
+        p = os.path.join(str(candidates_dir), f"{cand_id}.toml")
+        if not os.path.isfile(p):
+            raise SystemExit(f"✗ 候选登记不存在：{cand_id}.toml"
+                             f"（--candidates-dir {candidates_dir}）——"
+                             "谱系声明无从读取，拒绝")
+        try:
+            with open(p, "rb") as f:
+                data = tomllib.load(f)
+        except tomllib.TOMLDecodeError as e:
+            raise SystemExit(f"✗ 候选登记 {cand_id}.toml 解析失败：{e}——拒绝") from e
+        cid = data.get("id")
+        if not isinstance(cid, str) or not cid.strip():
+            raise SystemExit(f"✗ 候选登记 {cand_id}.toml 缺非空 id——拒绝")
+        try:
+            return cid.strip(), tuple(continues_families_from_toml(data))
+        except ValueError as e:
+            raise SystemExit(f"✗ 候选登记 {cand_id}.toml 谱系声明非法：{e}——拒绝") from e
+
+    seen: dict = {}                     # 候选 id -> 声明元组
     for slot_id, entry in sorted((card_map or {}).items()):
         card_id = str(entry[0])
         cpath = os.path.join(str(cards_dir), f"{card_id}.toml")
@@ -101,25 +127,33 @@ def declared_families_from_card_map(card_map: dict, cards_dir, candidates_dir) -
                              f"（--cards-dir {cards_dir}）——谱系声明无从读取，拒绝")
         try:
             card = load_card(cpath)
-            if not card.candidate:
-                raise SystemExit(f"✗ 卡 {card_id} 不带 candidate 字段——本轮七卡"
-                                 "都映射到组合候选，声明无从读取（T242），拒绝")
-            cand = load_candidate(os.path.join(str(candidates_dir),
-                                               f"{card.candidate}.toml"))
-        except (CardError, CandidateError) as e:
-            raise SystemExit(f"✗ card_map[{slot_id}] 的候选/卡装载失败：{e}——拒绝") from e
-        fams = tuple(cand.continues_family)
+        except CardError as e:
+            raise SystemExit(f"✗ card_map[{slot_id}] 的卡装载失败：{e}——拒绝") from e
+        if not card.candidate:
+            raise SystemExit(f"✗ 卡 {card_id} 不带 candidate 字段——本轮七卡"
+                             "都映射到组合候选，声明无从读取（T242），拒绝")
+        cid, fams = _read_candidate(card.candidate)
         if not fams:
-            raise SystemExit(f"✗ 候选 {cand.id}（卡 {card_id}）未声明 continues_family"
-                             "——本轮组合候选必须显式声明谱系列表（裁决点 5），拒绝")
-        prev = seen.get(fams)
-        if prev is not None and prev != cand.id:
-            raise SystemExit(f"✗ 被引用候选的谱系声明冲突：{cand.id} 声明 "
-                             f"{list(fams)}，{prev} 声明 {list(prev)}——须人工裁决，拒绝")
-        seen.setdefault(fams, cand.id)
+            raise SystemExit(f"✗ 候选 {cid}（卡 {card_id}）未声明 continues_families"
+                             "/continues_family——本轮组合候选必须显式声明"
+                             "谱系列表（裁决点 5），拒绝")
+        prev = seen.get(cid)
+        if prev is not None and prev != fams:
+            raise SystemExit(f"✗ 候选 {cid} 装载两次得到不同声明："
+                             f"{'+'.join(prev)} vs {'+'.join(fams)}——登记不稳定，拒绝")
+        seen[cid] = fams
     if not seen:
         raise SystemExit("✗ card_map 为空——谱系声明无从读取（T242），拒绝")
-    return next(iter(seen))
+    by_decl: dict = {}
+    for cid, fams in seen.items():
+        by_decl.setdefault(fams, []).append(cid)
+    if len(by_decl) > 1:
+        detail = "；".join(f"{'+'.join(f)} ← {', '.join(sorted(ids))}"
+                           for f, ids in sorted(by_decl.items()))
+        raise SystemExit(f"✗ 被引用候选的谱系声明冲突（{len(by_decl)} 份不同声明）"
+                         f"——{detail}——全部被引用候选的声明必须一致，"
+                         "须人工裁决，拒绝")
+    return next(iter(by_decl))
 
 
 def main(argv=None) -> int:
