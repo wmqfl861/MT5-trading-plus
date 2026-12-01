@@ -44,13 +44,13 @@ class Processes:
         return item
 
 
-def setup(tmp_path):
+def setup(tmp_path, magic=777):
     mod = load_supervisor()
     dep = tmp_path / "deployment"
     dep.mkdir()
     configs = tmp_path / "configs"
     configs.mkdir()
-    (configs / "one.toml").write_text('symbol="XAUUSD"\ntimeframe="M15"\nstrategy="tests.fakes_live:ClosingSignal"\nmagic=777\nlookback_bars=30\nvolume_lots=0.01\n')
+    (configs / "one.toml").write_text(f'symbol="XAUUSD"\ntimeframe="M15"\nstrategy="tests.fakes_live:ClosingSignal"\nmagic={magic}\nlookback_bars=30\nvolume_lots=0.01\n')
     data = tmp_path / "data"
     live = data / "live"
     live.mkdir(parents=True)
@@ -1179,3 +1179,72 @@ def test_t226_risk_config_identity_follows_the_t224_rules(tmp_path, monkeypatch)
     git("-c", "user.name=T110 fixture", "-c", "user.email=t110@example.invalid", "commit", "-qm", "untracked")
     with pytest.raises(ValueError, match="not tracked at HEAD"):
         mod._risk_config_identity(replace(cfg, sha=git("rev-parse", "HEAD")))
+
+
+# ================================================================ T229（并入 T227）：拒绝登记时点名角色和 magic
+#
+# docs/reviews/2026-12-01-buyhold-removal-codex-ruling.md D 节。12-01 去掉 902501 之后首次
+# 启动，--inspect 只说 "unexpected/duplicate registry role"，看不出是哪个角色、哪个 magic。
+# _registered_trees 现在分开报：unexpected registry role kind=runner magic=902501、
+# duplicate registry role kind=runner magic=902610。拒绝时不启动、不终止角色、不改写登记；
+# 合法的单策略三角色作正对照。每条用例第一行标明它在父提交上应当是红还是绿（D118）。
+
+T229_MAGIC, T229_RETIRED = 902610, 902501
+
+
+def t229_registry_with_extra_runner(tmp_path, magic, pid):
+    """单策略现场（配置只有 902610）的登记里多出一个运行器：<pid> 不在进程表里（已退出）。"""
+    mod, cfg, p, live, entries = setup(tmp_path, magic=T229_MAGIC)
+    runner = next(e for e in entries if e["kind"] == "runner")
+    extra = dict(runner, pid=pid, magic=magic)
+    entries.append(extra)
+    (live / "instances.json").write_text(json.dumps({"schema_version": 1, "instances": entries}))
+    return mod, cfg, p, live
+
+
+def t229_refusal_is_quiet(mod, cfg, p, live, reason):
+    """supervise 的一轮、--inspect 各一次：都是拒绝、原因文字相同；没启动、没终止、
+    登记原字节未改；SUPERVISOR_REFUSED 告警带同一段原因。"""
+    before = (live / "instances.json").read_bytes()
+    result = run(mod, cfg, p)
+    assert result["refused"] is True
+    assert result["reason"] == reason, result["reason"]
+    assert not p.started and not p.killed and result["restarted"] == []
+    assert (live / "instances.json").read_bytes() == before
+    assert reason in (live / "alerts.log").read_text(encoding="utf-8")
+    assert p.started == [] and p.killed == []
+    inspected = mod.inspect_deployment(cfg, p, verify_deployment=lambda c: None)
+    assert inspected["refused"] is True and inspected["reason"] == reason
+    assert (live / "instances.json").read_bytes() == before and not p.started and not p.killed
+
+
+def test_t229_registry_with_retired_runner_names_role_and_magic(tmp_path):
+    """【父提交上红】配置只有 902610，登记多出已退出的 902501：拒绝原因点名
+    kind=runner magic=902501。父提交上只有 "unexpected/duplicate registry role"。"""
+    mod, cfg, p, live = t229_registry_with_extra_runner(tmp_path, T229_RETIRED, pid=4242)
+    t229_refusal_is_quiet(mod, cfg, p, live,
+                          f"ValueError: unexpected registry role kind=runner magic={T229_RETIRED}")
+
+
+def test_t229_registry_with_duplicate_runner_names_role_and_magic(tmp_path):
+    """【父提交上红】登记有两个 902610（第二个的 PID 不在进程表里）：拒绝原因点名
+    kind=runner magic=902610，是 duplicate 不是 unexpected。"""
+    mod, cfg, p, live = t229_registry_with_extra_runner(tmp_path, T229_MAGIC, pid=4243)
+    t229_refusal_is_quiet(mod, cfg, p, live,
+                          f"ValueError: duplicate registry role kind=runner magic={T229_MAGIC}")
+
+
+def test_t229_legal_single_strategy_three_roles_pass(tmp_path):
+    """【改前改后都绿】正对照：合法的单策略三角色（一个运行器 902610、风控、对账）
+    通过登记核对；--inspect 不拒绝、三个角色都在；一轮 supervise 既不拒绝也不重启。"""
+    mod, cfg, p, live, entries = setup(tmp_path, magic=T229_MAGIC)
+    roles, mapped, trees = mod._registered_trees(cfg, p)
+    assert sorted(roles) == sorted([str(T229_MAGIC), "risk", "reconcile"])
+    assert set(mapped) == set(roles) and all(trees[k] for k in roles)
+    assert sorted(e["kind"] for e in entries) == ["reconcile", "risk", "runner"]
+    inspected = mod.inspect_deployment(cfg, p, verify_deployment=lambda c: None)
+    assert inspected["refused"] is False
+    assert sorted(inspected["alive"]) == sorted(roles)
+    result = run(mod, cfg, p)
+    assert result["refused"] is False and result["restarted"] == []
+    assert not p.started and not p.killed

@@ -1,0 +1,64 @@
+T227 评审后续 S1：父提交红测存档（D118）——决策行的行首锚定；成交归因只读决策行
+==================================================================
+日期：2026-12-01（运行 08:22 UTC 前后）
+依据：docs/reviews/2026-12-01-t227-review.md §2.3 的变异 B1（存活）、§2.4 探针 1、§6 S1。
+被测代码：main c2254e5a94df09ad1d697478e5a89243bc0ef707（T227 的父提交）——同一个游离检出的做法，
+只换入本次提交最终版的两个测试文件（sha256 同 2026-12-01-t227-m1-parent-red-t222.txt 的头部）；
+环境同那一份。
+
+命令（在检出根目录）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_demo_formal_window.py -q -p no:cacheprovider -rf --tb=short -k "t227_execution_report_naming or t227_deal_attribution"
+
+结果：3 failed, 202 deselected in 7.65s。
+  - test_t227_execution_report_naming_a_decision_is_not_a_decision_line 的两个参数：父提交 2（logs.decision）对 3。
+    第二个参数是评审 S1 要的那一形：带时刻的执行回报，原因文本里有"决策 <不是 bar 的词>："——
+    父提交因为行里有"决策 "就把这一行当决策行去 re.search，取到 not-a-bar，_bar_close_key 认不出。
+    这一条用来钉住"锚定行首"本身：把分支的 _DECISION_LINE_RE.match 换回不锚定的 re.search，它就红。
+  - test_t227_deal_attribution_reads_decision_lines_only：父提交上 ok=True（"当日 3 笔成交全部可归因"）。
+    orders 里没有开仓请求、日志里只有一条原因文本含"决策 <合法 bar>："的执行回报时，父提交的
+    check_deal_attribution 用不锚定的 re.search 把那笔没有对应决策的开仓"归因"了过去。
+    这一条在本次提交的实际父提交 f00d858 上也是红的（见 2026-12-01-t227-followup-actual-parent-f00d858.txt），
+    因为 check_deal_attribution 的锚定是本次提交才改的。
+下面是 pytest 的输出原样，只把本机路径换了写法。
+
+----------------------------------------------------------------------
+FFF                                                                      [100%]
+================================== FAILURES ===================================
+_ test_t227_execution_report_naming_a_decision_is_not_a_decision_line[execution_unknown_pending: execution journal \u5b58\u5728\u672a\u51b3\u51b3\u7b56 ['XAUUSD|M15|{bar}']\uff08\u53d1\u9001\u540e\u5d29\u6e83/\u56de\u62a5\u672a\u77e5\uff0c\u91cd\u542f\u6838\u5bf9\u5c1a\u672a\u88c1\u51b3\uff09\u2014\u2014\u6682\u505c\u5f00\u65b0\u4ed3\uff08\u5e73\u4ed3\u4e0d\u53d7\u5f71\u54cd\uff09\uff0c\u76f4\u5230\u6838\u5bf9\u88c1\u51b3\u6216\u4ef2\u88c1] _
+tests\test_demo_formal_window.py:1794: in test_t227_execution_report_naming_a_decision_is_not_a_decision_line
+    assert_result(formal(tmp_path), 3, "mechanical_checks_passed=true")
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     invalid_evidence=logs.decision
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 2 == 3
+E    +  where 2 = CompletedProcess(args=['<venv>\\Scri...s=not_evaluated\nmechanical_checks_passed=false\ninvalid_evidence=logs.decision\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+_ test_t227_execution_report_naming_a_decision_is_not_a_decision_line[journal \u672a\u51b3\u51b3\u7b56 not-a-bar\uff1a\u5c1a\u672a\u88c1\u51b3] _
+tests\test_demo_formal_window.py:1794: in test_t227_execution_report_naming_a_decision_is_not_a_decision_line
+    assert_result(formal(tmp_path), 3, "mechanical_checks_passed=true")
+tests\test_demo_formal_window.py:89: in assert_result
+    assert result.returncode == code, out
+E   AssertionError: historical_identity_verified=false
+E     a5_status=not_evaluated
+E     mechanical_checks_passed=false
+E     invalid_evidence=logs.decision
+E     仅机械核对；历史真实性及独立 A5 尚未审定。
+E     
+E   assert 2 == 3
+E    +  where 2 = CompletedProcess(args=['<venv>\\Scri...s=not_evaluated\nmechanical_checks_passed=false\ninvalid_evidence=logs.decision\n仅机械核对；历史真实性及独立 A5 尚未审定。\n', stderr='').returncode
+____________ test_t227_deal_attribution_reads_decision_lines_only _____________
+tests\test_demo_formal_window.py:1814: in test_t227_deal_attribution_reads_decision_lines_only
+    assert check.ok is False and "无对应决策" in check.detail, check.detail
+E   AssertionError: 当日 3 笔成交全部可归因
+E   assert (True is False)
+E    +  where True = Check(name='每笔成交可归因（台账/日志有对应决策）', ok=True, detail='当日 3 笔成交全部可归因').ok
+=========================== short test summary info ===========================
+FAILED tests/test_demo_formal_window.py::test_t227_execution_report_naming_a_decision_is_not_a_decision_line[execution_unknown_pending: execution journal \u5b58\u5728\u672a\u51b3\u51b3\u7b56 ['XAUUSD|M15|{bar}']\uff08\u53d1\u9001\u540e\u5d29\u6e83/\u56de\u62a5\u672a\u77e5\uff0c\u91cd\u542f\u6838\u5bf9\u5c1a\u672a\u88c1\u51b3\uff09\u2014\u2014\u6682\u505c\u5f00\u65b0\u4ed3\uff08\u5e73\u4ed3\u4e0d\u53d7\u5f71\u54cd\uff09\uff0c\u76f4\u5230\u6838\u5bf9\u88c1\u51b3\u6216\u4ef2\u88c1]
+FAILED tests/test_demo_formal_window.py::test_t227_execution_report_naming_a_decision_is_not_a_decision_line[journal \u672a\u51b3\u51b3\u7b56 not-a-bar\uff1a\u5c1a\u672a\u88c1\u51b3]
+FAILED tests/test_demo_formal_window.py::test_t227_deal_attribution_reads_decision_lines_only
+3 failed, 202 deselected in 7.65s
+exit=1

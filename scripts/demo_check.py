@@ -437,6 +437,10 @@ class FormalWindow:
     # T223：启动期 [最早角色登记的启动时刻, 已核验的部署完成时刻)，
     # 取自已绑定并验哈希的锚点留存登记；这一段的告警单列"启动期异常"
     startup_bounds: tuple = field(default=None, repr=False)
+    # T227：整条已验哈希的登记链（锚点登记、后续 launcher 的登记、supervisor 重启
+    # 前后的副本）里各代角色的 stdout 路径——(角色键, 登记里的 log 规范化后)。
+    # 正式读取器按它绑定角色日志和 .err，不再扫目录、从正文猜角色。
+    role_logs: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
 
 def resolve_formal_window(manifest, descriptor, bound_records, *, now):
@@ -460,6 +464,13 @@ def resolve_formal_window(manifest, descriptor, bound_records, *, now):
     bindings = [anchor, *d["run_bindings"]]
     _require([b["run_index"] for b in bindings] == list(range(idx, len(runs))), "manifest.bindings")
     events, baseline, registry_starts, run_starts = [], None, [], []
+    role_logs = []            # T227：每一代角色的 stdout 路径（登记里的 log，已规范化）
+
+    def remember(registry):
+        for role, entry in registry.items():
+            if (role, entry["log"]) not in role_logs:
+                role_logs.append((role, entry["log"]))
+
     for b in bindings:
         i = b["run_index"]
         snap = batch.bound_json(b["manifest_snapshot"], "manifest_snapshot")
@@ -471,6 +482,7 @@ def resolve_formal_window(manifest, descriptor, bound_records, *, now):
         _require(ts <= now, "manifest.future")
         instances = batch.bound_json(b["instances_snapshot"], "instances_snapshot")
         registry = _instances(instances, d, baseline)
+        remember(registry)
         launcher = batch.bound_json(b["launcher_snapshot"], "launcher_snapshot")
         launch_ts, launched = _launcher(launcher, run, registry, d, instances)
         _require(launch_ts <= now, "launcher.future")
@@ -487,9 +499,10 @@ def resolve_formal_window(manifest, descriptor, bound_records, *, now):
                                         log="launcher-retained", retained=True)
                                    for role in launched if role.isdigit())
     # T223：启动期的起点＝锚点留存登记（已绑定并验哈希，不是后来被 supervisor
-    # 更新的当前登记）里四个角色最早的 started_utc；终点＝同一锚点已核验的
-    # 部署完成时刻。上面的校验已蕴含"角色启动 ≤ launcher 时刻 ≤ 完成时刻"，
-    # 这里只把区间有序写成不变量（fail-closed）。
+    # 更新的当前登记）里全部登记角色中最早的 started_utc（现行部署是单策略三角色：
+    # 一个运行器、风控、对账）；终点＝同一锚点已核验的部署完成时刻。上面的校验已
+    # 蕴含"角色启动 ≤ launcher 时刻 ≤ 完成时刻"，这里只把区间有序写成不变量
+    # （fail-closed）。
     startup_bounds = (min(e["started_utc"] for e in baseline.values()), completed)
     _require(startup_bounds[0] <= startup_bounds[1], "anchor.startup_order")
     # The CLI supplies the complete raw physical journal and current registry.
@@ -504,6 +517,8 @@ def resolve_formal_window(manifest, descriptor, bound_records, *, now):
         _require(completed <= t <= now, "journal.time")
         before = _instances(batch.bound_json(b["before_instances"], "restart.before"), d, baseline)
         after = _instances(batch.bound_json(b["after_instances"], "restart.after"), d, baseline)
+        remember(before)
+        remember(after)
         role = row["component"]
         _require(role in before and row["old_pid"] == before[role]["pid"]
                  and row["new_pid"] == after[role]["pid"] and row["new_pid"] != row["old_pid"], "journal.pid")
@@ -560,11 +575,11 @@ def resolve_formal_window(manifest, descriptor, bound_records, *, now):
         raise FormalWindowNotStarted(startup_bounds)
     start = starts[0]
     return FormalWindow(d["deployment_sha"], anchor, start, now,
-        tuple(day for day in trading if start.date() <= day < now.date()),
-        tuple(day for day in dates if day >= start.date()), current,
-        tuple(row for _, row in relevant), tuple(registry_starts), tuple(run_starts),
-        non_trading_days=frozenset(set(dates) - set(trading)),
-        startup_bounds=startup_bounds)
+                        tuple(day for day in trading if start.date() <= day < now.date()),
+                        tuple(day for day in dates if day >= start.date()), current,
+                        tuple(row for _, row in relevant), tuple(registry_starts), tuple(run_starts),
+                        non_trading_days=frozenset(set(dates) - set(trading)),
+                        startup_bounds=startup_bounds, role_logs=tuple(role_logs))
 
 
 def _formal_jsonl(batch, path, alias):
@@ -694,15 +709,30 @@ BROKER_UNAVAILABLE_RECORDED_MARKS = ("NotConnectedError", "PreSendUnavailableErr
 RC78_RESTART_WINDOW_S = 600.0
 
 
+# 决策行：行首是 _formal_log_time 接受的两种时刻写法之一（[时刻] 或 "· … UTC"），
+# 紧接着就是"决策 <id>："。只有这样的行才是决策行——T227 起执行回报带时刻，它的
+# 原因文本里可能有"未决决策 [...]"或"决策 <id>："这样的字，不能因此被当成决策行去
+# 解析或拿去给成交归因。时刻前缀可以没有（日常档读到的行可能不带时刻）；match 锚定
+# 在行首，所以行中间的"决策 <id>："永远不算。正式读取器和 check_deal_attribution
+# 共用这一条正则。
+_DECISION_LINE_RE = re.compile(
+    r"(?:(?:\[[^\]]*\]|[·\s]*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\b)\s*)?决策 (\S+?)：")
+
+
 def _normal_log_metadata(line):
-    """Only actual, non-evidence producer lines; never guess a missing time."""
+    """Only actual, non-evidence producer lines; never guess a missing time.
+
+    T227：执行回报和订单子行没有时刻的形式（部署树升级前的运行器日志）照旧是
+    元数据——不补时刻、不作事件。按行形识别：action、订单的 kind、原因、[部分成交]
+    标注原样接受（含撤单、改单那种 vol/price 为 None 的子行）。父版本只认其中一部分，
+    真实的 `执行 rejected：…（原因）`、`执行 skipped_zero_lots：…（…）` 都会被判成
+    logs.missing_event_time。"""
     number = r"-?\d+(?:\.\d+)?"
     return any(re.fullmatch(pattern, line) for pattern in (
         r"mt5live 启动：[^\r\n]+",
         r"身份锁已取得：[^\r\n]+",
-        r"    执行 (?:hold|none|duplicate|open|close|reverse|reverse_pending|add|reduce|flatten|flatten_acked|blocked_reentry|skipped_zero_lots)：net "
-        + number + r" → " + number + r"，\d+ 笔请求",
-        r"      (?:open|close) ticket=\d+ vol=" + number + "/" + number + " price=" + number,
+        r"    执行 [a-z_]+：net " + number + r" → " + number + r"，\d+ 笔请求(?:（[^\r\n]*）)?",
+        r"      [a-z_]+ ticket=\S+ vol=\S+/\S+ price=\S+(?: \[部分成交\])?",
     ))
 
 
@@ -914,54 +944,92 @@ def load_formal_raw(args, descriptor, batch, *, now):
         startup_bounds=window.startup_bounds, magics=magics, drills=drills)
     logs = []
     stderr_files = []
+    unbound_logs = []          # T227：日志目录里不在登记链上的 .log（名字, sha256）
     seen = set()
     anchor_epoch = anchor_ts.replace(tzinfo=timezone.utc).timestamp()
+    # T227：各代角色的 stdout 按已验哈希的登记链绑定（登记里的日志路径），不扫目录、
+    # 不从正文猜角色。离线证据根是生产目录的副本，按登记路径的文件名在 --log-dir 和
+    # live 下找；登记里同一个文件名只能属于一个角色。登记链里的文件一个都不能少。
+    # 登记的 stdout 不按 mtime 筛（登记就是权威）；T191 的 mtime 规则只留给不认识的
+    # 文件和 .err——排除旧部署留在同一目录里的东西。
+    registered = {}
+    for role, log in window.role_logs:
+        registered.setdefault(ntpath.normcase(ntpath.basename(log)), set()).add(role)
+    found = set()
     for directory in (Path(args.log_dir), live):
         for path in _formal_glob(directory, "*.log", "logs") + _formal_glob(directory, "*.log.err", "logs"):
             if path == live / "alerts.log":
                 continue
-            if _formal_mtime(path) < anchor_epoch:
+            is_stderr = path.name.endswith(".log.err")
+            name = ntpath.normcase(path.name)
+            roles = None if is_stderr else registered.get(name)
+            if roles is None and _formal_mtime(path) < anchor_epoch:
                 # T191 历史范围：最后修改时间早于锚点的文件不读
                 continue
             key, raw = batch.read(path, "logs")
             if key in seen:
                 continue
             seen.add(key)
+            if roles is not None:
+                if len(roles) != 1 or name in found:
+                    # 同一份 stdout 登记给两个角色，或同一个登记的文件名在两个目录里
+                    # 各有一份不同的文件：归属冲突
+                    raise FormalInvalid("logs.attribution")
+                found.add(name)    # 登记的文件找到了，哪怕它还是空的
             try:
                 text = raw.decode("utf-8-sig")
             except UnicodeError:
                 raise FormalInvalid("logs.encoding") from None
             if not text.strip():
+                # 解码后只有空白的文件（角色没写过 stderr 的 .err、刚拉起还没写的
+                # 日志）跳过
                 continue
-            is_stderr = path.name.endswith(".log.err")
             if is_stderr:
                 # T191：窗口内 .log.err 允许无时间戳的行；文件非空即按
-                # "stderr 输出 <文件名>" 记窗口内异常（exit 1，不是 2）。
+                # "stderr 输出 <文件名>" 记窗口内异常（exit 1，不是 2）。登记里
+                # 角色的 .err 和目录里别的 .log.err 一样处理：手册核对仍按全部
+                # .err 零字节执行。
+                _require(PAPER_LOG_MARK not in text, "logs.paper_mode_conflict")
                 stderr_files.append(path.name)
+                continue
+            if roles is None:
+                # 不在登记链上的 .log——载体输出（demo_run.ps1 经载体任务启动时的
+                # 打印）、未经部署入口起的手工运行器留下的日志等：只记录名字和
+                # sha256，不读内容、不当角色证据、不因此判无效。它补不了角色的
+                # 心跳、决策或演练证据。
+                unbound_logs.append((path.name, hashlib.sha256(raw).hexdigest()))
+                continue
+            # 从这里起读到的都是角色证据：paper 行照旧拒绝
             _require(PAPER_LOG_MARK not in text, "logs.paper_mode_conflict")
+            role = next(iter(roles))
+            kind = "runner" if role.isdigit() else role
+            magic = int(role) if role.isdigit() else None
             magic_matches = {int(x) for x in re.findall(r"mt5live 启动：.*?magic=(\d+)", text)}
-            _require(len(magic_matches) <= 1 and magic_matches <= magics, "logs.magic")
-            magic = next(iter(magic_matches), None)
-            kind = "runner" if magic is not None else ("risk" if "心跳=" in text else
-                   "reconcile" if "对账一致" in text or "持仓不一致" in text else "other")
+            # 登记说这份 stdout 属于哪个角色，正文里的启动行必须同意：运行器的日志
+            # 里只能有它自己的 magic，风控、对账的日志里不该有运行器的启动行
+            _require(magic_matches == {magic} if magic is not None else not magic_matches,
+                     "logs.attribution")
             events = []
             for line in text.splitlines():
                 if not line.strip():
                     continue
                 ts = _formal_log_time(line)
                 if ts is None:
-                    if not is_stderr:
-                        _require(_normal_log_metadata(line), "logs.missing_event_time")
+                    if not _normal_log_metadata(line):
+                        raise FormalInvalid("logs.missing_event_time")
                     continue
-                if "决策 " in line:
-                    decision = re.search(r"决策 (\S+?)：", line)
-                    _require(kind == "runner" and decision is not None
-                             and _bar_close_key(decision[1]) is not None, "logs.decision")
+                decision = _DECISION_LINE_RE.match(line)
+                if decision:
+                    _require(kind == "runner" and _bar_close_key(decision[1]) is not None, "logs.decision")
                     quote = DECISION_QUOTE_RE.search(line)
                     if "bid=" in line or "ask=" in line:
                         _require(quote is not None and all(_number(float(v)) for v in quote.groups()[1:]), "logs.quote")
                 events.append((ts, line))
             logs.append((path.name, magic, kind, events))
+    missing = sorted(name for name in registered if name not in found)
+    if missing:
+        # 登记链里的角色日志不在证据里：证据不全，不是"没满足"
+        raise FormalInvalid("logs.registered_missing")
     rounds = {}
     paths = set(_formal_glob(live / DRILL_ARCHIVE_SUBDIR, "*/*.json", "drills")
                 + _formal_glob(live / DRILL_ARCHIVE_SUBDIR, "*/flatten.ack-*", "drills")
@@ -995,7 +1063,7 @@ def load_formal_raw(args, descriptor, batch, *, now):
                 startup_alerts=startup_alerts, log_events=logs, pauses=pauses,
                 executor_states=states, intents=intents,
                 current_controls=controls, reports=reports, drill_rounds=rounds, session_policy=policy,
-                stderr_files=stderr_files,
+                stderr_files=stderr_files, unbound_logs=unbound_logs,
                 paper_state_files=_formal_glob(live / "paper", "state-*.json", "paper"))
 
 
@@ -1393,7 +1461,7 @@ def run_formal_accept(ctx):
     return checks
 
 
-def _formal_result(code, *, checks=(), window=None, error=None):
+def _formal_result(code, *, checks=(), window=None, error=None, unbound_logs=()):
     print("historical_identity_verified=false")
     print("a5_status=not_evaluated")
     print("mechanical_checks_passed=" + ("true" if code == 3 else "false"))
@@ -1402,6 +1470,10 @@ def _formal_result(code, *, checks=(), window=None, error=None):
     if window:
         print(f"正式窗口机械预检 [S,T]=[{window.start_utc.isoformat()}Z,{window.end_utc.isoformat()}Z]")
         print("deployment_sha=" + window.deployment_sha)
+    if unbound_logs:
+        # T227：日志目录里不在登记链上的 .log——只记录（名字和 sha256，供单独保全），
+        # 没有当作任何角色的证据读
+        print("unbound_logs=" + "；".join(f"{name} sha256={digest}" for name, digest in unbound_logs))
     for c in checks:
         print(f"[{'满足' if c.ok is True else '不满足'}] {c.name}：{c.detail}")
     print("仅机械核对；历史真实性及独立 A5 尚未审定。")
@@ -1961,7 +2033,10 @@ def check_deal_attribution(ctx, day: date) -> Check:
                     if r.get("kind") == "open" and r.get("decision_id", "-") != "-"}
     for lf in ctx["logs"]:
         for ln in lf.lines:
-            m = re.search(r"决策 (\S+?)：", ln)
+            # T227（评审 S1）：只从决策行取 id——和正式读取器同一条锚定行首的正则。
+            # 窗内日志行里现在有带时刻的执行回报，原因文本里可能出现"决策 <id>："，
+            # 那不是决策，不能拿它给成交归因。
+            m = _DECISION_LINE_RE.match(ln)
             if m:
                 decision_ids.add((lf.magic if formal else None, m.group(1)))
     decision_keys = {(mg, k) for mg, did in decision_ids
@@ -2997,7 +3072,8 @@ def main(argv=None) -> int:
             ctx = build_accept_ctx(raw, raw["window"])
             checks = run_formal_accept(ctx)
             code = 3 if all(c.ok is True for c in checks) else 1
-            return _formal_result(code, checks=checks, window=raw["window"])
+            return _formal_result(code, checks=checks, window=raw["window"],
+                                  unbound_logs=raw.get("unbound_logs"))
     except FormalInvalid as exc:
         return _formal_result(2, error=str(exc))
     except (OSError, ValueError, TypeError, KeyError, OverflowError):

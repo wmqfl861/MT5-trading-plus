@@ -617,8 +617,15 @@ def _registered_trees(cfg, processes, *, allow_missing=False):
         if not isinstance(entry, dict) or type(entry.get("pid")) is not int or entry["pid"] <= 0:
             raise ValueError("bad registry identity")
         key = str(entry.get("magic")) if entry.get("kind") == "runner" else entry.get("kind")
-        if key not in roles or key in mapped:
-            raise ValueError("unexpected/duplicate registry role")
+        # T229: name the role (and a runner's magic) so the refusal -- alerts.log,
+        # supervisor-state.json last_refusal, the launcher's verified-tree-required
+        # line -- says which entry to archive or which one is doubled.
+        named = f"registry role kind={entry.get('kind')}" + (
+            f" magic={entry.get('magic')}" if entry.get("kind") == "runner" else "")
+        if key not in roles:
+            raise ValueError(f"unexpected {named}")
+        if key in mapped:
+            raise ValueError(f"duplicate {named}")
         if (entry.get("mode") != "Demo" or entry.get("deployment_sha") != cfg.sha
                 or canonical(entry.get("deployment_dir", "")) != canonical(cfg.directory)
                 or canonical(entry.get("data_dir", "")) != canonical(cfg.data_dir)

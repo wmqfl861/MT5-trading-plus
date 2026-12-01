@@ -1,0 +1,53 @@
+T227 评审后续 M1：父提交红测存档（D118）——C 的负向通道
+====================================================
+日期：2026-12-01（运行 08:20 UTC 前后）
+依据：docs/reviews/2026-12-01-t227-review.md §3（M1，合入前必须改）、§2.3 的变异 C2–C4、§6 S3。
+被测代码：main c2254e5a94df09ad1d697478e5a89243bc0ef707（T227 的父提交，分支 t227-log-attribution 的基点）——
+在系统临时目录里单独检出的一个游离工作树（用完即删），HEAD 就是它；scripts/、src/、config/ 与 c2254e5
+逐个核对相同。git status --short 只有两个测试文件是 M——它们是本次提交最终版的测试文件原样拷入：
+  tests/test_t222_startup_readiness.py   sha256 610dea24…7e72
+  tests/test_demo_formal_window.py       sha256 892a5514…f680
+环境：Windows，Python 3.12.10，PYTHONUTF8=1，解释器是主工作区的 .venv（本机路径已换成占位符）；
+一次只跑一个 pytest 进程，每次只给一个文件名；-B 不写字节码，-p no:cacheprovider 不写缓存。
+
+被测的是父提交的代码（除上面两个测试文件外，检出里没有任何改动）。
+命令（在检出根目录）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider -rf --tb=short -k t227_only_plain
+
+结果：1 failed, 79 deselected in 3.81s。
+用例驱动真实的 scripts/live_runner.py::main() 跑一轮（冷启动等待的第一轮，虚拟单调钟一到就退出，
+不靠机器快慢），然后给 root 装一个 logging.StreamHandler(sys.stderr)（monitor.py 第一次模块级
+logging.critical 之后 basicConfig 装上的那一种），再分别发 mt5live.executor 的 ERROR、CRITICAL、
+带回溯的 WARNING，mt5gw.trading 的 WARNING，和 mt5live.executor 不带回溯的 WARNING。
+父提交上 mt5live 记录器向上传播：最后那条 WARNING 没有进 stdout（stdout 里含标记的行数是 0，
+len(hits) == 1 失败），而是和其余四条一起到了 root——输出末尾"Captured log call"那一段是 pytest
+日志插件在 root 上记下的五条记录，第 1731 行发的那条也在其中，也就是写进了 stderr 一次。
+实现（2ac57c6）之后：那条在 stdout 恰好一次、形如 [<UTC 时刻>] WARNING <正文>，stderr 零次；
+其余四条只在 stderr 里各出现一次、stdout 里没有（见 2026-12-01-t227-followup-branch-green.txt）。
+这条用例钉住评审 §2.3 里存活的变异 C2（propagate 改回 True）、C3（ERROR 也写 stdout）、
+C4（mt5gw 的 warning 也被路由）。
+下面是 pytest 的输出原样，只把本机路径换了写法（<父提交 c2254e5 工作树>、<pytest临时目录>、<venv>、<工作树>、<本机路径>）。
+
+----------------------------------------------------------------------
+F                                                                        [100%]
+================================== FAILURES ===================================
+_ test_t227_only_plain_mt5live_warnings_go_to_stdout_and_nothing_is_duplicated _
+tests\test_t222_startup_readiness.py:1739: in test_t227_only_plain_mt5live_warnings_go_to_stdout_and_nothing_is_duplicated
+    assert len(hits) == 1, captured.out
+E   AssertionError: 
+E   assert 0 == 1
+E    +  where 0 = len([])
+------------------------------ Captured log call ------------------------------
+ERROR    mt5live.executor:test_t222_startup_readiness.py:1724 T227-ERROR 探针
+CRITICAL mt5live.executor:test_t222_startup_readiness.py:1725 T227-CRITICAL 探针
+WARNING  mt5live.executor:test_t222_startup_readiness.py:1729 T227-带回溯的 WARNING 探针
+Traceback (most recent call last):
+  File "<父提交 c2254e5 工作树>\tests\test_t222_startup_readiness.py", line 1727, in test_t227_only_plain_mt5live_warnings_go_to_stdout_and_nothing_is_duplicated
+    raise ValueError("T227-回溯")
+ValueError: T227-回溯
+WARNING  mt5gw.trading:test_t222_startup_readiness.py:1730 T227-网关 WARNING 探针
+WARNING  mt5live.executor:test_t222_startup_readiness.py:1731 T227-可恢复的 WARNING 探针
+=========================== short test summary info ===========================
+FAILED tests/test_t222_startup_readiness.py::test_t227_only_plain_mt5live_warnings_go_to_stdout_and_nothing_is_duplicated
+1 failed, 79 deselected in 3.81s
+exit=1
