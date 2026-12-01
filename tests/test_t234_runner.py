@@ -1051,7 +1051,8 @@ def test_fill_missing_stage2_upgrade_via_controlled_interface(tmp_path):
         keys=keys)
     rep = t234gates.false_positive_report(flat, m_min=5, rep_keys=keys)
     assert rep["verdict"] == "INCOMPLETE"
-    assert rep["completion_reason"] == "stage2_reps_missing"
+    # 502 键既非完整首段也非完整追加段——第一道检查点先拦截（完整性优先）
+    assert rep["completion_reason"] == "rep_keys_not_a_full_stage"
 
 
 # ---------------------------------------------------------------- 链 2：manifest 往返
@@ -1132,13 +1133,18 @@ def test_resume_plan_blocks_stop_credentials_beyond_selected_paths(
         tmp_path, monkeypatch):
     """链2 判别四：停止凭据的核查不限于本次选中的片——显式 shard_paths 只
     给好片、目录里有封存停止的片时仍须阻断（另立运行身份）。"""
-    _write_two_shards(tmp_path)
-    target = runner.list_shards(tmp_path, "S-3", 1)[1]
+    recs = {rep: runner.run_scenario_rep("S-3", rep) for rep in range(4)}
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=2,
+                       records={0: recs[0], 1: recs[1]},
+                       resources={0: dict(_OK_RES), 1: dict(_OK_RES)})
+    target = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=2, rep_hi=4,
+                                records={2: recs[2], 3: recs[3]},
+                                resources={2: dict(_OK_RES), 3: dict(_OK_RES)})
 
     def mutate(payload):
         payload["meta"]["stop_records"] = [
-            {"rep": 3, "reason": "deterministic_error", "detail": "x"}]
-        payload["meta"]["resources"]["3"] = {
+            {"rep": 4, "reason": "deterministic_error", "detail": "x"}]
+        payload["meta"]["resources"]["4"] = {
             "status": "sealed_stop", "reason": "deterministic_error"}
 
     _rewrite_meta(target, mutate)
