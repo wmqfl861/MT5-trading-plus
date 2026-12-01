@@ -336,7 +336,7 @@ def _out(total_return=0.05, g0=True, shift=0.0):
     oos_series = pd.DataFrame({"time": pd.date_range("2020-01-01", periods=48, freq="h"),
                                "ret": base + shift})
     oos_g3 = pd.DataFrame({"time": oos_series["time"], "ret": oos_series["ret"] * 0.5})
-    return {"g0": {"passed": g0}, "oos": {"total_return": total_return},
+    return {"g0": {"passed": g0, "probes_run": 100}, "oos": {"total_return": total_return},
             "oos_g3": {"total_return_g3": total_return * 0.5},
             "oos_series": oos_series, "oos_series_g3": oos_g3}
 
@@ -1201,7 +1201,7 @@ def test_s1_g0_coverage_transcribes_run_g0_and_marks_shortfall():
     probes_available / probes_run 转记进 coverage、shortfall = probes_run < probes；
     不再自己仿真补足、不再重算截窗（不读 bars / strategy / params）。"""
     from mt5quant.research.iterate import strategies
-    from mt5quant.research.iterate.round1 import complete_g0_coverage, g0_coverage
+    from mt5quant.research.iterate.round1 import complete_g0_coverage
 
     strat = strategies.RangeMeanRevert()
     slot = proto.SLOT_BY_ID["range_only"]
@@ -1232,7 +1232,7 @@ def test_s1_g0_coverage_transcribes_run_g0_and_marks_shortfall():
     complete_g0_coverage(broken, strat, frame, slot, params={}, probes=100)
     assert broken["passed"] is True and broken["window_violations"] == [7]     # 判定归主仓，不覆盖
     from mt5quant.validation.lookahead import g0_seed
-    assert g0_coverage(frame, slot, 100)["seed"] == g0_seed("range_only")  # 种子规则不变
+    # 种子规则不变（名额号的 crc32）；coverage 本体由 complete_g0_coverage 转记，g0_coverage 已删（S12）
 
 def _cli():
     import importlib.util

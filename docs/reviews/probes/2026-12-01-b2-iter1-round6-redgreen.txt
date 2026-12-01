@@ -20,7 +20,7 @@ FAILED tests/test_iterate_round1_s1_t238_red.py::test_s1_probe_positions_are_top
 1 failed in 2.28s
 ```
 
-## 分支（MR2-b 删除后的红）：旧 S1 测试原样（63e4fc3 原文，含对 probe_positions_topped_up 的导入）在删除后的代码上 ImportError——旧测试已成死代码，正是删除的理由之一
+## 分支（MR2-b 删除后的红，第二段）：旧 S1 测试（63e4fc3 原文；此段运行时已按 MR2-b 删去对 probe_positions_topped_up 的导入）在删除后的代码上对 draw_probe_positions 的原断言失败——旧测试已成死代码。注意本段输出是 assert 100 == 99（不是 ImportError）：第一次尝试原样运行时才是 ImportError，该次输出未单独存档；两段的红因合起来就是 MR2 的两条理由
 - 时刻（UTC）：2026-12-01T13:21:45+00:00；HEAD 63e4fc3；已跟踪文件有未提交改动
 - 命令：python -B -m pytest tests/test_iterate_round1_s1_t238_red.py -q -p no:cacheprovider --tb=short
 - 退出码：1

@@ -241,20 +241,6 @@ def _variant_summary(variant: dict) -> dict:
             "expectancy_per_trade": float(net.mean()) if len(net) else None}
 
 
-def g0_coverage(bars: pd.DataFrame, slot: Slot, probes: int) -> dict:
-    """G0 的抽样规则与实际覆盖（评审 TS3 / 裁决六 B1）：种子 = 名额号的 crc32（g0_seed，固定规则，
-    不换种子求过），探针在 [lookback−1, n−1] 上抽 probes 个（去重），另加末 500 根连续比对。
-    编排器自己的 G0 不是正式 G0 的预演——正式 bt gate 用正式卡号的种子。"""
-    lookback = int(getattr(slot.make().required_data, "lookback_bars", 0) or 0)
-    n = int(len(bars))
-    seed = g0_seed(slot.slot_id)
-    drawn = draw_probe_positions(max(lookback, 1) - 1, n - 1, probes, seed)
-    return {"seed_rule": "crc32(slot_id) via validation.lookahead.g0_seed（固定，不换种子）",
-            "seed": int(seed), "probes_requested": int(probes), "probes_effective": len(drawn),
-            "lookback_bars": lookback, "sweep_span": 500,
-            "note": "编排器自己的 G0 只是开发段诊断，不是正式 bt gate 的预演（正式用正式卡号的种子）"}
-
-
 def complete_g0_coverage(g0: dict, strategy, bars: pd.DataFrame, slot: Slot, params: dict,
                          *, probes: int) -> None:
     """把主仓 ``run_g0`` 的探针覆盖记录转记进 coverage（第五轮评审 5.4 / MR2-b）。
