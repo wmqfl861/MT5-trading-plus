@@ -100,7 +100,7 @@ def test_merge_detects_duplicate_and_missing(tmp_path):
 
 
 def test_shard_hash_sealed_tamper_detected(tmp_path):
-    recs, paths = _write_two_shards(tmp_path)
+    _, paths = _write_two_shards(tmp_path)
     payload = json.loads(paths[0].read_text(encoding="utf-8"))
     payload["records"]["0"]["records"][0]["p"] = 0.01  # 篡改
     paths[0].write_text(json.dumps(payload), encoding="utf-8")
@@ -170,7 +170,7 @@ def test_resume_rejects_software_version_change(tmp_path):
 
 
 def test_shard_keys_do_not_contain_shard_number_or_worker(tmp_path):
-    recs, paths = _write_two_shards(tmp_path)
+    _, paths = _write_two_shards(tmp_path)
     payload = json.loads(paths[0].read_text(encoding="utf-8"))
     meta = payload["meta"]
     keys_blob = json.dumps(meta["rep_keys"])

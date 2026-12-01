@@ -36,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .generator import norm_cdf, norm_ppf
+from .generator import norm_ppf
 
 MAX_LAG = 300
 DE_TOTAL_TOL = 1e-12

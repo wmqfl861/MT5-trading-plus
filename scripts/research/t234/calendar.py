@@ -174,13 +174,13 @@ def fixed_geometry_marks(cal: Calendar) -> dict:
     if n_months != FIXED_GEOMETRY_MONTHS:
         raise ValueError(f"固定几何须 68 个整月，得到 {n_months}")
     flags = [0] * cal.n_days
-    for mi, (s, e) in enumerate(zip(month_starts[:-1], month_starts[1:])):
+    for mi, (s, _e) in enumerate(zip(month_starts[:-1], month_starts[1:])):
         marks = (FIXED_GEOMETRY_MARK_DAYS
                  if mi < FIXED_GEOMETRY_MONTHS - 1
                  else FIXED_GEOMETRY_LAST_MONTH_MARKS)
         for pos in marks:
             flags[s + pos - 1] = 1
-    expected_controls = [s + pos - 3 for mi, (s, e) in
+    expected_controls = [s + pos - 3 for mi, (s, _e) in
                          enumerate(zip(month_starts[:-1], month_starts[1:]))
                          for pos in (FIXED_GEOMETRY_MARK_DAYS
                                      if mi < FIXED_GEOMETRY_MONTHS - 1

@@ -180,7 +180,7 @@ def test_rect_prob_independent_is_product():
     for a in (-0.3, 1.2):
         for b in (-1.1, 0.7):
             got = t234stats.rect_prob(a, b, 0.0, tol=1e-14)
-            want = t234stats.norm_cdf(a) * t234stats.norm_cdf(b)
+            want = gen.norm_cdf(a) * gen.norm_cdf(b)
             assert abs(got - want) < 1e-13
 
 

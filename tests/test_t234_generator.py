@@ -140,7 +140,6 @@ def test_truth_latents_structures_correlations():
 def test_truth_latents_blocks_cross_month():
     """D2 的共享簇应能跨月（4010 日日历上至少一个块跨月界）。"""
     cal = t234cal.calendar_from_n_days(4010)
-    z = gen.truth_latents(cal.n_days, "b10", gen.rng("N2-1000-b10", 1, 0, "truth"))
     blocks = gen.block_ids(cal.n_days, 10, gen.rng("N2-1000-b10", 1, 0, "truth"))
     crosses = 0
     for b in np.unique(blocks):

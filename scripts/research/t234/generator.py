@@ -34,7 +34,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from statistics import NormalDist
 
 import numpy as np
@@ -413,15 +413,15 @@ def _build_registry() -> dict[str, ScenarioSpec]:
                               appendable=m >= 6)
     # N1 日际相关（6）
     for t in (200, 400, 1000):
-        for ar, name in ((0.2, "ar2"), (0.5, "ar5")):
+        for name in ("ar2", "ar5"):
             regs[f"N1-{t}-{name}"] = _neg(f"N1-{t}-{name}", "N1", t_target=t,
                                           structure=name)
     # N2 跨月成簇（8；339 行固定几何）
     for t in (200, 400, 1000):
-        for b, name in ((3, "b3"), (10, "b10")):
+        for name in ("b3", "b10"):
             regs[f"N2-{t}-{name}"] = _neg(f"N2-{t}-{name}", "N2", t_target=t,
                                           structure=name)
-    for b, name in ((3, "b3"), (10, "b10")):
+    for name in ("b3", "b10"):
         regs[f"N2-339-{name}"] = _neg(f"N2-339-{name}", "N2", structure=name,
                                       fixed_geometry=True)
     # N3 近独立压力（3）

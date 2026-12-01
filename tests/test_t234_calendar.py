@@ -75,7 +75,6 @@ def test_fixed_geometry_trigger_marks_339_and_678_dates():
     flags = state["flags"]
     assert int(flags.sum()) == 339  # 67×5 + 4
     # 前 67 个月各标第 3/7/11/15/19 个交易日；末月只标前四个
-    pos = 0
     marks_by_month = []
     cur = None
     for i, d in enumerate(cal.dates):
