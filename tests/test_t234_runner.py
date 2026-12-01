@@ -480,6 +480,62 @@ def test_fill_missing_seals_failures(tmp_path, monkeypatch):
     assert len(failed_shards) == 1  # 该次尝试的失败索引封存在它自己的片里
 
 
+def test_fill_appends_without_overwriting_original(tmp_path, monkeypatch):
+    """第4项(a)（审核①四轮）：补算按原键**追加**为新补片——原片字节与其
+    指纹不变；合并结果包含原 47 条 + 补跑 2 条；首次失败资源仍在原片。"""
+    real = runner.run_scenario_rep
+    state = {"round": 0}
+
+    def flaky(sid, rep):
+        if state["round"] == 0 and rep in (0, 49):
+            raise RuntimeError("boom-first")
+        return real(sid, rep)
+
+    monkeypatch.setattr(runner, "run_scenario_rep", flaky)
+    runner.fill_missing(tmp_path, "S-3", stage=1, missing=list(range(50)))
+    shards = runner.list_shards(tmp_path, "S-3", 1)
+    original = shards[0]
+    assert "fill-" not in original.name
+    original_bytes = original.read_bytes()
+    orig = runner.load_shard(original)
+    assert sorted(orig["meta"]["failed_reps"]) == [0, 49]
+    assert len(orig["records"]) == 48
+    assert orig["meta"]["resources"]["0"]["status"] == "failed"  # 首次失败资源
+
+    # 补跑两个键（第二次尝试成功）
+    state["round"] = 1
+    runner.fill_missing(tmp_path, "S-3", stage=1, missing=[0, 49])
+    shards2 = runner.list_shards(tmp_path, "S-3", 1)
+    assert shards2[0].read_bytes() == original_bytes  # 原片字节不变
+    fills = [p for p in shards2 if "fill-" in p.name]
+    assert len(fills) == 1
+    merged = runner.merge_shards(shards2, expected_reps=list(range(50)))
+    assert sorted(merged) == list(range(50))  # 原 48 + 补 2，无重无漏
+
+
+def test_invalid_stop_seals_and_aborts_fill(tmp_path, monkeypatch):
+    """第4项(b)（审核①四轮）：INVALID（§5.4 封存类停止）不被通用 except
+    吞掉——run_rep_with_resources 上抛、fill_missing 封存已完成与资源后
+    立即停止（failed_reps 不含 INVALID rep）。"""
+    from t234 import matcher as t234match
+    real = runner.run_scenario_rep
+
+    def flaky(sid, rep):
+        if rep == 2:
+            raise runner.InvalidStop("INVALID：跨档对数 1 > 0")
+        return real(sid, rep)
+
+    monkeypatch.setattr(runner, "run_scenario_rep", flaky)
+    with pytest.raises(runner.InvalidStop):
+        runner.fill_missing(tmp_path, "S-3", stage=1, missing=[1, 2, 3])
+    shards = runner.list_shards(tmp_path, "S-3", 1)
+    assert shards  # 已完成的 rep 1 已封存（rep 2 触发 INVALID → rep 3 不再尝试）
+    shard = runner.load_shard(shards[0])
+    assert sorted(int(k) for k in shard["records"]) == [1]
+    assert shard["meta"]["failed_reps"] == []  # INVALID 不是失败 rep
+    assert shard["meta"]["resources"]["1"]["status"] == "ok"
+
+
 def test_manifest_f5_fields(tmp_path):
     """F5（评审）：manifest 补齐 §5.3 的每条件重复数与阶段、各分片与已完成
     rep 的哈希、§2.4 全部冻结常量。"""

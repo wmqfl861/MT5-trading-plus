@@ -53,6 +53,11 @@ class ProtocolMismatchError(RuntimeError):
     """协议、版本或代码哈希与既有分片不一致——另立运行身份，不得续算。"""
 
 
+class InvalidStop(RuntimeError):
+    """方案 §5.4 的封存类停止（如跨档配对 INVALID）——立即停止、封存已
+    完成的 rep 与资源后上抛，不得按"失败 rep"续跑（审核①四轮第 4 项）。"""
+
+
 # ---------------------------------------------------------------- 种子键与协议
 
 
@@ -189,7 +194,7 @@ def _run_a1_scenario(spec, cal, rep) -> dict:
         # §5.4 停止规则：跨档对数 > 0 即 INVALID、立即停止（评审 S6 接线；
         # enforce_band=True 下结构性为 0，出现即匹配器缺陷）
         if res.cross_band_pairs > 0:
-            raise RuntimeError(
+            raise InvalidStop(
                 f"INVALID：跨档对数 {res.cross_band_pairs} > 0（scenario="
                 f"{spec.scenario}, rep={rep}）——匹配器缺陷，按 §5.4 立即停止")
         retained = res.retained
@@ -344,9 +349,10 @@ FAILURE_CONVENTION = ("失败的 rep 永不写入分片的 records；失败集�
                       "（审核①三轮）")
 
 
-def write_shard(out_dir: Path, scenario_id: str, stage: int, rep_lo: int,
-                rep_hi: int, records: dict, resources: dict | None = None,
-                failed_reps: list | None = None) -> Path:
+def _build_shard_payload(scenario_id: str, stage: int, rep_lo: int,
+                         rep_hi: int, records: dict,
+                         resources: dict | None,
+                         failed_reps: list | None) -> dict:
     """写一个分片：meta（rep 键、协议、资源记录、失败索引、约定）+ records，
     封存规范字节的 SHA-256（审核①三轮：失败 rep 永不入 records，失败集合
     = expected_reps − completed，由 shard_inventory 验证）。"""
@@ -384,9 +390,23 @@ def write_shard(out_dir: Path, scenario_id: str, stage: int, rep_lo: int,
                         "protocol": default_protocol()},
                "records": {str(k): v for k, v in sorted(records.items())}}
     payload["sha256"] = hashlib.sha256(_canonical_bytes(payload)).hexdigest()
-    path = Path(out_dir) / _shard_name(scenario_id, stage, rep_lo, rep_hi)
+    return payload
+
+
+def _write_payload(path: Path, payload: dict) -> Path:
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return path
+
+
+def write_shard(out_dir: Path, scenario_id: str, stage: int, rep_lo: int,
+                rep_hi: int, records: dict, resources: dict | None = None,
+                failed_reps: list | None = None) -> Path:
+    """写一个分片（固定名；**仅供首次落盘**——补算走 `fill_missing` 的
+    fill 命名，不覆盖原片，审核①四轮第 4 项）。"""
+    payload = _build_shard_payload(scenario_id, stage, rep_lo, rep_hi,
+                                   records, resources, failed_reps)
+    return _write_payload(Path(out_dir) / _shard_name(scenario_id, stage,
+                                                      rep_lo, rep_hi), payload)
 
 
 def load_shard(path: Path) -> dict:
@@ -453,6 +473,12 @@ def run_rep_with_resources(scenario_id: str, rep: int) -> tuple[dict | None, dic
     t0 = time.perf_counter()
     try:
         out = run_scenario_rep(scenario_id, rep)
+    except InvalidStop:
+        # 第4项(b)（审核①四轮）：§5.4 封存类停止不从通用 except 吞掉——
+        # 清理 tracing 后向上抛，由 fill_missing 封存已完成并立即停止
+        _cur, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        raise
     except Exception as exc:  # noqa: BLE001 —— 失败照录（审核①三轮）
         wall = time.perf_counter() - t0
         _cur, peak = tracemalloc.get_traced_memory()
@@ -471,23 +497,46 @@ def run_rep_with_resources(scenario_id: str, rep: int) -> tuple[dict | None, dic
 
 def fill_missing(out_dir: Path, scenario_id: str, stage: int,
                  missing: list) -> dict:
-    """只补原键缺项：跑缺失的 rep 并写入一个新分片。失败的 rep 照录进
-    `failed_reps` 与失败资源（永不写入 records；审核①三轮），返回成功
-    records。"""
+    """只补原键缺项：跑缺失的 rep 并**追加**为新的补片（审核①四轮第 4 项
+    ——若目标名与既有分片撞名则改用 `…-fill-<起>-<止>-<序>.json`，原片与
+    它的指纹永不覆盖）。失败的 rep 照录进 `failed_reps` 与失败资源（永不
+    写入 records）；遇 `InvalidStop`（§5.4 封存类停止）封存已完成与资源后
+    **立即上抛**，返回成功 records。"""
     records: dict = {}
     failed: list = []
     resources: dict = {}
-    for rep in missing:
-        out, res = run_rep_with_resources(scenario_id, rep)
-        resources[str(rep)] = res
-        if out is None:
-            failed.append(rep)
-        else:
-            records[rep] = out
-    if records or failed:
-        lo, hi = min([*records, *failed]), max([*records, *failed]) + 1
-        write_shard(out_dir, scenario_id, stage, lo, hi, records,
-                    resources=resources, failed_reps=failed)
+
+    def seal() -> Path | None:
+        keys_all = [*records, *failed, *[int(k) for k in resources]]
+        if not keys_all:
+            return None
+        lo, hi = min(keys_all), max(keys_all) + 1
+        payload = _build_shard_payload(scenario_id, stage, lo, hi, records,
+                                       resources, failed)
+        target = Path(out_dir) / _shard_name(scenario_id, stage, lo, hi)
+        if target.exists():
+            seq = 1
+            while True:
+                target = Path(out_dir) / (
+                    f"shard-{scenario_id}-stage{stage}-fill-"
+                    f"{lo:05d}-{hi:05d}-{seq:03d}.json")
+                if not target.exists():
+                    break
+                seq += 1
+        return _write_payload(target, payload)
+
+    try:
+        for rep in missing:
+            out, res = run_rep_with_resources(scenario_id, rep)
+            resources[str(rep)] = res
+            if out is None:
+                failed.append(rep)
+            else:
+                records[rep] = out
+    except InvalidStop:
+        seal()  # 封存已完成的 rep 与资源
+        raise
+    seal()
     return records
 
 
