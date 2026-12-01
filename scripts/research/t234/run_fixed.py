@@ -501,20 +501,24 @@ def run_evidence(run_id: str, signature: str) -> dict:
     d = root / f"{commit}-{rid}"
     d.mkdir(parents=True, exist_ok=True)
     _seed_stage(d, "S-6", 1, runner.rep_range("S-6", 1)[:50],
-                _forge_neg_env)  # 部分 S-6 首段（待补）
+                _forge_neg_env)  # 部分 S-6 首段（重启后想补的目标）
     runner.fill_missing(d, "P1", stage=1, missing=list(range(3)))
     _write_stop(d, "P1", 1, 3)  # 另一条件的停止凭据
-    run_batch(1, rid, signature, only=["P1"])  # 首轮：登记含停止片
+    # 原检查点（登记全部片，含停止片）——中断前的落盘状态
+    man = runner.build_manifest(d, commit=commit, run_id=rid,
+                                signature_sha256=signature)
+    runner.write_manifest(d, man)
     before = sorted(p.name for p in d.glob("shard-*.json"))
     blocked = None
     try:
-        run_batch(1, rid, signature, only=["S-6"])  # 重启：应阻断
+        # 重启：正式 run_batch 想补 S-6 首段——必须在首个新 rep 之前阻断
+        run_batch(1, rid, signature, only=["S-6"])
     except RuntimeError as exc:
         blocked = str(exc)
     assert blocked is not None, "重启未被停止凭据阻断"
     after = sorted(p.name for p in d.glob("shard-*.json"))
     assert before == after, "阻断前不得写新片"
-    out["e2"] = {"blocked": True, "reason_head": blocked[:80],
+    out["e2"] = {"blocked": True, "reason_head": blocked[:120],
                  "no_new_shards": before == after}
 
     # ---- ③ D2 十六键 + 完整 200 键正端 + 200 键 A-2 ----
