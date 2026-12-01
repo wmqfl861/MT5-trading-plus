@@ -58,6 +58,8 @@ from mt5data.sessions import load_session_policy
 from mt5quant.backtest.report import data_sha256
 from mt5quant.research.iterate import round1 as proto
 from mt5quant.research.iterate.data import is_synthetic, load_dev_view, qualified_start
+from mt5quant.research.iterate.devview import gaps_list_sha256
+from mt5quant.research.iterate.devview_freeze import FreezeError, verify_freeze
 from mt5quant.research.iterate.official import code_fingerprint
 from mt5quant.research.iterate.evaluator import (
     COST_BASIS,
@@ -306,14 +308,20 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
                probes: int = proto.G0_PROBES, rehearse_all: bool = False,
                card_map: dict | None = None, mode: str = "real",
                allow_official_in_rehearsal: bool = False,
-               continues_families=None) -> dict:
+               continues_families=None, frozen_view: str | None = None) -> dict:
     """跑首轮协议。ledger 是 TrialGate（影子或正式适配层），已由调用方打开。
     continues_families：组合候选延续的谱系声明（与候选登记同一声明；真实入口
-    在冻结规格检查同一处核它，并把双谱系传进正式 N 的起点）。"""
+    在冻结规格检查同一处核它，并把双谱系传进正式 N 的起点）。
+    frozen_view：freeze.json 路径（T241 / 评审员点 3）——真实入口必须带；在读行情、占位之前核对
+    视图内容 sha256、规范化缺口清单 sha256、逐折表（与日历）工件 sha256，不符即拒绝。"""
     t_start = time.perf_counter()
-    if mode == "real":                     # T240 项 3：在读行情、占位之前核冻结规格
+    if mode == "real":
+        # T240 项 3：在读行情、占位之前核冻结规格；T241-b A-5：真实入口强制带冻结件
         check_frozen_spec(symbol, timeframe, volume_lots, initial_capital)
         fams = check_frozen_lineage(continues_families)   # T242/裁决点 5：空声明或漏一族在这里拒绝
+        if not frozen_view:
+            raise ProtocolError("真实入口必须带 --frozen-view（冻结件位于 --data-root 内）"
+                                "——拒绝运行")
     else:
         # 彩排/沙盒：不核冻结值（可用别的谱系做沙盒），但声明原样进 N 起点
         from mt5quant.research.cards import normalize_continues_families
@@ -323,6 +331,20 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
     if ledger.budget() != proto.TRIAL_BUDGET:
         raise ProtocolError(
             f"台账预算 {ledger.budget()} ≠ 首轮预注册的 {proto.TRIAL_BUDGET}——拒绝运行")
+    frozen = None                       # T241：冻结核对在读任何行情、任何占位之前
+    if frozen_view:
+        try:
+            # T241-b A-5：核到**实际要读的视图**（--data-root）——冻结件必须就在该目录内，
+            # 且核该目录的 parquet 字节 SHA 与 meta 缺口端点 SHA，防"验 A 目录、运行 B 目录"
+            frozen = verify_freeze(frozen_view, view_dir=data_root)
+        except FreezeError as e:
+            raise ProtocolError(f"frozen-view 冻结核对失败：{e}") from e
+        if (symbol, timeframe.upper()) != (frozen["symbol"], frozen["timeframe"]):
+            raise ProtocolError(f"frozen-view 冻结的是 {frozen['symbol']}/{frozen['timeframe']}，"
+                                f"请求却是 {symbol}/{timeframe}——拒绝")
+        log(f"[frozen-view] 冻结核对通过：视图 {frozen['view']['content_sha256'][:16]}…、"
+            f"缺口清单 {frozen['gaps']['sha256'][:16]}…（{frozen['gaps']['count']} 段）、"
+            f"逐折表 {frozen['folds']['sha256'][:16]}…（冻结于 {frozen['freeze_utc']}）")
     is_official = getattr(ledger, "ledger_kind", "shadow-jsonl") == OFFICIAL_KIND
     cards = validate_card_map(card_map) if is_official else (card_map or {})
     cfg, gates_hash = load_gates()                    # 只读；冻结指纹由 load_gates 核对
@@ -339,10 +361,16 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
     data_sha = data_sha256(bars)
     times = pd.to_datetime(bars["time"])
     known_gaps = load_known_gaps(data_root, symbol, timeframe, times)
+    gaps_sha = gaps_list_sha256(known_gaps)     # T241：规范化缺口清单 sha（进试次身份）
+    if frozen is not None and frozen["gaps"]["sha256"] != gaps_sha:
+        raise ProtocolError(
+            f"frozen-view：本库 meta 的 known_gaps 与冻结清单不符（冻结 "
+            f"{frozen['gaps']['sha256'][:16]}… ≠ 现算 {gaps_sha[:16]}…）——拒绝运行")
     n_folds_expected = len(proto.plan_monthly_windows(times))
     log(f"[{mode}] 开发视图：{len(bars)} 根 [{times.iloc[0]} → {times.iloc[-1]}]（H1 资格起点 "
         f"{q_start.date()}，剔除 {q_info['excluded_years']}）；上界 {view.holdout_start}；"
-        f"折数 {n_folds_expected}；已知数据缺口 {len(known_gaps)} 处；留出段/锁箱段未读")
+        f"折数 {n_folds_expected}；已知数据缺口 {len(known_gaps)} 处（清单 sha {gaps_sha[:16]}…）；"
+        f"留出段/锁箱段未读")
 
     # 2) 点差输入（R3）与成本装配（先去薄桶，RS5 / 裁决五）
     spread_path = os.path.join(data_root, "costs", "spread_model.json")
@@ -444,7 +472,7 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
 
     def run_slot(slot) -> None:
         ident = proto.trial_identity(slot, strategy_sha=strategy_sha, data_sha256=data_sha,
-                                     cost_version=cost_ver)
+                                     cost_version=cost_ver, gaps_sha256=gaps_sha)
         prior = ledger.reservation(ident["trial_key"])          # 这次命令之前台账里的状态
         stage = None if prior is None else str(prior["stage"])
         if stage == "voided":                                   # 未达主检验的取消：名额已释放，当作新试次
@@ -615,7 +643,8 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
         "data": {**view.describe(), "rows_used": int(len(bars)), "data_sha256": data_sha,
                  "qualification": q_info,
                  "known_gaps": [[a.isoformat(), b.isoformat()] for a, b in known_gaps],
-                 "known_gaps_count": len(known_gaps)},
+                 "known_gaps_count": len(known_gaps), "known_gaps_sha256": gaps_sha,
+                 "frozen_view": bool(frozen)},
         "spread_input": spread_info, "spread_table": spread_table, "instrument": instrument,
         "volume_lots": volume_lots, "initial_capital": initial_capital,
         "windows": {"train_months": proto.TRAIN_MONTHS, "test_months": proto.TEST_MONTHS,
@@ -711,6 +740,7 @@ def _slot_payload(slot, ident, out, data_sha, cost_ver, strategy_sha, gates_hash
             "trial_key": ident["trial_key"], "g0": out["g0"],
             "oos": out["oos"], "oos_g3": out["oos_g3"], "n_folds": out["n_folds"],
             "pressure": out["pressure"], "folds": out["folds"],
+            "g3_reconciliation_not_applicable": bool(out.get("g3_reconciliation_not_applicable")),
             "segments_total": out["segments_total"],
             "state_profile": out.get("state_profile"), "pure_long": out["pure_long"],
             "prior_exposure": PRIOR_EXPOSURE_NOTE, "all_dev_numbers_are_exploratory": True,

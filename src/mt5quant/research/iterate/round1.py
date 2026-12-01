@@ -154,8 +154,10 @@ def slot_exits(slot: Slot) -> list:
 
 
 def trial_identity(slot: Slot, *, strategy_sha: str, data_sha256: str,
-                   cost_version: str) -> dict:
-    """试次身份（裁决三 D：计入数据、成本、代码和选法指纹）。trial_key 是其哈希。"""
+                   cost_version: str, gaps_sha256: str) -> dict:
+    """试次身份（裁决三 D：计入数据、成本、代码和选法指纹；T241 / 评审员点 3：规范化
+    缺口清单的 sha256 一同进身份——同一批 bar 换缺口清单，trial_key 必须变，与 bar 指纹
+    一同冻结、运行前核对）。trial_key 是其哈希。"""
     from mt5quant.research.iterate.ledger import full_hash
     identity = {"protocol": PROTOCOL_VERSION, "slot": slot.slot_id,
                 "params": slot.params, "strategy": getattr(slot.strategy_cls, "__name__", None),
@@ -163,7 +165,8 @@ def trial_identity(slot: Slot, *, strategy_sha: str, data_sha256: str,
                 "cost": cost_version, "selection": "fixed-order-v1",
                 "windows": [TRAIN_MONTHS, TEST_MONTHS, TEST_MONTHS],
                 "exits": slot_exits(slot),
-                "volume_lots": VOLUME_LOTS, "initial_capital": INITIAL_CAPITAL}
+                "volume_lots": VOLUME_LOTS, "initial_capital": INITIAL_CAPITAL,
+                "gaps_sha256": gaps_sha256}
     return {"identity": identity, "trial_key": full_hash(identity)}
 
 
@@ -320,6 +323,8 @@ def evaluate_slot(slot: Slot, bars: pd.DataFrame, spec, costs, spread_model, sym
                "post_gap_segments": int(sum(1 for s in f["segments"] if s["post_gap"])),
                "gaps_in_window": [[pd.Timestamp(g[0]).isoformat(), pd.Timestamp(g[1]).isoformat()]
                                   for g in gaps_here],
+               # T241 / 评审员点 3：凡实际被缺口分段的折，标明正式 G3 逐位对账不适用
+               "g3_reconciliation_not_applicable": bool(any(s["post_gap"] for s in f["segments"])),
                **({"model": f["model"]} if f["model"] is not None else {})}
         if slot.slot_id == "buy_hold" and row["trades"] == 0 and row["trades_open_in_test"]:
             row["trade_count_note"] = ("买入持有在预热段入场、持有到折末：按'测试窗内入场'计 0 笔，"
@@ -339,6 +344,9 @@ def evaluate_slot(slot: Slot, bars: pd.DataFrame, spec, costs, spread_model, sym
                for name in VARIANTS},
            "windows": window_table(windows),
            "folds": fold_rows,
+           # T241 / 评审员点 3：任一折实际被缺口分段 → 本试次的正式 G3 逐位对账不适用
+           "g3_reconciliation_not_applicable": bool(any(f["g3_reconciliation_not_applicable"]
+                                                        for f in fold_rows)),
            "segments_total": int(sum(len(f["segments"]) for f in folds)),
            # 纯多头 = 实际有成交且全部为多头（裁决六 A8：零成交不能标成 pure_long）
            "pure_long": bool(len(trades) > 0 and (trades["side"] == "long").all()),
