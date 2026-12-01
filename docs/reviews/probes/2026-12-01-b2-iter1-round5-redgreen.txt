@@ -46,3 +46,29 @@ FAILED tests/test_iterate_round1.py::test_s1_g0_coverage_marks_shortfall_and_che
 - 命令：python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider -k "not end_to_end and not reconciles and not in_fold_known_gap and not equals_formal" → 50 passed；-k "end_to_end or reconciles or in_fold_known_gap or equals_formal" → 5 passed
 - 说明：全文件一次跑约 12 分钟、超过单次前台 600 秒上限，按两个互斥的 -k 组串行跑完（同一次一个进程的约束）；运行时工作树与最终提交内容一致（含实现与测试）。
 
+## T240 项 2（父提交 47a09ae 红）：窗尾整月无 bar 的月进不了缺月表（旧实现从实际首末 bar 枚举）
+- 时刻（UTC）：2026-12-01T14:34:38+00:00；HEAD 47a09ae；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_features.py -q -p no:cacheprovider --tb=short -k "enumerates_window_tail"
+- 退出码：1
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+__________ test_hist_mean_missing_table_enumerates_window_tail_month __________
+tests\test_iterate_features.py:711: in test_hist_mean_missing_table_enumerates_window_tail_month
+    assert len(table) == 24 and pd.Timestamp("2022-12-01") in table.index
+E   assert (23 == 24)
+E    +  where 23 = len(            first_bar  bars   ret incomplete_reason  complete\nmonth                                                   ...-10-01        630    30  0.01               NaN      True\n2022-11-01        660    35  0.01               NaN      True)
+=========================== short test summary info ===========================
+FAILED tests/test_iterate_features.py::test_hist_mean_missing_table_enumerates_window_tail_month
+1 failed, 59 deselected in 2.57s
+```
+## T240 项 2（分支绿）：月表按 [start_month, end_month) 枚举后，窗尾整月无 bar 的月进表（no_bars）、有效+缺失=24
+- 时刻（UTC）：2026-12-01T14:36:23+00:00；HEAD 47a09ae；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_features.py -q -p no:cacheprovider --tb=short -k "enumerates_window_tail"
+- 退出码：0
+
+```
+.                                                                        [100%]
+1 passed, 59 deselected in 2.03s
+```

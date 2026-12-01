@@ -548,8 +548,9 @@ def test_hist_mean_baseline_definition_monthly_mean_and_direction(long_bars, mon
     table = strategies.monthly_returns(bars.iloc[:cut])
     complete = table[table["complete"]]
     assert model["n_months"] == len(complete) == 22 and model["months_with_bars"] == 23
-    assert model["missing_months"] == [{"month": "2014-01-01T00:00:00", "bars": int(table.iloc[0]["bars"]),
-                                         "reason": "no_anchor"}]
+    # T240 项 2：按 [start_month, end_month) 枚举——窗前整月无 bar 的月也进缺月表（no_bars）
+    assert model["n_months"] + len(model["missing_months"]) == model["calendar_months"] == 24
+    assert [(m["reason"], m["bars"]) for m in model["missing_months"]] == [("no_bars", 0), ("no_anchor", 480)]
     assert model["mean_monthly_return"] == pytest.approx(float(np.sum(complete["ret"]) / len(complete)))
     assert model["direction"] == int(np.sign(model["mean_monthly_return"]))
     # 改掉训练窗之后的行情：拟合结果不变（只用 time < train_end 的 bar）
@@ -655,8 +656,10 @@ def test_hist_mean_reports_missing_months_per_fold(long_bars):
     base = strategies.HistMeanBaseline()
     cut = 12000
     model = base.fit({"XAUUSD": bars.iloc[:cut]}, {"XAUUSD": None}, {}, train_end=bars["time"].iloc[cut], purge_bars=0)
-    assert model["n_months"] == 22 and model["months_with_bars"] == 23 and model["calendar_months"] == 24
-    assert len(model["missing_months"]) == 1 and model["missing_months"][0]["reason"] == "no_anchor"   # 切片首月没有月初锚
+    assert model["calendar_months"] == 24 and model["months_with_bars"] == 23 and model["n_months"] == 22
+    # T240 项 2：有效月数 + 逐月缺失原因条数 = 24（窗前整月无 bar 的 2013-12 也进表）
+    assert model["n_months"] + len(model["missing_months"]) == 24
+    assert [m["reason"] for m in model["missing_months"]] == ["no_bars", "no_anchor"]   # 2013-12 无 bar；2014-01 无锚
     # 窗前多带 6 个月（每月只有 5 根，若混进中位数会把门槛拉到 30、让 35 根的月冒充完整）：都在
     # 训练窗之外 → 不进窗口、不进缺月清单、不进中位数
     counts = [5] * 6 + [100 if i % 2 == 0 else 60 for i in range(24)]
@@ -681,3 +684,44 @@ def test_hist_mean_baseline_goes_flat_when_months_are_insufficient_or_mean_is_ze
     zero = base.fit({"XAUUSD": flat_bars.iloc[:12000]}, {"XAUUSD": None}, {},
                     train_end=flat_bars["time"].iloc[12000], purge_bars=0)
     assert zero["direction"] == 0 and zero["mean_monthly_return"] == 0.0 and zero["reason"] == "ok"
+
+
+# ---------------------------------------------------------------- T240 项 2：缺月表按 [start_month, end_month) 枚举
+
+def test_hist_mean_missing_table_enumerates_window_tail_month():
+    """T240 项 2：训练窗末尾整月无 bar 时该月仍要出现在月表里（reason=no_bars）——
+    有效月数 + 逐月缺失原因条数 = 24。旧实现从实际首末 bar 枚举，窗尾整月无 bar 的月进不了表。"""
+    import numpy as np
+    # 2021-01-01 → 2022-12-01 为 24 个日历月窗口；bar 只到 2022-11-30（窗尾 2022-12 整月无 bar），
+    # cutoff = 2023-01-01（train_end 所在月 = 2023-01，窗口 = [2021-01, 2023-01)）
+    times, close = [], []
+    price = 100.0
+    for i in range(24):
+        m = pd.Timestamp("2021-01-01") + pd.DateOffset(months=i)
+        if i == 23:
+            continue                                   # 窗尾月（2022-12）整月无 bar
+        span = (m + pd.DateOffset(months=1) - m) / 30
+        times += list(m + span * (np.arange(30) + 0.5))
+        close += [price * 1.01 ** i] * 30
+    times += list(pd.date_range(pd.Timestamp("2022-11-15"), periods=5, freq="D"))
+    close += [100.0 * 1.01 ** 22] * 5
+    frame = pd.DataFrame({"time": pd.to_datetime(sorted(times)), "close": np.asarray(sorted(close))})
+
+    from mt5quant.research.iterate.strategies import HIST_MEAN_TRAIN_MONTHS, monthly_returns
+    start = pd.Timestamp("2021-01-01")
+    end = start + pd.DateOffset(months=HIST_MEAN_TRAIN_MONTHS)
+    table = monthly_returns(frame, window=(start, end)).set_index("month")
+    assert len(table) == 24 and pd.Timestamp("2022-12-01") in table.index
+    assert table.loc[pd.Timestamp("2022-12-01"), "incomplete_reason"] == "no_bars"
+    n_complete = int(table["complete"].sum())
+    n_missing = int(table["incomplete_reason"].notna().sum())
+    assert n_complete + n_missing == 24
+    # fit：n_months + len(missing_months) == months_in_window == 24（窗尾整月缺失可对满 24 项）
+    base = strategies.HistMeanBaseline()
+    model = base.fit({"XAUUSD": frame}, {"XAUUSD": None}, {},
+                     train_end=pd.Timestamp("2023-01-01"), purge_bars=0)
+    assert model["calendar_months"] == 24
+    assert model["n_months"] + len(model["missing_months"]) == 24
+    assert any(m["reason"] == "no_bars" and m["month"].startswith("2022-12")
+               for m in model["missing_months"])
+

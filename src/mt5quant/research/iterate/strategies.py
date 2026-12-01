@@ -202,6 +202,11 @@ def monthly_returns(bars: pd.DataFrame, *, thin_share: float = HIST_MEAN_THIN_SH
         return pd.DataFrame(columns=cols)
     first = times.iloc[0].to_period("M").start_time
     last = times.iloc[-1]
+    if window is not None:
+        # 按预期的 [start_month, end_month) 枚举（T240 项 2）：训练窗末尾整月无 bar 的月也要
+        # 进表（reason=no_bars），不能从实际首末 bar 枚举而漏掉
+        first = pd.Timestamp(window[0])
+        last = pd.Timestamp(window[1]) - pd.offsets.MonthBegin(1)
     months = pd.date_range(first, last, freq="MS")          # 每个日历月的 1 日 00:00
     bounds = np.searchsorted(t, months.to_numpy(), side="left")   # 各月首根 bar 的下标
     rows = []
@@ -226,7 +231,7 @@ def monthly_returns(bars: pd.DataFrame, *, thin_share: float = HIST_MEAN_THIN_SH
                 r = float(close[a1] / close[a0] - 1.0)
         rows.append((m, b, bars_in, r, reason))
     table = pd.DataFrame(rows, columns=cols[:-1])
-    if window is not None:                                         # 只保留训练窗内的月
+    if window is not None:                                         # 只保留训练窗内的月（枚举已按窗对齐）
         start, stop = pd.Timestamp(window[0]).to_datetime64(), pd.Timestamp(window[1]).to_datetime64()
         table = table[(table["month"].to_numpy() >= start) & (table["month"].to_numpy() < stop)]
         table = table.reset_index(drop=True)
