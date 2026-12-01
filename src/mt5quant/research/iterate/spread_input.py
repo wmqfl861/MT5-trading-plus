@@ -201,6 +201,36 @@ def hour_table(model: SpreadModel, symbol: str, *, stat: str = "p90",
     return table
 
 
+def spread_summary(raw_model: SpreadModel, info: dict, symbol: str, *,
+                   min_days_per_hour: int = MIN_DAYS_PER_HOUR) -> dict:
+    """A1 审整份模型用的摘要（裁决六 B6）：纽约 24 小时逐小时的原始覆盖天数、原缺桶（没有任何
+    统计）、被剔除的薄桶（有统计但覆盖不足）、最终可开小时、回退 p90（有效小时里 p90 的最大值，
+    缺桶与薄桶平仓都用它）、三个指纹（模型负载 / 模型 + 水位 / 整份文件）与阈值。"""
+    rows = {}
+    thin = set(info.get("thin_hours_ny") or thin_hours(raw_model, symbol, min_days_per_hour=min_days_per_hour))
+    missing = set(info.get("missing_hours_ny") or raw_model.missing_hours(symbol, min_days_per_hour=min_days_per_hour))
+    for h in range(24):
+        try:
+            st = raw_model.stat(h, symbol=symbol)
+            rows[str(h)] = {"n_days": int(st.n_days), "n": int(st.n), "p90": st.p90,
+                            "thin": h in thin, "tradable": h not in missing}
+        except ValueError:
+            rows[str(h)] = {"n_days": None, "n": None, "p90": None, "thin": False, "tradable": False}
+    valid = [r["p90"] for r in rows.values() if r["tradable"]]
+    return {"hours_ny": rows,
+            "min_days_per_hour": int(min_days_per_hour),
+            "raw_missing_hours": sorted(h for h in range(24) if rows[str(h)]["n_days"] is None),
+            "thin_hours_removed": sorted(thin),
+            "tradable_hours": sorted(h for h in range(24) if rows[str(h)]["tradable"]),
+            "fallback_p90": max(valid) if valid else None,
+            "n_tradable_hours": len(valid),
+            "spread_model_sha256": info.get("spread_model_sha256"),
+            "spread_input_sha256": info.get("spread_input_sha256"),
+            "spread_file_sha256": info.get("spread_file_sha256"),
+            "tick_first_utc": info.get("tick_first_utc"), "tick_last_utc": info.get("tick_last_utc"),
+            "tick_rows": info.get("tick_rows"), "watermark_check": info.get("watermark_check")}
+
+
 def describe_model(model: SpreadModel, symbol: str, *,
                    min_days_per_hour: int = MIN_DAYS_PER_HOUR) -> dict:
     """报告用：每小时覆盖天数与三个统计量（薄桶标 thin=True）。"""

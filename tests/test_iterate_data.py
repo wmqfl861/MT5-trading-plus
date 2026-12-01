@@ -94,9 +94,8 @@ def test_fixture_spans_all_three_segments():
 
 
 def claim_in(led, root, **override):
-    args = {"content_sha256": series_identity(root, "XAUUSD", "H1")["export_sha256"],
-            "purpose": "two-year review", **CUSTODY, **override}
-    return led.claim_holdout(args.pop("identity", holdout_identity("XAUUSD", "H1")), **args)
+    """领取：固定身份与内容指纹由库自己算（评审 TS5），调用方只给保管方与冻结引用。"""
+    return led.claim_holdout(root, "XAUUSD", "H1", purpose="two-year review", **CUSTODY, **override)
 
 
 # ---------------------------------------------------------------- 开发视图
@@ -156,7 +155,7 @@ def test_no_public_loader_takes_an_explicit_bound():
 def test_holdout_requires_a_ledger_and_a_claim(tmp_path):
     root = write_store(tmp_path)
     led = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"), round_id="R-T", max_trials=8)
-    claim = claim_in(led, root, identity="0" * 64)              # 身份不是这段，只为有一个凭证
+    claim = claim_in(led, root)
     for ledger, claim_arg in ((None, None), (None, claim), (led, None),
                               (led, "a-string-is-not-a-claim"), (led, object()),
                               (object(), claim)):                   # 没有 claim_record 的哑台账
@@ -170,11 +169,14 @@ def test_holdout_requires_a_ledger_and_a_claim(tmp_path):
 def test_claim_fields_are_bound_to_the_ledger_record(tmp_path):
     root = write_store(tmp_path)
     led = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"), round_id="R-T", max_trials=8)
-    for bad in ({"content_sha256": ""}, {"frozen_ref": ""}, {"custodian": ""}):
-        args = {"content_sha256": "c" * 64, "purpose": "p", **CUSTODY, **bad}
+    for bad in ({"frozen_ref": ""}, {"custodian": ""}):
         with pytest.raises(ValueError):
-            led.claim_holdout(holdout_identity("XAUUSD", "H1"), **args)
+            led.claim_holdout(root, "XAUUSD", "H1", purpose="p", **{**CUSTODY, **bad})
+    assert led.claims() == []                                  # 拒绝不留任何凭证
     claim = claim_in(led, root)
+    binding = data.claim_binding(root, "XAUUSD", "H1")         # 身份与内容指纹都是库算的
+    assert claim.identity == binding["identity"] == holdout_identity("XAUUSD", "H1")
+    assert claim.content_sha256 == binding["content_sha256"] == series_identity(root, "XAUUSD", "H1")["export_sha256"]
     assert isinstance(claim, HoldoutClaim) and claim.status == "claimed"
     assert claim.ledger == "shadow-jsonl" and claim.ledger_uid == led.ledger_uid
     # 凭证对象被改动（任一字段）→ 与台账记录不符 → 拒绝
@@ -203,19 +205,27 @@ def test_claim_from_another_ledger_is_refused(tmp_path):
 
 
 def test_content_binding_must_match_the_store_now(tmp_path):
+    """领过之后库的内容变了（重新导出）→ 凭证读不到新内容；拒绝发生在释放之前。"""
     root = write_store(tmp_path)
     led = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"), round_id="R-T", max_trials=8)
-    claim = claim_in(led, root, content_sha256="a" * 64)          # 绑定的是别的内容
+    claim = claim_in(led, root)
+    write_store(tmp_path / "b", make_bars(seed=3))
     with pytest.raises(HoldoutAccessError, match="内容指纹"):
-        load_holdout(root, "XAUUSD", "H1", ledger=led, claim=claim)
+        load_holdout(str(tmp_path / "b"), "XAUUSD", "H1", ledger=led, claim=claim)
     assert led.claim_status(claim.claim_id) == "claimed"         # 拒绝发生在释放之前
-    # 库没有内容指纹 → 拒绝
+
+
+def test_store_without_content_fingerprint_cannot_be_claimed(tmp_path):
+    """评审 TS5：库没有内容指纹 → 领取就被拒绝，且台账里不留凭证（不会把这段留出段白白烧掉）。"""
     bare = write_store(tmp_path / "bare", content="")
-    led2 = ShadowTrialLedger(str(tmp_path / "bare.jsonl"), round_id="R-T", max_trials=8)
-    claim2 = led2.claim_holdout(holdout_identity("XAUUSD", "H1"), content_sha256="e" * 64,
-                                purpose="p", **CUSTODY)
+    led = ShadowTrialLedger(str(tmp_path / "bare.jsonl"), round_id="R-T", max_trials=8)
     with pytest.raises(HoldoutAccessError, match="内容指纹"):
-        load_holdout(bare, "XAUUSD", "H1", ledger=led2, claim=claim2)
+        led.claim_holdout(bare, "XAUUSD", "H1", purpose="p", **CUSTODY)
+    assert led.claims() == [] and len(led.rows()) == 1           # 只有 header
+    # 库里没有这个序列 → 同样拒绝、不留凭证
+    with pytest.raises(FileNotFoundError):
+        led.claim_holdout(bare, "XAUUSD", "M15", purpose="p", **CUSTODY)
+    assert led.claims() == []
 
 
 def test_identity_is_fixed_and_independent_of_file_bytes(tmp_path):
@@ -313,21 +323,10 @@ def test_read_failure_after_release_still_counts(tmp_path):
         claim_in(led, root)
 
 
-def test_claim_for_other_data_is_refused(tmp_path):
-    root_a = write_store(tmp_path / "a")
-    root_b = write_store(tmp_path / "b", make_bars(seed=2))
-    led = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"), round_id="R-T", max_trials=8)
-    claim = led.claim_holdout("f" * 64, content_sha256=series_identity(root_a, "XAUUSD", "H1")["export_sha256"],
-                              purpose="p", **CUSTODY)
-    with pytest.raises(HoldoutAccessError, match="固定身份"):
-        load_holdout(root_a, "XAUUSD", "H1", ledger=led, claim=claim)   # 身份不是这段留出段
-    assert led.claim_status(claim.claim_id) == "claimed"
-
-
 def test_claim_release_requires_claimed_and_finish_requires_released(tmp_path):
+    root = write_store(tmp_path / "s")
     led = ShadowTrialLedger(str(tmp_path / "s.jsonl"), round_id="R-T", max_trials=8)
-    claim = led.claim_holdout(holdout_identity("XAUUSD", "H1"), content_sha256="c" * 64,
-                              purpose="p", **CUSTODY)
+    claim = led.claim_holdout(root, "XAUUSD", "H1", purpose="p", **CUSTODY)
     with pytest.raises(HoldoutAccessError):
         led.finish_holdout(claim.claim_id, "revealed")        # 还没发放
     led.release_holdout(claim.claim_id)

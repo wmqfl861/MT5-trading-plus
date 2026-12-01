@@ -50,10 +50,19 @@ def annualized_sharpe(ret, bpy: float) -> float | None:
 
 
 def daily_returns(frame: pd.DataFrame) -> pd.Series:
-    """逐 bar 收益按日历日求和（固定手数、非复利 → 日收益可加）。"""
+    """逐 bar 收益按日历日**求和**（B2 口径：固定手数、非复利，权益变动 ÷ 初始资金可加——
+    在这套口径下日求和就是精确的日收益，不是复合收益）。"""
     t = pd.to_datetime(pd.Series(frame["time"].to_numpy()))
     return pd.Series(np.asarray(frame["ret"], dtype="float64"), index=t.dt.normalize()
                      ).groupby(level=0).sum()
+
+
+def daily_returns_compounded(frame: pd.DataFrame) -> pd.Series:
+    """逐 bar 收益按日历日**复合**（G3 口径：权益百分比变化的日收益 = Π(1+r) − 1；
+    裁决六 B8——G3 口径的比较栏用日复合，不按日求和近似）。"""
+    t = pd.to_datetime(pd.Series(frame["time"].to_numpy()))
+    r = pd.Series(1.0 + np.asarray(frame["ret"], dtype="float64"), index=t.dt.normalize())
+    return r.groupby(level=0).prod() - 1.0
 
 
 def daily_sharpe(daily: pd.Series) -> float | None:
@@ -66,9 +75,11 @@ def daily_sharpe(daily: pd.Series) -> float | None:
     return float(arr.mean()) / std * math.sqrt(TRADING_DAYS)
 
 
-def sharpe_difference(frame_a: pd.DataFrame, frame_b: pd.DataFrame) -> dict:
-    """A 相对 B 的日净夏普差（同一日历：只取两边都有的日子的并集，缺的日子按 0）。"""
-    da, db = daily_returns(frame_a), daily_returns(frame_b)
+def sharpe_difference(frame_a: pd.DataFrame, frame_b: pd.DataFrame, *,
+                      daily=daily_returns) -> dict:
+    """A 相对 B 的日净夏普差（同一日历：只取两边都有的日子的并集，缺的日子按 0）。
+    daily 缺省是 B2 口径的日求和；G3 口径的比较栏传 daily_returns_compounded。"""
+    da, db = daily(frame_a), daily(frame_b)
     days = da.index.union(db.index)
     da = da.reindex(days, fill_value=0.0)
     db = db.reindex(days, fill_value=0.0)
@@ -142,12 +153,14 @@ def performance(frame: pd.DataFrame, *, trades: pd.DataFrame | None = None) -> d
     return out
 
 
-def cost_components(trades: pd.DataFrame) -> dict:
-    """成交记录里四个成本分项的合计（账户货币；没有成交 → 全 0）。列缺失按 0 计。"""
+def cost_components(trades: pd.DataFrame, *, prefix: str = "") -> dict:
+    """成交记录里四个成本分项的合计（账户货币；没有成交 → 全 0）。列缺失按 0 计。
+    prefix 用于区分"测试窗内入场的成交"（缺省）与"测试窗内仍持仓的成交"（open_，含
+    预热段入场、窗内结算的佣金 / 隔夜费 / 空头出场点差——评审 TS1）。"""
     def _sum(col: str) -> float:
         return float(trades[col].to_numpy(dtype="float64").sum()) if col in trades else 0.0
-    return {"commission_total": _sum("commission"), "swap_total": _sum("swap"),
-            "slippage_total": _sum("slippage_cost"), "spread_total": _sum("spread_cost")}
+    return {prefix + "commission_total": _sum("commission"), prefix + "swap_total": _sum("swap"),
+            prefix + "slippage_total": _sum("slippage_cost"), prefix + "spread_total": _sum("spread_cost")}
 
 
 def g3_summary(ret_g3, bpy: float | None) -> dict:

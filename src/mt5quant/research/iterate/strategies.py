@@ -7,10 +7,20 @@
 
 统一规则（不搜仓位和出场参数）：0.01 手；入场时按信号 bar 的 ATR14 设
 SL 2×ATR、TP 3×ATR（引擎层 ExitRules）。信号在 t 收盘产生，最早 t+1 开盘成交。
+买入持有是例外：恒多、无 SL/TP（它的试次身份按实际出场规则填，不套 2/3 ATR）。
 
 - ``DonchianTrend``   趋势族：唐奇安 20/4 名义日（入场 480 根、出场 96 根；通道
-                      右移一根；信号层 720 根时间止损，与 strategies.library 的
-                      B1 同式）。
+                      右移一根；信号层 720 根时间止损），**有限窗定义**
+                      （library.donchian_window，裁决六 B1：保留唐奇安 20/4 族，改成有
+                      可证明上界的规格，重新预注册）。事前定义：持有多头 ⟺ 最近 720 根里
+                      出现过向上突破印，且它之后没有多头出场印（跌破前 96 根最低价，或向下
+                      突破——向下突破同时是多头出场印）；空头对称。计时起点 = 最近一根突破印
+                      （持有期间新的突破印重新锚定）；出场印出现即复位；超时（最近一根突破印
+                      距现在 ≥ 720）也复位；再入只认新的突破印。可证明的回看界 = 720 + 480 =
+                      1200 根（声明 1224，多 24 根余量）。单族、两个路由阈值、无路由对照共用
+                      这一个函数。与 B1 状态机的差别只有一处：状态机从**首次**突破起算 720 根、
+                      持有期间再突破不重算——那种起算方式带路径相位，截窗重算与全历史可以在
+                      任意远处不一致（第三轮评审在强趋势合成路径上实测到）。
 - ``RangeMeanRevert`` 震荡族：H1 20 根均值、收盘偏离 2σ（低于 −2σ 多头支撑印、
                       高于 +2σ 空头支撑印、z 过零为退出印），**有限窗定义**
                       （library.bb_mr_window，裁决五第 9 项）：目标只看最近 96 根
@@ -25,21 +35,28 @@ SL 2×ATR、TP 3×ATR（引擎层 ExitRules）。信号在 t 收盘产生，最�
 - ``NoRouteMerge``    无路由对照：两个固定信号相加取符号——同向只持一份，一方为 0
                       取另一方，一多一空相抵为 0。
 - ``HistMeanBaseline`` 历史均值基准（第 7 槽；对照；**可拟合**，每折重新拟合）。
-                      裁决五第 4 项的操作定义：每折取此前 24 个月训练窗内**完整、
-                      非重叠**日历月简单收益的算术均值，按其符号决定随后 6 个月的
+                      裁决五第 4 项的操作定义（裁决六 B4 校正）：每折取此前 24 个月训练窗内
+                      **完整、非重叠**日历月简单收益的算术均值，按其符号决定随后 6 个月的
                       目标方向（零 → 空仓）；同样手数、SL/TP、成本。预写规则：
                       月界 = 日历月首根 bar，锚 = 月界前一根；月收益 = 月末锚收盘 /
-                      月初锚收盘 − 1；锚须落在上一个日历月内、月内 bar 数 ≥ 训练窗
-                      各月中位数的 50%，否则该月记"缺月"（不补零）；完整月少于
-                      HIST_MEAN_MIN_MONTHS（18）→ 该折整段空仓并记原因。这是 B2 的
-                      操作定义，与 Huang 等原文的差异由 A1 列明。目标方向从测试窗
-                      首根起生效（fit 的 train_end），不依赖当下动量。
+                      月初锚收盘 − 1。一个月**完整** ⟺ 月初锚存在且落在上一个日历月内、
+                      月内有 bar、该月已走完、月内 bar 数 ≥ 训练窗内各月（只算窗内有 bar 的月，
+                      训练窗之前只带一根锚的那个月不参与）bar 数中位数的 50%。
+                      **月末判据**：该月已走完 ⟺ 切片里有下个月的 bar，或切片最后一根离下月
+                      1 日不超过 3 天（训练切片正好止于月界；周末缺口不算没走完）。
+                      不完整的月记缺月（不补零，逐月记原因：无月初锚 / 无 bar / 锚不在上一个
+                      日历月 / 没走完 / 薄月）；完整月少于 HIST_MEAN_MIN_MONTHS（18）→ 该折整段
+                      空仓并记原因。不借训练窗之前的价格凑数（训练窗首月没有月初锚时记缺月，
+                      首折可能只有 23 个完整月）。这是 B2 的操作定义，与 Huang 等原文的差异由
+                      A1 列明。目标方向从测试窗首根起生效（fit 的 train_end），不依赖当下动量。
 买入持有对照用 mt5quant.strategies.library.buy_hold.BuyHold；M15 对照名额空置。
 
-窗口不变性（G0）的 lookback 声明：均值回归按可证明的上界（118 根）；历史均值基准
-的信号只是冻结模型的符号（1 根）；唐奇安族沿用 B1 的经验口径 entry + max_hold + 24
-（1224 根，不是可证明的上界——见 library 的说明，由 G0 每次运行实测）；路由与合并对照
+窗口不变性（G0）的 lookback 声明：两个交易族都按从定义推出的回看界（唐奇安 1200、均值回归
+115）加余量声明（1224、118）；历史均值基准的信号只是冻结模型的符号（1 根）；路由与合并对照
 取各成分的最大值。
+
+行数说明（D71）：本模块略超 300 行——模块文档要写清两个交易族的事前定义与历史均值基准的月规则
+（这些是预注册内容，不是注释），加上月收益表与五个策略类；没有可以拆出去的独立职责。
 """
 from __future__ import annotations
 
@@ -52,7 +69,8 @@ from mt5quant.research.iterate.features import route_features
 from mt5quant.research.iterate.library import (
     MR_MAX_HOLD_BARS,
     bb_mr_finite_window,
-    donchian_signal,
+    donchian_finite_window,
+    donchian_lookback_bound,
 )
 from mt5quant.research.iterate.regime import Er24Regime
 from mt5quant.strategies.base import BaseStrategy, ExitRules, ParamSpec, RequiredData
@@ -64,7 +82,8 @@ UNIFIED_EXITS = ExitRules(stop_loss_atr=STOP_ATR, take_profit_atr=TAKE_ATR)
 DONCHIAN_ENTRY_BARS = 20 * 24
 DONCHIAN_EXIT_BARS = 4 * 24
 DONCHIAN_MAX_HOLD = 24 * 30
-DONCHIAN_LOOKBACK = DONCHIAN_ENTRY_BARS + DONCHIAN_MAX_HOLD + 24
+DONCHIAN_LOOKBACK_BOUND = donchian_lookback_bound(DONCHIAN_ENTRY_BARS, DONCHIAN_MAX_HOLD)   # 1200
+DONCHIAN_LOOKBACK = DONCHIAN_LOOKBACK_BOUND + 24                                         # 推导出的界 + 余量
 MR_N = 20
 MR_K = 2.0
 MR_WINDOW_BARS = MR_MAX_HOLD_BARS
@@ -76,11 +95,13 @@ MERGE_LOOKBACK = max(DONCHIAN_LOOKBACK, RANGE_LOOKBACK, ROUTE_FEATURE_LOOKBACK)
 HIST_MEAN_TRAIN_MONTHS = 24                      # = walkforward.TRAIN_MONTHS（冻结口径）
 HIST_MEAN_MIN_MONTHS = 18                        # 完整月少于这个数 → 该折空仓
 HIST_MEAN_THIN_SHARE = 0.5                       # 月内 bar 数 < 中位数的这个比例 → 缺月
+HIST_MEAN_MONTH_END_TOLERANCE = pd.Timedelta(days=3)   # 月末判据：切片最后一根离下月 1 日不超过它
 HIST_MEAN_LOOKBACK = 1                           # 信号 = 冻结模型的符号，与 bar 无关
 
 
 def donchian_trend_values(bars: pd.DataFrame) -> np.ndarray:
-    return donchian_signal(bars, DONCHIAN_ENTRY_BARS, DONCHIAN_EXIT_BARS)
+    """有限窗定义的唐奇安 20/4 目标（单族、路由、合并对照共用）。"""
+    return donchian_finite_window(bars, DONCHIAN_ENTRY_BARS, DONCHIAN_EXIT_BARS, DONCHIAN_MAX_HOLD)
 
 
 def range_mr_values(bars: pd.DataFrame) -> np.ndarray:
@@ -154,45 +175,70 @@ def _naive_times(bars: pd.DataFrame) -> pd.Series:
     return t.dt.tz_convert("UTC").dt.tz_localize(None) if t.dt.tz is not None else t
 
 
-def monthly_returns(bars: pd.DataFrame, *, thin_share: float = HIST_MEAN_THIN_SHARE
-                    ) -> pd.DataFrame:
+INCOMPLETE_REASONS = ("no_anchor", "no_bars", "anchor_not_in_previous_month", "month_not_closed",
+                      "thin_month")
+
+
+def monthly_returns(bars: pd.DataFrame, *, thin_share: float = HIST_MEAN_THIN_SHARE,
+                    window=None) -> pd.DataFrame:
     """完整、非重叠的日历月简单收益表（只看 time / close）。
 
     列：month（该月 1 日）、bars（月内 bar 数）、ret（月末锚收盘 / 月初锚收盘 − 1）、
-    anchor_ok（两个锚都存在且月初锚落在上一个日历月内）、complete。
-    complete = anchor_ok ∧ 月内有 bar ∧ bar 数 ≥ 各月中位数 × thin_share ∧ 该月已走完
-    （切片里有下个月的 bar，或切片的最后一根离下月 1 日不超过 3 天——训练切片正好止于
-    月界，周末缺口不算没走完）。缺月或锚不合的行 ret 为 NaN（不补零）。"""
+    incomplete_reason（None = 完整；否则为 INCOMPLETE_REASONS 之一）、complete。
+    缺月或锚不合的行 ret 为 NaN（不补零）。
+
+    规则（裁决六 B4）：
+    - 月初锚 = 月界前一根；须存在、落在上一个日历月内（跨过整月缺口的锚不算）；
+    - **月末判据**：该月已走完 ⟺ 切片里有下个月的 bar，或切片最后一根离下月 1 日不超过
+      HIST_MEAN_MONTH_END_TOLERANCE（3 天）；
+    - 薄月：月内 bar 数 < 中位数的 thin_share。中位数只取 ``window``（训练窗
+      [start_month, end_month)）之内有 bar 的月——训练窗之前只带一根锚的那个月不参与
+      （它是第 25 个月，不能左右 50% 覆盖门槛）；没给 window 时取切片里全部有 bar 的月。"""
     times = _naive_times(bars)
     close = bars["close"].astype("float64").reset_index(drop=True).to_numpy()
     t = times.to_numpy()
+    cols = ["month", "first_bar", "bars", "ret", "incomplete_reason", "complete"]
     if len(t) == 0:
-        return pd.DataFrame(columns=["month", "first_bar", "bars", "ret", "anchor_ok", "complete"])
+        return pd.DataFrame(columns=cols)
     first = times.iloc[0].to_period("M").start_time
     last = times.iloc[-1]
     months = pd.date_range(first, last, freq="MS")          # 每个日历月的 1 日 00:00
     bounds = np.searchsorted(t, months.to_numpy(), side="left")   # 各月首根 bar 的下标
     rows = []
-    counts = []
     for m, b in zip(months, bounds):
         next_start = (m + pd.offsets.MonthBegin(1)).to_datetime64()
         prev_month_start = (m - pd.offsets.MonthBegin(1)).to_datetime64()
         end = np.searchsorted(t, next_start, side="left")
-        bars_in = int(end - b)
-        counts.append(bars_in if b < len(t) else 0)
-        month_closed = end < len(t) or t[-1] + np.timedelta64(3, "D") >= next_start
-        if b == 0 or b >= len(t) or end == 0:
-            rows.append((m, b, None, None, False))
-            continue
-        a0, a1 = b - 1, end - 1                              # 月初锚、月末锚
-        a1 = min(a1, len(t) - 1)
-        anchor_ok = bool(a1 > a0 and t[a0] >= prev_month_start and month_closed)
-        r = float(close[a1] / close[a0] - 1.0) if anchor_ok else None
-        rows.append((m, b, bars_in, r, anchor_ok))
-    table = pd.DataFrame(rows, columns=["month", "first_bar", "bars", "ret", "anchor_ok"])
-    med = float(np.median(counts)) if counts else 0.0
-    table["complete"] = (table["anchor_ok"] & table["ret"].notna()
-                         & (table["bars"].fillna(0).astype(int) >= np.ceil(thin_share * med)))
+        bars_in = int(end - b) if b < len(t) else 0
+        month_closed = end < len(t) or t[-1] + HIST_MEAN_MONTH_END_TOLERANCE.to_timedelta64() >= next_start
+        reason, r = None, None
+        if bars_in == 0:
+            reason = "no_bars"
+        elif b == 0:
+            reason = "no_anchor"                                   # 切片从该月开始：没有月初锚
+        else:
+            a0, a1 = b - 1, end - 1                                # 月初锚、月末锚
+            if t[a0] < prev_month_start:
+                reason = "anchor_not_in_previous_month"
+            elif not month_closed:
+                reason = "month_not_closed"
+            else:
+                r = float(close[a1] / close[a0] - 1.0)
+        rows.append((m, b, bars_in, r, reason))
+    table = pd.DataFrame(rows, columns=cols[:-1])
+    if window is not None:                                         # 只保留训练窗内的月
+        start, stop = pd.Timestamp(window[0]).to_datetime64(), pd.Timestamp(window[1]).to_datetime64()
+        table = table[(table["month"].to_numpy() >= start) & (table["month"].to_numpy() < stop)]
+        table = table.reset_index(drop=True)
+    with_bars = table[table["bars"] > 0]["bars"]
+    med = float(np.median(with_bars.to_numpy())) if len(with_bars) else 0.0
+    thin = table["bars"].to_numpy() < np.ceil(thin_share * med)
+    complete = table["ret"].notna().to_numpy() & ~thin
+    reasons = list(table["incomplete_reason"])
+    for i in np.flatnonzero(table["ret"].notna().to_numpy() & thin):
+        reasons[i] = "thin_month"
+    table["incomplete_reason"] = [r if isinstance(r, str) else None for r in reasons]
+    table["complete"] = complete
     return table
 
 
@@ -220,18 +266,21 @@ class HistMeanBaseline(BaseStrategy):
         if cutoff.tzinfo is not None:                       # 与 _naive_times 同一口径（UTC、无时区）
             cutoff = cutoff.tz_convert("UTC").tz_localize(None)
         in_sample = bars[(times < cutoff).to_numpy()]
-        table = monthly_returns(in_sample)
-        # "此前 24 个月训练窗"：[train_end 所在月 − 24 个月, train_end 所在月)；切片若多带了
-        # 更早的 bar（锚或更长的历史），只取窗内的月
+        # "此前 24 个月训练窗" = [train_end 所在月 − 24 个月, train_end 所在月)；切片里更早的 bar
+        # （训练窗首月月初的那一根锚，或更长的历史）不进窗口，也不进覆盖门槛的中位数
         end_month = cutoff.to_period("M").start_time
-        start_month = (end_month - pd.offsets.MonthBegin(HIST_MEAN_TRAIN_MONTHS)).to_datetime64()
-        in_window = (table["month"].to_numpy() >= start_month) & (table["month"].to_numpy() < end_month.to_datetime64())
-        table = table[in_window].reset_index(drop=True)
+        start_month = end_month - pd.offsets.MonthBegin(HIST_MEAN_TRAIN_MONTHS)
+        table = monthly_returns(in_sample, window=(start_month, end_month))
         complete = table[table["complete"]]
         n = int(len(complete))
         model = {"definition": "arith_mean_of_complete_nonoverlapping_monthly_simple_returns",
                  "train_months": HIST_MEAN_TRAIN_MONTHS, "min_months": HIST_MEAN_MIN_MONTHS,
-                 "n_months": n, "months_in_window": int(len(table)),
+                 "calendar_months": HIST_MEAN_TRAIN_MONTHS,
+                 "months_with_bars": int((table["bars"] > 0).sum()),   # 窗内有 bar 的月数（不是日历月数）
+                 "n_months": n,
+                 "missing_months": [{"month": r.month.isoformat(), "bars": int(r.bars),
+                                     "reason": r.incomplete_reason}
+                                    for r in table[~table["complete"]].itertuples()],
                  "month_first": (complete["month"].iloc[0].isoformat() if n else None),
                  "month_last": (complete["month"].iloc[-1].isoformat() if n else None),
                  "train_end": cutoff.isoformat(), "purge_bars": int(purge_bars)}
@@ -239,10 +288,10 @@ class HistMeanBaseline(BaseStrategy):
             model.update({"mean_monthly_return": None, "direction": 0,
                           "reason": f"insufficient_months:{n}<{HIST_MEAN_MIN_MONTHS}"})
             return model
-        # 拟合量 = 训练窗（time < train_end）内完整月收益的算术均值。这是训练窗统计量，不是
-        # 信号里的全样本统计：因果性由上面的 train_end 掩码保证（测试：改动 train_end 之后的
-        # bar 不改变模型）。用 statistics.fmean 写，是为了不让 G0 的静态启发式（凡是 .mean(
-        # 都要求在 rolling 链上）把 fit 里这一行误报。
+        # 拟合量 = 训练窗内完整月收益的算术均值。这是训练窗统计量，不是信号里的全样本统计：
+        # 因果性由上面的 train_end 掩码保证（测试：改动 train_end 之后的 bar 不改变模型）。
+        # 用 statistics.fmean 写，是为了不让 G0 的静态启发式（凡是 .mean( 都要求在 rolling 链上）
+        # 把 fit 里这一行误报。
         mean = float(statistics.fmean(complete["ret"].to_numpy(dtype="float64").tolist()))
         model.update({"mean_monthly_return": mean, "direction": int(np.sign(mean)),
                       "reason": "ok"})

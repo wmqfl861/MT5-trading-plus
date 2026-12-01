@@ -20,6 +20,7 @@ from mt5quant.research.iterate.spread_input import (
     effective_model,
     hour_table,
     load_spread_model,
+    spread_summary,
     thin_hours,
 )
 
@@ -243,3 +244,24 @@ def test_build_costs_uses_the_effective_model_and_policy_forbids_thin_hours(tmp_
     policy = load_session_policy(str(SESSIONS_PATH))
     merged = entry_policy(policy, "XAUUSD", costs.spread)
     assert set(merged.forbidden_hours_ny["XAUUSD"]) >= {3, 17}
+
+
+def test_spread_summary_reports_coverage_removal_tradable_fallback_and_fingerprints(tmp_path):
+    """裁决六 B6：A1 审整份模型——24 小时原始覆盖天数、原缺桶、被剔除的薄桶、最终可开小时、
+    回退 p90、三个指纹。"""
+    pl = payload(thin_hour=3)
+    pl["per_symbol"]["XAUUSD"]["3"]["p90"] = 1e-7
+    raw, info = load_spread_model(write_cache(tmp_path / "thin.json", pl=pl), "XAUUSD", bound=HOLDOUT_START)
+    summary = spread_summary(raw, info, "XAUUSD")
+    hours = summary["hours_ny"]
+    assert hours["17"] == {"n_days": None, "n": None, "p90": None, "thin": False, "tradable": False}
+    assert hours["3"]["n_days"] == 5 and hours["3"]["thin"] is True and hours["3"]["tradable"] is False
+    assert hours["4"]["n_days"] == 210 and hours["4"]["tradable"] is True and hours["4"]["p90"] == pytest.approx(5e-5)
+    assert summary["raw_missing_hours"] == [17] and summary["thin_hours_removed"] == [3]
+    assert summary["tradable_hours"] == [h for h in range(24) if h not in (3, 17)]
+    assert summary["n_tradable_hours"] == 22 and summary["fallback_p90"] == pytest.approx(24e-5)
+    assert summary["min_days_per_hour"] == 20
+    assert summary["spread_model_sha256"] == info["spread_model_sha256"]
+    assert summary["spread_input_sha256"] == info["spread_input_sha256"]
+    assert summary["spread_file_sha256"] == info["spread_file_sha256"]
+    assert summary["tick_first_utc"] == info["tick_first_utc"] and summary["tick_rows"] == info["tick_rows"]

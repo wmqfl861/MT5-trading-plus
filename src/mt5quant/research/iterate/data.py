@@ -175,6 +175,16 @@ def is_synthetic(data_root) -> bool:
     return os.path.exists(os.path.join(str(data_root), SYNTHETIC_MARKER))
 
 
+def claim_binding(data_root, symbol: str, timeframe: str) -> dict:
+    """领取留出段时要绑定的两样东西，由库**自己算**（评审 TS5：调用方手抄内容指纹写错会把这段
+    留出段永久烧掉）：固定身份 holdout_identity 与内容绑定 series_identity()["export_sha256"]。
+    库没有内容指纹 → 拒绝（不能签一张读不了的凭证）。"""
+    content = series_identity(data_root, symbol, timeframe)["export_sha256"]
+    if not content:
+        raise HoldoutAccessError(f"{symbol}/{timeframe} 的研究库没有导出内容指纹——不能签领取凭证")
+    return {"identity": holdout_identity(symbol, timeframe), "content_sha256": str(content)}
+
+
 def _bound(data_root, symbol: str, timeframe: str) -> tuple[pd.Timestamp, tuple[str, ...]]:
     """(声明上界, 来源标签)。声明必须等于钉住的常量；无声明 → 拒绝。"""
     bound = effective_research_bound(data_root, symbol, timeframe)

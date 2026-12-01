@@ -7,6 +7,7 @@ import pytest
 
 from mt5quant.research.iterate import runner
 from mt5quant.research.iterate.official import (
+    DIAG_GATE,
     OfficialLedgerError,
     OfficialTrialLedger,
     code_fingerprint,
@@ -120,22 +121,28 @@ def test_runs_and_gates_are_recorded_with_round_and_backstop(tmp_path):
         assert led.verify_chain() == []
 
 
-CUSTODY = {"content_sha256": "c" * 64, "frozen_ref": "card:v", "custodian": "custodian-t"}
+CUSTODY = {"frozen_ref": "card:v", "custodian": "custodian-t"}
+
+
+def _store(tmp_path, name="store"):
+    from mt5quant.research.iterate import synthetic
+    return synthetic.make_synthetic_store(tmp_path / name)
 
 
 def test_holdout_claim_is_atomic_across_connections_and_counts_once(tmp_path):
     path = tmp_path / "ledger.sqlite"
     open_round(path)
+    root = _store(tmp_path)
     with OfficialTrialLedger(str(path), round_id=ROUND) as a, \
             OfficialTrialLedger(str(path), round_id=ROUND) as b:
         assert a.claims() == []                                  # 还没建表也算没有领取
-        claim = a.claim_holdout("identity-1", purpose="two-year review", **CUSTODY)
+        claim = a.claim_holdout(root, "XAUUSD", "H1", purpose="two-year review", **CUSTODY)
         assert claim.status == "claimed" and claim.ledger == "official-sqlite"
-        assert claim.ledger_uid == "official-sqlite" and claim.content_sha256 == "c" * 64
-        assert [c.identity for c in b.claims()] == ["identity-1"]
+        assert claim.ledger_uid == "official-sqlite" and len(claim.content_sha256) >= 64
+        assert [c.identity for c in b.claims()] == [claim.identity]
         assert a.claim_record(claim.claim_id)["frozen_ref"] == "card:v"
         with pytest.raises(HoldoutAlreadyClaimedError):          # 另一个连接、同一身份
-            b.claim_holdout("identity-1", purpose="again", **CUSTODY)
+            b.claim_holdout(root, "XAUUSD", "H1", purpose="again", **CUSTODY)
         with pytest.raises(HoldoutAccessError):                  # 还没发放，不能结算
             b.finish_holdout(claim.claim_id, "failed")
         b.release_holdout(claim.claim_id)                          # 发放前原子记为已用（只能一次）
@@ -143,7 +150,7 @@ def test_holdout_claim_is_atomic_across_connections_and_counts_once(tmp_path):
             a.release_holdout(claim.claim_id)
         b.finish_holdout(claim.claim_id, "failed")                # 失败也计用
         with pytest.raises(HoldoutAlreadyClaimedError):
-            a.claim_holdout("identity-1", purpose="again", **CUSTODY)
+            a.claim_holdout(root, "XAUUSD", "H1", purpose="again", **CUSTODY)
         with pytest.raises(HoldoutAccessError):
             a.finish_holdout(claim.claim_id, "revealed")          # 不能二次结算
         with pytest.raises(HoldoutAccessError):
@@ -151,12 +158,14 @@ def test_holdout_claim_is_atomic_across_connections_and_counts_once(tmp_path):
         with pytest.raises(ValueError):
             a.finish_holdout("x", "done")
         with pytest.raises(ValueError):
-            a.claim_holdout("", purpose="p", **CUSTODY)
+            a.claim_holdout(root, "XAUUSD", "H1", purpose="p", frozen_ref="", custodian="a")
+        with pytest.raises(ValueError):                           # 评审 TS2 之外的基本校验：没有保管方
+            a.claim_holdout(root, "XAUUSD", "H1", purpose="p", frozen_ref="f", custodian="")
     # 重开（跨进程/跨轮的形态）：仍然拒绝；不占用 G5 的 lockbox_uses；哈希链完好
     with OfficialTrialLedger(str(path), round_id=ROUND) as again:
-        assert [c.status for c in again.claims("identity-1")] == ["failed"]
+        assert [c.status for c in again.claims(claim.identity)] == ["failed"]
         with pytest.raises(HoldoutAlreadyClaimedError):
-            again.claim_holdout("identity-1", purpose="later round", **CUSTODY)
+            again.claim_holdout(root, "XAUUSD", "H1", purpose="later round", **CUSTODY)
         assert again.verify_chain() == []
     conn = sqlite3.connect(str(path))
     try:
@@ -169,16 +178,44 @@ def test_holdout_claim_is_atomic_across_connections_and_counts_once(tmp_path):
 
 
 def test_primary_n_code_fingerprint_and_stored_payload(tmp_path):
+    """评审 TR2：N 的起点不含本轮自己的 run——干净跑 / 续跑 / 重放读到的起点相同。"""
     path = tmp_path / "ledger.sqlite"
     open_round(path)
+    with Ledger(str(path)) as led:                                 # 另一轮里的两条研究 run（轮次内）
+        led.record_round_open(round_id="R-OTHER", candidates=["C"], trial_budget=8, lockbox_uses_max=1,
+                              dsr_trial_scope="rounds_lineage", advance_rule="x", close_rule="x",
+                              approved_by="pytest", evaluation={"C": {}}, toml_sha256="0" * 64,
+                              git_commit="1" * 40)
+        for i in (1, 2):
+            led.record_run(**{**run_kw(i), "card_id": f"C-OTHER-{i}", "round_id": "R-OTHER",
+                             "round_trial_budget": None})
     with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        assert ad.primary_n_outside_round() == {
+            "n": 2, "project_n_dedup_rounds": 2, "lineage_n_dedup": 0, "this_round_dedup_runs": 0,
+            "note": "起点不含本轮自己的 run（去重并集只取一次）；本轮非 voided 占位由编排器另加"}
+        assert ad.primary_n() == 2                                  # 旧口径此刻也等于 2
         ad.reserve("k1")
         assert not ad.has_run("C900-1") and ad.stored_payload("C900-1") is None
-        ad.record_run(**run_kw(1))
-        ad.record_run(**{**run_kw(1), "metrics": None, "error": "boom"})    # 失败行不算
-        assert ad.has_run("C900-1") and ad.stored_payload("C900-1") == {"ok": True, "i": 1}
-        assert ad.primary_n() >= 1                                # 轮次内去重研究试验
-        assert ad.primary_n("H002") == ad.primary_n()              # 不延续谱系 → 起点相同
+        # 本轮的 run 用与别的轮不同的身份（i=3）：去重键含 params，身份相同会跨轮合并成一条
+        ad.record_run(**{**run_kw(3), "card_id": "C900-1"})
+        ad.record_run(**{**run_kw(3), "card_id": "C900-1", "metrics": None, "error": "boom"})  # 失败行不算
+        assert ad.has_run("C900-1") and ad.stored_payload("C900-1") == {"ok": True, "i": 3}
+        # 身份与别的轮相同的 run（i=1）落在本轮：去重并集里仍只算一条——起点不变
+        ad.record_run(**{**run_kw(1), "card_id": "C900-9"})
+        assert ad.primary_n_outside_round()["n"] == 2
+        outside = ad.primary_n_outside_round()
+        assert outside["n"] == 2 and outside["this_round_dedup_runs"] == 2  # 本轮两条去重 run 都不进起点
+        assert ad.primary_n() == 3                                  # 旧口径把本轮的 run 也数进去（TR2 的来源）
+        assert ad.primary_n("H002") == ad.primary_n()
+        rid = ad.run_id_of("C900-1")
+        assert isinstance(rid, int) and ad.run_id_of("C-NONE") is None
+        assert ad.gates_of(rid) == {} and ad.stored_diag("C900-1") is None
+        ad.record_gate(rid, "B2.g0", True, {"probes": 100})
+        ad.record_gate(rid, DIAG_GATE, True, {"n_trials": 81, "dsr_v0": {"probability": 0.5}})
+        assert set(ad.gates_of(rid)) == {"B2.g0", DIAG_GATE}
+        assert ad.stored_diag("C900-1") == {"n_trials": 81, "dsr_v0": {"probability": 0.5}}
+        ad.record_gate(rid, DIAG_GATE, True, {"n_trials": 88})      # 重录保留原语义（归档旧行）
+        assert ad.stored_diag("C900-1") == {"n_trials": 88}
     fp = code_fingerprint(runner.REPO_ROOT)
     assert len(fp) == 64 and int(fp, 16) >= 0
     assert fp == code_fingerprint(runner.REPO_ROOT)                # 同一份代码同一个指纹
@@ -249,8 +286,9 @@ def test_holdout_read_via_official_ledger_claim(tmp_path):
     identity = data.holdout_identity("XAUUSD", "H1")
     content = data.series_identity(root, "XAUUSD", "H1")["export_sha256"]
     with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
-        claim = ad.claim_holdout(identity, purpose="custodian review", content_sha256=content,
+        claim = ad.claim_holdout(root, "XAUUSD", "H1", purpose="custodian review",
                                  frozen_ref="card:v", custodian="custodian")
+        assert claim.identity == identity and claim.content_sha256 == content   # 都由库算（TS5）
         seg = data.load_holdout(root, "XAUUSD", "H1", ledger=ad, claim=claim)
         t = pd.to_datetime(seg["time"])
         assert t.min() >= data.HOLDOUT_START and t.max() < data.EXPECTED_CUTOFF
@@ -261,5 +299,20 @@ def test_holdout_read_via_official_ledger_claim(tmp_path):
         with pytest.raises(HoldoutAccessError):
             data.load_holdout(root, "XAUUSD", "H1", ledger=ad, claim=claim)
         with pytest.raises(HoldoutAlreadyClaimedError):
-            ad.claim_holdout(identity, purpose="next round", content_sha256=content,
+            ad.claim_holdout(root, "XAUUSD", "H1", purpose="next round",
                              frozen_ref="card:v", custodian="custodian")
+
+
+def test_check_mode_rehearsal_with_official_ledger_needs_explicit_switch():
+    """评审 TS2：彩排模式指向正式台账（哪怕是沙盒里的临时正式库）须显式确认，否则拒绝。"""
+    class FakeOfficial:
+        ledger_kind = "official-sqlite"
+
+        def budget(self):
+            return 8
+
+    with pytest.raises(runner.ProtocolError, match="allow-official-in-rehearsal"):
+        runner.check_mode("rehearsal", FakeOfficial(), False, synthetic=True)
+    runner.check_mode("rehearsal", FakeOfficial(), True, synthetic=True, allow_official_in_rehearsal=True)
+    with pytest.raises(runner.ProtocolError):                      # 真实入口不受这个开关影响
+        runner.check_mode("real", FakeOfficial(), True, synthetic=False, allow_official_in_rehearsal=True)

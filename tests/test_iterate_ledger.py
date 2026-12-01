@@ -126,14 +126,25 @@ def test_voided_reservation_frees_budget_only_before_primary(tmp_path):
 
 # ---------------------------------------------------------------- 留出段领取
 
-CUSTODY = {"content_sha256": "c" * 64, "frozen_ref": "card:v", "custodian": "custodian-t"}
+CUSTODY = {"frozen_ref": "card:v", "custodian": "custodian-t"}
+
+
+def _store(tmp_path, name="s", seed=1):
+    from mt5quant.research.iterate import synthetic
+    times = synthetic.synth_times(start="2022-01-01")
+    bars = synthetic.synth_bars(times, seed=seed)
+    payload, wm = synthetic.synth_spread_payload()
+    return synthetic.write_store(tmp_path / name, bars, payload=payload, watermarks=wm)
 
 
 def test_holdout_can_be_claimed_once_failure_counts(tmp_path):
     led = new(tmp_path)
-    c = led.claim_holdout("id-1", purpose="review", **CUSTODY)
-    assert c.status == "claimed" and c.identity == "id-1" and c.ledger == "shadow-jsonl"
-    assert c.ledger_uid == led.ledger_uid and c.content_sha256 == "c" * 64
+    root = _store(tmp_path)
+    c = led.claim_holdout(root, "XAUUSD", "H1", purpose="review", **CUSTODY)
+    assert c.status == "claimed" and len(c.identity) == 64 and c.ledger == "shadow-jsonl"
+    from mt5quant.research.iterate.data import series_identity
+    assert c.ledger_uid == led.ledger_uid
+    assert c.content_sha256 == series_identity(root, "XAUUSD", "H1")["export_sha256"]
     assert [x.claim_id for x in led.claims()] == [c.claim_id]
     assert led.claim_record(c.claim_id)["status"] == "claimed"
     assert led.claims("other") == [] and led.claim_status("nope") is None
@@ -142,26 +153,25 @@ def test_holdout_can_be_claimed_once_failure_counts(tmp_path):
     with pytest.raises(HoldoutAccessError):
         led.release_holdout(c.claim_id)
     led.finish_holdout(c.claim_id, "failed")
-    assert led.claims("id-1")[0].status == "failed"
+    assert led.claims(c.identity)[0].status == "failed"
     with pytest.raises(HoldoutAlreadyClaimedError):
-        led.claim_holdout("id-1", purpose="again", **CUSTODY)
+        led.claim_holdout(root, "XAUUSD", "H1", purpose="again", **CUSTODY)
     other = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"))
-    assert other.claims("id-1")[0].status == "failed"
+    assert other.claims(c.identity)[0].status == "failed"
     assert other.ledger_uid == led.ledger_uid
-    c2 = other.claim_holdout("id-2", purpose="other segment", **CUSTODY)
-    assert len(other.claims()) == 2
+    root_b = _store(tmp_path, "b", seed=2)                     # 不同内容的库 = 另一段（这里只为拿第二张凭证）
+    before = len(other.claims())
+    with pytest.raises(HoldoutAlreadyClaimedError):           # 固定身份相同（品种/周期/区间）→ 仍拒
+        other.claim_holdout(root_b, "XAUUSD", "H1", purpose="other segment", **CUSTODY)
+    assert len(other.claims()) == before
     with pytest.raises(HoldoutAccessError):
         other.finish_holdout(c.claim_id, "revealed")        # 不能二次结算
     with pytest.raises(HoldoutAccessError):
         other.finish_holdout("nope", "revealed")
     with pytest.raises(ValueError):
-        other.finish_holdout(c2.claim_id, "done")
+        other.finish_holdout(c.claim_id, "done")
     with pytest.raises(ValueError):
-        other.claim_holdout("", purpose="p", **CUSTODY)
-    with pytest.raises(ValueError):
-        other.claim_holdout("id-3", content_sha256="", frozen_ref="f", custodian="a")
-    with pytest.raises(HoldoutAccessError):
-        other.finish_holdout(c2.claim_id, "revealed")       # 还没发放，不能结算
+        other.claim_holdout(root, "XAUUSD", "H1", purpose="p", frozen_ref="", custodian="a")
 
 
 def test_header_carries_ledger_uid_and_old_header_is_refused(tmp_path):
@@ -196,7 +206,7 @@ def test_legacy_ledger_without_header_is_read_only(tmp_path):
     path.write_text("\n".join(canonical_json(r) for r in rows) + "\n", encoding="utf-8")
     led = ShadowTrialLedger(str(path))
     assert led.budget() is None and len(led.rows()) == 2 and led.verify() == 2
-    for call in (lambda: led.reserve("k"), lambda: led.claim_holdout("i", purpose="p", **CUSTODY),
+    for call in (lambda: led.reserve("k"), lambda: led.claim_holdout(".", "X", "H1", purpose="p", **CUSTODY),
                  lambda: led.append_observed_in_sample(who="w", code_version={}, symbol="XAUUSD",
                                                        segment="dev", metrics_seen=["x"])):
         with pytest.raises(LedgerBudgetError):
@@ -250,3 +260,21 @@ def path_lines(tmp_path):
 
 def write_lines(tmp_path, lines):
     (tmp_path / "shadow.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------- 多重检验诊断落盘（评审 TR2）
+
+def test_diag_is_written_once_after_primary_and_read_back(tmp_path):
+    led = new(tmp_path)
+    rid = led.reserve("k1")["reservation_id"]
+    with pytest.raises(Exception):
+        led.record_diag("k1", {"n_trials": 81})                # 未达主检验不能写
+    led.advance(rid, "reached_primary")
+    led.record_diag("k1", {"n_trials": 81, "dsr_v0": {"probability": 0.5}})
+    assert led.stored_diag("k1") == {"n_trials": 81, "dsr_v0": {"probability": 0.5}}
+    assert led.stored_diag("nope") is None
+    with pytest.raises(ReservationError):
+        led.record_diag("k1", {"n_trials": 88})                # 不重复写
+    reopened = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"))
+    assert reopened.stored_diag("k1") == {"n_trials": 81, "dsr_v0": {"probability": 0.5}}
+    assert reopened.verify() == len(reopened.rows()) and len(reopened.rows("trial_diag")) == 1

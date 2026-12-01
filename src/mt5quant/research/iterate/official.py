@@ -16,9 +16,12 @@
 - **代码指纹**（评审 RS3）：``code_fingerprint`` 覆盖策略模块**和**评估、滚动、协议、
   编排、成本装配、点差输入、台账适配这些会改变数字的文件（它们的项目内导入闭包），
   用 cards.strategy_files / strategy_fingerprint 同一算法（git blob 哈希）。
-- **主检验 N**：``primary_n`` = ``Ledger.primary_test_n(continues_family)["n"]``
-  （轮次内跨轮去重 + 延续谱系的轮次外历史）。B2 既往暴露的 74（主口径）由调用方加
-  （round1.PRIOR_EXPOSURE_N）。
+- **主检验 N**：``primary_n_outside_round`` = 轮次内跨轮去重（**不含本轮自己的 run**）+ 延续谱系
+  的轮次外历史——按正式身份只取一次去重并集，干净跑 / 续跑 / 重放读到的起点相同（评审 TR2）。
+  本轮非 voided 占位与 B2 既往暴露的 74 / 296 由调用方加（round1）。
+- **关卡补齐**（裁决六 A 节）：成功 run 落盘后、诊断关卡写全前中断，续跑时按 ``gates_of`` 补写
+  缺的关卡，不新增 run 也不占名额；多重检验诊断作为第三条诊断关卡 ``B2.diagnostics`` 落盘，
+  重放时逐项核对。
 - **留出段领取**（裁决三 D、五第 7 项）：同库的一张只记领取的表 ``b2_holdout_claims``
   （裁决允许；表结构留在适配层，**生产建表、审计与锚定归主会话，发放归独立保管方**）。
   UNIQUE(holdout_identity) 约束的是整项 B2 的固定身份（品种/周期/两段区间），内容指纹
@@ -32,7 +35,7 @@
 正式台账本身由主会话操作（开轮、锚定、查询）；研究代码只在拿到已开启的
 round_id 后调用本层。测试与彩排用临时库。
 
-行数说明（D71）：本模块略超 300 行——模块文档要写明占位走正式台账、阶段机、运行与关卡落库、
+行数说明（D71）：本模块超过 300 行——模块文档要写明占位走正式台账、阶段机、运行与关卡落库、N 起点不含本轮、关卡补齐、
 代码指纹的覆盖范围与领取表的边界；方法按 TrialGate 接口与领取接口分组，各自只有几行。
 """
 from __future__ import annotations
@@ -50,6 +53,7 @@ from mt5quant.research.iterate.data import (
     HoldoutAccessError,
     HoldoutAlreadyClaimedError,
     HoldoutClaim,
+    claim_binding,
 )
 
 # 裁决三 D：试次不建新表（用 rounds / trial_reservations / runs / gates）；
@@ -84,6 +88,8 @@ FINGERPRINT_REFS = (
     "mt5quant.research.iterate.stats:performance",
 )
 OFFICIAL_LEDGER_UID = "official-sqlite"
+DIAG_GATE = "B2.diagnostics"        # 多重检验诊断落在 gates（评审 TR2：重放 / 续跑时逐项核对）
+DIAGNOSTIC_GATES = ("B2.g0", "B2.dev_segment", DIAG_GATE)   # 每个 run 应有的三条诊断关卡
 
 
 class OfficialLedgerError(RuntimeError):
@@ -213,6 +219,45 @@ class OfficialTrialLedger:
     def primary_n(self, continues_family: str = "") -> int:
         return int(self._ledger.primary_test_n(continues_family)["n"])
 
+    def primary_n_outside_round(self, continues_family: str = "") -> dict:
+        """正式主检验 N 的起点，**不含本轮自己的 run**（评审 TR2）：按正式身份取一次去重并集——
+        全项目已开轮次内的去重研究试次（round_id ≠ 本轮）+ 延续谱系的轮次外历史。这样同一条
+        命令干净跑、续跑、重放读到的起点相同；本轮的非 voided 占位由调用方另加。
+        键口径与 Ledger._dedup_keys / primary_test_n 完全一致（只读，不改正式台账）。"""
+        led = self._ledger
+        rows = led.conn.execute(
+            f"SELECT {led._RUN_COLS_FOR_STATS} FROM runs "
+            "WHERE round_id IS NULL OR round_id<>?", (self.round_id,)).fetchall()
+        rounds_n = int(led._dedup_n(rows, only_research=True, rounds="in"))
+        lineage_n = int(led.lineage_n_dedup(str(continues_family or "").strip()))
+        own = int(led.round_n_dedup(self.round_id))
+        return {"n": rounds_n + lineage_n, "project_n_dedup_rounds": rounds_n,
+                "lineage_n_dedup": lineage_n, "this_round_dedup_runs": own,
+                "note": "起点不含本轮自己的 run（去重并集只取一次）；本轮非 voided 占位由编排器另加"}
+
+    # ---- 关卡与诊断（续跑补齐，评审 / 裁决六 A 节） ----
+    def run_id_of(self, card_id: str) -> int | None:
+        """该卡在本轮最近一条成功 run 的 run_id；没有 → None。"""
+        row = self._ledger.conn.execute(
+            "SELECT run_id FROM runs WHERE round_id=? AND card_id=? AND json_extract("
+            "metrics_json, '$.ok') = 1 ORDER BY run_id DESC LIMIT 1",
+            (self.round_id, card_id)).fetchone()
+        return None if row is None else int(row[0])
+
+    def gates_of(self, run_id: int) -> dict:
+        """{gate: details}：该 run 已写入的关卡。"""
+        rows = self._ledger.conn.execute(
+            "SELECT gate, details_json FROM gates WHERE run_id=?", (int(run_id),)).fetchall()
+        import json
+        return {r[0]: json.loads(r[1]) for r in rows}
+
+    def stored_diag(self, card_id: str) -> dict | None:
+        """该卡已落盘的多重检验诊断（没有 → None）。"""
+        rid = self.run_id_of(card_id)
+        if rid is None:
+            return None
+        return self.gates_of(rid).get(DIAG_GATE)
+
     # ---- 留出段领取（同库只记领取的表） ----
     def _claims(self) -> sqlite3.Connection:
         if self._claims_conn is None:
@@ -263,11 +308,14 @@ class OfficialTrialLedger:
             "claim_id", "identity", "content_sha256", "ledger", "ledger_uid", "status",
             "purpose", "custodian", "frozen_ref", "claimed_at")})
 
-    def claim_holdout(self, identity: str, *, content_sha256: str, frozen_ref: str,
+    def claim_holdout(self, data_root, symbol: str, timeframe: str, *, frozen_ref: str,
                       custodian: str, purpose: str = "") -> HoldoutClaim:
-        """领取前记账；同一固定身份第二次领取被 UNIQUE 约束拒绝（失败也计用）。"""
-        if not identity or not content_sha256 or not frozen_ref or not custodian:
-            raise ValueError("领取留出段须给出 identity、content_sha256、frozen_ref、custodian")
+        """领取前记账；固定身份与内容指纹由库自己算（data.claim_binding，评审 TS5）；同一固定
+        身份第二次领取被 UNIQUE 约束拒绝（失败也计用）。"""
+        if not frozen_ref or not custodian:
+            raise ValueError("领取留出段须给出 frozen_ref、custodian")
+        binding = claim_binding(data_root, symbol, timeframe)
+        identity, content_sha256 = binding["identity"], binding["content_sha256"]
         conn = self._claims()
         claim_id = f"b2h-{uuid.uuid4().hex[:16]}"
         now = _now()

@@ -160,3 +160,36 @@ def test_g3_summary_matches_the_formal_g3_formula():
     g3 = np.diff(eq) / eq[:-1]
     assert len(g3) == len(b2)
     assert stats.g3_summary(g3, 6000.0)["total_return_g3"] == pytest.approx(eq[-1] - 1.0, abs=1e-12)
+
+
+def test_daily_returns_compounded_and_sharpe_difference_daily_argument():
+    """裁决六 B8：G3 口径的比较栏用日复合（Π(1+r) − 1）；B2 口径的日求和在固定手数下是精确的。"""
+    t = pd.date_range("2020-01-01", periods=48, freq="h")
+    r = np.tile([0.01, -0.005, 0.002, 0.0], 12)
+    frame = pd.DataFrame({"time": t.to_numpy(), "ret": r})
+    summed = stats.daily_returns(frame)
+    comp = stats.daily_returns_compounded(frame)
+    assert len(summed) == len(comp) == 2
+    day = r[:24]
+    assert summed.iloc[0] == pytest.approx(day.sum()) and comp.iloc[0] == pytest.approx(np.prod(1 + day) - 1)
+    assert comp.iloc[0] != pytest.approx(summed.iloc[0])
+    rng = np.random.default_rng(5)
+    long_frame = frame.assign(ret=rng.normal(0.0005, 0.002, len(frame)))          # 2 天：逐日不同
+    ctrl = long_frame.assign(ret=rng.normal(0.0, 0.002, len(long_frame)))
+    frame = long_frame
+    a = stats.sharpe_difference(frame, ctrl)
+    b = stats.sharpe_difference(frame, ctrl, daily=stats.daily_returns_compounded)
+    assert a["difference"] == pytest.approx(stats.daily_sharpe(stats.daily_returns(frame))
+                                            - stats.daily_sharpe(stats.daily_returns(ctrl)))
+    assert b["difference"] == pytest.approx(
+        stats.daily_sharpe(stats.daily_returns_compounded(frame))
+        - stats.daily_sharpe(stats.daily_returns_compounded(ctrl)))
+    assert a["difference"] != b["difference"]
+
+
+def test_cost_components_prefix_for_trades_open_in_test():
+    tr = _trades_with_costs().assign(spread_cost=[0.02, 0.02, 0.03])
+    open_ = stats.cost_components(tr.iloc[:1], prefix="open_")
+    assert open_ == {"open_commission_total": 0.0, "open_swap_total": 0.0,
+                     "open_slippage_total": 0.0, "open_spread_total": 0.02}
+    assert stats.performance(_frame(1), trades=tr)["spread_total"] == pytest.approx(0.07)

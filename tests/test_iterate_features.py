@@ -257,7 +257,11 @@ def test_round1_unified_exits_volume_and_lookbacks():
         assert cls.exit_rules.time_stop_bars is None and cls.exit_rules.reentry == "immediate"
         assert cls.required_data.timeframe == "H1" and cls.required_data.lookback_bars >= 1
     assert strategies.VOLUME_LOTS == 0.01 and strategies.ER_THRESHOLDS == (0.35, 0.50)
-    # 均值回归的回看是可证明的上界：window + n − 1（声明多 2 根余量）；路由与合并取各成分最大值
+    # 两个交易族的回看都从定义推出：唐奇安 720 + 480 = 1200（声明多 24 根余量，裁决六 B1）；
+    # 均值回归 96 + 20 − 1 = 115（声明多 3 根余量）；路由与合并取各成分最大值
+    assert strategies.DONCHIAN_MAX_HOLD == 720 and strategies.DONCHIAN_ENTRY_BARS == 480
+    assert strategies.DONCHIAN_LOOKBACK_BOUND == library.donchian_lookback_bound(480, 720) == 1200
+    assert strategies.DONCHIAN_LOOKBACK == 1224
     assert strategies.MR_WINDOW_BARS == library.MR_MAX_HOLD_BARS == 96
     assert strategies.RANGE_LOOKBACK == 96 + 20 + 2
     assert strategies.RangeMeanRevert.required_data.lookback_bars == strategies.RANGE_LOOKBACK
@@ -394,23 +398,116 @@ def test_state_machine_with_a_timer_has_no_finite_memory_bound():
     assert library._mean_reversion(sup1[300:400], ex[300:400], ex[300:400], ex[300:400], None)[-1] == 0
 
 
-def test_donchian_lookback_is_empirical_not_proven_on_a_strong_trend_path():
-    """如实记录（预注册草案 §4、§9-2）：唐奇安状态机声明的 1224 根回看是经验口径。在彩排用的
-    强趋势合成路径上（时间止损会生效），截窗重算与全历史在少数位置不一致；因果性（截断检查）
-    不受影响。这里只钉住"已知局限确实存在"，不是接受它——是否改成有限窗定义由裁决定。"""
+def test_donchian_prints_are_right_shifted_and_imply_the_opposite_exit():
+    """印只看该根及之前 entry_n 根 bar（通道右移一根）；蕴含关系：BS ⟹ XL、BL ⟹ XS、
+    XL ⟹ ¬BL、XS ⟹ ¬BS；BL 与 XL 不可能在同一根。"""
+    rng = np.random.default_rng(12)
+    close = 1000.0 * np.exp(np.cumsum(rng.normal(0.0, 0.004, 3000)))
+    frame = _bars_from_close(close)
+    frame["high"] = frame[["open", "close"]].max(axis=1) * 1.002
+    frame["low"] = frame[["open", "close"]].min(axis=1) * 0.998
+    bl, bs, xl, xs = library.donchian_prints(frame, 480, 96)
+    hi, lo, c = (frame[k].to_numpy() for k in ("high", "low", "close"))
+    assert not bl[:480].any() and not xl[:96].any()               # 预热期无印
+    for t in (1000, 1500, 2200, 2999):
+        assert bl[t] == (c[t] > hi[t - 480:t].max()) and bs[t] == (c[t] < lo[t - 480:t].min())
+        assert xl[t] == (c[t] < lo[t - 96:t].min()) and xs[t] == (c[t] > hi[t - 96:t].max())
+    assert (bs <= xl).all() and (bl <= xs).all() and not (xl & bl).any() and not (xs & bs).any()
+    assert bl.any() and bs.any() and xl.any() and xs.any()
+    with pytest.raises(ValueError):
+        library.donchian_prints(frame, 96, 480)
+
+
+def test_donchian_window_definition_timer_reset_priority_and_reentry():
+    """裁决六 B1 的事前定义（在印序列上核对）：计时起点 = 最近一根突破印；出场印即复位；
+    满窗（720 根）也复位；持有期间新的突破印重新锚定；再入只认新的突破印；同一根上 BL 兼 XS
+    （空头归零、多头建立），目标恒在 {−1, 0, +1}。"""
+    n = 2000
+    bl, bs, xl, xs = (np.zeros(n, bool) for _ in range(4))
+    bl[100] = True                      # 做多
+    out = library.trend_target(bl, xl, bs, xs, 720)
+    assert (out[100:819] == 1).all() and (out[820:] == 0).all()     # 100 + 720 = 820 超时归零
+    assert (out[:100] == 0).all()
+    xl[300] = True                      # 出场印 → 复位
+    out = library.trend_target(bl, xl, bs, xs, 720)
+    assert (out[100:300] == 1).all() and (out[300:] == 0).all()
+    bl[400] = True                      # 再入：新的突破印
+    out = library.trend_target(bl, xl, bs, xs, 720)
+    assert (out[300:400] == 0).all() and (out[400:1120] == 1).all() and out[1120] == 0
+    bl[700] = True                      # 持有期间再突破 → 重新锚定到 700 + 720 = 1420
+    out = library.trend_target(bl, xl, bs, xs, 720)
+    assert (out[400:1420] == 1).all() and out[1420] == 0
+    # 同一根：向上突破兼空头出场 → 目标从 −1 翻到 +1
+    bl2, bs2, xl2, xs2 = (np.zeros(n, bool) for _ in range(4))
+    bs2[500] = True                     # 做空（向下突破兼多头出场）
+    bl2[900] = True
+    out2 = library.trend_target(bl2, xl2 | bs2, bs2, xs2 | bl2, 720)
+    assert (out2[500:900] == -1).all() and (out2[900:1620] == 1).all() and out2[1620] == 0
+    # 只有 XL（跌破 96 根低点、没有向下突破）→ 多头出场、空头不受影响
+    xl3 = np.zeros(n, bool); xl3[300] = True
+    out3 = library.trend_target(np.zeros(n, bool), xl3, bs2, xs2, 720)
+    assert (out3[500:900] == -1).all() and (out3[300:500] == 0).all()
+    assert set(np.unique(out)) <= {-1, 0, 1} and set(np.unique(out2)) <= {-1, 0, 1}
+    with pytest.raises(ValueError):
+        library.trend_target(bl, xl, bs, xs, 0)
+
+
+def test_donchian_lookback_bound_is_tight():
+    """从定义推出的界：目标只依赖最近 window + entry_n 根 bar。突破印恰在 t−719（窗里最早一根）
+    时，window + entry_n = 1200 根重算与全历史相同；1199 根重算不同（那一根突破印需要再往前
+    480 根才算得出来）。"""
+    rng = np.random.default_rng(3)
+    n = 3000
+    close = 1000.0 * np.exp(np.cumsum(rng.normal(0.0, 0.003, n)))
+    frame = _bars_from_close(close)
+    frame["high"] = frame[["open", "close"]].max(axis=1) * 1.001
+    frame["low"] = frame[["open", "close"]].min(axis=1) * 0.999
+    full = strategies.donchian_trend_values(frame)
+    entry, window = strategies.DONCHIAN_ENTRY_BARS, strategies.DONCHIAN_MAX_HOLD
+    # 找一个位置 t：t−719 是突破印而之后没有多头出场印（构造：直接在印上验证界的紧性）
+    bl, bs, xl, xs = library.donchian_prints(frame, entry, 96)
+    bound = library.donchian_lookback_bound(entry, window)
+    assert bound == 1200 and strategies.DONCHIAN_LOOKBACK >= bound
+    # 等价性：用最近 bound 根 bar 重算的印与目标 == 全历史（印是右移的滚动极值，天然窗内）
+    pos = list(range(bound - 1 + entry, n, 25))
+    bad = [t for t in pos if strategies.donchian_trend_values(frame.iloc[t - bound + 1:t + 1])[-1] != full[t]]
+    assert bad == []
+    # 紧性：在印序列上，突破印落在 t−719 时，只给 719 根印（丢了那一根）结果不同
+    bl2 = np.zeros(2000, bool); bl2[1000] = True
+    t = 1000 + 719
+    assert library.trend_target(bl2, np.zeros(2000, bool), np.zeros(2000, bool), np.zeros(2000, bool), 720)[t] == 1
+    assert library.trend_target(bl2[t - 718:t + 1], np.zeros(719, bool), np.zeros(719, bool), np.zeros(719, bool), 720)[-1] == 0
+
+
+def test_donchian_finite_window_is_invariant_on_the_strong_trend_path():
+    """裁决六 B1：用已揭示问题的强趋势合成路径（彩排库 B，第三轮评审在这里实测到状态机版
+    trend_only 1/100、换种子 3/12 不过）检验——单族、两个路由阈值、无路由对照，每个抽样位置
+    截窗重算与全历史逐位相同；G0（截断 + 窗口不变性 + 连续 500 根 + 静态扫描）按固定种子通过。"""
     from mt5quant.research.iterate import synthetic
-    from mt5quant.validation.lookahead import check_no_lookahead
+    from mt5quant.validation.lookahead import run_g0
     times = synthetic.synth_times()
     frame = synthetic.synth_bars_regimed(times, seed=synthetic.REHEARSAL_SEED)
     frame = frame[(pd.to_datetime(frame["time"]) >= pd.Timestamp("2017-01-01"))
                   & (pd.to_datetime(frame["time"]) < pd.Timestamp("2023-10-24"))].reset_index(drop=True)
-    strat = strategies.DonchianTrend()
     L = strategies.DONCHIAN_LOOKBACK
-    full = strategies.donchian_trend_values(frame)
-    positions = list(range(L - 1, len(frame), 50))
-    mism = [t for t in positions if strategies.donchian_trend_values(frame.iloc[t - L + 1:t + 1])[-1] != full[t]]
-    assert 0 < len(mism) <= 0.05 * len(positions)                 # 少数位置不一致：回看声明不是可证明的上界
-    assert check_no_lookahead(strat, frame, params={}, probe_points=30) == []   # 因果性不受影响
+    users = {
+        "trend_only": (strategies.DonchianTrend(), {}),
+        "no_route": (strategies.NoRouteMerge(), {}),
+        "route_er035": (strategies.Er24Router(), {"er_threshold": 0.35}),
+        "route_er050": (strategies.Er24Router(), {"er_threshold": 0.50}),
+    }
+    pos = list(range(L - 1, len(frame), 50))
+    for name, (strat, p) in users.items():
+        full = strat.generate_signals(frame, p).to_numpy()
+        bad = [t for t in pos if strat.generate_signals(frame.iloc[t - L + 1:t + 1], p).to_numpy()[-1] != full[t]]
+        assert bad == [], (name, bad[:5])
+        assert (full != 0).any()                                         # 路径上确实有仓位
+        g0 = run_g0(strat, frame, p, probes=100, card_id=name)
+        assert g0["passed"] is True, (name, g0["window_violations"][:5], g0["static_findings"])
+    # 反例仍在：旧的状态机（B1 同式）在同一条路径上截窗重算不一致——这就是换定义的理由
+    full_sm = library.donchian_signal(frame, 480, 96)
+    bad_sm = [t for t in pos if library.donchian_signal(frame.iloc[t - L + 1:t + 1], 480, 96)[-1] != full_sm[t]]
+    assert bad_sm, "状态机版应在这条路径上暴露不一致"
 
 
 def test_g0_passes_for_all_three_users_of_the_mr_signal():
@@ -444,13 +541,15 @@ def test_hist_mean_baseline_definition_monthly_mean_and_direction(long_bars, mon
     assert seen_max == [bars["time"].iloc[cut - 1]]                # 掩码在窗口过滤之前就生效
     assert model["definition"].startswith("arith_mean_of_complete_nonoverlapping_monthly")
     assert model["train_end"] == train_end.isoformat() and model["reason"] == "ok"
-    assert model["train_months"] == 24 and model["months_in_window"] <= 24
+    assert model["train_months"] == model["calendar_months"] == 24 and model["months_with_bars"] <= 24
     assert model["min_months"] <= model["n_months"] <= 24
     # 独立重算：训练窗内完整月简单收益的算术均值，按符号定方向
     monkeypatch.setattr(strategies, "monthly_returns", real_mr)
     table = strategies.monthly_returns(bars.iloc[:cut])
     complete = table[table["complete"]]
-    assert model["n_months"] == len(complete) == 22 and model["months_in_window"] == 23
+    assert model["n_months"] == len(complete) == 22 and model["months_with_bars"] == 23
+    assert model["missing_months"] == [{"month": "2014-01-01T00:00:00", "bars": int(table.iloc[0]["bars"]),
+                                         "reason": "no_anchor"}]
     assert model["mean_monthly_return"] == pytest.approx(float(np.sum(complete["ret"]) / len(complete)))
     assert model["direction"] == int(np.sign(model["mean_monthly_return"]))
     # 改掉训练窗之后的行情：拟合结果不变（只用 time < train_end 的 bar）
@@ -466,30 +565,107 @@ def test_hist_mean_baseline_definition_monthly_mean_and_direction(long_bars, mon
     assert (sig[t >= train_end] == model["direction"]).all()          # 之后恒定
 
 
-def test_monthly_returns_rules_for_boundaries_missing_and_thin_months():
+def test_hist_mean_month_rules_anchor_slice_end_thin():
+    """历史均值基准的三条月规则（评审 TS4 / 变异 DF8、DF9、DF10 存活处）：月初锚须落在上一个
+    日历月内；切片末月的月末判据（最后一根离下月 1 日不超过 3 天才算走完）；薄月（bar 数不足
+    窗内中位数的 50%）不算完整。"""
     times = pd.date_range("2023-01-01", "2023-07-31 23:00", freq="h")
     months = pd.Series(times).dt.to_period("M")
-    k = months.cat.codes.to_numpy() if hasattr(months, "cat") else pd.factorize(months)[0]
+    k = pd.factorize(months)[0]
     close = 1.01 ** k                                                 # 每个月比上个月高 1%（月内持平）
     frame = pd.DataFrame({"time": times, "close": close})
-    table = strategies.monthly_returns(frame)
-    assert table["month"].iloc[0] == pd.Timestamp("2023-01-01") and len(table) == 7
-    assert not table["complete"].iloc[0] and np.isnan(table["ret"].iloc[0])   # 首月没有月初锚 → 缺
-    assert table["complete"].iloc[1:].all()                           # 末月已走完（最后一根离 8 月 1 日 1 小时）
+    table = strategies.monthly_returns(frame).set_index("month")
+    assert table.index[0] == pd.Timestamp("2023-01-01") and len(table) == 7
+    assert table.loc[pd.Timestamp("2023-01-01"), "incomplete_reason"] == "no_anchor"   # 首月没有月初锚
+    assert not table.loc[pd.Timestamp("2023-01-01"), "complete"]
+    assert table["complete"].iloc[1:].all()                           # 末月已走完：最后一根离 8 月 1 日 1 小时
     assert table["ret"].iloc[1:].tolist() == pytest.approx([0.01] * 6)   # 月末锚 / 月初锚 − 1
+    # 月末判据：切片止于 7 月 29 日 00:00（离 8 月 1 日恰 3 天）→ 走完；止于 7 月 28 日 23:00 → 没走完
+    end_july = pd.Timestamp("2023-08-01")
+    closed = strategies.monthly_returns(frame[pd.Series(times) < end_july - pd.Timedelta(days=3) + pd.Timedelta(hours=1)])
+    assert pd.Timestamp(closed["month"].iloc[-1]) == pd.Timestamp("2023-07-01")
+    assert bool(closed["complete"].iloc[-1]) and pd.isna(closed["incomplete_reason"].iloc[-1])   # 最后一根 7/29 00:00：恰 3 天
+    open_ = strategies.monthly_returns(frame[pd.Series(times) < end_july - pd.Timedelta(days=3)])
+    assert not bool(open_["complete"].iloc[-1]) and open_["incomplete_reason"].iloc[-1] == "month_not_closed"   # 3 天 1 小时
+    partial = strategies.monthly_returns(frame[pd.Series(times) < pd.Timestamp("2023-07-15")])
+    assert partial["incomplete_reason"].iloc[-1] == "month_not_closed" and partial["complete"].iloc[1:-1].all()
+    assert strategies.HIST_MEAN_MONTH_END_TOLERANCE == pd.Timedelta(days=3)
     # 缺月：4 月一根 bar 都没有 → 该月列为缺（0 根、不补零）；5 月的月初锚落在 3 月（不是上一个
-    # 日历月）→ 5 月也记缺；完整月 = 2、3、6、7 月
+    # 日历月）→ 5 月记 anchor_not_in_previous_month；完整月 = 2、3、6、7 月
     gap = strategies.monthly_returns(frame[~months.eq(pd.Period("2023-04")).to_numpy()]).set_index("month")
-    assert gap.loc[pd.Timestamp("2023-04-01"), "bars"] == 0 and not bool(gap.loc[pd.Timestamp("2023-04-01"), "complete"])
-    assert not bool(gap.loc[pd.Timestamp("2023-05-01"), "complete"]) and int(gap["complete"].sum()) == 4
-    # 薄月：5 月只剩 20% 的 bar → 缺（≥ 中位数 × 50% 才算完整）
+    assert gap.loc[pd.Timestamp("2023-04-01"), "bars"] == 0
+    assert gap.loc[pd.Timestamp("2023-04-01"), "incomplete_reason"] == "no_bars"
+    assert gap.loc[pd.Timestamp("2023-05-01"), "incomplete_reason"] == "anchor_not_in_previous_month"
+    assert int(gap["complete"].sum()) == 4 and np.isnan(gap.loc[pd.Timestamp("2023-05-01"), "ret"])
+    # 薄月：5 月只剩 20% 的 bar → 记 thin_month（有收益但不完整；≥ 中位数 × 50% 才算完整）
     thin = frame[(~months.eq(pd.Period("2023-05")).to_numpy()) | (np.arange(len(times)) % 5 == 0)]
     tt = strategies.monthly_returns(thin).set_index("month")
+    assert tt.loc[pd.Timestamp("2023-05-01"), "incomplete_reason"] == "thin_month"
     assert not bool(tt.loc[pd.Timestamp("2023-05-01"), "complete"]) and bool(tt.loc[pd.Timestamp("2023-06-01"), "complete"])
-    # 没走完的末月：只到月中 → 缺
-    partial = strategies.monthly_returns(frame[pd.Series(times) < pd.Timestamp("2023-07-15")])
-    assert not partial["complete"].iloc[-1] and partial["complete"].iloc[1:-1].all()
+    assert tt.loc[pd.Timestamp("2023-05-01"), "ret"] == pytest.approx(0.01)       # 薄月有收益、但不进均值
+    assert set(strategies.INCOMPLETE_REASONS) == {
+        "no_anchor", "no_bars", "anchor_not_in_previous_month", "month_not_closed", "thin_month"}
     assert len(strategies.monthly_returns(frame.iloc[0:0])) == 0
+
+
+def _monthly_frame(counts, start="2021-01-01", monthly_ret=0.01):
+    """按给定的每月 bar 数造帧：每月的 bar 在月内均匀分布（月初锚 = 上月最后一根，离本月 1 日
+    不到 3 天）；月与月之间价位按 monthly_ret 递增。"""
+    times, close = [], []
+    price = 100.0
+    for i, n_bars in enumerate(counts):
+        m = pd.Timestamp(start) + pd.DateOffset(months=i)
+        m_next = pd.Timestamp(start) + pd.DateOffset(months=i + 1)
+        span = (m_next - m) / (n_bars + 1)
+        times += list(m + span * (np.arange(n_bars) + 1))
+        close += [price * (1 + monthly_ret) ** i] * n_bars
+    return pd.DataFrame({"time": pd.to_datetime(times), "close": np.asarray(close, dtype="float64")})
+
+
+def test_hist_mean_coverage_median_ignores_the_anchor_month():
+    """裁决六 B4：训练窗之前只带一根锚的那个月（第 25 个月）不参与 50% 覆盖门槛的中位数。
+    构造：窗内 24 个月，12 个月 100 根、11 个月 60 根、1 个月 35 根；窗前一个月只有 1 根（锚）。
+    只用窗内有 bar 的月：中位数 = (60+100)/2 = 80 → 门槛 40 → 35 根是薄月；
+    若把 1 根的锚月也算进去：中位数 = 60 → 门槛 30 → 35 根会被当成完整。"""
+    counts = [1] + [100 if i % 2 == 0 else 60 for i in range(24)]
+    counts[10] = 35                                                     # 把一个 60 根的月换成 35 根
+    frame = _monthly_frame(counts)
+    window = (pd.Timestamp("2021-02-01"), pd.Timestamp("2023-02-01"))   # 24 个日历月
+    table = strategies.monthly_returns(frame, window=window).set_index("month")
+    assert len(table) == 24 and pd.Timestamp("2021-01-01") not in table.index        # 锚月在窗外
+    thin_month = table[table["bars"] == 35].index[0]
+    assert table.loc[thin_month, "incomplete_reason"] == "thin_month"     # 锚月不进中位数 → 35 < 40
+    assert int(table["complete"].sum()) == 23
+    # 不给窗（锚月参与中位数）时同一份切片的 35 根月不是薄月——证明差异正来自第 25 个月
+    no_window = strategies.monthly_returns(frame).set_index("month")
+    assert pd.isna(no_window.loc[thin_month, "incomplete_reason"]) and no_window.loc[thin_month, "bars"] == 35
+    # fit：窗前那一根只给首月定价；months_with_bars 数的是窗内有 bar 的月（24），calendar_months = 24
+    base = strategies.HistMeanBaseline()
+    train_end = pd.Timestamp("2023-02-01")
+    model = base.fit({"XAUUSD": frame}, {"XAUUSD": None}, {}, train_end=train_end, purge_bars=0)
+    assert model["calendar_months"] == 24 and model["months_with_bars"] == 24 and model["n_months"] == 23
+    assert [(m["month"], m["reason"]) for m in model["missing_months"]] == [(thin_month.isoformat(), "thin_month")]
+    # 均值只用 23 个完整月：薄月不进均值
+    assert model["mean_monthly_return"] == pytest.approx(0.01) and model["direction"] == 1
+
+
+def test_hist_mean_reports_missing_months_per_fold(long_bars):
+    """裁决六 B4：逐折报有效月数与缺月原因；训练窗之外的月不进窗口、不进缺月清单、不进中位数。"""
+    bars = long_bars
+    base = strategies.HistMeanBaseline()
+    cut = 12000
+    model = base.fit({"XAUUSD": bars.iloc[:cut]}, {"XAUUSD": None}, {}, train_end=bars["time"].iloc[cut], purge_bars=0)
+    assert model["n_months"] == 22 and model["months_with_bars"] == 23 and model["calendar_months"] == 24
+    assert len(model["missing_months"]) == 1 and model["missing_months"][0]["reason"] == "no_anchor"   # 切片首月没有月初锚
+    # 窗前多带 6 个月（每月只有 5 根，若混进中位数会把门槛拉到 30、让 35 根的月冒充完整）：都在
+    # 训练窗之外 → 不进窗口、不进缺月清单、不进中位数
+    counts = [5] * 6 + [100 if i % 2 == 0 else 60 for i in range(24)]
+    counts[6 + 9] = 35
+    frame = _monthly_frame(counts)
+    train_end = pd.Timestamp("2021-01-01") + pd.DateOffset(months=30)
+    m2 = base.fit({"XAUUSD": frame}, {"XAUUSD": None}, {}, train_end=train_end, purge_bars=0)
+    assert m2["calendar_months"] == 24 and m2["months_with_bars"] == 24 and m2["n_months"] == 23
+    assert [x["reason"] for x in m2["missing_months"]] == ["thin_month"] and m2["missing_months"][0]["bars"] == 35
 
 
 def test_hist_mean_baseline_goes_flat_when_months_are_insufficient_or_mean_is_zero(long_bars):

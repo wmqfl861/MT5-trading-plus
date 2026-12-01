@@ -157,7 +157,7 @@ def synth_spread_payload() -> tuple[dict, dict]:
 
 def write_store(root, bars: pd.DataFrame, *, payload: dict, watermarks: dict,
                 source_cutoff=EXPECTED_CUTOFF, contract_size: float = 100.0,
-                generator: str = "synth_bars") -> str:
+                generator: str = "synth_bars", known_gaps=None) -> str:
     """写 {root}/bars/XAUUSD/H1/{data.parquet, meta.json}、costs/spread_model.json、
     specs/latest.json、synthetic.json（合成库标记）。返回 root。"""
     d = os.path.join(str(root), "bars", "XAUUSD", "H1")
@@ -167,10 +167,13 @@ def write_store(root, bars: pd.DataFrame, *, payload: dict, watermarks: dict,
             "first_time": pd.Timestamp(bars["time"].iloc[0]).isoformat(),
             "last_closed_time": pd.Timestamp(bars["time"].iloc[-1]).isoformat(),
             "source_cutoff": pd.Timestamp(source_cutoff).isoformat(),
+            **({"known_gaps": [{"start": pd.Timestamp(a).isoformat(), "end": pd.Timestamp(b).isoformat(),
+                                "reason": "synthetic gap for the in-fold reset check"}
+                               for a, b in known_gaps]} if known_gaps else {}),
             "data_sha256": "synthetic:" + hashlib.sha256(
                 canonical_json({"rows": int(len(bars)), "close_sha": hashlib.sha256(
                     pd.Series(bars["close"]).fillna(-1.0).to_numpy(dtype="float64").tobytes()
-                ).hexdigest()}).encode()).hexdigest()[:16]}
+                ).hexdigest()}).encode()).hexdigest()}
     with open(os.path.join(d, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=1)
     c = os.path.join(str(root), "costs")
@@ -192,12 +195,21 @@ def write_store(root, bars: pd.DataFrame, *, payload: dict, watermarks: dict,
     return str(root)
 
 
-def make_synthetic_store(root, *, seed: int = REHEARSAL_SEED, regimed: bool = False) -> str:
+def make_synthetic_store(root, *, seed: int = REHEARSAL_SEED, regimed: bool = False,
+                         gap: tuple[str, str] | None = None) -> str:
     """一键生成合成研究库（三段物理共存、非零合成点差、水位早于留出段首根、合成标记）。
-    regimed=False：缺省生成器（继续路径）；True：封存路径安慰剂。"""
+    regimed=False：缺省生成器（继续路径）；True：封存路径安慰剂。
+    gap=(start, end)：在开发段里挖一段已知数据缺口——缺口内的 bar 不生成，并登记进 meta 的
+    known_gaps（start = 首根缺失 bar，end = 缺口后首根现存 bar），用来验收"折内缺口复位"。"""
     times = synth_times()
     bars = (synth_bars_regimed(times, seed=seed) if regimed
             else synth_bars(times, seed=seed))
+    known = None
+    if gap is not None:
+        keep = ~np.asarray((times >= pd.Timestamp(gap[0])) & (times < pd.Timestamp(gap[1])))
+        bars = bars[keep].reset_index(drop=True)
+        after = times[times >= pd.Timestamp(gap[1])]
+        known = [(pd.Timestamp(gap[0]), after[0] if len(after) else pd.Timestamp(gap[1]))]
     payload, watermarks = synth_spread_payload()
     return write_store(root, bars, payload=payload, watermarks=watermarks,
-                       generator="synth_bars_regimed" if regimed else "synth_bars")
+                       generator="synth_bars_regimed" if regimed else "synth_bars", known_gaps=known)

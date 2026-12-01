@@ -11,8 +11,10 @@
   阶段机与正式台账相同：started → reached_primary → completed | failed；
   voided 仅自 started（未达主检验的取消）。同身份重试幂等、不占新名额；
   预算用尽即拒。本轮已用 = 非 voided 的占位数。
+- **多重检验诊断落盘**（评审 TR2）：每个名额到达主检验后写一行 trial_diag（N 的组成、两个 N
+  下的 DSR）；重放 / 续跑时取回逐项核对，不一致即拒绝。
 - **留出段整项研究只能领取一次**（裁决五第 7 项）：``claim_holdout`` 对同一**固定身份**
-  只发一次凭证，并记下内容绑定；凭证带本台账的 ledger_uid；``release_holdout`` 在发放
+  只发一次凭证，固定身份与内容绑定都由库自己算（评审 TS5）；凭证带本台账的 ledger_uid；``release_holdout`` 在发放
   数据前原子地把 claimed 记为 released（一张凭证只能读一次）；``finish_holdout`` 由 released
   结算为 revealed 或 failed。claimed / released / revealed / failed 四种状态都算"已用"，
   同一身份的第二次领取一律拒绝。
@@ -24,7 +26,7 @@
 既往探索台账（aee36de 的 docs/research/b2/trials-2026-11-30.jsonl）没有 header：
 只能以只读方式打开（verify / rows），任何写入都被拒绝。
 
-行数说明（D71）：本模块超过 300 行（约 400）——模块文档（预算落盘、阶段机、领取一次语义、
+行数说明（D71）：本模块超过 300 行（约 430）——模块文档（预算落盘、阶段机、领取一次语义、
 无密钥哈希链的边界都要写明）、留痕记录与按记录种类拆开的小方法（占位 / 阶段 / 结果 / 领取 /
 释放 / 结算各自一个小方法，便于逐个测试），没有可以拆出去的独立职责（预算与领取同在一个
 只追加文件里才是"一本台账"）。
@@ -44,12 +46,13 @@ from mt5quant.research.iterate.data import (
     HoldoutAccessError,
     HoldoutAlreadyClaimedError,
     HoldoutClaim,
+    claim_binding,
 )
 
 PROTOCOL = "b2-shadow-v2"
 LEDGER_KIND = "shadow-jsonl"
 KINDS = ("header", "observed_in_sample", "holdout_claim", "holdout_result",
-         "trial_reserve", "trial_stage", "trial")
+         "trial_reserve", "trial_stage", "trial", "trial_diag")
 STAGES = ("started", "reached_primary", "completed", "failed", "voided")
 FORWARD = {"started": ("reached_primary", "voided"),
            "reached_primary": ("completed", "failed"),
@@ -98,11 +101,6 @@ def full_hash(payload) -> str:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _valid_claim_args(identity, content_sha256, frozen_ref, custodian) -> None:
-    if not identity or not content_sha256 or not frozen_ref or not custodian:
-        raise ValueError("领取留出段须给出 identity、content_sha256、frozen_ref、custodian")
 
 
 class ShadowTrialLedger:
@@ -322,6 +320,27 @@ class ShadowTrialLedger:
             row.pop(k, None)
         return row
 
+    def record_diag(self, trial_key: str, diag: dict) -> dict:
+        """一个名额的多重检验诊断（N 的组成、两个 N 下的 DSR 等）：只在到达主检验后写、
+        每个试次只写一次；重放 / 续跑时取回逐项核对（评审 TR2）。"""
+        self._writable()
+        res = self.reservation(trial_key)
+        if res is None or res["stage"] not in ("reached_primary", "completed", "failed"):
+            raise ReservationError(f"名额 {trial_key} 的诊断只能在到达主检验之后写")
+        if self.stored_diag(trial_key) is not None:
+            raise ReservationError(f"名额 {trial_key} 的诊断已经写过——不重复写")
+        return self._append({"kind": "trial_diag", "trial_key": trial_key, **diag})
+
+    def stored_diag(self, trial_key: str) -> dict | None:
+        """已写入的诊断（续跑 / 重放时取回核对）；没写过 → None。"""
+        hits = [r for r in self._rows if r["kind"] == "trial_diag" and r.get("trial_key") == trial_key]
+        if not hits:
+            return None
+        row = dict(hits[-1])
+        for k in ("kind", "seq", "prev_hash", "row_hash", "written_at_utc", "trial_key"):
+            row.pop(k, None)
+        return row
+
     # ---- 留出段领取 ----
     def claim_record(self, claim_id: str) -> dict | None:
         """凭证此刻在本台账里的记录（含状态）；不存在 → None。"""
@@ -357,11 +376,15 @@ class ShadowTrialLedger:
             "claim_id", "identity", "content_sha256", "ledger", "ledger_uid", "status",
             "purpose", "custodian", "frozen_ref", "claimed_at")})
 
-    def claim_holdout(self, identity: str, *, content_sha256: str, frozen_ref: str,
+    def claim_holdout(self, data_root, symbol: str, timeframe: str, *, frozen_ref: str,
                       custodian: str, purpose: str = "") -> HoldoutClaim:
-        """领取凭证：同一固定身份只发一次（不论此前是何种状态）；领取前记账。"""
+        """领取凭证：固定身份与内容指纹由库自己算（data.claim_binding，评审 TS5）；同一固定
+        身份只发一次（不论此前是何种状态）；领取前记账。"""
         self._writable()
-        _valid_claim_args(identity, content_sha256, frozen_ref, custodian)
+        if not frozen_ref or not custodian:
+            raise ValueError("领取留出段须给出 frozen_ref、custodian")
+        binding = claim_binding(data_root, symbol, timeframe)
+        identity, content_sha256 = binding["identity"], binding["content_sha256"]
         if self.claims(identity):
             raise HoldoutAlreadyClaimedError(
                 "这段留出段已被领取过（整项研究只能用一次；失败也计用）——拒绝")

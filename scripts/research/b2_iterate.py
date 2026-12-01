@@ -15,7 +15,8 @@
 - 没有"读留出段"的开关：装载只走 data.load_dev_view；留出段只能由独立保管方持
   台账领取凭证读（data.load_holdout），本命令不提供那条路径；
 - 真实入口（--mode real，缺省）拒绝影子台账、拒绝 --rehearse-all-slots、拒绝带合成标记的库，
-  三项都在打开台账 / 读任何数据之前拒绝；彩排入口只接受带标记的合成库；
+  三项都在打开台账 / 读任何数据之前拒绝；彩排入口只接受带标记的合成库，指向正式台账须显式
+  加 --allow-official-in-rehearsal（评审 TS2）；
 - 预算从台账读（首轮 8），没有 --max-trials；研究上界钉在 data.EXPECTED_CUTOFF；
 - 点差输入的 tick 水位不早于留出段首根即拒绝装载；
 - 同一条命令重跑：已完成的名额重算核对（不占额度），崩溃的名额续跑，failed 终态拒绝；
@@ -60,6 +61,9 @@ def precheck(args, data_root: str | None = None) -> None:
             raise SystemExit("真实入口必须给 --card-map（名额→卡号/版本）")
     if args.probes < 100:
         raise SystemExit("G0 窗口探针数不得少于 100（裁决三 E）")
+    if args.mode == "rehearsal" and args.official_ledger and not getattr(
+            args, "allow_official_in_rehearsal", False):
+        raise SystemExit("彩排模式指向正式台账须显式加 --allow-official-in-rehearsal（评审 TS2）——拒绝")
     if data_root is not None:
         from mt5quant.research.iterate.data import is_synthetic
         marked = is_synthetic(data_root)
@@ -94,6 +98,9 @@ def main(argv=None) -> int:
     ap.add_argument("--probes", type=int, default=100, help="G0 窗口探针数（裁决：至少 100）")
     ap.add_argument("--rehearse-all-slots", action="store_true",
                     help="仅彩排：不论首规格是否达标都评估改进规格，以走完全部名额的路径")
+    ap.add_argument("--allow-official-in-rehearsal", action="store_true",
+                    help="仅彩排：允许 --mode rehearsal 指向正式台账（沙盒里的临时正式库走适配层用；"
+                         "防止把彩排误指到生产库——评审 TS2）")
     ap.add_argument("--symbol", default="XAUUSD")
     ap.add_argument("--timeframe", default="H1")
     args = ap.parse_args(argv)
@@ -109,7 +116,8 @@ def main(argv=None) -> int:
         run_round1(data_root=args.data_root, ledger=ledger, sessions_path=str(SESSIONS_PATH),
                    out_path=args.out, git=git_version(REPO_ROOT), symbol=args.symbol,
                    timeframe=args.timeframe, probes=args.probes,
-                   rehearse_all=args.rehearse_all_slots, card_map=card_map, mode=args.mode)
+                   rehearse_all=args.rehearse_all_slots, card_map=card_map, mode=args.mode,
+                   allow_official_in_rehearsal=args.allow_official_in_rehearsal)
     finally:
         if hasattr(ledger, "close"):
             ledger.close()
