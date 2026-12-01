@@ -203,7 +203,7 @@ def fake_result(slot, bars, *, drift=0.0, boom=False, net=None, diff=None, g0=Tr
         uniq, inv = np.unique(days, return_inverse=True)
         negative = net is not None and net < 0
         d0 = rng.normal(-0.02 if negative else 0.001, 0.01, len(uniq))
-        m, s = d0.mean(), d0.std(ddof=1)
+        s = d0.std(ddof=1)
         a, e = 1.0, 0.0
         if slot.slot_id != proto.NO_ROUTE:
             want_diff = 0.0 if diff is None else diff
@@ -522,7 +522,7 @@ def _crash_once(monkeypatch, slot_id, *, at="evaluate"):
             state["done"] = True
             if at == "evaluate":
                 raise RuntimeError("crash during evaluation")
-            out = real(slot, bars, spec, costs, spread_model, symbol, probes=probes, known_gaps=known_gaps)
+            real(slot, bars, spec, costs, spread_model, symbol, probes=probes, known_gaps=known_gaps)
             raise RuntimeError("crash after evaluation")
         return real(slot, bars, spec, costs, spread_model, symbol, probes=probes, known_gaps=known_gaps)
     monkeypatch.setattr(proto, "evaluate_slot", fake)
@@ -1063,7 +1063,7 @@ def test_routing_single_specs_reconcile_with_formal_g3_segments_elementwise(tmp_
     import importlib.util
     from pathlib import Path
     from mt5quant.research.iterate import strategies
-    from mt5quant.research.iterate.walkforward import fold_slice, run_lookback
+    from mt5quant.research.iterate.walkforward import run_lookback
     from mt5quant.validation.gates import v3_primary_dsr_null_variance
     from mt5quant.validation.robustness import run_engine
     from mt5quant.validation.walkforward import run_g3
@@ -1178,7 +1178,6 @@ def test_s1_probe_sampler_is_t238_topped_up_and_fail_closed():
     B2 不再有第二份补足实现。"""
     from mt5quant.validation.lookahead import draw_probe_positions, g0_seed
     from mt5quant.research.iterate.round1 import G0_PROBES
-    from mt5quant.research.iterate import strategies
     lo, hi, n = 1224 - 1, 40365 - 1, 100                                # 开发段 40,365 根、回看 1224
     seed_no_route = g0_seed("no_route")
     drawn = draw_probe_positions(lo, hi, n, seed_no_route)
@@ -1249,7 +1248,6 @@ def test_s1_g0_coverage_transcribes_run_g0_and_marks_shortfall():
     broken = {"passed": True, "window_violations": [7], "probes": 100, "probes_available": 100, "probes_run": 100}
     complete_g0_coverage(broken, strat, frame, slot, params={}, probes=100)
     assert broken["passed"] is True and broken["window_violations"] == [7]     # 判定归主仓，不覆盖
-    from mt5quant.validation.lookahead import g0_seed
     # 种子规则不变（名额号的 crc32）；coverage 本体由 complete_g0_coverage 转记，g0_coverage 已删（S12）
 
 def _cli():
