@@ -165,6 +165,7 @@ def test_genesis_shape_and_second_init_refused(sb):
     assert g["seq"] == 0 and g["prev_anchor"] == ca.GENESIS
     assert g["row_count"] == 0 and g["records"] == []
     assert g["rows_sha256"] == ca.EMPTY_ROWS_SHA256
+    assert g["evidence"]["allow_stale"] is False          # 缺省不豁免，布尔入 evidence 参与哈希
     assert g["ledger_anchor_ref"]["last_anchor_hash"] == _la_module()._read_entries(
         sb["la"])[-1]["hash"]
     assert entries[0]["anchor_hash"] == ca.anchor_hash(g)
@@ -678,3 +679,16 @@ def test_init_staleness_refused_and_allow_stale_escapes(tmp_path, store):
     assert not Path(sb["ba"]).exists()                    # 拒绝时不落任何锚
     out = _init(sb, allow_stale=True)
     assert out["seq"] == 0 and Path(sb["ba"]).is_file()
+    assert ca.read_anchor_file(sb["ba"])[0]["anchor"]["evidence"]["allow_stale"] is True
+
+def test_init_orphan_seq0_snapshot_adopted(tmp_path, store):
+    """建议 3 同法用于初锚：snap-seq0 孤儿（快照已写、锚未落的中断遗留）按 SHA 收编。"""
+    sb = _fresh_sandbox_no_genesis(tmp_path, store)
+    orphan = ca.sealed_snapshot(sb["db"],
+                                Path(sb["cust"]) / "snapshots" / "snap-seq0.sqlite")
+    out = _init(sb)                                        # 同一状态 → SHA 相符 → 收编
+    assert ca.read_anchor_file(sb["ba"])[0]["anchor"]["snapshot"]["sha256"] == orphan["sha256"]
+    tip = out["anchor_hash"]
+    assert cv.verify(sb["db"], sb["ba"], host_label=HOST, path_label=PLABEL,
+                     custodian_dir=sb["cust"],
+                     expected_tip=tip).ok                  # 封存快照按 SHA 复验通过

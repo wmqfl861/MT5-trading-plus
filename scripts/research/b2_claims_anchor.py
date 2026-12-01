@@ -85,7 +85,8 @@ def main(argv=None) -> int:
     ap.add_argument("--custody-cancel", action="store_true",
                     help="对账后撤销未执行的待办（--op-id --reason；已提交的差异不可撤销）")
     ap.add_argument("--allow-stale", action="store_true",
-                    help="--init 豁免\"台账锚最近一组≠当前三表\"的新鲜度断言（留痕：警告行须收录送签件）")
+                    help="--init 豁免\"台账锚最近一组≠当前三表\"的新鲜度断言"
+                         "（留痕：警告行 + 创世锚 evidence.allow_stale 参与哈希，须收录送签件）")
     args = ap.parse_args(argv)
 
     modes = [args.create_empty, args.check_empty, args.init, args.verify,

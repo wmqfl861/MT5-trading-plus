@@ -10,12 +10,12 @@
 | --- | --- | --- |
 | `src/mt5quant/research/iterate/claims_anchor.py` | 298 | 核心基元：v1 规范化摘要（`canonical`/`rows_digest`，空摘要常量）、锚对象与 `anchor_hash`、锚文件 JSONL I/O、库实例凭据（受控主机标签/规范路径标签/`st_dev`/`st_ino`）、`mode=ro`+显式 `BEGIN` 快照、`mode=rw` 只对已存在文件、封存快照（backup API，"备份镜像 SHA"）、台账锚解析与 `>` 注记（§2/3/4） |
 | `claims_schema.py` | 106 | schema 凭据与 `:memory:` 参考：源 DDL 及 SHA、实际 `sqlite_schema.sql` 及 SHA、`user_version`/`application_id` 实值、11 列/两键/触发器核验（§2） |
-| `claims_setup.py` | 300 | `--create-empty`（备份→`<pre>.pre.json`→`BEGIN IMMEDIATE` 内执行**原** `_CLAIMS_DDL`）、`--check-empty`、`--init`（领取初锚：互引台账锚组尾哈希 + **新鲜度断言**——最近一组 (rows, head, events≤) ≠ 当前三表即拒，`--allow-stale` 显式豁免留痕；落锚后注记缺失的对账补注记恢复；二次初始化不产生第二个创世锚）（§1/2/4/5） |
-| `claims_history.py` | 217 | `--verify` ①核历史：逐条复算、序号/前驱、两组不可变比对（领取行八字段逐字节 + 九项锚身份凭据 `IMMUTABLE_FIELDS`，见 §6.1 分清）、状态机与时间规则（**同状态改写已填时间原文也拒绝**，评审必改 1）、跳步/删行/终态互换/残缺/截短拒绝（§2） |
+| `claims_setup.py` | 309（>300，模块 docstring 带 D71 尾注） | `--create-empty`（备份→`<pre>.pre.json`→`BEGIN IMMEDIATE` 内执行**原** `_CLAIMS_DDL`）、`--check-empty`、`--init`（领取初锚：互引台账锚组尾哈希 + **新鲜度断言**——最近一组 (rows, head, events≤) ≠ 当前三表即拒，`--allow-stale` 显式豁免留痕；落锚后注记缺失的对账补注记恢复；二次初始化不产生第二个创世锚）（§1/2/4/5） |
+| `claims_history.py` | 215 | `--verify` ①核历史：逐条复算、序号/前驱、两组不可变比对（领取行八字段逐字节 + 九项锚身份凭据 `IMMUTABLE_FIELDS`，见 §6.1 分清）、状态机与时间规则（**同状态改写已填时间原文也拒绝**，评审必改 1）、跳步/删行/终态互换/残缺/截短拒绝（§2） |
 | `claims_verify.py` | 233 | `--verify` ②核现状（单只读快照、逐字段等于最新锚、表不存在单独报错）③核三链（按 `events≤` 前缀重放——**复用** `scripts/ledger_anchor.py` 的 `_replay_head_at`，不复制算法；不倒退；整链与后缀完整）④实例凭据 + 封存快照复验 + 未决分类（§2/3） |
 | `claims_custody.py` | 109 | 保管域操作日志 `ops.jsonl`（追加式、自链哈希）：register/bind/confirm/cancel；一次性放行编号登记态查询（§2） |
-| `claims_actions.py` | 300 | 状态锚动作：`anchor_claim`/`anchor_release`/`anchor_finish` + 生产适配层 `on_released` 发放钩子 + `cancel_pending`；`seal()` 封存快照带孤儿对账（SHA 相符收编/不符拒并给人工处置指引，评审建议 3）（§2/5） |
-| `scripts/research/b2_claims_anchor.py` | 244 | CLI：裁决第 5 节的接口约定（七模式互斥 + `--custody-cancel` + `--allow-stale`） |
+| `claims_actions.py` | 301（>300 一行，D71 尾注） | 状态锚动作：`anchor_claim`/`anchor_release`/`anchor_finish` + 生产适配层 `on_released` 发放钩子 + `cancel_pending`；`seal()` 封存快照带孤儿对账（SHA 相符收编/不符拒并给人工处置指引，评审建议 3）（§2/5） |
+| `scripts/research/b2_claims_anchor.py` | 243 | CLI：裁决第 5 节的接口约定（七模式互斥 + `--custody-cancel` + `--allow-stale`） |
 
 适配层改动（`official.py`，T242-a 的 `primary_n_outside_round` 一带未动）：
 - 构造参数新增 `sandbox: bool = False`（**缺省=生产语义**）与 `on_released=None`；
@@ -26,7 +26,7 @@
 ## 2. 锚文件与对象格式
 
 - **领取锚文件**（`--anchor <ba>`，建议 `docs/ops/b2-holdout-claims.md` 名下的 JSONL——为不与现有 Markdown 解析器混装，实际是纯 JSON Lines）：每行 `{"anchor_hash": <64hex>, "anchor": {…}}`（canonical JSON + LF）。
-- **锚对象字段**（裁决第 2 节逐项）：`format_version=1`、`seq`（0 起连续）、`utc`、`ledger`（`{host_label, path_label, st_dev, st_ino}`——**只有标签与两个整数，没有主机名/绝对路径**）、`chains`（`runs`/`gates`/`lockbox_uses` 各 `{rows, head, events_le}`）、`schema`（`ddl`+`ddl_sha256`、`sqlite_schema_sql`+`sqlite_schema_sql_sha256`、`user_version`、`application_id`）、`row_count`、`rows_sha256`、`records`（完整 11 列行，`claim_id` BINARY 升序）、`snapshot`（封存快照 `{sha256, bytes, utc, method:"备份镜像 SHA", label}`）、`evidence`（`{action: genesis|claim|release|finish, op_id, claim_id, release_ref, final_status}`）、`prev_anchor`（首条 64 个 `0`）、初锚另有 `ledger_anchor_ref`（`{path_label, last_anchor_hash}` = 引用的台账锚组尾哈希）。
+- **锚对象字段**（裁决第 2 节逐项）：`format_version=1`、`seq`（0 起连续）、`utc`、`ledger`（`{host_label, path_label, st_dev, st_ino}`——**只有标签与两个整数，没有主机名/绝对路径**）、`chains`（`runs`/`gates`/`lockbox_uses` 各 `{rows, head, events_le}`）、`schema`（`ddl`+`ddl_sha256`、`sqlite_schema_sql`+`sqlite_schema_sql_sha256`、`user_version`、`application_id`）、`row_count`、`rows_sha256`、`records`（完整 11 列行，`claim_id` BINARY 升序）、`snapshot`（封存快照 `{sha256, bytes, utc, method:"备份镜像 SHA", label}`）、`evidence`（`{action: genesis|claim|release|finish, op_id, claim_id, release_ref, final_status}`；创世锚另含 `allow_stale` 布尔——`--allow-stale` 豁免新鲜度断言时为真，**参与哈希留痕**，不只在 stdout）、`prev_anchor`（首条 64 个 `0`）、初锚另有 `ledger_anchor_ref`（`{path_label, last_anchor_hash}` = 引用的台账锚组尾哈希）。
 - `anchor_hash = SHA256(canonical(对象))`；自身哈希不入对象。`rows_sha256` = 每行 `canonical(row)+"\n"` 拼接的 SHA-256；空表固定 `e3b0c442…7852b855`。
 - **建表前快照**：`<pre>.pre.json`（`format_version`、`operation`、`utc`、库实例凭据、`backup`（镜像 SHA/字节/UTC/方式）、三链快照、两个 PRAGMA、建表前 `sqlite_master` 目录清单）。
 - **台账锚反向注记**：`> b2-claims-anchor: <ba 标签> seq=0 anchor_hash=<完整哈希> utc=… ledger_anchor_tip=<la 尾哈希>`——`>` 行不参与原锚哈希（已核 `scripts/ledger_anchor.py` 的 `_ROW_RE` 只收 `|` 起头表格行，解析器忽略）。
@@ -48,7 +48,7 @@
 | 1 | `& $py -B $b2 --ledger $db --create-empty --backup $pre --host-label $host` | 退出 0；打印备份镜像 SHA/字节；`$pre.pre.json` 已写。若中断：重跑同一条命令——续办须对上原备份与同一库对象，对不上即停。已有非空表/异构表 → 停止初始化。 |
 | 2 | `& $py -B $b2 --ledger $db --check-empty --pre $pre.pre.json --host-label $host` | 退出 0；表存在、COUNT=0、11 列与两键、目录 SQL 与同版本 `:memory:` 参考一致、空摘要 `e3b0c442…`；三链/PRAGMA/实例凭据与建表前相同；全程零试领、零 G5 增量。 |
 | 3 | `& $py -B scripts/ledger_anchor.py --ledger $db --anchor $la`，随后同参数加 `--verify` | 两次均退出 0；若幂等返回"未重复写"，核对最近一组匹配当前三表状态再引用。 |
-| 4 | `& $py -B $b2 --ledger $db --init --ledger-anchor $la --anchor $ba --custodian-dir $cust --host-label $host`（`$ba` 在仓库根下可省 `--anchor-label`）<br>随后 `& $py -B $b2 --ledger $db --verify --anchor $ba --expected-tip <上一步打印的初锚头> --custodian-dir $cust --host-label $host` | `--init` 退出 0：seq=0、前驱全零、空行集与空摘要、引用台账锚组尾哈希、`$la` 末尾出现 `> b2-claims-anchor:` 注记；`--verify` 退出 0。再次 `--init` 必须退出 1（不得产生第二个创世锚）。 |
+| 4 | `& $py -B $b2 --ledger $db --init --ledger-anchor $la --anchor $ba --custodian-dir $cust --host-label $host`（`$ba` 在仓库根下可省 `--anchor-label`）<br>随后 `& $py -B $b2 --ledger $db --verify --anchor $ba --expected-tip <上一步打印的初锚头> --custodian-dir $cust --host-label $host` | `--init` 退出 0：seq=0、前驱全零、空行集与空摘要、引用台账锚组尾哈希、`$la` 末尾出现 `> b2-claims-anchor:` 注记；`--verify` 退出 0。再次 `--init` **退出 0** 且输出"创世锚与 `>` 注记均已存在——无变更"、锚文件仍恰一条（幂等收编，bb7ff46 起）；破坏性情形（多条锚/残缺行/异领取锚注记/创世锚口径不符）才退出 1——不得产生第二个创世锚。 |
 | 5 | 送签：冻结 `docs/research/b2-claims-custodian-signing-<日期>.md`（模板按 D50 先例），附件 = `$ba`、`$pre.pre.json`、drill 文档、`$la`（含注记）、代码提交号；独立方按 `git cat-file blob <提交>:<路径>` 原始字节复算 SHA | 送签件列：执行人、UTC、提交、库实例（host/path 标签 + st_dev/st_ino）、备份与建后快照 SHA、DDL、PRAGMA、双锚头、`--verify` 输出、演练记录、拒签视图与未核项目。交付时核领取数=0、发放数=0（`--verify` 退出 0 且保管域无待办）。 |
 
 真实领取/发放/结算（初锚签收、A1 批准、正式开轮、冻结胜者齐备之后，经唯一保管入口）：
