@@ -220,6 +220,33 @@ def test_de_structures_ordering_and_tail_bounds():
     assert abs(accs["ar5"]["tail_bound"] - 2 * 0.5**301 / 0.5) < 1e-30
 
 
+def test_thresholded_corr_r0_is_exactly_zero():
+    """第3项（审核①二轮）：中心化协方差下 r=0 精确为 0——原实现误返
+    μ²/Var ≈ .004016064（π_d=.10、Δp=.02）。"""
+    rho = t234stats.thresholded_corr(0.0, 0.10, 0.02)[0]
+    assert rho == 0.0
+
+
+def test_p19_h2_h4_de_matches_independent_value():
+    """第3项（审核①二轮）：P19 的 h2–h4（AR(.2)、π_d=.05、Δp=0）——
+    独立中心化展开值 1.142604946189085；中心化 + fsum 累加后偏差须在
+    预算内（原矩形大数相减 + 逐项累加偏差 1.8e−12）。"""
+    acc = t234stats.de_injected("ar2", pi_d=0.05, delta_p=0.0)
+    assert abs(acc["de"] - 1.142604946189085) < 1e-13
+    # 深层滞后不再注入噪声底（曾每滞后 ~3e−15）
+    series = t234stats.rho_series("ar2", 0.05, 0.0, 300)
+    assert sum(v for k, v in series.items() if k >= 40) == 0.0
+    # 误差账分项：加阶差/传播/舍入/截尾分别入账
+    acc2 = t234stats.de_injected("b10", pi_d=0.10, delta_p=0.0)
+    ea = acc2["err_account"]
+    assert ea["order_diff_max"] == acc2["quad_max_abs_err"]
+    assert ea["truncation_tail"] == acc2["tail_bound"]
+    assert abs(ea["propagation"] + ea["truncation_tail"] - ea["total"]) < 1e-30
+    assert "fsum" in ea["rounding"] and ea["budget"] == 1e-12
+    # D2 的误差按 (e₁+e₂+2e₃)/Var · 2Σq_k 传播（双尾并存），总量仍 ≤ 1e−12
+    assert acc2["total_abs_err_bound"] <= 1e-12
+
+
 def test_de_d2_mixing_matches_ruling_values():
     """修5（审核①裁决第 5 项）：D2 按同块概率混合 ρ_X(k)=q_k·g(.5)——
     π_d=.10、Δp=0 下块 3 ≈ 1.970369440、块 10 ≈ 5.366662479（裁决数）。"""

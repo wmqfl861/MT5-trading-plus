@@ -36,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .generator import norm_ppf
+from .generator import norm_cdf, norm_ppf
 
 MAX_LAG = 300
 DE_TOTAL_TOL = 1e-12
@@ -208,21 +208,13 @@ def _Phi(x: float) -> float:
 GL_TRIAL_NODES = (16, 32, 64, 128, 256, 512)
 
 
-def _rect_prob_err(a: float, b: float, r: float,
-                   tol: float = 2e-16) -> tuple[float, float, int]:
-    """R(a,b;r) = P(Z1≤a, Z2≤b)，二元标准正态相关 r。
-
-    r = 0 时闭式 Φ(a)Φ(b)（精确分解，D0 的 DE 因此恰为 1）。
-    r ≠ 0：R = Φ(a)Φ(b) + ∫_{−∞}^{a} φ(z)·[Φ((b−rz)/s) − Φ(b)] dz（校正式，
-    r→0 时被积函数恒为 0）；无穷限经 z = a − ℓ(1+t)/(1−t) 映到 (−1,1)，
-    Gauss–Legendre 加阶到 |I_2n − I_n| < tol（或到噪声底），返回
-    (值, |I_2n − I_n|)。
-    """
-    if not -1.0 < r < 1.0:
-        raise ValueError(f"相关系数须在 (−1,1)：{r}")
-    if r == 0.0:
-        return _Phi(a) * _Phi(b), 0.0, GL_TRIAL_NODES[0]
-    s = math.sqrt(max(1e-300, 1.0 - r * r))
+def _corr_int(a: float, b: float, r: float, s: float,
+              tol: float = 2e-16) -> tuple[float, float, int]:
+    """中心化修正积分 C = ∫_{-∞}^{a} φ(z)·[Φ((b−r·z)/s) − Φ(b)] dz（r=0 时
+    被积函数恒为 0 → C = 0 精确）。基线 Φ(a)Φ(b) 由调用方以**吸附概率**
+    精确相加。无穷限经 z = a − ℓ(1+t)/(1−t) 映到 (−1,1)，Gauss–Legendre
+    加阶到 |I_2n − I_n| < tol（或到噪声底）。返回 (C, |I_2n−I_n|, 终止
+    节点数）；fsum 精确舍入求和，|I_2n−I_n| 只反映截断不含求和噪声。"""
     ell = 4.0
 
     def integrand(t: float) -> float:
@@ -238,7 +230,6 @@ def _rect_prob_err(a: float, b: float, r: float,
     n_used = GL_TRIAL_NODES[-1]
     for n in GL_TRIAL_NODES:
         nodes, weights = leggauss(n)
-        # fsum：精确舍入求和——记录的 |I_2n − I_n| 只反映截断，不含求和噪声
         val = math.fsum(w * integrand(t) for t, w in zip(nodes, weights))
         n_used = n
         if prev is not None:
@@ -246,14 +237,17 @@ def _rect_prob_err(a: float, b: float, r: float,
             if err < tol:
                 break
         prev = val
-    # 返回 (值, |I_2n−I_n|, 实际终止节点数)——记账用真实收敛阶（评审 S2）
-    return _Phi(a) * _Phi(b) + val, err, n_used
+    return val, err, n_used
 
 
 def rect_prob(a: float, b: float, r: float, tol: float = 2e-16) -> float:
-    """R(a,b;r) 的公开入口（校验/手算对照用）。"""
-    val, _err, _n = _rect_prob_err(a, b, r, tol)
-    return val
+    """R(a,b;r) = P(Z₁≤a, Z₂≤b) 的公开入口（校验/手算对照用）。
+    r = 0 时为 Φ(a)Φ(b) 精确；r ≠ 0 为基线 + 中心化修正积分。"""
+    if r == 0.0:
+        return _Phi(a) * _Phi(b)
+    s = math.sqrt(max(1e-300, 1.0 - r * r))
+    val, _err, _n = _corr_int(a, b, r, s, tol)
+    return _Phi(a) * _Phi(b) + val
 
 
 def _latent_corr(structure: str, k: int) -> float:
@@ -289,46 +283,47 @@ def de_tail_bound(structure: str) -> float:
     raise ValueError(f"未知结构：{structure!r}")
 
 
-def _mu_var(pi_d: float, delta_p: float) -> tuple[float, float]:
-    c_up = (pi_d + delta_p) / 2.0
-    c_dn = (pi_d - delta_p) / 2.0
-    if not (0.0 < c_up < 1.0) or c_dn < 0.0 or c_dn > c_up:
-        raise ValueError(f"阈值越界：c_up={c_up}, c_dn={c_dn}")
-    mu = c_up - c_dn                  # E[g]
-    var = (c_up + c_dn) - mu * mu     # Var(g)
-    return mu, var
-
-
 def thresholded_corr(r: float, pi_d: float, delta_p: float,
                      tol: float = 2e-16) -> tuple[float, float, int]:
-    """g(r)：潜相关 r 经阈值化后的 X 相关（§2.2；无解析闭式，矩形概率由
-    确定性 Gauss–Legendre 表出）。返回 (ρ_X, 求积误差 |I_2n−I_n|, 实际
-    终止节点数）。r = 0 时经精确分解返回 (E[g]², 0, 首阶)。"""
-    mu, var = _mu_var(pi_d, delta_p)
+    """g(r)：潜相关 r 经阈值化后的 X 相关（§2.2；无解析闭式）。返回
+    (ρ_X, ρ 单位的误差贡献, 实际终止节点数）。
+
+    **中心化协方差 + 概率吸附（审核①二轮第 3 项）**：阈值分位数
+    a = Φ⁻¹(c₊) 代回得吸附概率 c₊ = Φ(a)（同一浮点值），使各基线乘积
+    （c₊²、c₋²、c₊·(1−c₋)）与原矩形概率的独立项在浮点下**精确相消**，
+    ρ·Var = C₊₊ + C₋₋ + 2·C_R 只剩中心化修正积分——小相关处不再有
+    Φ↔分位数往返的 ~1e−16 噪声底（曾使深层滞后 ρ ≈ 3e−15、P19 的
+    h2–h4 偏差 1.8e−12、r=0 时误返 ≈.004）。r = 0 时精确返回 0。
+    误差贡献按矩形组合传播：双尾并存 (e₁+e₂+2e₃)/Var、单尾 e₁/Var。"""
+    c_up_raw = (pi_d + delta_p) / 2.0
+    c_dn_raw = (pi_d - delta_p) / 2.0
+    if not (0.0 < c_up_raw < 1.0) or c_dn_raw < 0.0 or c_dn_raw > c_up_raw:
+        raise ValueError(f"阈值越界：c_up={c_up_raw}, c_dn={c_dn_raw}")
     if r == 0.0:
-        c_up = (pi_d + delta_p) / 2.0
-        c_dn = (pi_d - delta_p) / 2.0
-        return (c_up - c_dn) ** 2 / var, 0.0, GL_TRIAL_NODES[0]
-    c_up = (pi_d + delta_p) / 2.0
-    c_dn = (pi_d - delta_p) / 2.0
-    a_up = norm_ppf(c_up)
-    p_pp, e1, n1 = _rect_prob_err(a_up, a_up, r, tol)
-    if c_dn > 0.0:
-        b_dn = norm_ppf(1.0 - c_dn)
-        p_mm, e2, n2 = _rect_prob_err(-b_dn, -b_dn, r, tol)
-        r_ab, e3, n3 = _rect_prob_err(a_up, b_dn, r, tol)  # 对称：R(a,b)=R(b,a)
-        # P(Z1≤a, Z2≥b) = P(Z1≤a) − P(Z1≤a, Z2≤b)；P₋₊ 用同一 R 值
-        p_pm = c_up - r_ab
-        p_mp = c_up - r_ab
+        return 0.0, 0.0, GL_TRIAL_NODES[0]
+    if not -1.0 < r < 1.0:
+        raise ValueError(f"相关系数须在 (−1,1)：{r}")
+    s = math.sqrt(max(1e-300, 1.0 - r * r))
+    a = norm_ppf(c_up_raw)
+    c_up = norm_cdf(a)                      # 吸附：Φ(a) 与 c_up 同一浮点值
+    b = norm_ppf(1.0 - c_dn_raw)
+    p_le_b = norm_cdf(b)                    # P(Z ≤ b) 吸附
+    p_ge_b = 1.0 - p_le_b                   # P(Z ≥ b)（下尾概率，吸附）
+    c_pp, e1, n1 = _corr_int(a, a, r, s, tol)    # Δ₊₊ = P₊₊ − c₊²
+    if c_dn_raw > 0.0:
+        c_mm, e2, n2 = _corr_int(-b, -b, r, s, tol)  # Δ₋₋ = P₋₋ − c₋²
+        c_ab, e3, n3 = _corr_int(a, b, r, s, tol)    # Δ_R = R − c₊·(1−c₋)
+        cov_xvar = math.fsum([c_pp, c_mm, 2.0 * c_ab])
     else:
-        p_mm = p_pm = p_mp = 0.0
-        e2 = e3 = 0.0
+        c_mm = e2 = c_ab = e3 = 0.0
         n2 = n3 = n1
-    quad_err = max(e1, e2, e3)
-    nodes = max(n1, n2, n3)
-    e_up = p_pp + p_mm - p_pm - p_mp  # E[g1 g2]
-    rho = (e_up - mu * mu) / var
-    return rho, quad_err, nodes
+        cov_xvar = c_pp
+    mu = c_up - p_ge_b
+    var = (c_up + p_ge_b) - mu * mu
+    # ρ 单位误差贡献：双尾并存 (e₁+e₂+2e₃)/Var、单尾 e₁/Var
+    quad_err = ((e1 + e2 + 2.0 * e3) if c_dn_raw > 0.0 else e1) / var
+    rho = cov_xvar / var
+    return rho, quad_err, max(n1, n2, n3)
 
 
 def rho_series(structure: str, pi_d: float, delta_p: float,
@@ -378,54 +373,48 @@ def de_injected(structure: str, pi_d: float, delta_p: float,
         return {"de": 1.0, "quad_max_abs_err": 0.0,
                 "tail_bound": de_tail_bound("d0"),
                 "total_abs_err_bound": 0.0, "quad_nodes": [0], "quad_orders": [0]}
-    mu, var = _mu_var(pi_d, delta_p)
     if structure in ("b3", "b10"):
-        # D2：整个序列只含一次求积（g(.5)），误差按 Σq_k 传播
+        # D2：整个序列只含一次求积（g(.5)），误差按 2Σq_k·err 传播
+        # （err 为 thresholded_corr 给出的 ρ 单位误差：双尾 (e₁+e₂+2e₃)/Var）
         ell = 3 if structure == "b3" else 10
-        g5, e_g, nodes_g = thresholded_corr(0.5, pi_d, delta_p)
+        g5, err_g5, nodes_g = thresholded_corr(0.5, pi_d, delta_p)
         q = [(1.0 - 1.0 / ell) ** k for k in range(1, max_lag + 1)]
-        de = 1.0 + 2.0 * sum(q) * g5
-        total_quad_err = 2.0 * sum(q) * e_g / var
-        quad_err = e_g
+        de = 1.0 + 2.0 * math.fsum(qk * g5 for qk in q)
+        total_quad_err = 2.0 * math.fsum(q) * err_g5
+        quad_err = err_g5
         quad_nodes = [nodes_g]
         quad_orders = [GL_TRIAL_NODES.index(nodes_g) + 1]
     elif structure in ("ar2", "ar5"):
-        tol = 2e-16
         phi = 0.2 if structure == "ar2" else 0.5
         quad_err = 0.0
-        total_quad_err = 0.0
         quad_nodes = []
         quad_orders = []
-        de = 1.0
-        c_up = (pi_d + delta_p) / 2.0
-        c_dn = (pi_d - delta_p) / 2.0
-        a_up = norm_ppf(c_up)
+        rho_list = []
+        err_list = []
         for k in range(1, max_lag + 1):
-            r = phi ** k
-            b_dn = norm_ppf(1.0 - c_dn) if c_dn > 0.0 else math.inf
-            p_pp, e1, n1 = _rect_prob_err(a_up, a_up, r, tol)
-            if c_dn > 0.0:
-                p_mm, e2, n2 = _rect_prob_err(-b_dn, -b_dn, r, tol)
-                r_ab, e3, n3 = _rect_prob_err(a_up, b_dn, r, tol)
-                p_pm = c_up - r_ab
-                p_mp = c_up - r_ab
-            else:
-                p_mm = p_pm = p_mp = 0.0
-                e2 = e3 = 0.0
-                n2 = n3 = n1
-            quad_err = max(quad_err, e1, e2, e3)
-            quad_nodes.append(max(n1, n2, n3))
-            quad_orders.append(GL_TRIAL_NODES.index(max(n1, n2, n3)) + 1)
-            e_up = p_pp + p_mm - p_pm - p_mp
-            rho = (e_up - mu * mu) / var
-            de += 2.0 * rho
-            total_quad_err += 2.0 * (e1 + e2 + 2.0 * e3) / var
+            rho_k, err_k, nodes_k = thresholded_corr(phi ** k, pi_d, delta_p)
+            rho_list.append(rho_k)
+            err_list.append(err_k)
+            quad_err = max(quad_err, err_k)
+            quad_nodes.append(nodes_k)
+            quad_orders.append(GL_TRIAL_NODES.index(nodes_k) + 1)
+        # 序列直接以 fsum 累加中心化协方差（逐项浮点累加撤销，审核①二轮第 3 项）
+        de = 1.0 + 2.0 * math.fsum(rho_list)
+        total_quad_err = 2.0 * math.fsum(err_list)
     else:
         raise ValueError(f"未知结构：{structure!r}")
-    tail = de_tail_bound(structure)  # 保守上界：ρ_X(k) ≤ q_k·g(.5) ≤ q_k
+    tail = de_tail_bound(structure)  # 保守上界：ρ_X(k) = q_k·g(.5) ≤ q_k
     total = tail + total_quad_err
     if total > DE_TOTAL_TOL:
         raise RuntimeError(f"DE 总绝对误差预算超限：{total:.3e} > {DE_TOTAL_TOL:.0e}")
     return {"de": de, "quad_max_abs_err": quad_err, "tail_bound": tail,
             "total_abs_err_bound": total, "quad_nodes": quad_nodes,
-            "quad_orders": quad_orders}
+            "quad_orders": quad_orders,
+            "err_account": {
+                "order_diff_max": quad_err,        # 加阶差 |I_2n−I_n| 的最大值
+                "propagation": total_quad_err,     # 误差传播入 DE 的总量
+                "rounding": "fsum（精确舍入求和：序列与中心化协方差组合）",
+                "truncation_tail": tail,           # 截尾（滞后 300 的保守尾界）
+                "total": total,
+                "budget": DE_TOTAL_TOL,
+            }}
