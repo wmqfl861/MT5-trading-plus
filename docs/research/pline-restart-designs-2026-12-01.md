@@ -1,5 +1,7 @@
 # P 线重启 T231：设计族与动作目录（纸面，2026-12-01）
 
+> **前向勘误（2026-12-01，裁决 `docs/reviews/2026-12-01-pline-round3-codex-ruling.md` 第三部分）**：Bloomfield、Chin、Craig（2024）研究美国股票投资者在整数价成交的普遍性和投资者差异。文中关于整数价交易者表现较差的结论转引其他研究，本文没有自行检验交易收益。本文件对它的引用措辞以此为准；原候选、原登记时间和当时的裁决不变。
+
 > **第二版见 `pline-restart-designs-v2-2026-12-01.md`（按 codex 12-01 审查修订：纸面算术更正、十项裁定、模板冻结、改待估量的两类方案）；第一版保留原样，审查见 `docs/reviews/2026-12-01-pline-t231-t232-codex-review.md` 第一部分。**
 
 - **性质**：纸面设计稿，**未审核**。按裁决 B（`docs/reviews/2026-12-01-pline-restart-codex-ruling.md`）交两族各一份设计表和动作目录，供 codex 审"设计能否检验用户提出的问题"。配套的可行性预注册是 T232（`pline-restart-feasibility-prereg-2026-12-01.md`），交独立 A2。
