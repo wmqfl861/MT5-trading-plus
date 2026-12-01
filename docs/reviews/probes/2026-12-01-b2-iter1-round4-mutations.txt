@@ -1,0 +1,71 @@
+B2 iter1 第三轮评审后的变异自检（研究子代理，2026-12-01；内存变异，不改文件；一次一个 pytest 进程）
+命令：python -B docs/reviews/probes/2026-12-01-b2-iter1-round4-mutations.py --write
+被杀只认测试失败（汇总行含 failed）；每处变异只跑对应的用例（-k）；端到端与正式 G3 对账用例不在变异面内（O-PURELONG 除外，它只有端到端能抓）。
+
+M05              KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 9 passed in 2.60s
+M08              KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 10 passed in 2.66s
+M09              KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 11 passed in 2.72s
+M11              KILLED by tests/test_iterate_walkforward.py      procs=1  | 1 failed, 11 deselected in 14.15s
+M04              KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 7 passed in 2.55s
+M10              KILLED by tests/test_iterate_spread_input.py     procs=1  | 1 failed, 13 deselected in 2.48s
+M13              KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 3.13s
+M15              KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 1 passed in 2.55s
+R03              KILLED by tests/test_iterate_spread_input.py     procs=1  | 1 failed, 13 deselected in 2.26s
+R01              KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 23 deselected in 2.58s
+R04              KILLED by tests/test_iterate_ledger.py           procs=1  | 1 failed in 2.35s
+H-REL            KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 22 deselected in 2.53s
+H-MATCH          KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 23 deselected in 2.57s
+H-CONTENT        KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 22 deselected in 3.16s
+H-STATUS         KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 22 deselected in 2.68s
+H-BIND           KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 22 deselected in 2.39s
+T-DROP           KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 13 deselected in 2.43s
+T-POP            KILLED by tests/test_iterate_spread_input.py     procs=1  | 1 failed, 13 deselected in 2.32s
+W-CHECK          KILLED by tests/test_iterate_spread_input.py     procs=1  | 1 failed, 13 deselected in 2.29s
+W-VER            KILLED by tests/test_iterate_spread_input.py     procs=1  | 1 failed, 13 deselected in 2.63s
+O-RESERVE        KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 12.14s
+O-DATASHA        KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 19.06s
+O-NET            KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 4 passed, 45 deselected in 43.41s
+O-NET2           KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 1 passed, 45 deselected in 17.76s
+O-DIFF           KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 3 passed, 45 deselected in 35.55s
+O-SEAL           KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 2 passed, 48 deselected in 26.56s
+O-REPLAY         KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 16.44s
+O-FAILED         KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 17.08s
+O-CARDS          KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 70.82s (0:01:10)
+O-MODE-SHADOW    KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 44 deselected in 2.62s
+O-MODE-FORCE     KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 1 passed, 44 deselected in 2.84s
+O-MODE-SYNTH     KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 2 passed, 44 deselected in 2.72s
+O-ZERO           KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 11.16s
+O-ZERO-COSTS     KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 3.29s
+O-BUDGET         KILLED by tests/test_iterate_official.py         procs=1  | 1 failed, 10 deselected in 2.46s
+O-TS2            KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 48 deselected in 2.53s
+MR-WIN           KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 58 deselected in 7.99s
+MR-EXIT          KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 58 deselected in 2.40s
+D-WIN            KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 58 deselected in 3.12s
+D-EXIT           KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 58 deselected in 2.50s
+D-LOOKBACK       KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 57 deselected in 2.66s
+O-G0-STD         KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 48 deselected in 2.86s
+O-G0-CTRL        KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 15.29s
+O-G0-CAND        KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 11.18s
+O-N0             KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 19.24s
+O-N0-SQL         KILLED by tests/test_iterate_official.py         procs=1  | 1 failed, 10 deselected in 2.55s
+O-DIAG-SKIP      KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 49 deselected in 18.68s
+O-GATE-BACKFILL  KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 49 deselected in 24.05s
+O-GATE-BACKFILL1 KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 49 deselected in 24.35s
+GAP-CUT          KILLED by tests/test_iterate_walkforward.py      procs=1  | 1 failed, 10 deselected in 2.14s
+GAP-GATE         KILLED by tests/test_iterate_walkforward.py      procs=1  | 1 failed, 11 deselected in 2.96s
+O-GAPS           KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 77.85s (0:01:17)
+HM-TRAIN         KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 58 deselected in 2.56s
+HM-MEAN          KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 58 deselected in 2.52s
+HM-MIN           KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 58 deselected in 2.42s
+HM-ACTIVE        KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 58 deselected in 2.88s
+HM-DF8           KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 58 deselected in 2.60s
+HM-DF9           KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 58 deselected in 2.77s
+HM-DF10          KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 57 deselected in 2.44s
+HM-WINDOW        KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 57 deselected in 2.48s
+O-G3-SERIES      KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 11.34s
+O-DAILY-G3       KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 11.47s
+O-G3-PCT         KILLED by tests/test_iterate_walkforward.py      procs=1  | 1 failed, 11 deselected in 2.49s
+O-EXITS          KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 49 deselected in 10.83s
+O-PURELONG       KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 50 deselected in 78.24s (0:01:18)
+
+合计 65 处：被杀 65，存活 0，驱动错误 0
