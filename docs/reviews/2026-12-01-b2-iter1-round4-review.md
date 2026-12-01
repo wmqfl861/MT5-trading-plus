@@ -178,3 +178,93 @@
 - 只删除自己建的东西：评审临时目录（系统临时目录下）在提交之后整个删除；各探针自己建的合成库、沙盒、临时正式库在运行末尾经 `Sandbox.remove()` 自删；变异抽查的插件目录随驱动删除。没有建临时工作树。所有 Python 进程串行；最重的是唐奇安探针（约 29 分钟）与续跑探针（约 15 分钟）。
 - 评审中途主会话与子代理被停了约 3 小时（04:10–07:03 UTC）；停下时基线已经跑完（输出完整），恢复后先复核了分支位置、工作树干净与没有残留进程，再继续。
 - 提交与推送：本记录与探针存档提交在 `b2-iteration` 上，推 `origin/b2-iteration`；没有推 main，没有合入。
+# B2 迭代线第五轮（增量）评审（对 `1845209` 与合并 `29bee63`）
+
+- **评审对象**：分支 `b2-iteration` 顶 `29bee63`。B2 自己的改动是 `1845209`（按第四轮评审补 MR1 与建议 S1（B2 侧）/ S2 / S3：`runner.py`、`round1.py`、彩排脚本 docstring、草案 §4/§7、4 个新测试、红绿存档 2 个文件）；其后主会话合并 main（`29bee63`，无冲突）——main 上多了 T238（`dd0c8db`：主仓 `validation/lookahead.py::draw_probe_positions` 沿同一随机流补足到 probes 个不同位置，`run_g0` 记 `probes` / `probes_available` / `probes_run` 并对偏离 fail-closed）及若干与本分支无代码重叠的文档。评审时 HEAD 就是它，工作树干净；`origin/main` 是 `e5c0116`。合并提交尚未推送（`origin/b2-iteration` 在 `1845209`）。
+- **方式**：读 `1845209` 的 diff、T238 的 `lookahead.py`、红绿存档与 4 个新测试；跑 `tests/test_iterate_round1.py` 全文件（两个互斥 `-k` 段）、`tests/test_t238_probe_sampler.py`、`tests/test_validation_lookahead.py`、`tests/test_iterate_features.py`；评审方 1 个探针（MR1 fail-closed 影子与正式两条路径、S3 真实评估、S1×T238 交互、死循环边界）。**只在合成数据上验证**；正式台账只在评审临时目录的临时库上经适配层试。
+- **记录时间**：2026-12-01 12:20 UTC（取自系统时钟）。探针输出与脚本在 `docs/reviews/probes/2026-12-01-b2-iter1-round5-review-*`。
+- **证据级别**：同前四轮。**评审不等于批准。**
+- **结论：合入前必须改一项（MR2，改动小）；MR1、S1 的数字、S2、S3 都闭合；B2 侧补足代码建议删除。**
+  - **MR2（合入前必须改）** 合并把 main 的 T238 带进来之后，`1845209` 新增的测试 `test_s1_probe_positions_are_topped_up_along_the_same_random_stream` 在分支上**红**：它第 1159 行断言 `draw_probe_positions(...)` 恰好 99 个——那是 T238 **之前**的行为；T238 之后主仓抽样器自己补足、恰返回 100 个。分支上不能留一个钉着已被主仓有意改变的行为的常红测试。
+  - MR1 **闭合**（已验证）：非法条目 → `ProtocolError`，影子路径无占位无留痕（只有 header、`used()==0`）、正式路径 0 占位 0 run；读不出来（`PermissionError`）同样拒绝（比第四轮建议的更严、文档写明）；合法条目与缺键照常。
+  - S3 **闭合**（已验证，真实评估）：强制全槽下候选 G0 失败 → 改进规格照评估（7/8）、自己达标（G0 过、经济标准过）、`sealed_routing_spec is None`、`stopped.reason = g0_failed:route_er035`。
+  - S1 的数字**没有算错**（已验证）：合并后 `no_route` 的 `run_g0` 顶层 `probes=100 / probes_available=39142 / probes_run=100`，coverage `probes_requested=100 / probes_effective=100 / shortfall=False`——两套记录一致，没有重复计数。但 `topped_up_positions` **不是 0**（`no_route` 为 `[12579]`），见第 3 节：它记录的是 B2 仿真"首抽 100 个有放回采样里的缺额"，而主仓 T238 已经自己补足并检查了全部 100 个位置——B2 对补足位置的重算是重复劳动，且两边补到的位置不同（主仓 `rng.choice` 补到 [12584]，B2 的 `integers` 仿真补到 [12579]）。
+  - S2 **闭合**（读码）：草案 §4 与彩排脚本 docstring 改成事实（名额号种子下不过、其余种子有时能过，附第四轮的 12 种子实测）。
+  - 死循环**已修**（已验证）：值域 60 个位置、请求 100 → 补到穷尽为止（60 个、补 12）终止；值域非法 → ValueError。
+
+## 第五轮（对 `1845209` 与合并 `29bee63`）
+
+- **评审对象**：分支 `b2-iteration` 顶 `29bee63`。B2 自己的改动是 `1845209`（按第四轮评审补 MR1 与建议 S1（B2 侧）/ S2 / S3：`runner.py`、`round1.py`、彩排脚本 docstring、草案 §4/§7、4 个新测试、红绿存档 2 个文件）；其后主会话合并 main（`29bee63`，无冲突）——main 上多了 T238（`dd0c8db`：主仓 `validation/lookahead.py::draw_probe_positions` 沿同一随机流补足到 probes 个不同位置，`run_g0` 记 `probes` / `probes_available` / `probes_run` 并对偏离 fail-closed）及若干与本分支无代码重叠的文档。评审时 HEAD 就是它，工作树干净；`origin/main` 是 `e5c0116`。合并提交尚未推送（`origin/b2-iteration` 在 `1845209`）。
+- **评审方式**：读 `1845209` 的 diff、T238 的 `lookahead.py`、红绿存档与 4 个新测试；跑 `tests/test_iterate_round1.py` 全文件（两个互斥 `-k` 段）、`tests/test_t238_probe_sampler.py`、`tests/test_validation_lookahead.py`、`tests/test_iterate_features.py`；评审方 1 个探针（MR1 fail-closed 影子与正式两条路径、S3 真实评估、S1×T238 交互、死循环边界），15 项检查全过。**只在合成数据上验证**，正式台账只在评审临时目录的临时库上经适配层试；一次只跑一个 pytest 进程（机器上有 Demo 观察运行与 PaperSoak）。
+- **记录时间**：2026-12-01 12:20 UTC（取自系统时钟）。探针输出与脚本在 `docs/reviews/probes/2026-12-01-b2-iter1-round5-review-*`。
+- **证据级别**：同前四轮。**评审不等于批准。**
+- **结论：合入前必须改一项（MR2）；MR1、S1 的数字、S2、S3 都闭合；B2 侧补足代码建议删除。**
+  - **MR2（合入前必须改）** 合并把 main 的 T238 带进来之后，`1845209` 新增的测试 `test_s1_probe_positions_are_topped_up_along_the_same_random_stream` 在分支上**红**：它第 1159 行断言 `draw_probe_positions(...)` 恰好 99 个——那是 T238 **之前**的行为；T238 之后主仓抽样器自己补足、恰返回 100 个。分支上不能留一个钉着已被主仓有意改变的行为的常红测试。
+  - MR1 **闭合**（已验证）：非法条目 → `ProtocolError`，影子路径无占位无留痕（只有 header、`used()==0`）、正式路径 0 占位 0 run；读不出来（`PermissionError`）同样拒绝（比第四轮建议的更严、文档写明）；合法条目与缺键照常。
+  - S3 **闭合**（已验证，真实评估）：强制全槽下候选 G0 失败 → 改进规格照评估（7/8）、自己达标（G0 过、经济标准过）、`sealed_routing_spec is None`、`stopped.reason = g0_failed:route_er035`。
+  - S1 的数字**没有算错**（已验证）：合并后 `no_route` 的 `run_g0` 顶层 `probes=100 / probes_available=39142 / probes_run=100`，coverage `probes_requested=100 / probes_effective=100 / shortfall=False`——两套记录一致，没有重复计数。但 `topped_up_positions` **不是 0**（`no_route` 为 `[12579]`），见 5.3：它记录的是 B2 仿真"首抽 100 个有放回采样里的缺额"，而主仓 T238 已经自己补足并检查了全部 100 个位置——B2 对补足位置的重算是重复劳动，且两边补到的位置不同（主仓 `rng.choice` 补到 [12584]，B2 的 `integers` 仿真补到 [12579]）。
+  - S2 **闭合**（读码）：草案 §4 与彩排脚本 docstring 改成事实（名额号种子下不过、其余种子有时能过，附第四轮的 12 种子实测）。
+  - 死循环**已修**（已验证）：值域 60 个位置、请求 100 → 补到穷尽为止（60 个、补 12）终止；值域非法 → `ValueError`。
+
+### 5.1 MR1：known_gaps fail-closed。已验证（`…-round5-review-probes.txt` P1）
+
+`load_known_gaps`（`src/mt5quant/research/iterate/runner.py:225-243`）的 `except` 现在两条都往上抛：`ValueError`（主仓对非法条目"宁可拒读"）包成 `ProtocolError`；`OSError`（meta 读不出来）也包成 `ProtocolError`——比第四轮建议的"只留 OSError 当没有键"更严，模块文档写明了理由（缺口清单是折内分段复位的唯一依据，拒绝猜测）。实测：合成库 meta 里放一条 `end` 不是时间的记录 → `load_known_gaps` 抛 `ProtocolError`；影子路径 `run_round1` 拒绝、无占位、无留痕（台账只有 header、`used()==0`）；正式路径（临时库）同样拒绝、0 占位 0 run——拒绝发生在任何留痕与占位之前。合法条目照常读取、没有键照常返回空列表。红存档的红因正对：`Failed: DID NOT RAISE ProtocolError`（父提交 `f6e99bc` 上，`tests/test_iterate_round1.py:1109`）。另两例的红因也对（S3：`assert 'route_er050' is None`；S1：两个新函数 ImportError）。红绿驱动本身脱敏正确（用户目录 → `<home>` 等），红段如实记了"已跟踪文件有未提交改动"（TDD 形态）。
+
+### 5.2 S3：G0 失败停止推进后不封存。已验证（P2，真实评估）
+
+`runner.py:513-518`：封存循环前先看 `decision.stopped` 的原因是否以 `g0_failed` 开头，是则不封存；`sealing_rule` 串写明 "no sealing once a G0 failure stopped the routing line"。评审方用**真实** `evaluate_slot`（库 A 2019 起、临时正式库、彩排强制全槽 + 把 `route_er035` 的 G0 改成不过、数字不动）：改进规格照评估（7 个名额、`used 7/8`）、它自己的开发段标准通过（G0 过、净收益与夏普差都过），`sealed_routing_spec is None`、`stopped.reason = "g0_failed:route_er035"`。第四轮的问题（彩排报告的封存列出现递补）闭合。新测试 `test_s3_forced_all_never_seals_when_the_first_spec_failed_g0` 用替身钉住同一行为，在本轮全文件跑里通过。
+
+### 5.3 S1×T238：合并后两者叠加的行为。已验证（P3，真实 `evaluate_slot`）
+
+合并前 `1845209` 的设计：B2 不改主仓抽样器，`round1` 自带 `probe_positions_topped_up`（沿同一随机流继续抽、补满 probes 个不同位置）与 `complete_g0_coverage`（对补到的位置逐一截窗重算，coverage 记 requested / effective / topped_up_positions / topped_up_checked / shortfall）。合并后主仓 T238 的 `draw_probe_positions` 自己做了同一件事（首抽 probes 个、不足 `min(probes, 值域)` 时对尚未抽到的位置 `rng.choice` 无放回补抽），且 `check_window_invariance` 与 `run_g0` 两处都有守卫：实际个数 ≠ `min(probes, 可用位置数)` 即抛错。实测（库 A 开发视图、40,365 根、回看 1224）：
+
+| 记录 | `no_route`（首抽 99 个不同） | `trend_only`（首抽 100 个不同） |
+|---|---|---|
+| `run_g0` 顶层（T238）：probes / available / run | 100 / 39142 / 100 | 100 / 39142 / 100 |
+| coverage（B2）：requested / effective / shortfall | 100 / 100 / False | 100 / 100 / False |
+| coverage：topped_up_positions（checked） | [12579]（1） | []（0） |
+
+- **没有把数算错、没有重复计数**：`probes_effective`（B2 仿真补足后的不同位置数）= 100 = 主仓 `probes_run`；shortfall 正确为 False。G0 通过。
+- **`topped_up_positions` 不是 0**（回答送审问题）：它记录的是 B2 仿真"首抽 100 个有放回采样里的缺额"，不是"B2 在 `run_g0` 之外新增检查的位置"。主仓 T238 之后 `run_g0` 已经检查全部 100 个位置，B2 对 [12579] 的截窗重算是**重复劳动**（同一判据：截窗末位与全历史比对、同容差）。无覆盖缺口（B2 自己查了它），也无计数错误。
+- **两份补足已经分叉**：主仓补抽用 `rng.choice(remaining, replace=False)`（确定性、无放回），B2 仿真用继续 `rng.integers(lo, hi+1, 1)` 抽到新位置为止——同一条流的**前 100 抽**相同，之后分叉；本机实测主仓补到 [12584]、B2 仿真补到 [12579]。也就是说 B2 重算的那个位置（12579）**不在**主仓 `run_g0` 检查的 100 个位置里（主仓查的是 12584）——不是缺口（B2 自己查了它），但 coverage 的"补足"叙事与主仓的检查集合已经对不上。
+- **死循环已修**（P5）：`reachable = min(probes, hi−lo+1)`；值域 60 个位置、请求 100 → 返回全部 60 个、不再多抽（终止）；值域非法 → `ValueError`。`complete_g0_coverage` 的值域不足分支如实标 `shortfall=True`（实现者的单元测试与评审方探针都过）。
+- 另一处差别，记一笔不另立条：`complete_g0_coverage` 的比对用 `np.isclose`（NaN ≠ NaN），主仓 `check_window_invariance` 把 NaN 与 NaN 视为相等——现有 7 个名额的信号是整数目标、不会是 NaN，无实际影响；若日后有 NaN 信号的策略，两边判据会不一致。
+
+### 5.4 MR2（合入前必须改）：合并后新增测试红；B2 侧补足建议删除
+
+**MR2-a 红测试。** `tests/test_iterate_round1.py:1159`（`test_s1_probe_positions_are_topped_up_along_the_same_random_stream`）断言 `len(draw_probe_positions(lo, hi, n, seed_no_route)) == 99`——钉的是 T238 **之前**的行为。合并之后主仓抽样器自己补足、恰返回 `min(probes, 值域)` = 100 个，这条断言 `assert 100 == 99` 失败。本轮实测：`tests/test_iterate_round1.py` 两个 `-k` 段合起来 55 例中 **1 红**（就是它；其余 54 过：快速段 49 过、端到端与对账段 5 过）。这是 `1845209` 与 T238 合并的直接交互后果——测试与实现写下的同一周，主仓把被钉的行为改掉了。分支上不能留一个与主仓冻结模块故意相悖的常红测试；`origin/b2-iteration` 还停在 `1845209`（合并提交未推），推送之前应当修。
+
+**MR2-b（同一次修）：B2 侧补足已成主仓实现的第二份拷贝，建议删除。** 回答送审问题"留着作绊线还是删掉"：**删掉**（`probe_positions_topped_up` 整个函数；`complete_g0_coverage` 保留一个薄壳——把主仓 `run_g0` 顶层已有的 `probes` / `probes_available` / `probes_run` 转记进 coverage、`shortfall = probes_run < probes`，不再自己仿真补足、不再重算）。理由：
+
+1. **主仓的守卫比 B2 的绊线更强**：抽样器回归时主仓是**拒绝**（`check_window_invariance` 与 `run_g0` 两处 RuntimeError，fail-closed），B2 的补足是**把少跑静默补掉**——回归发生时主仓的版本会把问题顶出来，B2 的版本会把它掩盖在 coverage 字段里。
+2. **两份算法必然漂移，且已经漂了**：同一周内两边补到的位置已经不同（[12584] 对 [12579]），测试已经被合并弄红一次。留着第二份拷贝，每次主仓动抽样器都要再对齐一遍。
+3. 补足后的有效探针数由主仓 fail-closed 保证（少跑即抛错），B2 重算补足位置不再增加任何覆盖。
+
+要留的：`shortfall` 标记（值域整个不足 `probes` 个位置时 `probes_run = probes_available < probes`，主仓如实记录但不标——B2 的 shortfall 汇总标记仍有价值）；草案 §7 里"编排器自己的 G0 已按同一条规则沿同一条随机流补足……coverage 记 topped_up_positions / topped_up_checked"一句随删除改成"有效探针由主仓抽样器补足并 fail-closed（T238），编排器转记 probes / probes_available / probes_run 并标 shortfall"。配套把 MR2-a 的测试改成钉合并后的行为：`draw_probe_positions` 恰返回 `min(probes, 值域)` 个不同位置、首抽 99 的名额号种子补到 100、缺一个即抛错。改动合计约 40 行（删 50、加 15、改测试与文档）。
+
+### 5.5 S2 措辞。已验证（读码）
+
+草案 §4 与彩排脚本 `stage_g0_store_b` 的 docstring 都改成事实："旧状态机版（B1 同式）在**名额号种子**下不过、其余种子下有时能过（第四轮评审用 12 个种子实测：trend_only 3/12、无路由 6/12、两个路由 12/12；彩排对旧版只跑了名额号种子这 1 个）——所以状态机版的通过不能说明窗口不变性成立"。与第四轮评审的实测一致，不再夸大。
+
+### 5.6 其余核对
+
+- **红绿存档**（`…-round5-redgreen.txt` / `.py`）：红段在父提交 `f6e99bc` 上 4 例全红、红因各对（MR1 未抛 / S3 封存了 0.50 / S1 两函数 ImportError）；绿段 4 例全过；全文件复跑按两个互斥 `-k` 段串行完成（与本轮实测的运行方式相同）。驱动只允许 `tests/test_iterate_*.py`、输出脱敏（用户目录 → `<home>` 等）。
+- **测试面**（本轮实测，HEAD = `29bee63`）：`tests/test_iterate_round1.py` 55 例 = 54 过 1 红（MR2-a）；`tests/test_t238_probe_sampler.py` 9 过；`tests/test_validation_lookahead.py` 29 过；`tests/test_iterate_features.py` 59 过（直接用 `run_g0` 的用例在 T238 后全过——有限窗定义对任何探针集合都恒等，主仓补足不改变结论）。
+- **卫生**：`1845209` 触及的 7 个文件里真实标识、本机路径、`mt5-prod`、`terminal64`、TODO / FIXME 都是 0 处；红绿存档的脱敏核对过。提交说明逐条对得上 diff；"第一版死循环已修"如实在提交说明里写了。
+
+### 5.7 必须改与建议
+
+- **MR2（合入前必须改）**：见 5.4。a) 修红测试（钉 T238 之后的行为）；b) 删 B2 侧补足的第二份实现、coverage 改转记 + shortfall、草案 §7 对应一句改掉。a 是必须的（分支上不能留常红测试）；b 强烈建议与 a 同一个提交做——只修测试不删实现，会把"两份补足"的漂移面留在线上。
+- **S9（建议）**：`complete_g0_coverage` 的比对判据与主仓差在 NaN（主仓 NaN==NaN 视为相等，B2 用 `np.isclose`）。若 5.4-b 采纳（删除重算），这一条自然消失；若保留，把判据改成与主仓同一行。
+- **S10（建议）**：合并提交 `29bee63` 还没推（`origin/b2-iteration` 在 `1845209`）。MR2 修完连同合并提交一起推。
+
+### 5.8 执行过的命令与约束
+
+全部在被评审的工作树里执行；解释器 `<工作区>\.venv\Scripts\python.exe`，`PYTHONUTF8=1`，一律 `-B`。
+
+- git（只读）：`fetch`、`status`、`log`、`show --stat` / `show`（`1845209`、`dd0c8db`、`29bee63`）、`diff 1845209..29bee63`（限定 B2 路径，为空）、`rev-parse`；`grep`、`sed`、`cat`、`wc`、`ls`、`cp`、`mkdir`。
+- pytest 6 个进程，串行、一次一个：`-k "mr1_illegal or s3_forced_all_never_seals or s1_probe_positions or s1_g0_coverage"`（12s，3 过 1 红）；round1 快速段 `-k "not end_to_end and not reconciles and not in_fold_known_gap and not equals_formal"`（422s，49 过 1 红）；端到端段 `-k "end_to_end or reconciles or in_fold_known_gap or equals_formal"`（311s，5 过）；`tests/test_t238_probe_sampler.py`（3.5s，9 过）；`tests/test_validation_lookahead.py`（12s，29 过）；`tests/test_iterate_features.py`（95s，59 过）。
+- 探针：`probe_r5.py` 4 次（前 3 次是评审方自己的探针 bug：用了已关闭的台账句柄查 `used()`、漏 `import pandas`；最后一次全绿，15 项检查、100s，含一次真实评估约 26s 与两个名额的真实 `evaluate_slot`）。
+- 只在合成数据上验证：没有读任何真实 bar、tick、parquet、sqlite（正式库只在评审临时目录的临时库上经适配层试）；没有改工作树里的任何文件（探针与测试都不落盘到工作树；提交前 `git status --porcelain` 为空）；没有 `pip install`、下载、连终端、`import MetaTrader5`、计划任务操作；没有碰 `mt5-prod`；机器上有 Demo 观察运行与 PaperSoak，pytest 全程一次一个进程。
+- 只删除自己建的东西：评审临时目录（系统临时目录下）在提交之后整个删除；探针的沙盒自删。最重的是 round1 快速段（7 分钟）。
+- 提交与推送：本节追加进 `docs/reviews/2026-12-01-b2-iter1-round4-review.md`、探针存档新增 `docs/reviews/probes/2026-12-01-b2-iter1-round5-review-*`，提交在 `b2-iteration` 上，推 `origin/b2-iteration`；没有推 main，没有合入。
