@@ -1,0 +1,9 @@
+{
+  "route_er035": ["H008-v1", 1],
+  "route_er050": ["H009-v1", 1],
+  "trend_only": ["H010-v1", 1],
+  "range_only": ["H011-v1", 1],
+  "no_route": ["H012-v1", 1],
+  "buy_hold": ["H013-v1", 1],
+  "hist_mean_baseline": ["H014-v1", 1]
+}
