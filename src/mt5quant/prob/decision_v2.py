@@ -573,7 +573,6 @@ def decide_timepoint(quotes: Sequence[ActionQuote], *, tie_order,
     unpriced_idx = [i for i, q in enumerate(quotes)
                     if q.candidate_reason is not None and not q.catalog_excluded]
     n_excluded = sum(1 for q in quotes if q.catalog_excluded)
-    unpriced_set = set(unpriced_idx)
     priced_set = set(priced_idx)
 
     # 全局特征故障的一致性（第六份裁决①，fail-closed）：
