@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import platform
 import tempfile
 import time
@@ -517,8 +518,17 @@ def gate_inputs_from_records(envelopes: list,
                     f"{sid} 的 rep 包（第 {pos} 项）：rejected_ids "
                     f"{sorted(rid_set)} 与调整值拒绝集 {sorted(derived)} "
                     "不一致")
-            flat.append({"rejected": bool(fam.get("can_start",
-                                                  bool(derived))),
+            # 绑定五轮（链1 反例）：rejected 由**已核实的拒绝集**生成——
+            # 与拒绝集冲突的 can_start 标志一律拒绝（H=4 adjusted.h1=1/64
+            # rejected_ids=[h1] can_start=False 曾把观察拒绝记成未拒绝，
+            # 30/500 可把 FAIL_point 报成 PASS）
+            if "can_start" in fam and \
+                    bool(fam["can_start"]) != bool(derived):
+                raise ValueError(
+                    f"{sid} 的 rep 包（第 {pos} 项）：can_start="
+                    f"{fam['can_start']!r} 与已核实的拒绝集 "
+                    f"{sorted(derived)} 冲突——以拒绝集为准，冲突标志拒绝")
+            flat.append({"rejected": bool(derived),
                          "m_nz": min(int(r["m_nz"]) for r in recs),
                          "capacity_insufficient": any(
                              bool(r.get("capacity_insufficient", False))
@@ -579,11 +589,16 @@ def _build_shard_payload(scenario_id: str, stage: int, rep_lo: int,
             raise ValueError(f"write_shard：rep 键 {k!r} 不可转为整数——"
                              "分片记录键须为整数 rep 编号") from exc
         # 绑定四轮：数值非整数键拒绝截断（int(-0.5)==0 会把越界键变成
-        # 合法 rep）；字符串整数键的归一保持不变
-        if isinstance(k, float) and ik != k:
+        # 合法 rep）；字符串整数键的归一保持不变；绑定五轮：截断检查不
+        # 限于内置 float——Fraction(-1,2)、Decimal("-0.5") 一类非内置
+        # 浮点同样拒绝；bool 键拒绝
+        if isinstance(k, bool):
+            raise ValueError(
+                f"write_shard：布尔 rep 键 {k!r} 拒绝（绑定五轮）")
+        if not isinstance(k, str) and ik != k:
             raise ValueError(
                 f"write_shard：非整数 rep 键 {k!r}——int 归一会截断成别的"
-                " rep，拒绝（绑定四轮）")
+                " rep，拒绝（绑定四/五轮）")
         if ik in norm:
             # A1（绑定二轮）：归一碰撞在赋值前拒绝——[0, "0", …] 不得静默合并
             raise ValueError(f"write_shard：rep 键归一碰撞（{k!r} 与既有整数键 "
@@ -837,12 +852,15 @@ def run_rep_with_resources(scenario_id: str, rep: int) -> tuple[dict | None, dic
         wall = time.perf_counter() - t0
         _cur, peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
-        # 绑定四轮：无自带资源的基类路径也把实测资源挂回异常（读端四字段
-        # 核的上游保障）
-        if not exc.resources:
-            exc.resources = {"wall_seconds": round(wall, 3),
-                             "peak_tracemalloc_bytes": peak,
-                             "output_bytes": 0, "status": "sealed_stop"}
+        # 绑定四轮：无自带资源的基类路径也挂回实测资源；绑定五轮：已带
+        # **非空但不完整**资源（如只有 status）时仍回填缺失三项——不得因
+        # 非空而跳过（读端四字段核的上游保障）
+        measured = {"wall_seconds": round(wall, 3),
+                    "peak_tracemalloc_bytes": peak,
+                    "output_bytes": 0, "status": "sealed_stop"}
+        for f, v in measured.items():
+            exc.resources.setdefault(f, v)
+        exc.resources["status"] = "sealed_stop"
         raise
     except t234stats.HolmSourceError as exc:
         # 逐行（绑定三轮）：Holm 路径读受控 Git blob 失败（专用异常）→
@@ -926,6 +944,35 @@ def _write_stop_credential(out_dir: Path, scenario_id: str, stage: int,
     return _write_payload(target, payload)
 
 
+PRECHECK_CREDENTIALS_FILE = "precheck-credentials.jsonl"
+
+
+def _log_precheck_credential(out_dir: Path, scenario_id: str, stage: int,
+                             reason: str, rep, detail: str) -> None:
+    """预检类停止的**持久凭据**（绑定五轮）：未知条件/未知阶段/非整数/
+    重复键在写分片凭据不可行或语义不符时，以运行级追加日志留痕
+    （precheck-credentials.jsonl，一行一条、含 UTC 时刻）——"仍须改"行
+    要求的预检留痕；`precheck_credentials` 读取。"""
+    line = {"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "scenario": scenario_id, "stage": stage, "reason": reason,
+            "rep": None if rep is None else int(rep), "detail": detail[:300]}
+    with open(Path(out_dir) / PRECHECK_CREDENTIALS_FILE, "a",
+              encoding="utf-8") as fh:
+        fh.write(json.dumps(line, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def precheck_credentials(out_dir: Path | None) -> list:
+    """读取预检持久凭据（绑定五轮）：按文件序返回全部留痕行。"""
+    path = Path(out_dir or "") / PRECHECK_CREDENTIALS_FILE
+    if not path.is_file():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            out.append(json.loads(line))
+    return out
+
+
 def fill_missing(out_dir: Path, scenario_id: str, stage: int,
                  missing: list) -> dict:
     """只补原键缺项：跑缺失的 rep 并**追加**为新的补片（审核①四轮第 4 项
@@ -940,9 +987,16 @@ def fill_missing(out_dir: Path, scenario_id: str, stage: int,
     越界键、stage2 的注册表允许追加 + 首段完整 + stage1_decision == "extend"。"""
     spec = gen.SCENARIOS.get(scenario_id)
     if spec is None:
+        # 绑定五轮：预检留痕（未知条件无法写分片凭据——注册表无此条件，
+        # 以运行级 jsonl 留痕）
+        _log_precheck_credential(out_dir, scenario_id, stage,
+                                 "unknown_condition", None,
+                                 f"未知条件：{scenario_id!r}")
         raise SealedStop("unknown_condition",
                          detail=f"未知条件：{scenario_id!r}")
     if stage not in (1, 2):
+        _log_precheck_credential(out_dir, scenario_id, stage,
+                                 "unknown_stage", None, f"stage={stage!r}")
         raise SealedStop("unknown_stage", detail=f"stage={stage!r}")
     seen: set = set()
     for r in missing:
@@ -950,9 +1004,15 @@ def fill_missing(out_dir: Path, scenario_id: str, stage: int,
         # 逐行（绑定三轮）：非整数输入拒绝——int(-0.5)==0 会把越界键变成
         # 合法 rep（静默改键）
         if isinstance(r, bool) or not isinstance(r, int) or rk != r:
+            _log_precheck_credential(out_dir, scenario_id, stage,
+                                     "non_integer_key", None,
+                                     f"非整数 rep 键 {r!r}")
             raise ValueError(f"fill_missing：非整数 rep 键 {r!r}——int 归一"
                              "会截断成别的 rep，拒绝")
         if rk in seen:
+            _log_precheck_credential(out_dir, scenario_id, stage,
+                                     "duplicate_key", rk,
+                                     f"重复的 rep 键 {rk}")
             raise ValueError(f"fill_missing：重复的 rep 键 {rk}（先判重）")
         seen.add(rk)
     missing = sorted(seen)
@@ -1152,7 +1212,8 @@ def delivered_conditions(out_dir: Path | None) -> dict:
         meta = payload.get("meta") or {}
         sid = meta.get("scenario")
         st = meta.get("stage")
-        if sid in gen.SCENARIOS and st in (1, 2):
+        # 绑定五轮：空片、纯停止片不算条件出现——须有非空 records
+        if sid in gen.SCENARIOS and st in (1, 2) and payload.get("records"):
             stages = out.setdefault(sid, [])
             if st not in stages:
                 stages.append(st)
@@ -1185,6 +1246,24 @@ def _schema_check_shard(name: str, meta: dict, resources: dict,
     集合 == 成功 ∪ 失败 ∪ 停止三类尝试。返回该片的停止键列表。"""
     stops_meta = meta.get("stop_records") or []
     stop_keys_meta = sorted({int(s["rep"]) for s in stops_meta})
+    if resources:
+        # 绑定五轮：成功/失败索引一致性入共享助手——stage_inventory 单独
+        # 使用同样拒绝"成功键的资源写成 failed"一类矛盾（此前仅
+        # shard_inventory 拒）
+        failed_status = sorted(int(k) for k, v in resources.items()
+                               if isinstance(v, dict)
+                               and v.get("status") == "failed")
+        ok_status = sorted(int(k) for k, v in resources.items()
+                           if isinstance(v, dict)
+                           and v.get("status") == "ok")
+        if failed_status != sealed_failed:
+            raise ValueError(
+                f"分片 {name}：resources 的失败索引 {failed_status} 与封存 "
+                f"failed_reps {sealed_failed} 不一致")
+        if ok_status != keys:
+            raise ValueError(
+                f"分片 {name}：resources 的成功索引 {ok_status} 与 "
+                f"records 键 {keys} 不一致")
     if meta.get("resources_schema") == 1:
         for rk, rv in resources.items():
             if not isinstance(rv, dict):
@@ -1335,29 +1414,43 @@ def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
                     f"分片 {path.name}：键 {k} 越出片头声明区间 "
                     f"[{rep_lo},{rep_hi})")
             # 绑定四轮：**内层假设记录身份**——内层每条的 scenario/rep 须
-            # 与外层键一致（rep 0 内层记录复制到多个外层键即拒）、假设 ID
-            # 全集须为注册表 H 的 {1..H}
+            # 与外层键一致（rep 0 内层记录复制到多个外层键即拒）；绑定五轮
+            # 严格化：内层 scenario/rep **缺失**不得跳过比较、内层
+            # records=[] 或无假设 ID 不得跳过全集检查、重复 ID 不得被
+            # set 抹掉（长度与集合双重核）
             inner = rec.get("records") if isinstance(rec, dict) else None
+            if not isinstance(inner, list) or not inner:
+                raise ValueError(
+                    f"分片 {path.name}：键 {k} 的内层假设记录为空——"
+                    "内层 records 须恰含注册表 H 条（绑定五轮）")
             hids: list = []
-            for ir in (inner or []):
+            for ir in inner:
                 if not isinstance(ir, dict):
-                    continue
-                isc = ir.get("scenario")
-                irep = ir.get("rep")
-                if isc is not None and isc != scenario_id:
+                    raise ValueError(
+                        f"分片 {path.name}：键 {k} 的内层假设记录不是对象")
+                if "scenario" not in ir or "rep" not in ir:
+                    raise ValueError(
+                        f"分片 {path.name}：键 {k} 的内层假设记录缺 "
+                        "scenario/rep 身份字段——缺失不得跳过比较（绑定五轮）")
+                if ir["scenario"] != scenario_id:
                     raise ValueError(
                         f"分片 {path.name}：键 {k} 的内层假设记录声明 "
-                        f"scenario={isc!r} 与片内条件不符")
-                if irep is not None and int(irep) != k:
+                        f"scenario={ir['scenario']!r} 与片内条件不符")
+                if int(ir["rep"]) != k:
                     raise ValueError(
                         f"分片 {path.name}：键 {k} 的内层假设记录 rep="
-                        f"{irep!r} 与外层键不符（复制/错位即拒，绑定四轮）")
-                if ir.get("hypothesis_id") is not None:
-                    hids.append(int(ir["hypothesis_id"]))
-            if hids and sorted(set(hids)) != list(range(1, spec.h + 1)):
+                        f"{ir['rep']!r} 与外层键不符（复制/错位即拒）")
+                if ir.get("hypothesis_id") is None:
+                    raise ValueError(
+                        f"分片 {path.name}：键 {k} 的内层假设记录缺 "
+                        "hypothesis_id——无假设 ID 不得跳过全集检查（绑定五轮）")
+                hids.append(int(ir["hypothesis_id"]))
+            if len(hids) != spec.h or \
+                    sorted(hids) != list(range(1, spec.h + 1)):
                 raise ValueError(
                     f"分片 {path.name}：键 {k} 的内层假设 ID 全集 "
-                    f"{sorted(set(hids))} 与注册表 H={spec.h} 不符")
+                    f"{sorted(hids)} 与注册表 H={spec.h} 不符（重复 ID 不被"
+                    " set 抹掉，绑定五轮）")
         # 逐行（绑定三轮）：停止键（stop_records 与资源里的 sealed_stop）
         # 也属尝试键——计入越界核并单列 stopped_keys（原缺陷：首段完成
         # 0–499、另有停止键 500 时仍报 missing=[] 假装完整）
@@ -1504,9 +1597,12 @@ def build_manifest(out_dir: Path | None = None, commit: str | None = None,
 
 
 def write_manifest(out_dir: Path, manifest: dict) -> Path:
+    # 绑定五轮：原子写（临时文件 + 替换）——写入中断不得覆写/损失原检查点
     path = Path(out_dir) / "manifest.json"
-    path.write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True,
-                               indent=1), encoding="utf-8")
+    tmp = Path(out_dir) / f"manifest.json.tmp-{os.getpid()}"
+    tmp.write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True,
+                              indent=1), encoding="utf-8")
+    os.replace(tmp, path)
     return path
 
 

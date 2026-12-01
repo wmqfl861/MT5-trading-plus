@@ -57,6 +57,23 @@ SIGNATURE_DOC_POSIX = "docs/research/t234-statistical-definitions-2026-12-01.md"
 REHEARSAL_REPS = 3
 
 
+def validate_run_id(run_id: str) -> str:
+    """--run-id 须为**单个目录名**（绑定五轮 §3）：字符集
+    [A-Za-z0-9._-]、长度 1–64、不得为 . 或 ..、无路径分隔符——原实现
+    把该值原样拼进路径，固定输出根的保证依赖调用者给合法 ID。"""
+    import re
+    if not isinstance(run_id, str) or not run_id:
+        raise ValueError("--run-id 不得为空")
+    if len(run_id) > 64:
+        raise ValueError(f"--run-id 过长（{len(run_id)} > 64）")
+    if run_id in (".", "..") or "/" in run_id or "\\" in run_id:
+        raise ValueError(f"--run-id 不得为 . / .. 或含路径分隔符：{run_id!r}")
+    if not re.fullmatch(r"[A-Za-z0-9._\-]+", run_id):
+        raise ValueError(f"--run-id 含非法字符（只允许 A-Za-z0-9._-）："
+                         f"{run_id!r}")
+    return run_id
+
+
 def fixed_out_root() -> Path:
     """输出根：`%LOCALAPPDATA%\\T234\\runs`（固定运行指令；不可修改；
     缺 LOCALAPPDATA 即拒绝——不退回临时目录）。"""
@@ -141,6 +158,9 @@ def _complete_stage(out_dir: Path, sid: str, stage: int) -> None:
         _log(f"{sid} stage{stage}：fill {chunk[0]}–{chunk[-1]}"
              f"（{len(chunk)} rep，缺 {si['n_missing']}）")
         runner.fill_missing(out_dir, sid, stage, missing=chunk)
+        # 绑定五轮（§3 后续批中断）：每片封存后**立即**追加带前驱哈希的
+        # 检查点登记——重启按原键续算，不再按"未登记新片"拒绝合法新片
+        _append_checkpoint(out_dir, _new_shard_entries(out_dir))
         _check_inventories(out_dir, sid, stage, chunk)
         _log(f"{sid} stage{stage}：片完成（{time.perf_counter() - t0:.1f}s，"
              f"阶段缺 {runner.stage_inventory(out_dir, sid, stage)['n_missing']}）")
@@ -170,22 +190,156 @@ def _gate_from_merged(out_dir: Path, sid: str, spec,
     return merged, report
 
 
+CHECKPOINT_FILE = "checkpoint.jsonl"
+D2_ROWS_FILE = "d2-rows.jsonl"
+
+
+def _canonical_line(obj) -> bytes:
+    import json as _json
+    return _json.dumps(obj, ensure_ascii=False, sort_keys=True,
+                       separators=(",", ":")).encode("utf-8")
+
+
+def _new_shard_entries(out_dir: Path) -> list[dict]:
+    """磁盘分片 − 已检查点登记分片 = 新封存片（含 sha）。"""
+    done = {ln["shard"] for ln in _read_lines(out_dir, CHECKPOINT_FILE)}
+    out = []
+    for path in sorted(Path(out_dir).glob("shard-*.json")):
+        if path.name in done:
+            continue
+        payload = runner.load_shard(path)
+        out.append({"shard": path.name, "sha256": payload["sha256"]})
+    return out
+
+
+def _read_lines(out_dir: Path, name: str) -> list:
+    path = Path(out_dir) / name
+    if not path.is_file():
+        return []
+    return [json.loads(ln) for ln in
+            path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+
+def _append_checkpoint(out_dir: Path, entries: list[dict]) -> None:
+    """批中已封片的**登记依据**（绑定五轮 §3 后续批中断）：追加带前驱
+    哈希的检查点行（prev = 上一行的规范字节 SHA-256，首行 prev=
+    "genesis"）——重启据此把合法新片按原键续算，而不是按"未登记新片"
+    拒绝。"""
+    if not entries:
+        return
+    lines = _read_lines(out_dir, CHECKPOINT_FILE)
+    prev = (hashlib.sha256(_canonical_line(lines[-1])).hexdigest()
+            if lines else "genesis")
+    with open(Path(out_dir) / CHECKPOINT_FILE, "a", encoding="utf-8") as fh:
+        for e in entries:
+            line = {"shard": e["shard"], "sha256": e["sha256"], "prev": prev}
+            prev = hashlib.sha256(_canonical_line(line)).hexdigest()
+            fh.write(json.dumps(line, ensure_ascii=False, sort_keys=True)
+                     + "\n")
+
+
+def _verify_checkpoint_chain(out_dir: Path) -> list:
+    """核检查点链：prev 前驱哈希逐行相接、每行分片在盘且摘要相符；
+    断裂/篡改即 RuntimeError。"""
+    lines = _read_lines(out_dir, CHECKPOINT_FILE)
+    prev = "genesis"
+    for ln in lines:
+        if ln.get("prev") != prev:
+            raise RuntimeError(
+                f"检查点链断裂（{CHECKPOINT_FILE}）：期望 prev={prev}，"
+                f"得到 {ln.get('prev')!r}")
+        prev = hashlib.sha256(_canonical_line(ln)).hexdigest()
+        path = Path(out_dir) / ln["shard"]
+        if not path.is_file():
+            raise RuntimeError(f"检查点登记的分片丢失：{ln['shard']}")
+        if runner.load_shard(path)["sha256"] != ln["sha256"]:
+            raise RuntimeError(f"检查点登记的分片摘要不符：{ln['shard']}")
+    return lines
+
+
+def _scan_run_directory(out_dir: Path) -> None:
+    """**首批中断**的全目录对账（绑定五轮 §3：manifest.json 尚未生成、
+    目录已有分片/停止凭据时，首个新 rep 之前照做）——逐片自洽（自哈希/
+    协议/逐 rep 指纹/schema）+ 停止凭据扫描 + 同条件同阶段重复完成键。"""
+    protocol = runner.default_protocol()
+    seen: dict[tuple[str, int, int], str] = {}
+    for path in sorted(Path(out_dir).glob("shard-*.json")):
+        payload = runner.load_shard(path)
+        meta = payload["meta"]
+        if meta.get("protocol") != protocol:
+            raise runner.ProtocolMismatchError(
+                f"分片协议与当前不一致（另立运行身份）：{path}")
+        fps = meta.get("rep_fingerprints") or {}
+        for rep_str, rec in payload["records"].items():
+            if rep_str not in fps or hashlib.sha256(
+                    runner._canonical_bytes(rec)).hexdigest() != fps[rep_str]:
+                raise RuntimeError(f"rep {rep_str} 指纹缺项/不符：{path}")
+        for s in meta.get("stop_records") or []:
+            raise RuntimeError(
+                f"目录存在封存的停止凭据（{path}，rep={s.get('rep')}，"
+                f"原因={s.get('reason')}）——续算不能越过它，须另立运行身份")
+        triple_key = (meta.get("scenario"), meta.get("stage"))
+        for rep_str in payload["records"]:
+            triple = (triple_key[0], triple_key[1], int(rep_str))
+            if triple in seen:
+                raise runner.MergeError(
+                    f"rep {rep_str} 在多个分片中重复：{seen[triple]} 与 {path}")
+            seen[triple] = str(path)
+    if (out_dir / CHECKPOINT_FILE).is_file():
+        _verify_checkpoint_chain(out_dir)
+
+
+def _append_d2_rows(out_dir: Path, batch_id: int, rows: dict) -> None:
+    """D2 行持久化到运行目录（绑定五轮 §3：随 manifest 同目录留痕，
+    三个正式命令的行可跨批合并）。"""
+    with open(Path(out_dir) / D2_ROWS_FILE, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"batch": batch_id, "rows": rows},
+                            ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def _load_d2_rows(out_dir: Path) -> dict:
+    merged: dict = {}
+    for line in _read_lines(out_dir, D2_ROWS_FILE):
+        merged.update(line.get("rows") or {})
+    return merged
+
+
 def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
                        signature: str) -> dict | None:
-    """恢复顺序（绑定四轮 §3）：任何补片**之前**先读原检查点（原
-    manifest.json），经 resume_plan 核**完整运行目录**（跨条件、跨阶段、
-    run_id、签件、全部登记片）——通过才允许补片；无检查点（首次运行）
-    返回 None。"""
+    """恢复顺序（绑定四轮 §3；绑定五轮收口）：任何补片**之前**先核对——
+    - **首批中断**（目录已有分片/停止凭据、manifest.json 未生成）：做
+      **全目录对账**（逐片自洽 + 停止凭据扫描 + 重复完成键），不能直接
+      返回 None；
+    - **后续批中断**（manifest 已存在）：先核检查点链，把链核通过的
+      批中新片**补进登记副本**再交 resume_plan 对账——合法新片按原键
+      续算，不按"未登记新片"拒绝；
+    - 对账涵盖完整运行目录（跨条件、跨阶段）、运行身份（commit、
+      run_id、签件）与全部登记片；通过才允许补片。"""
     mp = out_dir / "manifest.json"
     if not mp.exists():
+        _scan_run_directory(out_dir)
+        _log("首批中断对账：全目录逐片自洽 + 停止凭据扫描通过（无原清单）")
         return None
     checkpoint = runner.read_manifest(mp)
+    _verify_checkpoint_chain(out_dir)
+    ext = dict(checkpoint)
+    ext["shards"] = dict(checkpoint.get("shards") or {})
+    for ln in _read_lines(out_dir, CHECKPOINT_FILE):
+        if ln["shard"] in ext["shards"]:
+            continue
+        payload = runner.load_shard(Path(out_dir) / ln["shard"])
+        ext["shards"][ln["shard"]] = {
+            "sha256": payload["sha256"],
+            "keys": sorted(int(k) for k in payload["records"]),
+            "scenario": payload["meta"].get("scenario"),
+            "stage": payload["meta"].get("stage")}
     for sid in sids:
         runner.resume_plan(out_dir, sid, stage=1,
                            expected_reps=runner.rep_range(sid, 1),
-                           manifest=checkpoint, run_id=run_id,
+                           manifest=ext, run_id=run_id,
                            signature_sha256=signature)
-    _log(f"原检查点对账通过（{len(checkpoint.get('shards') or {})} 片登记）"
+    _log(f"原检查点对账通过（登记 {len(checkpoint.get('shards') or {})} 片"
+         f" + 检查点补登 {len(ext['shards']) - len(checkpoint.get('shards') or {})} 片）"
          "——开始按原键补片")
     return checkpoint
 
@@ -207,16 +361,39 @@ def _run_neg(out_dir: Path, sid: str, spec) -> dict:
         _complete_stage(out_dir, sid, 2)
         approved = stage1_keys + runner.rep_range(sid, 2)
         entry["stage1"]["extend_approved"] = True
+    # 绑定五轮（§3）：首段 pass/fail_point 而磁盘另有第二段时，额外键
+    # 必须送门（stage1_pass_with_full_stage2_keys / fail_point 版）——
+    # 不得忽略后报 500/PASS/complete
+    elif head["stage1_decision"] in ("pass", "fail_point") and             runner.list_shards(out_dir, sid, 2):
+        si2 = runner.stage_inventory(out_dir, sid, 2)
+        extra = sorted(si2["completed_keys"])
+        _, final = _gate_from_merged(out_dir, sid, spec,
+                                     stage1_keys + extra)
+        entry["final"] = {"n_keys": len(stage1_keys) + len(extra),
+                          "approved_keys": "stage1",
+                          "unapproved_stage2_keys": len(extra),
+                          "completion_reason": final["completion_reason"],
+                          "verdict": final["verdict"],
+                          "signout": final["signout"],
+                          "warns": final["warns"],
+                          "rate_all": final["rate_all"],
+                          "rate_testable": final["rate_testable"],
+                          "complete": False}
+        return {"entry": entry, "report": final, "approved": approved}
     _, final = _gate_from_merged(out_dir, sid, spec, approved)
     # 整数账 complete：实际交付键 == 获准键（_gate_from_merged 已逐项核等，
-    # 此处记入 complete；批末另有 check_delivery 全批核）
+    # 此处记入 complete；批末另有 check_delivery 全批核）；摘要保留负端
+    # 两套率整数账（绑定五轮）
     entry["final"] = {"n_keys": len(approved),
                       "approved_keys": ("stage1" if len(approved)
                                         == spec.n_stage1 else
                                         "stage1+stage2"),
+                      "completion_reason": final["completion_reason"],
                       "verdict": final["verdict"],
                       "signout": final["signout"],
                       "warns": final["warns"],
+                      "rate_all": final["rate_all"],
+                      "rate_testable": final["rate_testable"],
                       "complete": True}
     return {"entry": entry, "report": final, "approved": approved}
 
@@ -249,26 +426,42 @@ def _run_positive(out_dir: Path, sid: str, spec) -> dict:
 
 
 def _run_diagnostic(out_dir: Path, sid: str, spec) -> dict:
-    """A-2 单列诊断（绑定四轮 §3：不做负端门）。"""
+    """A-2 单列诊断（绑定四轮 §3：不做负端门）。**绑定五轮**：
+    detail_sealed **逐 rep** 核——每条内层记录的 a2_pairs/a2_day_agg
+    齐全且日级 n_pairs 计数与逐对数一致；任一 rep 缺失/不一致即
+    detail_sealed=False 并列出违规 rep。"""
     _complete_stage(out_dir, sid, 1)
     merged = runner.merge_shards(runner.list_shards(out_dir, sid, 1),
                                  expected_reps=runner.rep_range(sid, 1))
     keys = sorted(merged)
-    rec0 = merged[keys[0]]["records"][0]
+    bad: list[int] = []
+    for k in keys:
+        rec = merged[k]["records"][0]
+        pairs = rec.get("a2_pairs") or []
+        agg = rec.get("a2_day_agg") or []
+        if not pairs or not agg:
+            bad.append(k)
+            continue
+        if sum(int(a.get("n_pairs", 0)) for a in agg) != len(pairs):
+            bad.append(k)
     entry = {"role": spec.role,
              "diagnostic": {"n_keys": len(keys),
-                            "a2_pairs_n": len(rec0.get("a2_pairs") or []),
-                            "a2_day_agg_n": len(rec0.get("a2_day_agg")
-                                                  or []),
-                            "detail_sealed": bool(rec0.get("a2_pairs")
-                                                  and rec0.get("a2_day_agg"))}}
+                            "detail_sealed": not bad,
+                            "incomplete_detail_reps": bad}}
     return {"entry": entry, "report": None}
 
 
 def run_batch(batch_id: int, run_id: str, signature: str,
               only: list[str] | None = None) -> dict:
-    """正式批次编排（绑定四轮 §3）：恢复顺序先读原检查点 → 角色分流 →
-    批末 manifest 往返 + 续算接缝 + D2 十六键 + 全批交付核。"""
+    """正式批次编排（绑定四轮 §3；绑定五轮收口）：恢复顺序先读原检查点
+    （含首批中断的全目录对账与后续批中断的检查点链）→ 角色分流 → 批末
+    manifest 原子往返 + 续算接缝 + D2 行持久化合并 + 全批交付核。
+    **正式入口拒绝证据运行身份**（run_id 含 "EVID"）。"""
+    validate_run_id(run_id)
+    if "EVID" in run_id:
+        raise RuntimeError(
+            f"正式入口拒绝证据运行身份（run_id 含 EVID）：{run_id!r}——"
+            "证据片与正式片隔离（%LOCALAPPDATA%/T234/runs/evidence/）")
     commit = runner.run_identity()
     _verify_signature(signature)
     sids = [s for s in fixed_batches()[batch_id]
@@ -305,6 +498,13 @@ def run_batch(batch_id: int, run_id: str, signature: str,
                                 "signout": res["entry"]["positive"]
                                 ["signout"]}
         _log(f"{sid}: {json.dumps(results[sid], ensure_ascii=False)}")
+    # 绑定五轮（§3）：D2 行持久化到运行目录并跨批合并——三命令共用
+    # run_id 即共用同一运行目录；d2_claim_ok 在合并后的键集上判定
+    if d2_rows:
+        _append_d2_rows(out_dir, batch_id, d2_rows)
+    merged_d2 = _load_d2_rows(out_dir)
+    d2_claim = (t234gates.d2_claim_ok(merged_d2)
+                if set(merged_d2) == set(t234gates.D2_MUST_SET) else False)
     # 批末 manifest：build → write → 读回逐位一致 → 新 manifest 下续算接缝
     man = runner.build_manifest(out_dir, commit=commit, run_id=run_id,
                                 signature_sha256=signature)
@@ -318,15 +518,16 @@ def run_batch(batch_id: int, run_id: str, signature: str,
                            manifest=read_back, run_id=run_id,
                            signature_sha256=signature)
     # D2 十六键（受控 D2_MUST_SET）：按整数账生成 complete、保全
-    # signout/warns，d2_claim_ok 核键集恰为十六键
-    claim = t234gates.d2_claim_ok(d2_rows) if d2_rows else False
+    # signout/warns；跨批合并后的键集恰为十六键才可 claim
+    claim = d2_claim
     # 全批实际交付核（check_delivery 按内容判定）
     delivery = runner.check_delivery(out_dir, expected_conditions=sids)
-    _log(f"D2 键 {len(d2_rows)}（claim={claim}）；交付 complete="
+    _log(f"D2 合并键 {len(merged_d2)}（claim={claim}）；交付 complete="
          f"{delivery['complete']} 缺 {len(delivery['missing_conditions'])}")
     return {"out_dir": str(out_dir), "commit": commit, "run_id": run_id,
             "batch": batch_id, "results": results, "d2_rows": d2_rows,
-            "d2_claim_ok": claim, "delivery": delivery,
+            "d2_merged_rows": merged_d2, "d2_claim_ok": claim,
+            "delivery": delivery, "delivery_complete": delivery["complete"],
             "checkpoint_had_manifest": checkpoint is not None}
 
 
@@ -480,7 +681,9 @@ def run_evidence(run_id: str, signature: str) -> dict:
     commit = runner.run_identity()
     _verify_signature(signature)
     out: dict = {"commit": commit, "run_id": run_id}
-    root = fixed_out_root()
+    # 绑定五轮（§3）：证据片与正式片**隔离**——证据运行目录收在
+    # evidence/ 子目录；正式入口拒绝含 EVID 的 run_id
+    root = fixed_out_root() / "evidence"
 
     # ---- ① S-6 三首段终局（三个独立 run 目录，same 批次/正式路径）----
     e1 = {}
@@ -522,8 +725,15 @@ def run_evidence(run_id: str, signature: str) -> dict:
     # 原检查点（登记全部片，含停止片）——中断前的落盘状态
     man = runner.build_manifest(d, commit=commit, run_id=rid,
                                 signature_sha256=signature)
-    runner.write_manifest(d, man)
+    mp_bytes_before = (d / "manifest.json").read_bytes()
     before = sorted(p.name for p in d.glob("shard-*.json"))
+    s6_keys_before = runner.stage_inventory(d, "S-6", 1)["completed_keys"]
+    stop_reason = json.loads(
+        (d / "manifest.json").read_text(encoding="utf-8")
+    )["shards"][sorted(
+        n for n in man["shards"] if n.startswith("shard-P1-stage1")
+    )]["resources"].get("3", {}).get("reason")
+    assert stop_reason == "deterministic_error"  # 指定停止原因
     blocked = None
     try:
         # 重启：正式 run_batch 想补 S-6 首段——必须在首个新 rep 之前阻断
@@ -533,8 +743,15 @@ def run_evidence(run_id: str, signature: str) -> dict:
     assert blocked is not None, "重启未被停止凭据阻断"
     after = sorted(p.name for p in d.glob("shard-*.json"))
     assert before == after, "阻断前不得写新片"
-    out["e2"] = {"blocked": True, "reason_head": blocked[:120],
-                 "no_new_shards": before == after}
+    s6_keys_after = runner.stage_inventory(d, "S-6", 1)["completed_keys"]
+    assert s6_keys_before == s6_keys_after  # rep 尝试次数 0
+    assert (d / "manifest.json").read_bytes() == mp_bytes_before  # 原摘要不变
+    out["e2"] = {"blocked": True,
+                 "reason_head": blocked[:120],
+                 "stop_reason": stop_reason,
+                 "rep_attempts": 0,
+                 "no_new_shards": before == after,
+                 "manifest_unchanged": True}
 
     # ---- ③ D2 十六键 + 完整 200 键正端 + 200 键 A-2 ----
     d2_neg = sorted(sid for sid in t234gates.D2_MUST_SET
@@ -632,7 +849,14 @@ def main() -> int:
         ap.error("正式运行须显式给 --signature-sha256（签件 v2 哈希，"
                  "与 blob 实算比对）")
     only = [s.strip() for s in args.only.split(",")] if args.only else None
-    run_batch(args.batch, args.run_id, args.signature_sha256, only=only)
+    result = run_batch(args.batch, args.run_id, args.signature_sha256,
+                       only=only)
+    # 绑定五轮（§3）：main 不丢弃返回对象；交付为假 → 非零退出、不写
+    # "完成"的摘要
+    if not result.get("delivery_complete"):
+        _log("交付不完整——非零退出（manifest 仅为续算检查点，非完成记账）")
+        return 2
+    _log(f"批次完成：{json.dumps(result, ensure_ascii=False)[:200]}…")
     return 0
 
 
