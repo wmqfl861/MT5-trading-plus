@@ -768,7 +768,7 @@ def run_evidence(run_id: str, signature: str) -> dict:
                     if gen.SCENARIOS[sid].role != "neg")
     assert len(d2_neg) == 11 and len(d2_pos) == 5
     rid = f"{run_id}-E3"
-    d3 = fixed_out_root() / f"{commit}-{rid}"
+    d3 = root / f"{commit}-{rid}"  # 与 run_batch 同一证据根（绑定五轮隔离）
     d3.mkdir(parents=True, exist_ok=True)
     # 预置伪造分片（夹具构造、门函数独立判定；不真跑 1000 个 rep）
     for sid in d2_neg:
