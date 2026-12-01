@@ -256,4 +256,4 @@
 
 没有读任何行情、模型文件或台账；没有运行估计器、生成器、研究脚本或测试套件（只按任务说明在最后跑了一次 `tests/test_p6_docs.py` 与 `tests/test_repo_hygiene.py`）；没有下载、连接终端、操作计划任务、安装包；没有改 `src/`、`config/`、蓝图、STATUS 或任何旧文档。§1.6、§1.7 的数字是公式的标准库复算（半径、Beta 分位、对数），不是模拟结果，也不是任何真实数据的统计。§4 的"现状"来自读码，没有运行产品路径核实。所有【提案】都未经审核，所有【待核实】都还没有核实。
 
-实际执行过的命令：`git status`、`git log`、`git branch`、`git config`（只读身份）、`date -u`（取 UTC）；`git grep`、`grep`、`ls`、`wc` 定位文档与代码；Read 读上面列出的文档和源码；三次 `python -I -B -`（经标准输入传标准库程序，在内存里复算 §1.6、§1.7 的数）；最后按任务说明跑一次 pytest。没有越出任务说明的限制。
+实际执行过的命令：`git status`、`git log`、`git branch`、`git config`（只读身份）、`git add`、`git commit`、`date -u`（取 UTC）；`git grep`、`git diff`、`grep`、`ls`、`wc` 定位文档与代码；Read 读上面列出的文档和源码。Python 一律用 `python -I -B`、只用标准库、不导入仓库模块：三次经标准输入传入脚本在内存里复算 §1.6、§1.7 的数；一次按卫生测试的五个正则自查本稿与差距清单（前两次因脚本自身的转义写错未能运行）；其余几次只做 Git 输出的 UTF-8 解码。最后按任务说明跑一次 pytest（`tests/test_p6_docs.py`、`tests/test_repo_hygiene.py`）。没有推送，没有越出任务说明的限制。
