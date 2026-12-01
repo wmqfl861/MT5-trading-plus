@@ -84,14 +84,16 @@
           · 对账：心跳带 reconcile_clean=true（scripts/live_reconcile.py 的成功轮），并且本次
             配置的每个 magic 的 expected-<magic>.json 都读得出——对账只对读到的意图判 clean，
             少一个文件它不会报错；
-        到上限还有没通过的：逐个点名角色和那一条，启动失败（exit 1）。
+        到上限还有没通过的：逐个点名角色和那一条，启动失败（exit 1）。每个角色各自通过之后，
+        再对全部角色整查一遍（同一张进程表、同一刻），这一遍也全过才算通过。
 
     启动阶段的失败怎么处置（T226；第一个角色启动之后的任何失败——运行器或风控没就绪、最终
-        核对没过、写登记失败、证据留存失败）：不停任何进程（现场保留）；登记不动，已启动的
-        角色按登记里的 PID 和创建时刻可追踪，输出里逐个列出；写 <DataDir>\live\killSwitch——风控
-        下一轮写 halt.json，开仓腿被拒，平仓、减仓、全平照常可用；运行窗（run-manifest.json）里
-        不留这次启动的记录（已经追加的那一条撤掉），它不能作正式窗口的锚点；退出码 1，输出写明
-        "现场已保留，按维护流程处置"。
+        核对没过、写登记失败、证据留存失败）：不停任何进程（现场保留）；写 <DataDir>\live\killSwitch
+        ——风控下一轮写 halt.json，开仓腿被拒，平仓、减仓、全平照常可用（这次一个角色都没起就不写）；
+        登记不动，已启动的角色按登记里的 PID 和创建时刻可追踪，输出里逐个列出；运行窗
+        （run-manifest.json）里不留这次启动的记录（已经追加的那一条撤掉），它不能作正式窗口的
+        锚点；退出码 1，输出写明"现场已保留，按维护流程处置"。启动成功而 live\killSwitch 或
+        live\halt.json 还在（上一次失败的启动留下的、还没处置）时打一行 [!]：部署其实停着。
 
     登记（instances.json）和运行窗（run-manifest.json）原子替换（T226）：同一目录下先写唯一的
         临时文件（名字带 PID 和随机后缀）、刷盘，再用 MoveFileEx 一步换上——任何时刻读它们的
@@ -701,7 +703,8 @@ function Split-CommandLine([string]$commandLine) {
 }
 
 function Test-SameArgv($actual, [object[]]$expected, [bool]$skipFirst) {
-    # 口径同 live_supervisor._argv_matches：各项要么逐字相等，要么都是绝对路径、规范之后相等（忽略大小写）。
+    # 口径同 live_supervisor._argv_matches：各项要么逐字相等（区分大小写——PowerShell 的 -eq 对字符串不分
+    # 大小写，所以用 -ceq），要么都是绝对路径、规范之后相等（忽略大小写，同那边的 canonical）。
     # $skipFirst：解释器的命令行首项是它自己的映像路径，可以和登记的首项（启动器的路径）不同。
     if ($null -eq $actual) { return $false }
     $left = @($actual)
@@ -710,7 +713,7 @@ function Test-SameArgv($actual, [object[]]$expected, [bool]$skipFirst) {
         if ($skipFirst -and $i -eq 0) { continue }
         $a = [string]$left[$i]
         $b = [string]$expected[$i]
-        if ($a -eq $b) { continue }
+        if ($a -ceq $b) { continue }
         $samePath = $false
         try {
             if ([IO.Path]::IsPathRooted($a) -and [IO.Path]::IsPathRooted($b)) {
@@ -849,10 +852,23 @@ function Get-RoleDeployIssues([string]$Kind, $Entry, [string]$LiveDir, $Table, $
     return $issues.ToArray()
 }
 
+function Get-RoleLabel($Role) {
+    if ([string]$Role.kind -eq "runner") { return "{0} {1}" -f $Role.kind, $Role.key }
+    return [string]$Role.kind
+}
+
+function Get-RoleIssuesNow($Role, [string]$LiveDir, $Table, $Magics) {
+    # 一个角色在这一刻的各条（空数组 = 通过）；进程表取不到就是一条"process table unavailable"
+    if ($null -eq $Table) { return @("process table unavailable") }
+    return @(Get-RoleDeployIssues $Role.kind $Role.entry $LiveDir $Table $Magics)
+}
+
 function Wait-DeploymentReady($Roles, [string]$LiveDir, $Magics) {
     # $Roles：@( @{ kind = "runner" | "risk" | "reconcile"; key = <magic 或角色名>; entry = <登记项> } … )。
-    # 每秒查一次；全部通过返回 $true。到上限还没齐：逐个点名没通过的角色和那一条，返回 $false——
-    # 调用方按启动失败处置（不停任何进程、写 killSwitch、非零退出）。
+    # 每秒查一次；每个角色都通过之后，再对全部角色整查一遍（同一张进程表、同一刻），这一遍也全过才返回
+    # $true——"全部通过"说的是最后一刻四个都对，不是各自在窗口里某一刻对过（对账要是拖上几十秒，最早
+    # 过的运行器在这几十秒里死掉，光看各过的各的是发现不了的）。到上限还没齐：逐个点名没通过的角色和那一条，
+    # 返回 $false——调用方按启动失败处置（不停任何进程、写 killSwitch、非零退出）。
     $limit = $ReadinessTimeoutSec
     $deadline = ((Get-Date).ToUniversalTime()).AddSeconds($limit)
     Write-Host ("宣布部署完成之前的最终核对（逐个角色，每秒一次，上限 {0} 秒）……" -f $limit)
@@ -862,9 +878,8 @@ function Wait-DeploymentReady($Roles, [string]$LiveDir, $Magics) {
         $table = Get-ProcessTable
         $still = New-Object System.Collections.ArrayList
         foreach ($role in $pending) {
-            $label = if ($role.kind -eq "runner") { "{0} {1}" -f $role.kind, $role.key } else { $role.kind }
-            if ($null -eq $table) { $reasons = @("process table unavailable") }
-            else { $reasons = @(Get-RoleDeployIssues $role.kind $role.entry $LiveDir $table $Magics) }
+            $label = Get-RoleLabel $role
+            $reasons = @(Get-RoleIssuesNow $role $LiveDir $table $Magics)
             $last[$label] = $reasons
             if ($reasons.Count -eq 0) {
                 $tree = Get-RegisteredTree $role.entry $table @($role.entry.argv)
@@ -879,12 +894,29 @@ function Wait-DeploymentReady($Roles, [string]$LiveDir, $Magics) {
             }
         }
         $pending = @($still)
-        if ($pending.Count -eq 0) { return $true }
+        if ($pending.Count -eq 0) {
+            # 各自都过了：同一刻再整查一遍全部角色（新取一张进程表）
+            $table = Get-ProcessTable
+            $again = New-Object System.Collections.ArrayList
+            $whyAgain = New-Object System.Collections.ArrayList
+            foreach ($role in @($Roles)) {
+                $label = Get-RoleLabel $role
+                $reasons = @(Get-RoleIssuesNow $role $LiveDir $table $Magics)
+                $last[$label] = $reasons
+                if ($reasons.Count -gt 0) {
+                    [void]$again.Add($role)
+                    [void]$whyAgain.Add(("{0}（{1}）" -f $label, ((@($reasons) | ForEach-Object { [string]$_ }) -join "；")))
+                }
+            }
+            if ($again.Count -eq 0) { return $true }
+            Write-Host ("  [!] 各自都通过之后再整查一遍，{0} 又没过——继续核对，到上限仍不过就报启动失败。" -f ($whyAgain -join "、")) -ForegroundColor Yellow
+            $pending = @($again)
+        }
         if ((Get-Date).ToUniversalTime() -ge $deadline) { break }
         Start-Sleep -Seconds 1
     }
     foreach ($role in $pending) {
-        $label = if ($role.kind -eq "runner") { "{0} {1}" -f $role.kind, $role.key } else { $role.kind }
+        $label = Get-RoleLabel $role
         $why = (@($last[$label]) | ForEach-Object { [string]$_ }) -join "；"
         Write-Host ("× deploy-not-ready {0}：{1} 秒内没有通过最终核对（{2}）——启动失败：不停止任何进程（保留现场），本次启动不计为成功。" -f
             $label, $limit, $why) -ForegroundColor Red
@@ -1536,39 +1568,45 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
     function Invoke-PartialStartFailure([string]$What) {
         # T226：启动阶段失败的处置。$What 是失败的那一项（× 行已经打印过）。
         #  · 不停任何进程：现场保留；
-        #  · 登记不动：已写进去的角色身份（启动器 PID、创建时刻）以 instances.json 为准；没写进去的
+        #  · 阻止继续开新仓：写 killSwitch（开头"停止方式一"）——风控下一轮写 halt.json，开仓腿被拒；平仓、减仓、
+        #    全平照常可用。先写它，再取进程表、列身份：取表要一两秒、也可能取不到，不能留下"没有身份清单、也
+        #    没有 killSwitch"的现场。这次一个角色都没起（登记是空的：没起、也没有因存活而跳过的）就不写——
+        #    全新目录里留下一个 killSwitch，下一次全新启动会被 T225 的残留核对拒绝，纯摩擦；
+        #  · 登记不动：已写进去的角色身份（启动器 PID、创建时刻）以 instances.json 为准，下面逐行列出；没写进去的
         #    （写登记失败的那种）只在下面的输出和 PID 历史里；
-        #  · 写 killSwitch（开头"停止方式一"）：风控下一轮写 halt.json，开仓腿被拒；平仓、减仓、全平照常可用；
         #  · 调用方撤掉运行窗里的记录（Undo-RunRecord）并以 1 退出。
         Write-Host ""
         Write-Host ("× 启动失败：{0}。" -f $What) -ForegroundColor Red
         Write-Host "  本次已经启动的角色一个都不停：现场已保留，按维护流程处置（runbook §6.8 第 7 步的启动后核对、§6.3 的停机序列）。" -ForegroundColor Red
-        $onDisk = @{}
-        try {
-            $doc = Get-Content -Raw -Encoding UTF8 -LiteralPath $InstanceRegistryFile -ErrorAction Stop | ConvertFrom-Json
-            foreach ($e in @($doc.instances)) { if ($null -ne $e) { $onDisk[[int]$e.pid] = $true } }
-        } catch { }
-        $table = $null
-        if (@($script:RegistryKept).Count -gt 0) { $table = Get-ProcessTable }
-        Write-Host "  已启动的角色（身份以这几行、instances.json 和 PID 历史为准）："
-        foreach ($e in @($script:RegistryKept)) {
-            $label = if ([string]$e.kind -eq "runner") { "runner {0}" -f $e.magic } else { [string]$e.kind }
-            $written = if ($onDisk.ContainsKey([int]$e.pid)) { "已写入登记" } else { "未写进登记（本次写登记失败）" }
-            $state = "未知（进程表读不出来）"
-            if ($null -ne $table) {
-                $state = if ($null -ne $table[[int]$e.pid]) { "在" } else { "已退出" }
-            }
-            Write-Host ("    {0,-16} 启动器 PID {1}  创建时刻 {2}  {3}  进程：{4}" -f $label, $e.pid, $e.started_utc, $written, $state)
-        }
         $killSwitch = Join-Path $LiveDirAbs "killSwitch"
-        try {
-            if (-not (Test-Path -LiteralPath $killSwitch)) {
-                $handle = [IO.File]::Open($killSwitch, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-                $handle.Close()
+        if (@($script:RegistryKept).Count -eq 0) {
+            Write-Host "  这次一个角色都没有起（登记是空的），不写 killSwitch。" -ForegroundColor Yellow
+        } else {
+            try {
+                if (-not (Test-Path -LiteralPath $killSwitch)) {
+                    $handle = [IO.File]::Open($killSwitch, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                    $handle.Close()
+                }
+                Write-Host ("  已写 killSwitch：{0}——风控下一轮写 halt.json，开仓腿被拒；平仓、减仓、全平照常可用。处置完之后移除它和风控写的 halt.json（恢复=只移除停机信号；重启只针对已确认退出的进程）。" -f $killSwitch)
+            } catch {
+                Write-Host ("  × 写 killSwitch 失败（{0}）——已启动的角色还在运行、还可能开新仓，立即人工处置。" -f $_.Exception.Message) -ForegroundColor Red
             }
-            Write-Host ("  已写 killSwitch：{0}——风控下一轮写 halt.json，开仓腿被拒；平仓、减仓、全平照常可用。处置完之后移除它（恢复=只移除停机信号；重启只针对已确认退出的进程）。" -f $killSwitch)
-        } catch {
-            Write-Host ("  × 写 killSwitch 失败（{0}）——已启动的角色还在运行、还可能开新仓，立即人工处置。" -f $_.Exception.Message) -ForegroundColor Red
+            $onDisk = @{}
+            try {
+                $doc = Get-Content -Raw -Encoding UTF8 -LiteralPath $InstanceRegistryFile -ErrorAction Stop | ConvertFrom-Json
+                foreach ($e in @($doc.instances)) { if ($null -ne $e) { $onDisk[[int]$e.pid] = $true } }
+            } catch { }
+            $table = Get-ProcessTable
+            Write-Host "  已启动的角色（身份以这几行、instances.json 和 PID 历史为准）："
+            foreach ($e in @($script:RegistryKept)) {
+                $label = if ([string]$e.kind -eq "runner") { "runner {0}" -f $e.magic } else { [string]$e.kind }
+                $written = if ($onDisk.ContainsKey([int]$e.pid)) { "已写入登记" } else { "未写进登记（本次写登记失败）" }
+                $state = "未知（进程表读不出来）"
+                if ($null -ne $table) {
+                    $state = if ($null -ne $table[[int]$e.pid]) { "在" } else { "已退出" }
+                }
+                Write-Host ("    {0,-16} 启动器 PID {1}  创建时刻 {2}  {3}  进程：{4}" -f $label, $e.pid, $e.started_utc, $written, $state)
+            }
         }
         Write-Host "  本次启动不计为成功：运行窗（run-manifest.json）里没有这次启动的记录，它不能作正式窗口的锚点。" -ForegroundColor Red
     }
@@ -1775,6 +1813,16 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
         }
     }
 
+    # T226 评审 S8：启动成功、但风控其实停着——恢复 / 重启路径不做残留核对，失败的启动留下的 killSwitch 和风控写的
+    # halt.json 还在时再启动一次会成功，而部署并没有在开仓。这里说一声。
+    $stillStopped = @()
+    foreach ($name in @("killSwitch", "halt.json")) {
+        if (Test-Path -LiteralPath (Join-Path $LiveDirAbs $name)) { $stillStopped += $name }
+    }
+    if ($stillStopped.Count -gt 0) {
+        Write-Host ""
+        Write-Host ("  [!] 风控处于停机状态（{0} 在 {1}）：开仓腿被拒——这次启动虽然完成，部署并没有在开仓。确认这是有意的；是失败了的启动留下的，按 runbook §6.8 第 7 步处置（移除 killSwitch 和风控写的 halt.json）之后再来。" -f ($stillStopped -join "、"), $LiveDirAbs) -ForegroundColor Yellow
+    }
     Write-Host ""
     Write-Host ("模式 {0}：本次新启动 {1} 个进程（登记表：{2}；PID 历史日志（追加式）：{3}；运行清单：{4}；运行窗：{5}）" -f $Mode, $manifest.Count, $InstanceRegistryFile, $pidsFile, $manifestFile, $RunManifestFile)
     # 部署记录照录的一行（T226）：运行窗这次启动的 started_utc、启动器清单的 started_utc 就是这个原串

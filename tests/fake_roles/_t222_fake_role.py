@@ -20,6 +20,14 @@ T226（部署完成之前的最终核对）加的四项：
 - T222_FAKE_NO_INTENT：这些运行器不写目标意图 expected-<magic>.json（真运行器第一轮就写出）；
 - T222_FAKE_WRONG_SHA：心跳里的 deployment_sha 写成一个固定的假 SHA（和本次部署的不一致）。
 
+T226 评审之后加的两项（最终核对里"再核一遍心跳"的反例——角色起先是好的，后来变坏）：
+- T222_FAKE_RECONCILE_DIRTY_FOR：对账先有那么多个心跳不带 reconcile_clean，之后才带上；
+- T222_FAKE_GO_BAD：``<角色键>:<方式>:<延迟秒>``，逗号分隔。方式 degraded——风控的心跳不再带
+  risk_cycle_ok、运行器的心跳改成像在等交易终端、对账不再带 reconcile_clean；方式 stale——心跳照写，
+  ts 一律写成 600 秒前。什么时候开始算：T222_FAKE_GO_BAD_FILE 给了，就是这个文件出现的时候（两次启动
+  之间由测试写进去）；没给，就是 heartbeat-reconcile.json 出现的时候（对账一起来——那时风控已经通过了
+  T222 的核对）。延迟秒之后生效，生效时立刻重写一次心跳。
+
 真实角色第一轮留下的另外两样东西，假角色照样写（T226 的最终核对要看）：运行器每拍写一次
 expected-<magic>.json（confirmed 的意图，magic 取自配置），对账成功轮的心跳带 reconcile_clean=True。
 
@@ -30,7 +38,7 @@ import os
 import sys
 import time
 import tomllib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 ROLE_BY_SCRIPT = {"live_runner.py": "runner", "risk_process.py": "risk",
                   "live_reconcile.py": "reconcile"}
@@ -39,6 +47,7 @@ BEAT_S = 1.0                  # 多久写一次心跳
 FOREIGN_PID = 999_999         # 系统里不会有这个 pid
 WAITING_FOR_TERMINAL = "waiting_for_terminal"   # scripts/live_runner.py 等终端时写进 last_error 的原值
 WRONG_SHA = "de" * 20         # T222_FAKE_WRONG_SHA：一个格式合法、但不是任何一次部署的 SHA
+STALE_S = 600                 # T222_FAKE_GO_BAD 的 stale：心跳的 ts 写成这么多秒前（远超 120 秒的新鲜上限）
 
 
 def _flag(name):
@@ -52,10 +61,13 @@ def _write_atomic(path, doc):
     os.replace(tmp, path)
 
 
+def _now_text():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 def _beat(live, key, heartbeat_interval):
-    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    doc = {"runner_alive": True, "ts": now, "interval_s": heartbeat_interval, "component": key.split(":")[0],
-           "deployment_sha": os.environ.get("MT5_DEPLOYMENT_SHA", "")}
+    doc = {"runner_alive": True, "ts": _now_text(), "interval_s": heartbeat_interval,
+           "component": key.split(":")[0], "deployment_sha": os.environ.get("MT5_DEPLOYMENT_SHA", "")}
     if "T222_FAKE_WRONG_SHA" in os.environ:
         doc["deployment_sha"] = WRONG_SHA
     if key in _flag("T222_FAKE_FOREIGN_PID"):
@@ -63,6 +75,16 @@ def _beat(live, key, heartbeat_interval):
     else:
         doc["pid"] = os.getpid()
     return doc
+
+
+def _go_bad_plan(key):
+    """T222_FAKE_GO_BAD 里属于这个角色的那一项：{"mode", "delay", "at", "on"}，没有就是 None。
+    一项是 ``<角色键>:<方式>:<延迟秒>``，角色键自己带冒号（``runner:<magic>``），所以从右边拆。"""
+    for spec in _flag("T222_FAKE_GO_BAD"):
+        head, mode, delay = spec.rsplit(":", 2)
+        if head == key and mode in ("degraded", "stale"):
+            return {"mode": mode, "delay": float(delay), "at": None, "on": False}
+    return None
 
 
 def run():
@@ -85,21 +107,38 @@ def run():
     degraded = role == "risk" and key in _flag("T222_FAKE_DEGRADED")
     waiting = role == "runner" and key in _flag("T222_FAKE_WAITING_TERMINAL")
     dirty = role == "reconcile" and "T222_FAKE_RECONCILE_DIRTY" in os.environ
+    dirty_for = int(os.environ.get("T222_FAKE_RECONCILE_DIRTY_FOR", "0") or 0)
     no_intent = role == "runner" and key in _flag("T222_FAKE_NO_INTENT")
     stop = os.environ.get("T222_FAKE_STOP", "")
+    plan = _go_bad_plan(key)
+    trigger_file = os.environ.get("T222_FAKE_GO_BAD_FILE", "")
+    trigger = trigger_file or os.path.join(live, "heartbeat-reconcile.json")
     deadline = time.monotonic() + float(os.environ.get("T222_FAKE_LIFETIME", "180"))
     last = None
+    beats = 0
     while not (stop and os.path.exists(stop)) and time.monotonic() < deadline:
+        if plan is not None and not plan["on"]:
+            if plan["at"] is None and os.path.exists(trigger):
+                plan["at"] = time.monotonic()
+            if plan["at"] is not None and time.monotonic() - plan["at"] >= plan["delay"]:
+                plan["on"] = True
+                last = None                    # 立刻重写一次，不等下一拍
         if not stall and (last is None or time.monotonic() - last >= BEAT_S):
+            bad = plan["mode"] if plan is not None and plan["on"] else ""
             doc = _beat(live, key, BEAT_S)
-            if role == "risk" and not degraded:
+            if bad == "stale":
+                doc["ts"] = (datetime.now(timezone.utc) - timedelta(seconds=STALE_S)).isoformat(
+                    timespec="milliseconds").replace("+00:00", "Z")
+            if role == "risk" and not degraded and bad != "degraded":
                 # 成功轮：带上本轮字段（scripts/risk_process.py::run_one_cycle 写的那两个）
                 doc["risk_cycle_ok"] = True
                 doc["account_checked_utc"] = doc["ts"]
-            if role == "reconcile" and not dirty:
-                # 成功轮（scripts/live_reconcile.py::run_once）：没有差分、意图都是 confirmed
-                doc["reconcile_clean"] = True
-            if waiting:
+            if role == "reconcile":
+                beats += 1
+                if bad != "degraded" and not dirty and beats > dirty_for:
+                    # 成功轮（scripts/live_reconcile.py::run_once）：没有差分、意图都是 confirmed
+                    doc["reconcile_clean"] = True
+            if waiting or (role == "runner" and bad == "degraded"):
                 doc["last_error"] = WAITING_FOR_TERMINAL
             _write_atomic(path, doc)
             if intent_path and not no_intent:
