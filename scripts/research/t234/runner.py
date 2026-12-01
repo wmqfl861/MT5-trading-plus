@@ -101,6 +101,26 @@ def _calendar_months_count(cal: t234cal.Calendar) -> int:
     return len(seen)
 
 
+def _audit_fields(res, retained: list, xs: list) -> dict:
+    """第8项（审核①二轮·固定运行指令）：独立结果审所需的还原量——
+    可复算留存膨胀的交易日序号、**全表**三种跨月归属（含留存对）、
+    距离分组的 X 与有效对数（C1/C2 距离分组同式；month_sums + 配对表
+    SHA 单独不足以还原）。"""
+    attr = res.attribution_sensitivity
+    attr_str = {k: {f"{y}-{m:02d}": v for (y, m), v in d.items()}
+                for k, d in attr.items()}
+    dist = {}
+    for d in range(t234match.DIST_LO, t234match.DIST_HI + 1):
+        pairs_d = [(pp, x) for pp, x in zip(retained, xs)
+                   if int(pp["distance"]) == d]
+        dist[str(d)] = {"n_pairs": len(pairs_d),
+                        "x_sum": int(sum(x for _, x in pairs_d)),
+                        "x_values": [int(x) for _, x in pairs_d]}
+    return {"retained_trigger_days": sorted({int(pp["t_idx"]) for pp in retained}),
+            "attribution_sensitivity": attr_str,
+            "distance_groups": dist}
+
+
 def _inject_record(spec, cal, hyp, rep, res, xs, perm_rng=None) -> dict:
     """一个 (条件, 假设, rep) 的明细记录（§4.7 的行内核算项）。"""
     retained = res.retained
@@ -129,6 +149,7 @@ def _inject_record(spec, cal, hyp, rep, res, xs, perm_rng=None) -> dict:
                                       and len(retained) < spec.planned_n),
         "cross_month": res.cross_month,
         "month_sums": sums_str,
+        **_audit_fields(res, retained, [int(x) for x in xs]),
     }
 
 
@@ -262,6 +283,11 @@ def _run_a2_scenario(spec, cal, rep) -> dict:
         "capacity_insufficient": False,
         "cross_month": res.cross_month, "month_sums": sums_str,
     }
+    col = {h: i for i, h in enumerate(sorted(t234cal.decision_hours("A2")))}
+    x_pairs = [int(wins[p["t_idx"], col[p["hour"]]]
+                   - wins[p["c_idx"], col[p["hour"]]])
+               for p in res.retained]
+    rec.update(_audit_fields(res, res.retained, x_pairs))
     return {"scenario": spec.scenario, "rep": rep, "records": [rec],
             "family": None,
             "pair_table_sha": t234match.pair_table_sha(res.pairs)}
@@ -321,6 +347,17 @@ def write_shard(out_dir: Path, scenario_id: str, stage: int, rep_lo: int,
     payload = {"meta": {"scenario": scenario_id, "stage": stage,
                         "rep_lo": rep_lo, "rep_hi": rep_hi,
                         "rep_keys": rep_keys,
+                        # 第8项（审核①二轮·固定运行指令）：每 rep 指纹（独立
+                        # 结果审可按指纹核账）、失败索引（runner 失败即抛，
+                        # 常规为空）、哈希对象说明
+                        "rep_fingerprints": {
+                            str(rep): hashlib.sha256(
+                                _canonical_bytes(rec)).hexdigest()
+                            for rep, rec in sorted(records.items())},
+                        "failed_reps": [],
+                        "sha256_object": "canonical JSON（键排序、紧凑分隔、"
+                                         "ASCII）去掉自哈希字段 sha256 后字节"
+                                         "的 SHA-256",
                         "protocol": default_protocol()},
                "records": {str(k): v for k, v in sorted(records.items())}}
     payload["sha256"] = hashlib.sha256(_canonical_bytes(payload)).hexdigest()
@@ -445,7 +482,12 @@ def condition_registry() -> dict:
 
 def shard_inventory(out_dir: Path | None) -> dict:
     """各分片与已完成 rep 的哈希（§5.3）：out_dir 里每个分片文件的 SHA-256、
-    情景、阶段与已完成 rep 列表；无分片时为空 dict（矩阵启动后填充）。"""
+    情景、阶段与已完成 rep 列表；无分片时为空 dict（矩阵启动后填充）。
+
+    **哈希对象（第8项，审核①二轮）**：`sha256` 是该分片 canonical JSON
+    （键排序、紧凑分隔、ASCII）**去掉自哈希字段 `sha256` 后**字节的
+    SHA-256——清单逐条写明 `hash_object`；每片另封存逐 rep 指纹
+    （`meta.rep_fingerprints`）与失败索引。"""
     if out_dir is None or not Path(out_dir).is_dir():
         return {}
     inv = {}
@@ -455,6 +497,7 @@ def shard_inventory(out_dir: Path | None) -> dict:
                 payload = load_shard(path)
                 inv[path.name] = {
                     "sha256": payload["sha256"],
+                    "hash_object": payload["meta"].get("sha256_object", ""),
                     "scenario": scenario_id, "stage": stage,
                     "reps": sorted(int(r) for r in payload["records"]),
                 }

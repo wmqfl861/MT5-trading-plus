@@ -366,6 +366,36 @@ def test_manifest_roundtrip():
         assert "git_blob_raw_bytes" in man["hash_semantics"]
 
 
+def test_shard_saves_independent_audit_quantities(tmp_path):
+    """第8项（审核①二轮·固定运行指令）：分片保存独立结果审所需的还原量——
+    留存交易日序号、全表三种跨月归属、距离分组的 X 与有效对数；每 rep
+    指纹、失败索引与哈希对象说明入 meta。"""
+    out = runner.run_scenario_rep("C2-200", 0)
+    rec = out["records"][0]
+    for field in ("retained_trigger_days", "attribution_sensitivity",
+                  "distance_groups"):
+        assert field in rec, field
+    dg = rec["distance_groups"]
+    assert sum(v["n_pairs"] for v in dg.values()) == rec["pairs_retained"]
+    assert sum(v["x_sum"] for v in dg.values()) == sum(rec["month_sums"].values())
+    assert set(dg) <= {"2", "3", "4", "5"}
+    p = runner.write_shard(tmp_path, "C2-200", stage=1, rep_lo=0, rep_hi=1,
+                           records={0: out})
+    payload = runner.load_shard(p)
+    meta = payload["meta"]
+    assert meta["failed_reps"] == []
+    fp = hashlib.sha256(runner._canonical_bytes(payload["records"]["0"])).hexdigest()
+    assert meta["rep_fingerprints"]["0"] == fp
+    assert "canonical JSON" in meta["sha256_object"]
+    inv = runner.shard_inventory(tmp_path)[p.name]
+    assert inv["sha256"] == payload["sha256"]
+    assert "canonical JSON" in inv["hash_object"]
+    # A-2 与负族记录同样带审计字段
+    for sid in ("A2-1000", "H-200-d0", "N0-200"):
+        rec2 = runner.run_scenario_rep(sid, 0)["records"][0]
+        assert "retained_trigger_days" in rec2 and "distance_groups" in rec2
+
+
 def test_manifest_f5_fields(tmp_path):
     """F5（评审）：manifest 补齐 §5.3 的每条件重复数与阶段、各分片与已完成
     rep 的哈希、§2.4 全部冻结常量。"""
