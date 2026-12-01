@@ -103,6 +103,9 @@ def main(argv=None) -> int:
                          "防止把彩排误指到生产库——评审 TS2）")
     ap.add_argument("--symbol", default="XAUUSD")
     ap.add_argument("--timeframe", default="H1")
+    ap.add_argument("--frozen-view", default=None,
+                    help="freeze.json 路径（T241）：读行情、占位之前核对视图/缺口清单/"
+                         "逐折表指纹，不符即拒绝")
     args = ap.parse_args(argv)
     precheck(args, data_root=args.data_root)
     from mt5quant.research.iterate.runner import SESSIONS_PATH, run_round1
@@ -117,7 +120,8 @@ def main(argv=None) -> int:
                    out_path=args.out, git=git_version(REPO_ROOT), symbol=args.symbol,
                    timeframe=args.timeframe, probes=args.probes,
                    rehearse_all=args.rehearse_all_slots, card_map=card_map, mode=args.mode,
-                   allow_official_in_rehearsal=args.allow_official_in_rehearsal)
+                   allow_official_in_rehearsal=args.allow_official_in_rehearsal,
+                   frozen_view=args.frozen_view)
     finally:
         if hasattr(ledger, "close"):
             ledger.close()

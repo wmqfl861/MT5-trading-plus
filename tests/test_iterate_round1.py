@@ -72,6 +72,8 @@ def _assert_mechanically_complete(summary: dict, *, used: int = 7) -> None:
         assert pay["identity"]["cost"].startswith("spread-only") and "swap=0" in pay["identity"]["cost"]
         assert "thin_hour=missing" in pay["identity"]["cost"]
         assert len(pay["trial_key"]) == 64 and len(pay["strategy_sha"]) == 64
+        assert len(pay["identity"]["gaps_sha256"]) == 64            # T241：缺口清单 sha 进身份
+        assert out["g3_reconciliation_not_applicable"] is False     # 无缺口 → 对账适用
         assert out["oos"]["trades"] >= 0 and "total_return" in out["oos"]
         # RS4：三个零分项从成交记录加总（两套成交：测试窗内入场 / 测试窗内仍持仓），都是看得见的 0
         for k in ("commission_total", "swap_total", "slippage_total",
@@ -1016,9 +1018,21 @@ def test_in_fold_known_gap_resets_through_the_target_command(tmp_path):
                               log=lambda *_: None, git=GIT, **REH)
     assert plain["data"]["known_gaps_count"] == 0 and plain["reconciliation_with_formal_g3"]["applicable"] is True
     assert all(out["segments_total"] == out["n_folds"] for out in plain["slots"].values())
-    # 登记缺口改变了试次身份吗？不——身份是数据指纹（同一份 bar）+ 代码 + 成本；缺口清单是 meta 的一部分
-    # （meta 不进数据指纹），所以两边的 trial_key 相同：缺口处理规则是代码的一部分，随代码指纹走
-    assert plain["slots"]["trend_only"]["payload"]["trial_key"] == summary["slots"]["trend_only"]["payload"]["trial_key"]
+    # T241 / 评审员点 3（反过来钉）：同一批 bar 换缺口清单 → 规范化清单 sha 进试次身份，
+    # trial_key 必须变；实际被缺口分段的折标 g3_reconciliation_not_applicable（正式 G3 逐位对账不适用）
+    assert plain["slots"]["trend_only"]["payload"]["trial_key"] != summary["slots"]["trend_only"]["payload"]["trial_key"]
+    assert (plain["data"]["known_gaps_sha256"] != summary["data"]["known_gaps_sha256"]
+            and len(summary["data"]["known_gaps_sha256"]) == 64)
+    for sid, out in summary["slots"].items():
+        assert out["g3_reconciliation_not_applicable"] is True, sid
+        assert out["payload"]["g3_reconciliation_not_applicable"] is True, sid
+        assert all(f["g3_reconciliation_not_applicable"] is True
+                   for f in out["folds"] if f["gaps_in_window"]), sid
+        assert all(f["g3_reconciliation_not_applicable"] is False
+                   for f in out["folds"] if not f["gaps_in_window"]), sid
+    for sid, out in plain["slots"].items():
+        assert out["g3_reconciliation_not_applicable"] is False, sid
+        assert all(f["g3_reconciliation_not_applicable"] is False for f in out["folds"]), sid
 
 
 # ---------------------------------------------------------------- 两套口径：按正式 G3 segments 逐折逐时刻对账
@@ -1356,16 +1370,21 @@ def test_slots_table_matches_the_ruling():
     assert proto.PRIOR_EXPOSURE_N == 74 and proto.PRIOR_EXPOSURE_CONSERVATIVE_N == 296
     assert proto.evaluation_order(include_improvement=False)[0].slot_id == "no_route"
     ident = proto.trial_identity(proto.SLOT_BY_ID["route_er035"], strategy_sha="a" * 64,
-                                 data_sha256="v2:b", cost_version="spread-only")
+                                 data_sha256="v2:b", cost_version="spread-only",
+                                 gaps_sha256="d" * 64)
     again = proto.trial_identity(proto.SLOT_BY_ID["route_er035"], strategy_sha="a" * 64,
-                                 data_sha256="v2:b", cost_version="spread-only")
+                                 data_sha256="v2:b", cost_version="spread-only",
+                                 gaps_sha256="d" * 64)
     other = proto.trial_identity(proto.SLOT_BY_ID["route_er050"], strategy_sha="a" * 64,
-                                 data_sha256="v2:b", cost_version="spread-only")
+                                 data_sha256="v2:b", cost_version="spread-only",
+                                 gaps_sha256="d" * 64)
     assert ident == again and ident["trial_key"] != other["trial_key"]
-    base = {"strategy_sha": "a" * 64, "data_sha256": "v2:b", "cost_version": "spread-only"}
-    for kw in ({"strategy_sha": "c" * 64}, {"data_sha256": "v2:c"}, {"cost_version": "spread-only;scale=1.5"}):
+    base = {"strategy_sha": "a" * 64, "data_sha256": "v2:b", "cost_version": "spread-only",
+            "gaps_sha256": "d" * 64}
+    for kw in ({"strategy_sha": "c" * 64}, {"data_sha256": "v2:c"},
+               {"cost_version": "spread-only;scale=1.5"}, {"gaps_sha256": "e" * 64}):
         changed = proto.trial_identity(proto.SLOT_BY_ID["route_er035"], **{**base, **kw})
-        assert changed["trial_key"] != ident["trial_key"]              # 代码 / 数据 / 成本都进身份
+        assert changed["trial_key"] != ident["trial_key"]              # 代码 / 数据 / 成本 / 缺口清单都进身份
     assert ident["identity"]["protocol"] == proto.PROTOCOL_VERSION == "b2-round1-v3"
     assert ident["identity"]["exits"] == [2.0, 3.0]
     bh = proto.trial_identity(proto.SLOT_BY_ID["buy_hold"], **base)
