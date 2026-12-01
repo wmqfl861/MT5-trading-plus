@@ -1809,3 +1809,36 @@ def test_fill_missing_stage2_requires_extend_decision(tmp_path):
                        resources={k: _four_field_ok() for k in range(500)})
     with pytest.raises(ValueError, match="未触发追加"):
         runner.fill_missing(tmp_path, "S-6", stage=2, missing=[500])
+
+
+def test_fixed_batches_composition_and_order():
+    """F12（评审②十轮）：钉死 fixed_batches 的 45/27/1 与角色构成——
+    批 1 = 44 负（注册表序）+ P1 末位；批 2 = P28 先行 + P2–P27；
+    批 3 = A2-1000 单列（不在批 1）；三批并集为全注册表 73 条且无重复；
+    角色分流归属（负端/诊断/正端各归其批）。变异"批次改回字典序切分、
+    删 45/27/1 内嵌断言"必红。"""
+    import collections
+
+    from t234 import run_fixed
+    b = run_fixed.fixed_batches()
+    assert sorted(b.keys()) == [1, 2, 3]
+    neg = sorted(sid for sid, s in runner.gen.SCENARIOS.items()
+                 if s.role == "neg")
+    assert len(neg) == 44
+    assert b[1] == neg + ["P1"]  # 44 负 + P1 末位、注册表序
+    assert b[2] == ["P28"] + [f"P{i}" for i in range(2, 28)]  # P28 先行
+    assert b[3] == ["A2-1000"]  # A-2 单列
+    assert len(b[1]) == 45 and len(b[2]) == 27 and len(b[3]) == 1
+    assert "A2-1000" not in b[1]
+    counter = collections.Counter(b[1] + b[2] + b[3])
+    assert set(counter) == set(runner.gen.SCENARIOS)  # 并集 = 全注册表
+    assert set(counter.values()) == {1}  # 无重复
+    for sid, spec in runner.gen.SCENARIOS.items():  # 角色分流归属
+        if spec.role == "neg":
+            assert sid in b[1] and sid not in b[2] and sid not in b[3]
+        elif spec.role == "diagnostic":
+            assert sid in b[3] and sid not in b[1] and sid not in b[2]
+        elif sid == "P1":  # 功效不足对照行随批 1（裁决：44 负 + P1）
+            assert b[1][-1] == "P1" and sid not in b[2] and sid not in b[3]
+        else:  # 其余正端（must/report_only）在批 2
+            assert sid in b[2] and sid not in b[1] and sid not in b[3]
