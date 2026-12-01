@@ -951,7 +951,8 @@ def _fake_env(sid, rep, *, rejected=False, m_nz=6, struct=False):
     return {"scenario": sid, "rep": int(rep),
             "records": [{"rejected": bool(rejected), "m_nz": int(m_nz),
                          "capacity_insufficient": False,
-                         "not_testable_struct": bool(struct)}],
+                         "not_testable_struct": bool(struct),
+                         "hypothesis_id": 1}],
             "family": None, "pair_table_sha": "0" * 64}
 
 
@@ -959,12 +960,19 @@ def _h4_env(sid, rep, *, can_start=True):
     inner = [{"rejected": False, "m_nz": 8, "capacity_insufficient": False,
               "not_testable_struct": False, "hypothesis_id": i + 1}
              for i in range(4)]
+    # 绑定四轮：族 Holm 须可观察（adjusted 覆盖 H、rejected_ids 与调整值
+    # 一致）——接口按注册表核，不再接受空 adjusted 的 can_start
+    if can_start:
+        fam = {"can_start": True,
+               "adjusted": {**{f"h{i}": 0.9 for i in range(1, 5)},
+                            "h1": 0.001},
+               "rejected_ids": ["h1"]}
+    else:
+        fam = {"can_start": False,
+               "adjusted": {f"h{i}": 0.9 for i in range(1, 5)},
+               "rejected_ids": []}
     return {"scenario": sid, "rep": int(rep), "records": inner,
-            "family": {"can_start": bool(can_start), "adjusted": {},
-                       "rejected_ids": ["h1"]} if can_start else
-                      {"can_start": False, "adjusted": {},
-                       "rejected_ids": []},
-            "pair_table_sha": "0" * 64}
+            "family": fam, "pair_table_sha": "0" * 64}
 
 
 def _rewrite_meta(path, mutate):
@@ -1154,8 +1162,7 @@ def test_resume_plan_blocks_stop_credentials_beyond_selected_paths(
     def mutate(payload):
         payload["meta"]["stop_records"] = [
             {"rep": 4, "reason": "deterministic_error", "detail": "x"}]
-        payload["meta"]["resources"]["4"] = {
-            "status": "sealed_stop", "reason": "deterministic_error"}
+        payload["meta"]["resources"]["4"] = _four_field_stop()
 
     _rewrite_meta(target, mutate)
     mp = _native_manifest(tmp_path)
@@ -1283,17 +1290,17 @@ def test_fill_missing_refuses_already_sealed_stop_key(tmp_path, monkeypatch):
 
 def test_stage_inventory_reports_stop_keys(tmp_path):
     """逐行（清单漏停止键）：stop_records 与资源里的停止键计入尝试键并
-    单列 stopped_keys——首段完成 0–4、另有停止键 9 时 missing 须含 9。"""
-    out = runner.run_scenario_rep("S-3", 0)
-    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=5,
-                           records={i: dict(out, rep=i) for i in range(5)},
+    单列 stopped_keys——首段完成 0–4、另有停止键 9 时 missing 须含 9。
+    （片头 [0,10) 覆盖停止键 9——bind4 起片头区间也核失败/停止键。）"""
+    outs = {i: runner.run_scenario_rep("S-3", i) for i in range(5)}
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=10,
+                           records={i: outs[i] for i in range(5)},
                            resources={i: dict(_OK_RES) for i in range(5)})
 
     def mutate(payload):
         payload["meta"]["stop_records"] = [
             {"rep": 9, "reason": "deterministic_error", "detail": "x"}]
-        payload["meta"]["resources"]["9"] = {
-            "status": "sealed_stop", "reason": "deterministic_error"}
+        payload["meta"]["resources"]["9"] = _four_field_stop()
 
     _rewrite_meta(p, mutate)
     si = runner.stage_inventory(tmp_path, "S-3", 1)
@@ -1304,9 +1311,9 @@ def test_stage_inventory_reports_stop_keys(tmp_path):
 def test_stage_inventory_rejects_out_of_range_stop_keys(tmp_path):
     """逐行（越界停止键）：停止键也属尝试键——首段的停止键 500 越界即拒，
     不得报 missing=[] 假装完整。"""
-    out = runner.run_scenario_rep("S-3", 0)
+    outs = {i: runner.run_scenario_rep("S-3", i) for i in range(5)}
     p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=5,
-                           records={i: dict(out, rep=i) for i in range(5)},
+                           records={i: outs[i] for i in range(5)},
                            resources={i: dict(_OK_RES) for i in range(5)})
 
     def mutate(payload):
@@ -1331,9 +1338,9 @@ def test_stage_inventory_verifies_record_rep_identity(tmp_path):
 
 def test_stage_inventory_verifies_shard_header_range(tmp_path):
     """逐行（片头区间）：键 10 落在片头声明区间 [0,3) 之外须被拒。"""
-    out = runner.run_scenario_rep("S-3", 0)
     runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=3,
-                       records={2: dict(out, rep=2), 10: dict(out, rep=10)},
+                       records={2: runner.run_scenario_rep("S-3", 2),
+                                10: runner.run_scenario_rep("S-3", 10)},
                        resources={2: dict(_OK_RES), 10: dict(_OK_RES)})
     with pytest.raises(ValueError, match="区间|越界|片头"):
         runner.stage_inventory(tmp_path, "S-3", 1)
@@ -1367,8 +1374,7 @@ def test_shard_inventory_rejects_stop_resource_without_stop_record(tmp_path):
     runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
                        records={0: out},
                        resources={0: dict(_OK_RES),
-                                  "9": {"status": "sealed_stop",
-                                        "reason": "deterministic_error"}})
+                                  "9": _four_field_stop()})
     with pytest.raises(ValueError, match="停止|stop"):
         runner.shard_inventory(tmp_path)
 
@@ -1577,11 +1583,13 @@ def test_resume_plan_blocks_unregistered_shard_cross_condition(tmp_path,
     条件+阶段过滤。"""
     _write_two_shards(tmp_path)
     runner.write_shard(tmp_path, "S-6", stage=2, rep_lo=500, rep_hi=501,
-                       records={500: runner.run_scenario_rep("S-6", 500)})
+                       records={500: runner.run_scenario_rep("S-6", 500)},
+                       resources={"500": _four_field_ok()})
     mp = _native_manifest(tmp_path)
     # 重启后又写一张未登记的新片（他条件他阶段）
     runner.write_shard(tmp_path, "S-6", stage=2, rep_lo=501, rep_hi=502,
-                       records={501: runner.run_scenario_rep("S-6", 501)})
+                       records={501: runner.run_scenario_rep("S-6", 501)},
+                       resources={"501": _four_field_ok()})
     monkeypatch.setattr(runner, "run_identity", lambda: "c0ffee00")
     with pytest.raises(runner.ProtocolMismatchError, match="未登记"):
         runner.resume_plan(tmp_path, "S-3", stage=1,
@@ -1662,9 +1670,9 @@ def test_resume_plan_blocks_stop_in_other_condition_or_stage(tmp_path,
 def test_stage_inventory_rejects_stop_key_outside_shard_header(tmp_path):
     """bind4（阶段清单）：片头 [0,5) 写停止键 9（9 在阶段范围内）须被拒
     ——失败键、停止键也核片头区间。"""
-    out = runner.run_scenario_rep("S-3", 0)
+    outs = {i: runner.run_scenario_rep("S-3", i) for i in range(5)}
     p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=5,
-                           records={i: dict(out, rep=i) for i in range(5)},
+                           records={i: outs[i] for i in range(5)},
                            resources={i: _four_field_ok() for i in range(5)})
 
     def mutate(payload):

@@ -21,3 +21,16 @@ FAILED tests/test_t234_runner.py::test_fill_missing_blocked_by_any_sealed_stop_i
 FAILED tests/test_t234_runner.py::test_run_rep_attaches_measured_resources_on_all_sealed_paths
 FAILED tests/test_t234_runner.py::test_shard_inventory_rejects_incomplete_resource_fields
 15 failed, 204 passed in 86.91s (0:01:26)
+
+## 变异段（F11，评审②九轮）：删 fill_missing 的 extend 显式核
+- 变异：runner.py 的 stage1_decision != "extend" 拒绝分支替换为 pass（变异后还原，不留痕）
+- 命令：pytest tests/test_t234_runner.py::test_fill_missing_stage2_requires_extend_decision -q --tb=line
+- 结果：1 failed in 3.13s——pass 首段下变异放行 stage2（真跑一个 rep 后返回，未抛"未触发追加"）→ 用例红；原实现绿（3.13s 内含真实 rep 一条）；双向判别成立
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+E   Failed: DID NOT RAISE ValueError
+C:\Users\Administrator\.zcode\workspace\t234-impl\tests\test_t234_runner.py:1810: Failed: DID NOT RAISE ValueError
+=========================== short test summary info ===========================
+FAILED tests/test_t234_runner.py::test_fill_missing_stage2_requires_extend_decision
+1 failed in 3.13s

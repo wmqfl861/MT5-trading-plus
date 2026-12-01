@@ -124,6 +124,12 @@ def sign_flip_test(month_sums: dict, m_min: int = 5,
             # 全假而给出假 p=1/10001——比较前验有限性
             raise ValueError("符号向量含非有限值（NaN/inf）——§5.4 封存类"
                              "停止（绑定三轮）")
+        if not bool(np.isin(arr, (1.0, -1.0)).all()):
+            # 绑定四轮（§3.2）：合法符号向量只允许 ±1——全零（或任何其它
+            # 值）曾使比较全假而给出假 p=1/10001（14 正月和取 8 个 +1、
+            # 6 个 −1 的精确尾概率是 1619/4096，结论被改变）
+            raise ValueError("符号向量元素须为 ±1（方案 §3.2 合法均匀符号；"
+                             "绑定四轮）——拒绝全零或其它取值")
         k = int(np.sum(arr @ sums >= t_obs))
         p = (k + 1) / (PERM_VECTORS + 1)
         branch = "sampled"
