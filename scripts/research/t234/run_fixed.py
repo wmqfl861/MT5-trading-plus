@@ -443,6 +443,20 @@ def _forge_pos_env(sid: str, rep: int, *, h: int = 1,
             "family": fam, "pair_table_sha": "0" * 64}
 
 
+def _forge_a2_env(sid: str, rep: int) -> dict:
+    """A-2 诊断外层包（明细封存字段非空，供 _run_diagnostic 断言）。"""
+    return {"scenario": sid, "rep": int(rep),
+            "records": [{"rejected": False, "m_nz": 8, "h": 1,
+                         "not_testable_struct": False,
+                         "hypothesis_id": 1, "scenario": sid,
+                         "rep": int(rep),
+                         "a2_pairs": [{"t": 1, "c": 3, "hour": 13,
+                                       "distance": 2, "x": 0}],
+                         "a2_day_agg": [{"day": 1, "d": 0.0,
+                                         "n_pairs": 1}]}],
+            "family": None, "pair_table_sha": "0" * 64}
+
+
 def _seed_stage(out_dir: Path, sid: str, stage: int, keys: list[int],
                 forge) -> None:
     envs = {k: forge(sid, k) for k in keys}
@@ -528,6 +542,20 @@ def run_evidence(run_id: str, signature: str) -> dict:
                     if gen.SCENARIOS[sid].role != "neg")
     assert len(d2_neg) == 11 and len(d2_pos) == 5
     rid = f"{run_id}-E3"
+    d3 = fixed_out_root() / f"{commit}-{rid}"
+    d3.mkdir(parents=True, exist_ok=True)
+    # 预置伪造分片（夹具构造、门函数独立判定；不真跑 1000 个 rep）
+    for sid in d2_neg:
+        spec = gen.SCENARIOS[sid]
+        _seed_stage(d3, sid, 1, runner.rep_range(sid, 1),
+                    lambda s, r, sp=spec: _forge_neg_env(s, r, h=sp.h))
+    for sid in d2_pos:
+        spec = gen.SCENARIOS[sid]
+        _seed_stage(d3, sid, 1, runner.rep_range(sid, 1),
+                    lambda s, r, sp=spec: _forge_pos_env(s, r, h=sp.h,
+                                                         h1_rejected=True))
+    _seed_stage(d3, "A2-1000", 1, runner.rep_range("A2-1000", 1),
+                _forge_a2_env)
     r1 = run_batch(1, rid, signature, only=d2_neg)
     r2 = run_batch(2, rid, signature, only=d2_pos + ["P28"])
     merged_d2 = {**r1["d2_rows"], **r2["d2_rows"]}
