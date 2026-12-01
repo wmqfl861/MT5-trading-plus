@@ -652,13 +652,47 @@ def test_layer_parent_and_action_crosschecked():
             estimator=est2, prob_table=_mutated_prob_table(drop_base)))
 
 
-def test_d40_row_must_match_prob_table_entry():
-    def bump(pt):
-        pt["cells"][0]["p_win"] = 0.42
-    # 行值与 prob_table 格值不一致 → 拒绝（两处都能还原 D40，且必须一致）
+def test_layer_reverse_precondition_rejected():
+    # 评审 M1（反向前提）：lookup 是确定性的——cell 可用（存在且 n≥min_cell）
+    # 时必返回 cell，声明的回退层必须核"cell 实际不可用"。
+    # (i) cell 可用（n=412≥10）却声明 parent（行值与 parents 一致）→ 拒绝
+    est = _estimator_wald()
+    est["per_cell"][0]["d40"]["selected_layer"] = "parent"
+    est["per_cell"][0]["d40"].update(
+        n_rows=500, p_win=0.41, p_loss=0.52, p_time=0.07,
+        se_win=0.0220, se_loss=0.0223,
+        r_win=1.95, r_loss=-1.05, r_time=0.10)
+    with pytest.raises(ModelSchemaError):
+        build_model_v2(**_model_kwargs(estimator=est))
+
+    # (ii) cell 不可用（n=4<10）但 parent 在场却声明 action（行值与 base 一致）
+    #      → lookup 返回父格，拒绝
+    def small_n(pt):
+        pt["cells"][0]["n"] = 4
+    est2 = _estimator_wald()
+    est2["per_cell"][0]["d40"]["selected_layer"] = "action"
+    est2["per_cell"][0]["d40"].update(
+        n_rows=5120, p_win=0.40, p_loss=0.54, p_time=0.06,
+        se_win=0.0068, se_loss=0.0070,
+        r_win=1.90, r_loss=-1.02, r_time=0.08)
     with pytest.raises(ModelSchemaError):
         build_model_v2(**_model_kwargs(
-            prob_table=_mutated_prob_table(bump)))
+            estimator=est2, prob_table=_mutated_prob_table(small_n)))
+
+    # (iii) cell 可用却声明 action → 同样拒绝
+    with pytest.raises(ModelSchemaError):
+        build_model_v2(**_model_kwargs(estimator=est2))
+
+
+def test_d40_row_must_match_prob_table_entry():
+    # 评审 S5：扰动换 se 类（旧扰动 p_win 0.41→0.42 同时破坏"三结局和=1"，
+    # 会被 _validate_prob_table 的和门拦下，钉测不唯一定位交叉核对本身）。
+    # se 不进任何和门，格值漂移只能由 wald d40↔prob_table 判等拒绝。
+    def bump_se(pt):
+        pt["cells"][0]["se_win"] = 0.05
+    with pytest.raises(ModelSchemaError):
+        build_model_v2(**_model_kwargs(
+            prob_table=_mutated_prob_table(bump_se)))
 
 
 def test_cells_must_be_in_catalog_allowed():
@@ -1111,6 +1145,19 @@ def test_label_net_identity_and_missing_reason_rules():
                missing_reason=None, gross_r=None, cost_r=None, net_r=None)
 
 
+def test_label_unknown_fill_outcome_must_be_null():
+    # 评审 S1：未观察完（unknown）时"若成交的结局"同样不可知——
+    # outcome_if_filled 带任何合法结局词（如 'win'）都必须拒绝。
+    with pytest.raises(ModelSchemaError):
+        _label(fill_status="unknown", fill_time_utc=None, fill_visible=False,
+               payoff_visible=False, missing_reason="purge",
+               outcome_if_filled="win", gross_r=None, cost_r=None, net_r=None)
+    lab = _label(fill_status="unknown", fill_time_utc=None, fill_visible=False,
+                 payoff_visible=False, missing_reason="purge",
+                 outcome_if_filled=None, gross_r=None, cost_r=None, net_r=None)
+    validate_label_record(lab.to_dict())
+
+
 # ------------------------------------------------------------- 计价层
 
 
@@ -1136,6 +1183,15 @@ def test_pricing_nofill_identity_and_cond_probabilities():
         _pricing(cond_denominator=None)              # 三结局必须带分母
     with pytest.raises(ModelSchemaError):
         _pricing(p_fill_lower=0.55, p_fill=None, p_nofill=None)
+
+
+def test_pricing_nofill_literal_pair_with_tolerance():
+    # 评审 S2：独立指定的字面量对（0.83/0.17）与 1−p_fill 的最近双允许有
+    # 1 ulp 级差异——位等会误拒；改容差后合法，粗错（0.5）仍拒。
+    pr = _pricing(p_fill=0.83, p_nofill=0.17)
+    validate_pricing_record(pr.to_dict())
+    with pytest.raises(ModelSchemaError):
+        _pricing(p_fill=0.83, p_nofill=0.5)
 
 
 def test_pricing_marginals_only_record_is_legal_but_unpriced():

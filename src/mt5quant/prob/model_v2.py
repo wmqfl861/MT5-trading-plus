@@ -466,7 +466,7 @@ def _validate_d40(d40: dict, estimator_name: str,
     if d40["selected_layer"] == "none":
         if any(d40[f] is not None for f in row_fields):
             raise _err(
-                f"{where}：selected_layer='none'（无可见日）时概率行九项须全"
+                f"{where}：selected_layer='none'（无可见日）时概率行八项须全"
                 f"为 null")
         return
     values = {}
@@ -474,7 +474,7 @@ def _validate_d40(d40: dict, estimator_name: str,
         if d40[f] is None:
             raise _err(
                 f"{where}.{f} 不得为 null（selected_layer="
-                f"{d40['selected_layer']!r} 时 D40 行九项必须齐全）")
+                f"{d40['selected_layer']!r} 时 D40 行八项必须齐全）")
         values[f] = _require_finite(d40[f], f"{where}.{f}")
     total = 0.0
     for o in OUTCOMES_V2:
@@ -574,8 +574,8 @@ def d40_row(*, version: str, selected_layer: str, n_rows=None,
             p_time=None, se_win=None, se_loss=None, r_win=None, r_loss=None,
             r_time=None, cost_unit: str = COST_UNIT_V2, cost_source: str) -> dict:
     """estimator.per_cell[].d40：D40 概率行的冻结落点（裁决④）——
-    版本、实际回退层、旧式行数（wald）或计划/可见日数（v2a）、概率行九项、
-    成本单位与来源。"""
+    版本、实际回退层、旧式行数（wald）或计划/可见日数（v2a）、概率行八项
+    （p3+se2+r3）、成本单位与来源。"""
     return {"version": version, "selected_layer": selected_layer,
             "n_rows": n_rows, "planned_days": planned_days,
             "visible_days": visible_days,
@@ -629,7 +629,7 @@ def validate_model_v2(model) -> None:
     sv = model["schema_version"]
     if isinstance(sv, bool) or not isinstance(sv, int) \
             or sv != SCHEMA_VERSION_V2:
-        if sv == 1:
+        if sv == 1 and not isinstance(sv, bool):
             raise _err(
                 "model.schema_version=1 是 v1 工件——v1 走 T78 的 v1 真入口"
                 "（LevelDecisionV1），v2 装载器不认 v1、不静默回退（用例 6(e)）")
@@ -798,9 +798,32 @@ def validate_model_v2(model) -> None:
             f"收到 {vocab!r}")
 
 
+def _cell_entry_for(pt: dict, tc: dict):
+    """在 prob_table.cells 里找目标格（键唯一性已由 _validate_prob_table 保证）。"""
+    for c in pt["cells"]:
+        if (c["situation"], c["action"]) == (tc["situation"], tc["action"]) \
+                and c["features"] == tc["features"]:
+            return c
+    return None
+
+
+def _require_cell_unavailable(pt: dict, tc: dict, layer: str, where: str) -> None:
+    """M1（评审 2026-12-01）反向前提：`ProbTable.lookup` 是确定性的——
+    features 与 group_by 精确匹配时（校验已保证），cell 存在且 n ≥ min_cell
+    则必返回 cell。声明回退层（parent/action）还必须核"cell 层实际不可用"，
+    否则该记录自称的 lookup 实际层与重放的真实行为矛盾。"""
+    cell = _cell_entry_for(pt, tc)
+    if cell is not None and cell["n"] >= pt["min_cell"]:
+        raise _err(
+            f"{where}: selected_layer='{layer}' 但目标格存在且 n={cell['n']} ≥ "
+            f"min_cell={pt['min_cell']}——lookup 必返回 cell 层，实际层谎报为"
+            f"'{layer}'（裁决④：照录 lookup 实际层，两个方向都不许谎报）")
+
+
 def _crosscheck_wald_d40(entry: dict, pt: dict) -> None:
-    """wald 路径：d40 行必须与 prob_table 里它声明的那一层逐值一致——
-    两处都能还原 D40，不一致即拒绝（lookup 回退语义：cell→parent→action）。"""
+    """wald 路径：d40 行必须与 prob_table 里它声明的那一层逐值一致，且声明的
+    层必须是 lookup 的真实行为——cell→parent→action 回退链双向核对（层谎报
+    'cell' 与谎报回退层都拒绝；评审 M1）。"""
     d40 = entry["d40"]
     tc = entry["target_cell"]
     sit, act = tc["situation"], tc["action"]
@@ -810,12 +833,7 @@ def _crosscheck_wald_d40(entry: dict, pt: dict) -> None:
                                "r_time", "se_win", "se_loss")}
     layer = d40["selected_layer"]
     if layer == "cell":
-        found = None
-        for c in pt["cells"]:
-            if (c["situation"], c["action"]) == (sit, act) \
-                    and c["features"] == feats:
-                found = c
-                break
+        found = _cell_entry_for(pt, tc)
         if found is None:
             raise _err(f"{where}: selected_layer='cell' 但 prob_table.cells "
                        f"没有格 ({sit}, {act}, {feats})——lookup 不会给出 cell 层")
@@ -828,11 +846,20 @@ def _crosscheck_wald_d40(entry: dict, pt: dict) -> None:
         if found is None:
             raise _err(f"{where}: selected_layer='parent' 但 prob_table.parents"
                        f" 没有 ({sit}, {act})")
+        _require_cell_unavailable(pt, tc, layer, where)
     else:   # action
         found = pt["base_rates"].get(act)
         if found is None:
             raise _err(f"{where}: selected_layer='action' 但 prob_table."
                        f"base_rates 没有动作 {act!r}")
+        _require_cell_unavailable(pt, tc, layer, where)
+        parent = next((p for p in pt["parents"]
+                       if (p["situation"], p["action"]) == (sit, act)), None)
+        if parent is not None:
+            raise _err(
+                f"{where}: selected_layer='action' 但 prob_table.parents 有 "
+                f"({sit}, {act})——cell 不可用时 lookup 返回父格，实际层谎报为"
+                "'action'（评审 M1 反向前提）")
     if found["n"] != d40["n_rows"]:
         raise _err(f"{where}: n_rows={d40['n_rows']} 与 prob_table 该层 n="
                    f"{found['n']} 不一致")
@@ -1292,6 +1319,11 @@ class LabelRecord:
                 and self.outcome_if_filled not in OUTCOMES_V2:
             raise _err(f"outcome_if_filled 须为 {OUTCOMES_V2} 之一或 null，"
                        f"收到 {self.outcome_if_filled!r}")
+        if self.fill_status == "unknown" and self.outcome_if_filled is not None:
+            raise _err(
+                "fill_status='unknown'（未观察完）时 outcome_if_filled 必须为"
+                " null——成交与否都不可知，'若成交的结局'同样不可知，留着会"
+                "污染 outcome 口径（评审 S1）")
         if self.payoff_visible:
             if self.gross_r is None or self.cost_r is None \
                     or self.net_r is None:
@@ -1404,7 +1436,10 @@ class PricingRecord:
             p = _require_finite(self.p_fill, "p_fill")
             if not 0.0 <= p <= 1.0:
                 raise _err(f"p_fill 须在 [0,1]，收到 {p!r}")
-            if self.p_nofill != 1.0 - p:
+            # 容差判等（评审 S2）：独立指定的字面量对（如 0.83/0.17）与
+            # 1−p_fill 的最近双允许有 1 ulp 级差异，位等会误拒合法记录；
+            # 粗错（如 0.5 vs 0.4）仍拒。
+            if abs(self.p_nofill - (1.0 - p)) > _P_SUM_TOL:
                 raise _err(f"p_nofill ({self.p_nofill!r}) 必须 = 1 − p_fill "
                            f"({p!r})——未成交质量单列、可与成交对账")
         if self.p_fill_lower is not None:
