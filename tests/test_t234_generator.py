@@ -23,6 +23,7 @@ if str(_T234_PARENT) not in sys.path:
 
 from t234 import calendar as t234cal  # noqa: E402
 from t234 import generator as gen  # noqa: E402
+from t234 import runner as runner  # noqa: E402
 
 
 # ---------------------------------------------------------- 种子
@@ -279,8 +280,8 @@ def test_a2_win_label_40_margin():
 
 def test_fixed_geometry_state_rep_minus1():
     cal = t234cal.fixed_geometry_calendar()
-    s1 = gen.fixed_geometry_state(cal, gen.rng("P28", 1, -1, "atr"))
-    s2 = gen.fixed_geometry_state(cal, gen.rng("P28", 1, -1, "atr"))
+    s1 = gen.fixed_geometry_state(cal, gen.fixed_geometry_atr_rng())
+    s2 = gen.fixed_geometry_state(cal, gen.fixed_geometry_atr_rng())
     assert np.array_equal(s1["flags"], s2["flags"])
     assert np.array_equal(s1["band"], s2["band"])
     assert int(s1["flags"].sum()) == 339
@@ -292,6 +293,22 @@ def test_fixed_geometry_state_rep_minus1():
         if mk != month:
             month, cur_band = mk, s1["band"][i]
         assert s1["band"][i] == cur_band
+
+
+def test_fixed_geometry_shared_atr_state_across_conditions():
+    """修8（审核①裁决）：四个固定几何条件共用**整份状态日历**——ATR 流键
+    统一（GEOM/FIXED339，rep=-1），band 数组逐位相同、配对表 SHA 一致；
+    旧的按情景取键（band 随情景漂移）撤销。"""
+    cal = t234cal.fixed_geometry_calendar()
+    bands = []
+    for sid in ("P28", "N0-339", "N2-339-b3", "N2-339-b10"):
+        state = gen.fixed_geometry_state(cal, gen.fixed_geometry_atr_rng())
+        bands.append(state["band"])
+        assert int(state["flags"].sum()) == 339
+    assert all(np.array_equal(bands[0], b) for b in bands[1:])
+    shas = {runner.run_scenario_rep(sid, 0)["pair_table_sha"]
+            for sid in ("P28", "N0-339", "N2-339-b3", "N2-339-b10")}
+    assert len(shas) == 1
 
 
 # ---------------------------------------------------------- 情景表（73 条件）

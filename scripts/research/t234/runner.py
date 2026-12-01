@@ -138,9 +138,10 @@ def _run_a1_scenario(spec, cal, rep) -> dict:
         hyp_dp = spec.delta_p if hyp == 1 else 0.0
         streams = {
             "situation": gen.rng(spec.scenario, hyp, rep, "situation"),
-            "atr": gen.rng(spec.scenario, hyp,
-                           FIXED_GEOMETRY_REP if spec.fixed_geometry else rep,
-                           "atr"),
+            # 修8（审核①裁决）：固定几何共用 ATR 流键（不含各自情景），
+            # 四个条件共用整份状态日历（触发标记 + ATR 档）
+            "atr": gen.fixed_geometry_atr_rng() if spec.fixed_geometry else
+                   gen.rng(spec.scenario, hyp, rep, "atr"),
             "truth": gen.rng(spec.scenario, hyp, rep, "truth"),
             "outcome": gen.rng(spec.scenario, hyp, rep, "outcome"),
             "permutation": gen.rng(spec.scenario, hyp, rep, "permutation"),
@@ -379,7 +380,7 @@ def rep_range(scenario_id: str, stage: int) -> list:
 
 def _fixed_geometry_pair_table_sha() -> str:
     cal = t234cal.fixed_geometry_calendar()
-    state = gen.fixed_geometry_state(cal, gen.rng("P28", 1, FIXED_GEOMETRY_REP, "atr"))
+    state = gen.fixed_geometry_state(cal, gen.fixed_geometry_atr_rng())
     res = t234match.match_a1(gen.matcher_view(state), cal)
     if len(res.retained) != 339:
         raise RuntimeError(f"固定几何须 339 对，得到 {len(res.retained)}")

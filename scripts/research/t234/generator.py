@@ -49,6 +49,17 @@ RNG_NAME = "PCG64"
 STREAMS = ("truth", "situation", "atr", "direction", "pairing", "permutation",
            "outcome")
 FIXED_GEOMETRY_REP = -1
+# 修8（审核①裁决）：四个固定几何条件（P28、N0-339、N2-339×b3/b10）共用
+# 整份状态日历——ATR 档的流键统一为 [GEOM, FIXED339, 1, rep=-1, atr]，
+# 不再含各自情景名，保证 band 数组逐位相同（共用触发日历 + 共同 ATR 状态）
+FIXED_GEOMETRY_ATR_BLOCK = "GEOM"
+FIXED_GEOMETRY_ATR_SCENARIO = "FIXED339"
+
+
+def fixed_geometry_atr_rng() -> np.random.Generator:
+    """固定几何共用 ATR 流（rep=-1；四个条件同键 → 同 band）。"""
+    return rng(FIXED_GEOMETRY_ATR_SCENARIO, 1, FIXED_GEOMETRY_REP,
+               "atr", block=FIXED_GEOMETRY_ATR_BLOCK)
 SPARSE_R = 0.50
 A2_HOUR_RATE = 0.25
 A2_DAY_RATE = 1.0 - (1.0 - A2_HOUR_RATE) ** 2  # .4375
