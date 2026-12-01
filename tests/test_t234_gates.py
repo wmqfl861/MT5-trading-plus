@@ -104,19 +104,65 @@ def test_row1_overdetect_warn_at_56():
     assert abs(t234gates.overdetect_tail_prob(55) - 0.05544879) < 1e-7
 
 
+def _pos_rep(h1_rejected=True, h1_retained=150, m_nz=20, **extra):
+    return {"h1_rejected": h1_rejected, "h1_retained": h1_retained,
+            "m_nz": m_nz, **extra}
+
+
 def test_fail_power_verdict_for_must_row():
-    reps = t234gates.positive_outcome(detected=100, n_reps=200)
-    assert reps["verdict"] == "FAIL_power"
-    reps = t234gates.positive_outcome(detected=113, n_reps=200)
-    assert reps["verdict"] != "FAIL_power"
+    """修3（审核①裁决第 3 项）：必须行查 detect_all 的 50% 单侧 CP 下界
+    （≥ 113/200）；主分母固定 200。"""
+    reps = [_pos_rep(h1_rejected=False) for _ in range(200)]
+    rep = t234gates.positive_report(reps, planned_n=101, role="must")
+    assert rep["verdict"] == "FAIL_power"
+    assert rep["detect_all"]["den"] == 200
+    reps2 = [_pos_rep(h1_rejected=(i < 113)) for i in range(200)]
+    rep2 = t234gates.positive_report(reps2, planned_n=101, role="must")
+    assert rep2["verdict"] == "PASS"
+    assert rep2["detect_all"]["num"] == 113
+    assert rep2["detect_all"]["lo"] >= 0.50  # 113 → 50.44%
 
 
-def test_positive_outcome_role_not_gated_for_report_only():
-    """S5（评审）：positive_outcome 区分 role——只报行不作门。"""
-    rep = t234gates.positive_outcome(detected=20, n_reps=200, role="report_only")
+def test_positive_report_role_not_gated_for_report_only():
+    """S5（评审）：positive_report 区分 role——只报行不作门。"""
+    reps = [_pos_rep(h1_rejected=(i < 20)) for i in range(200)]
+    rep = t234gates.positive_report(reps, planned_n=109, role="report_only")
     assert rep["verdict"] == "not_gated"  # 检出远低于 50% 也不产 FAIL_power
-    rep = t234gates.positive_outcome(detected=113, n_reps=200, role="must")
-    assert rep["verdict"] == "PASS"
+    rep2 = t234gates.positive_report(
+        [_pos_rep(h1_rejected=(i < 113)) for i in range(200)],
+        planned_n=109, role="must")
+    assert rep2["verdict"] == "PASS"
+
+
+def test_positive_report_capacity_rejection_two_denominators():
+    """修3（审核①裁决第 3 项）：容量不足而 h1 实际被拒——原始拒绝保留，
+    detect_all 分子计 1、detect_testable 分子计 0；各条留对数照录。"""
+    reps = [_pos_rep(h1_rejected=True, h1_retained=50)]  # 1 个容量不足
+    reps += [_pos_rep(h1_rejected=True, h1_retained=150) for _ in range(199)]
+    rep = t234gates.positive_report(reps, planned_n=101, role="must")
+    assert rep["n_untestable_capacity"] == 1 and rep["n_untestable_struct"] == 0
+    assert rep["detect_all"]["num"] == 200 and rep["detect_all"]["den"] == 200
+    assert rep["detect_testable"]["num"] == 199 and rep["detect_testable"]["den"] == 199
+    assert rep["h1_retained"][0] == 50 and rep["h1_retained"][1] == 150  # 照录
+    assert "capacity" in rep["warns"]
+
+
+def test_positive_report_incomplete_blocks_early_pass():
+    """修4（审核①裁决第 4 项）：缺 rep → INCOMPLETE——首段只有 100 rep 时
+    0/100 的单侧上界 2.95% 也不得提前 PASS。"""
+    reps = [_pos_rep(h1_rejected=False) for _ in range(100)]
+    rep = t234gates.positive_report(reps, planned_n=101, role="must")
+    assert rep["verdict"] == "INCOMPLETE"
+    assert rep["detect_all"]["den"] == 200  # 主分母固定 200、不缩减
+
+
+def test_positive_report_signout_union_strictly_over_20pct():
+    reps = [_pos_rep(h1_rejected=False, m_nz=4) for _ in range(41)]  # 结构不足
+    reps += [_pos_rep(h1_rejected=False) for _ in range(159)]
+    rep = t234gates.positive_report(reps, planned_n=101, role="must")
+    assert rep["availability_rate"] == 1 - 41 / 200
+    assert rep["signout"] == "blocked_availability"  # 20.5% > 20%
+    assert "untestable_over_20pct" in rep["warns"]
 
 
 # ---------------------------------------------------------- 分母与可用率
@@ -174,12 +220,15 @@ def test_capacity_insufficient_still_in_denominator():
 
 
 def test_struct_and_capacity_union_for_availability():
-    """结构与容量原因可同时留痕；算不可用率取并集（重复原因只计一次）。"""
-    reps = [_neg_rep(False, 6, untestable_struct=True, capacity=True) for _ in range(10)]
-    reps += [_neg_rep(False, 6, capacity=True) for _ in range(15)]
+    """结构与容量原因可同时留痕；算不可用率取并集（重复原因只计一次）。
+    夹具用 m_nz=4 < m_min=5——真实构成结构不足（审核①裁决第 3 项）。"""
+    reps = [_neg_rep(False, 4, untestable_struct=True, capacity=True) for _ in range(10)]
+    reps += [_neg_rep(False, 4, capacity=True) for _ in range(15)]
     reps += [_neg_rep(False, 6) for _ in range(175)]
     rep = t234gates.false_positive_report(reps, m_min=5)
     # 并集 = 25（结构 10 ∪ 容量 25），不是 35
+    assert rep["n_untestable_struct"] == 10
+    assert rep["n_untestable_capacity"] == 25
     assert rep["n_untestable_union"] == 25
     assert abs(rep["availability_rate"] - 0.125) < 1e-12
 

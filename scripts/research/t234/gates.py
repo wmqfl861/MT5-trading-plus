@@ -39,6 +39,10 @@ OVERDETECT_P0 = 0.2247903453  # P{Bin(65,.05)≥5}，冻结 S-6 日历的解析�
 OVERDETECT_WARN_K = 56
 AVAILABILITY_LIMIT = 0.20
 
+# §4.7 的 warns 词表（评审 S1 对齐；越表即抛错）
+WARN_VOCABULARY = {"untestable_over_20pct", "capacity", "availability",
+                   "overdetect"}
+
 
 # ---------------------------------------------------------------- 精确二项
 
@@ -173,22 +177,86 @@ def overdetect_warn(k: int) -> bool:
     return k >= OVERDETECT_WARN_K
 
 
-def positive_outcome(detected: int, n_reps: int = POS_N,
-                     capacity_insufficient: int = 0,
-                     role: str = "must") -> dict:
-    """正对照一次检出的门结果：主分母固定 200（容量不足不缩减分母）；
-    **必须行**（role="must"）CP95 下界 < 50% → FAIL_power；其余 role
-    （只报／功效不足对照／诊断）不作门，verdict = "not_gated"（评审 S5）。"""
-    lo = detect_cp95_lower(detected, n_reps)
-    if role == "must":
-        verdict = "PASS" if detect_must_pass(detected, n_reps) else "FAIL_power"
-    else:
+def positive_report(reps: list, planned_n: int | None = None,
+                    role: str = "must", expected_reps: int = POS_N,
+                    m_min: int = 5) -> dict:
+    """正对照（或正族）检出的两种分母与独立签出（审核①裁决第 3 项）。
+
+    reps 元素（每 rep 一条，按 rep 编号升序）：
+      {"h1_rejected": bool,   # 植入条目（h1）本次是否被完整 Holm 拒绝
+       "h1_retained": int,    # h1 的实际主分析留对数（目标容量判据）
+       "m_nz": int,           # h1 的非零月数
+       可带显式 "not_testable_struct"（族级可检性，审核①裁决第 2 项）}
+
+    - **目标容量按 h1 的实际留对数判**（planned_n）；各 rep 留对数照录
+      （h1_retained 列表）。
+    - **容量不足而 h1 实际被拒**：原始拒绝保留——detect_all 分子计 1、
+      detect_testable 分子计 0（可检分母不含容量/结构不可检 rep，§4.2）。
+    - detect_all / detect_testable 各报整数分子、分母及自己的 CP 端点
+      （资格查 detect_all 的 lo）。
+    - **独立 signout 字段**：必验档 S∪C 严格 > 20% → blocked_availability
+      + WARN（恰 20% 不触发）。
+    - 完成度：n_total != expected_reps → verdict **INCOMPLETE**（主分母
+      固定 200，缺 rep 不缩减分母、不得提前 PASS——审核①裁决第 4 项）。
+    - role="must" 查 50% 单侧 CP 下界（≥ 113/200）；其余 role 不作门
+      （verdict "not_gated"，评审 S5）。
+    """
+    n_total = len(reps)
+    struct = [bool(r["not_testable_struct"]) if "not_testable_struct" in r
+              else max(0, int(r.get("m_nz", 0))) < m_min for r in reps]
+    capacity = [planned_n is not None
+                and int(r.get("h1_retained", 0)) < planned_n for r in reps]
+    rejected = [bool(r.get("h1_rejected", False)) for r in reps]
+    union = [s or c for s, c in zip(struct, capacity)]
+    testable = [not u for u in union]
+    n_struct, n_capacity, n_union = sum(struct), sum(capacity), sum(union)
+    n_testable = sum(testable)
+    det_all = sum(rejected)
+    det_test = sum(1 for r, t in zip(rejected, testable) if r and t)
+
+    # 主分母固定 expected_reps（200）——缺 rep 不缩减分母（审核①裁决第 4 项）
+    main_den = max(n_total, expected_reps)
+    availability_rate = 1.0 - (n_union / main_den if main_den else 0.0)
+    unavailability = 1.0 - availability_rate
+    if n_total != expected_reps:
+        verdict = "INCOMPLETE"  # 主分母不齐：缺 rep 不缩减分母、不得提前判
+    elif role != "must":
         verdict = "not_gated"  # 只报行不作门（§4.7 role 契约）
-    return {"detected": detected, "n_reps": n_reps, "role": role,
-            "detect_all": {"num": detected, "den": n_reps, "lo": lo,
-                           "hi": detect_report80_hi(detected, n_reps)},
-            "capacity_insufficient": capacity_insufficient,
-            "verdict": verdict}
+    else:
+        verdict = ("PASS" if detect_must_pass(det_all, main_den)
+                   else "FAIL_power")
+    warns: list[str] = []
+    signout = "allowed"
+    if must_like(role) and unavailability > AVAILABILITY_LIMIT:
+        warns.append("untestable_over_20pct")
+        warns.append("availability")
+        signout = "blocked_availability"
+    if n_capacity:
+        warns.append("capacity")
+    if not set(warns) <= WARN_VOCABULARY:
+        raise ValueError(f"warns 越出 §4.7 词表："
+                         f"{sorted(set(warns) - WARN_VOCABULARY)}")
+    return {
+        "n_total": n_total, "expected_reps": expected_reps,
+        "n_testable": n_testable,
+        "n_untestable_struct": n_struct,
+        "n_untestable_capacity": n_capacity,
+        "n_untestable_union": n_union,
+        "availability_rate": availability_rate,  # 可用率（1 − 不可用比例）
+        "h1_retained": [int(r.get("h1_retained", 0)) for r in reps],  # 照录
+        "detect_all": _rate(det_all, main_den),  # 主分母固定 200
+        "detect_testable": _rate(det_test, n_testable),
+        "detected_all": det_all, "detected_testable": det_test,
+        "role": role,
+        "verdict": verdict,
+        "signout": signout,
+        "warns": sorted(set(warns)),
+    }
+
+
+def must_like(role: str) -> bool:
+    """必验档（50% 资格门与可用率阻签适用于 must 行）。"""
+    return role == "must"
 
 
 def detect_report80_hi(k: int, n: int = POS_N) -> float:
@@ -220,8 +288,6 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
     **rep 序契约（评审 S4）**：`reps` 必须按 rep 编号**升序**排列——首段判定
     取前 `stage1_n` 个（= rep 0…499），其余为追加段；调用方（runner 的分片
     合并产物）保证升序。"""
-    warns_vocabulary = {"untestable_over_20pct", "capacity", "availability",
-                        "overdetect"}
     n_total = len(reps)
     struct = [bool(r["not_testable_struct"]) if "not_testable_struct" in r
               else max(0, int(r.get("m_nz", 0))) < m_min for r in reps]
@@ -274,9 +340,9 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
         signout = "allowed"
     if any(capacity):
         warns.append("capacity")
-    if not set(warns) <= warns_vocabulary:
+    if not set(warns) <= WARN_VOCABULARY:
         raise ValueError(f"warns 越出 §4.7 词表："
-                         f"{sorted(set(warns) - warns_vocabulary)}")
+                         f"{sorted(set(warns) - WARN_VOCABULARY)}")
     return {
         "n_total": n_total, "n_testable": n_testable,
         "n_untestable_struct": n_struct, "n_untestable_capacity": n_capacity,
