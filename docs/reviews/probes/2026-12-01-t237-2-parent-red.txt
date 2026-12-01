@@ -1,0 +1,27 @@
+T237-2 父提交红测存档（脱敏；2026-12-01T12:36:52Z，UTC，取自系统时钟）
+
+- 分支/基线：t237-2-adapter（父提交 main 55a9128，实现提交之前的工作树）
+- 命令（在工作树根目录；解释器为借用工作区的 .venv\Scripts\python.exe，
+  绝对路径按文档规矩隐去）：
+    PYTHONUTF8=1 <venv>\Scripts\python.exe -B -m pytest tests/test_prob_decision_v2.py -q -p no:cacheprovider
+- 预期：tests/test_prob_decision_v2.py 在父提交上收集失败——
+  src/mt5quant/prob/decision_v2.py 尚不存在 → ModuleNotFoundError（红）。
+  实现后同一文件须转绿（见提交说明与最终报告）。
+- 输出中的本机绝对路径已按文档规矩替换为 <WORKTREE>（工作树根）。
+
+
+=================================== ERRORS ====================================
+_______________ ERROR collecting tests/test_prob_decision_v2.py _______________
+ImportError while importing test module '<WORKTREE>\tests\test_prob_decision_v2.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+<PYTHONHOME>\tools\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_prob_decision_v2.py:27: in <module>
+    from mt5quant.prob.decision_v2 import (
+E   ModuleNotFoundError: No module named 'mt5quant.prob.decision_v2'
+=========================== short test summary info ===========================
+ERROR tests/test_prob_decision_v2.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 2.13s
