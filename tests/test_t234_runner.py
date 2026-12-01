@@ -335,7 +335,9 @@ def test_manifest_and_family_run_from_non_repo_cwd():
         "import sys, json\n"
         f"sys.path.insert(0, r'{research_dir}')\n"
         "from t234 import runner\n"
-        "m = runner.build_manifest()\n"
+        "m = runner.build_manifest(commit=runner.run_identity(),\n"
+        "                          run_id='probe',\n"
+        "                          signature_sha256='s' * 64)\n"
         "out = runner.run_scenario_rep('H-200-d0', 0)\n"
         "print(json.dumps({'plan': m['plan_sha256'],\n"
         "                  'codes': m['code_hashes'],\n"
@@ -350,7 +352,8 @@ def test_manifest_and_family_run_from_non_repo_cwd():
     assert proc.returncode == 0, proc.stderr
     payload = json.loads(proc.stdout)
     # 与仓库内构建逐位一致（provenance 不随进程 cwd 漂移）
-    m2 = runner.build_manifest()
+    m2 = runner.build_manifest(commit=runner.run_identity(), run_id="probe",
+                               signature_sha256="s" * 64)
     assert payload["plan"] == m2["plan_sha256"]
     assert payload["codes"] == m2["code_hashes"]
     assert payload["holm"] == m2["holm_source_sha256"]
@@ -394,10 +397,42 @@ def test_shard_keys_do_not_contain_shard_number_or_worker(tmp_path):
 # ---------------------------------------------------------- manifest 与输出目录
 
 
+def test_manifest_requires_identity_params():
+    """第6项（审核①四轮·固定运行指令 4）：manifest 的完整提交、run ID 与
+    签件 v2 SHA-256 三项须显式提供，缺失即拒绝（不由 build_manifest 自动
+    生成）。"""
+    with tempfile.TemporaryDirectory() as td:
+        with pytest.raises(ValueError):
+            runner.build_manifest(Path(td))
+        with pytest.raises(ValueError):
+            runner.build_manifest(Path(td), commit=runner.run_identity())
+        with pytest.raises(ValueError):
+            runner.build_manifest(Path(td), commit=runner.run_identity(),
+                                  run_id="x")
+        man = runner.build_manifest(Path(td), commit=runner.run_identity(),
+                                    run_id="x",
+                                    signature_sha256="s" * 64)
+        assert man["commit"] == runner.run_identity()
+        assert man["run_id"] == "x"
+
+
+def test_run_identity_clean_tree():
+    """第6项：run_identity 返回 HEAD 完整提交号并核工作树干净。"""
+    import subprocess
+    h = runner.run_identity()
+    assert len(h) == 40 and all(c in "0123456789abcdef" for c in h)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
+                          check=True,
+                          cwd=str(Path(__file__).resolve().parents[1])
+                          ).stdout.decode().strip()
+    assert h == head
+
+
 def test_manifest_roundtrip():
     with tempfile.TemporaryDirectory() as td:
         out = Path(td)
-        man = runner.build_manifest(out)
+        man = runner.build_manifest(out, commit=runner.run_identity(),
+                                    run_id="test", signature_sha256="s" * 64)
         path = runner.write_manifest(out, man)
         read = runner.read_manifest(path)
         assert read == man
@@ -485,7 +520,9 @@ def test_shard_resources_and_failure_convention(tmp_path):
     assert stage["missing"] == list(range(1, 500))
     assert stage["n_missing"] == 499 and stage["failed_attempts"] == []
     # manifest 写明失败约定
-    assert "永不写入" in runner.build_manifest()["failure_convention"]
+    assert "永不写入" in runner.build_manifest(
+        commit=runner.run_identity(), run_id="test",
+        signature_sha256="s" * 64)["failure_convention"]
 
 
 def test_fill_missing_seals_failures(tmp_path, monkeypatch):
@@ -574,7 +611,8 @@ def test_manifest_f5_fields(tmp_path):
     """F5（评审）：manifest 补齐 §5.3 的每条件重复数与阶段、各分片与已完成
     rep 的哈希、§2.4 全部冻结常量。"""
     _write_two_shards(tmp_path)
-    man = runner.build_manifest(tmp_path)
+    man = runner.build_manifest(tmp_path, commit=runner.run_identity(),
+                                run_id="test", signature_sha256="s" * 64)
     # 每条件的重复数与阶段：73 个条件逐个入账
     assert len(man["conditions"]) == 73
     c28 = man["conditions"]["P28"]
@@ -597,7 +635,9 @@ def test_manifest_f5_fields(tmp_path):
         assert inv["scenario"] == "S-3" and inv["stage"] == 1
     # 无分片的目录 → 空清单
     with tempfile.TemporaryDirectory() as td:
-        assert runner.build_manifest(Path(td))["shards"] == {}
+        man0 = runner.build_manifest(Path(td), commit=runner.run_identity(),
+                                     run_id="test", signature_sha256="s" * 64)
+        assert man0["shards"] == {}
     # §2.4 冻结常量
     fc = man["frozen_constants"]
     assert fc["calendar_start"] == "2017-01-02" and fc["slots_per_day"] == 24

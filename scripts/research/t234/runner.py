@@ -86,6 +86,29 @@ def software_versions() -> dict:
             "pandas": pd.__version__}
 
 
+def run_identity() -> str:
+    """运行身份（审核①四轮第 6 项·固定运行指令 4）：当前 HEAD 的**完整
+    提交号**并核工作树干净（`git status --porcelain` 非空即拒绝；git 以
+    仓库根执行，不随进程 cwd 漂移）。"""
+    import subprocess
+
+    try:
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, check=True,
+            cwd=str(t234stats.REPO_ROOT)).stdout.decode().strip()
+        status = subprocess.run(
+            ["git", "status", "--porcelain"], capture_output=True,
+            check=True, cwd=str(t234stats.REPO_ROOT)).stdout.decode()
+    except Exception as exc:
+        raise RuntimeError(
+            f"无法确定运行身份（须在受控检出内运行）：{exc!r}") from exc
+    if status.strip():
+        raise RuntimeError(
+            "工作树不干净——运行身份要求干净检出（git status --porcelain "
+            "非空）")
+    return head
+
+
 def default_protocol() -> dict:
     """续算协议（方案 §5.3、第六份裁决"续算先核协议、代码、软件版本和
     已完成集合"）：种子基、运行版本、RNG、**软件版本**（Python/numpy/
@@ -742,10 +765,18 @@ def frozen_constants() -> dict:
     }
 
 
-def build_manifest(out_dir: Path | None = None) -> dict:
-    """运行 manifest（§5.3，评审 F5 补齐）：方案 SHA（v4）、实现哈希、种子基
-    与规范键格式、固定几何配对表 SHA（实际匹配器产出）、软件版本、**每条件
-    的重复数与阶段、各分片与已完成 rep 的哈希、§2.4 全部冻结常量**、UTC 时刻。"""
+def build_manifest(out_dir: Path | None = None, commit: str | None = None,
+                   run_id: str | None = None,
+                   signature_sha256: str | None = None) -> dict:
+    """运行 manifest（§5.3，评审 F5 补齐；审核①四轮第 6 项）：方案 SHA
+    （Git blob）、实现哈希、种子基与规范键格式、固定几何配对表 SHA（实际
+    匹配器产出）、软件版本、每条件的重复数与阶段、各分片与已完成 rep 的
+    哈希、§2.4 全部冻结常量、UTC 时刻；**完整提交、run ID 与签件 v2
+    SHA-256 三项须由调用方显式提供（缺失即拒绝）**——不由本函数自动生成。"""
+    if not commit or not run_id or not signature_sha256:
+        raise ValueError(
+            "build_manifest 须显式提供 commit、run_id、signature_sha256 "
+            "三项（固定运行指令 4：不由当前函数自动生成）")
     return {
         "seed_base": gen.SEED_BASE,
         "version": gen.VERSION,
@@ -758,6 +789,8 @@ def build_manifest(out_dir: Path | None = None) -> dict:
                           "git cat-file blob HEAD:<路径> 的原始字节 SHA-256"
                           "（审核①裁决第 7 项）",
         "failure_convention": FAILURE_CONVENTION,
+        "commit": str(commit), "run_id": str(run_id),
+        "signature_v2_sha256": str(signature_sha256),
         "plan_sha256": t234stats.git_blob_sha256(PLAN_REL_PATH.as_posix()),
         "code_hashes": _module_hashes(),
         "holm_source_sha256": t234stats.holm_source_sha256(),
