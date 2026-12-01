@@ -9,13 +9,13 @@
 
 | 文件 | SHA-256 | 承担的方案条款 |
 | --- | --- | --- |
-| `scripts/research/t234/__init__.py` | （随目录入 git；与下表一起由 manifest 记账） | 模块总览 |
-| `scripts/research/t234/calendar.py` | `8fe871a205451a7fd39f8f0a2c6bf35e4b3e5258369800eccb909f2e867f8a26` | §2.4 日历与时槽、§4.4 固定几何、§4.6 稀疏档 |
+| `scripts/research/t234/__init__.py` | （随目录入 git；**不入 manifest 记账**——`MODULE_NAMES` 只含下表六模块，绑定三轮更正） | 模块总览 |
+| `scripts/research/t234/calendar.py` | `61fcfe20f510f79e6fc5dd629b2ced8aabe9810189d8861d14508de9a6978b02` | §2.4 日历与时槽、§4.4 固定几何、§4.6 稀疏档 |
 | `scripts/research/t234/generator.py` | `d7b95d209fdd74358e845ca6f7c259c9315efbc6d6e0c4bf2610c757e802873d` | §2.4 种子/链、§2.1 两模式、§2.5 情景表、§3.3 A-2 |
-| `scripts/research/t234/matcher.py` | `114f3066a739ac663b5e0864f0a5f19099f58d145136f2c3310c8e00b0795363` | §2.3 R0 与跨月主口径、§4.3 错档断言 |
-| `scripts/research/t234/stats.py` | `fd971506f5293f87d963c512dfaf98b7f0b73bd9e4059a3eae085dbb8af40a18` | §3.2 翻号、§3.4 Holm、§2.2 DE |
+| `scripts/research/t234/matcher.py` | `b18a48181dac4f27dcc7be07941caba525a095742db105bfd762ed644b0bb30c` | §2.3 R0 与跨月主口径、§4.3 错档断言 |
+| `scripts/research/t234/stats.py` | `dbfa8752bdea3b836c25ad4088e745deb8b4ae41af7af9458d8f74cc33803d59` | §3.2 翻号、§3.4 Holm、§2.2 DE |
 | `scripts/research/t234/gates.py` | `61c6c40dfabdcfdefdfac3145aeb991441dc63c501b7d69dac4a92d038a227f9` | §4.1 两段门、§4.2 检出门、§4.7 记账 |
-| `scripts/research/t234/runner.py` | `c13600a908f46c75297ba4dded0c57ca3db0ef160b407edc380cfea31693c7e2` | §5.2–5.4 分片/续算/合并/manifest/计时 |
+| `scripts/research/t234/runner.py` | `8d70b434fc33e8de6560e2c22dceb2fd2f93ed500bc58f81363ef4dc0db41691` | §5.2–5.4 分片/续算/合并/manifest/计时 |
 
 - **哈希表维护规则（评审 F1 后补）**：本表哈希由一次性脚本从当前 HEAD 字节重算写回（六模块逐个 `sha256`）；**每次改码提交后必须重跑这一步再更新本文档**，防止表过期（d6f3de9 改 generator.py 未刷新本表的教训）；评审修正全部落完后的最终值见本文末"F1 收尾刷新"节。
 - 依赖：标准库 + numpy（PCG64/leggauss）+ pandas（prob_mode 宿主与 manifest 软件版本）；`stats.py` 以文件路径只读装载 `src/mt5quant/validation/prob_mode.py` 复用 `holm()`（该模块只 import numpy/pandas——读码核实），源码 SHA-256 = **`30da71bda3281fad0aa281a16c826cca0964e52dd69d4d301a6e28b1bd0e7719`（Git blob 原始字节；评审 F6——旧工作树 CRLF 值 `6080b2…` 撤销）**。
@@ -414,14 +414,20 @@
   留在 `meta.resources`；`run_rep_with_resources` 采集，`fill_missing` 照录。
 - **每片的资源记录字段**：`meta.resources[rep]` 封存 `wall_seconds`（墙钟）、
   `peak_tracemalloc_bytes`（tracemalloc 峰值内存）、`output_bytes`（输出
-  JSON 字节数）与 `status`（ok/failed）——与 `time_rep0` 同源字段，
-  `shard_inventory` 逐片转写。
-- **资源 schema 与独占创建（绑定二轮 A3/A4）**：`meta.resources_schema = 1`
-  区分新片（资源键已字符串化、一致性核对生效）与无标记的历史片（按旧规
-  则跳过核对）；分片写盘一律**独占创建**（`open(path, "x")`），同名已存在
-  即拒绝——写片接口只追加；`_canonical_bytes`/写盘 `allow_nan=False`
-  （JSON 不写出非有限值）；封存类停止写 `meta.stop_records`（rep/原因/
-  detail），`resume_plan` 识别后拒绝续算（不能越过）。
+  JSON 字节数）与 `status`（ok/failed/sealed_stop）——与 `time_rep0` 同源
+  字段，`shard_inventory` 逐片转写。**封存停止路径同样齐四项**（绑定三轮
+  链3：`run_rep_with_resources` 把实测墙钟/峰值挂到 `InvalidStop` 上，
+  `fill_missing` 照录，不再只有 status/reason）。
+- **资源 schema 与独占创建（绑定二轮 A3/A4；绑定三轮补读端）**：
+  `meta.resources_schema = 1` 标记新片——写端资源键字符串化前查归一碰撞
+  （`{2, "2"}` 拒绝）、读端 `shard_inventory` 按 schema **核齐三类尝试**：
+  `sealed_stop` 资源键 == `stop_records`、资源键集合 == 成功 ∪ 失败 ∪
+  停止（空资源表不再跳过核对）；无标记的历史片按旧规则（仅当有资源时核
+  对一致）。分片写盘一律**独占创建**（`open(path, "x")`），同名已存在
+  即拒绝——写片接口只追加；`_canonical_bytes`/写盘/单 rep 输出序列化
+  `allow_nan=False`（JSON 不写出非有限值，单 rep 处即早拒）；封存类停止写
+  `meta.stop_records`（rep/原因/detail），`resume_plan` 识别后拒绝续算
+  （不能越过）；`fill_missing` 开跑前查磁盘已完成/已封存键（跨调用查重）。
 
 - **rep 键的 int 归一**：键集核验一律用**规范化后的整数键**——
   `gates.false_positive_report` 的 `sorted(int(k) for k in rep_keys)`、
@@ -461,17 +467,19 @@
 没有启动 73 条件矩阵；没有读任何真实行情；没有联网、没有 `pip install`、没有 `import MetaTrader5`；没有改 `src/`、`scripts/bt.py`、`config/`、手册、蓝图或 STATUS。评审签字栏（Spec／Quality 两栏）留给独立代码评审人。
 
 
-## 9. 哈希收尾（哈希对象 = **Git blob 原始字节**；审核①四轮第 2 项刷新后的最终值）
+## 9. 哈希收尾（哈希对象 = **Git blob 原始字节**；审核①绑定三轮刷新后的最终值）
 
-评审 F6、审核①二轮第 3 项与四轮第 1 项（整数键归一）全部落完后，按 §1 维护规则重算（stats 未变；gates、runner 随第 1 项刷新）：
+评审 F6、审核①二轮第 3 项、四轮第 1 项、绑定二轮 A–E 与绑定三轮（三链 +
+逐行）全部落完后，按 §1 维护规则重算（gates、generator 未变；calendar/
+matcher/stats/runner 随绑定三轮刷新）：
 
 | 文件 | SHA-256（**Git blob 原始字节**） |
 | --- | --- |
-| `scripts/research/t234/calendar.py` | `8fe871a205451a7fd39f8f0a2c6bf35e4b3e5258369800eccb909f2e867f8a26` |
+| `scripts/research/t234/calendar.py` | `61fcfe20f510f79e6fc5dd629b2ced8aabe9810189d8861d14508de9a6978b02` |
 | `scripts/research/t234/generator.py` | `d7b95d209fdd74358e845ca6f7c259c9315efbc6d6e0c4bf2610c757e802873d` |
-| `scripts/research/t234/matcher.py` | `114f3066a739ac663b5e0864f0a5f19099f58d145136f2c3310c8e00b0795363` |
-| `scripts/research/t234/stats.py` | `fd971506f5293f87d963c512dfaf98b7f0b73bd9e4059a3eae085dbb8af40a18` |
+| `scripts/research/t234/matcher.py` | `b18a48181dac4f27dcc7be07941caba525a095742db105bfd762ed644b0bb30c` |
+| `scripts/research/t234/stats.py` | `dbfa8752bdea3b836c25ad4088e745deb8b4ae41af7af9458d8f74cc33803d59` |
 | `scripts/research/t234/gates.py` | `61c6c40dfabdcfdefdfac3145aeb991441dc63c501b7d69dac4a92d038a227f9` |
-| `scripts/research/t234/runner.py` | `c13600a908f46c75297ba4dded0c57ca3db0ef160b407edc380cfea31693c7e2` |
+| `scripts/research/t234/runner.py` | `8d70b434fc33e8de6560e2c22dceb2fd2f93ed500bc58f81363ef4dc0db41691` |
 
-holm 宿主 blob = `30da71bda3281fad0aa281a16c826cca0964e52dd69d4d301a6e28b1bd0e7719`；方案 v4 blob = `5fce6fad39b06f037a8703f0c6c6f14851b1103c01fc30f72d222073cc319f44`。审核①修正提交链：修1 `9f314b5` → 修2 `f0e9b23` → 修3 `57966df` → 修4 `d0d9580` → 修5 `42bbe14` → 修7 `53ad7f5` → 修8 `6abafb3` → 裁决一 C1 `a6bd6d2` → 裁决二 C2 `d28af76` → 签件 v2 `0e62d5f` → F6 `e382a6c` → 审核①二轮第1–8项与签件更正（`656930f`…`3f7ae31`）→ 评审 F7+S8 本提交 → 审核①三轮（资源记录/失败约定/键规范化 + F8 补写 §5b 与 runner 死代码清理）本提交 → 审核①四轮第1–6项（整数键去重、哈希表修正、清单失败归属、续算追加与停止规则、运行入口两处、manifest 三参数）本提交 → 绑定二轮 A–E 系统性停止路径扫描本提交。
+holm 宿主 blob = `30da71bda3281fad0aa281a16c826cca0964e52dd69d4d301a6e28b1bd0e7719`；方案 v4 blob = `5fce6fad39b06f037a8703f0c6c6f14851b1103c01fc30f72d222073cc319f44`。审核①修正提交链：修1 `9f314b5` → 修2 `f0e9b23` → 修3 `57966df` → 修4 `d0d9580` → 修5 `42bbe14` → 修7 `53ad7f5` → 修8 `6abafb3` → 裁决一 C1 `a6bd6d2` → 裁决二 C2 `d28af76` → 签件 v2 `0e62d5f` → F6 `e382a6c` → 审核①二轮第1–8项与签件更正（`656930f`…`3f7ae31`）→ 评审 F7+S8 本提交 → 审核①三轮（资源记录/失败约定/键规范化 + F8 补写 §5b 与 runner 死代码清理）本提交 → 审核①四轮第1–6项（整数键去重、哈希表修正、清单失败归属、续算追加与停止规则、运行入口两处、manifest 三参数）本提交 → 绑定二轮 A–E 系统性停止路径扫描本提交 → 绑定三轮（三链受控接口/manifest 往返/单停止片 + 逐行 12 项 + F9/F10 + 驱动 `run_fixed.py` 与彩排）本提交。
