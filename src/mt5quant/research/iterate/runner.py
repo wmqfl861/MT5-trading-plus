@@ -440,7 +440,8 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
                 stored, where = ledger.stored_diag(key), key[:12]
             if stored is None:
                 if is_official:
-                    ledger.record_gate(runs[sid], DIAG_GATE, True, diag)
+                    run_id = runs.get(sid) or ledger.run_id_of(cards[sid][0])
+                    ledger.record_gate(run_id, DIAG_GATE, True, diag)
                 else:
                     ledger.record_diag(results[sid]["payload"]["trial_key"], diag)
             elif _canonical(stored) != _canonical(diag):

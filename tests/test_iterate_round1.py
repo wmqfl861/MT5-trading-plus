@@ -762,6 +762,46 @@ def test_resume_backfills_missing_diagnostic_gates_without_new_trials(tmp_path, 
         conn.close()
 
 
+def test_diag_gate_is_backfilled_on_replay_when_missing(tmp_path, monkeypatch):
+    """诊断关卡写全前中断（此时所有名额已 completed）→ 重放时补写诊断关卡，不新增 run、不占名额。"""
+    monkeypatch.setattr(proto, "evaluate_slot", fake_eval(route_er035={"drift": 0.0005}))
+    root = make_store(tmp_path / "store")
+    path = tmp_path / "ledger.sqlite"
+    open_round(path)
+    real_gate = OfficialTrialLedger.record_gate
+    state = {"n": 0}
+
+    def crash_diag_gate(self, run_id, gate, passed, details):
+        if gate == DIAG_GATE:
+            state["n"] += 1
+            if state["n"] == 1:
+                raise RuntimeError("crash before the first diagnostics gate")
+        return real_gate(self, run_id, gate, passed, details)
+    monkeypatch.setattr(OfficialTrialLedger, "record_gate", crash_diag_gate)
+    kw = dict(data_root=root, sessions_path=SESSIONS, log=lambda *_: None, git=GIT, card_map=CARD_MAP, **REH)
+    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        with pytest.raises(RuntimeError, match="diagnostics gate"):
+            runner.run_round1(ledger=ad, **kw)
+    monkeypatch.setattr(OfficialTrialLedger, "record_gate", real_gate)
+    import sqlite3
+    conn = sqlite3.connect(str(path))
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 6
+        assert conn.execute("SELECT COUNT(*) FROM trial_reservations WHERE stage='completed'").fetchone()[0] == 6
+        assert conn.execute("SELECT COUNT(*) FROM gates WHERE gate=?", (DIAG_GATE,)).fetchone()[0] == 0
+    finally:
+        conn.close()
+    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        replay = runner.run_round1(ledger=ad, **kw)
+        assert len(replay["ledger"]["replayed_slots"]) == 6 and replay["ledger"]["used"] == 6
+    conn = sqlite3.connect(str(path))
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 6                  # 没有新 run
+        assert conn.execute("SELECT COUNT(*) FROM gates WHERE gate=?", (DIAG_GATE,)).fetchone()[0] == 6
+    finally:
+        conn.close()
+
+
 def test_dsr_diagnostics_use_the_g3_series_not_the_b2_series(tmp_path, monkeypatch):
     """评审 TS4（DF14）：标 V3 的 DSR 与多重检验吃的是 G3 口径序列（接线层面的核对）。"""
     from mt5quant.validation.gates import load_gates, v3_primary_dsr_null_variance

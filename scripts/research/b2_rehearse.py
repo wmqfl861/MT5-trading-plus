@@ -63,6 +63,8 @@ import pandas as pd
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
+from mt5quant.research.iterate.strategies import DonchianTrend  # noqa: E402 —— 对照用旧状态机版的基类
+
 TARGET = REPO_ROOT / "scripts" / "research" / "b2_iterate.py"
 ROUND_CONTINUE = "R-B2-REHEARSAL"
 ROUND_NATURAL = "R-B2-REHEARSAL-NATURAL"
@@ -366,7 +368,7 @@ def stage_g0_store_b(sb: Path, probes: int, log: dict) -> dict:
     抽样规则固定、报实际覆盖、不换种子求过。对照：旧状态机版在同样种子下不过。"""
     from mt5quant.research.iterate import synthetic
     from mt5quant.research.iterate.library import donchian_signal
-    from mt5quant.research.iterate.strategies import DonchianTrend, Er24Router, NoRouteMerge
+    from mt5quant.research.iterate.strategies import Er24Router, NoRouteMerge
     from mt5quant.validation.lookahead import run_g0
     bars = synthetic.synth_bars_regimed(synthetic.synth_times(), seed=synthetic.REHEARSAL_SEED)
     bars = bars[(pd_to(bars) >= pd.Timestamp("2017-01-01")) & (pd_to(bars) < pd.Timestamp("2023-10-24"))]
