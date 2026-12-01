@@ -63,10 +63,11 @@ def m_min_for(h: int) -> int:
 
 
 def monthly_sums(pairs: list) -> dict:
-    """配对表 → {月键: 该月配对差之和}（月 = UTC 日历月；只有有对的月）。"""
+    """配对表 → {月键: 该月配对差之和}（月 = UTC 日历月；只有有对的月）。
+    和以 float 记（A-2 的日级差是等权均值，允许非整数）。"""
     out: dict = {}
     for month, x in pairs:
-        out[month] = out.get(month, 0) + int(x)
+        out[month] = out.get(month, 0.0) + float(x)
     return out
 
 
@@ -85,23 +86,23 @@ def sign_flip_test(month_sums: dict, m_min: int = 5,
     m_pairs = len(month_sums)
     nz = {m: s for m, s in month_sums.items() if s != 0}
     m_nz = len(nz)
-    sums = np.array([nz[m] for m in sorted(nz)], dtype=np.int64)
-    t_obs = int(sums.sum()) if m_nz else 0
+    sums = np.array([nz[m] for m in sorted(nz)], dtype=np.float64)
+    t_obs = float(sums.sum()) if m_nz else 0.0
     min_p = 2.0 ** (-m_nz) if m_nz else 1.0
     not_testable = m_nz < m_min
 
     if m_nz <= 13:
         k = 0
         total = 2 ** m_nz
-        for signs in itertools.product((1, -1), repeat=m_nz):
-            if int((sums * np.array(signs, dtype=np.int64)).sum()) >= t_obs:
+        for signs in itertools.product((1.0, -1.0), repeat=m_nz):
+            if float((sums * np.array(signs, dtype=np.float64)).sum()) >= t_obs:
                 k += 1
         p = k / total
         branch = "exhaustive"
     else:
         if perm_vectors is None:
             raise ValueError("m_nz ≥ 14 须给预定的 10,000 个符号向量")
-        arr = np.asarray(perm_vectors)
+        arr = np.asarray(perm_vectors, dtype=np.float64)
         if arr.shape != (PERM_VECTORS, m_nz):
             raise ValueError(f"符号向量形状须 ({PERM_VECTORS}, {m_nz})，"
                              f"得到 {arr.shape}")
