@@ -230,7 +230,7 @@ def test_struct_and_capacity_union_for_availability():
     assert rep["n_untestable_struct"] == 10
     assert rep["n_untestable_capacity"] == 25
     assert rep["n_untestable_union"] == 25
-    assert abs(rep["availability_rate"] - 0.125) < 1e-12
+    assert abs(rep["availability_rate"] - 0.875) < 1e-12  # 可用率 = 1 − 25/200（修4）
 
 
 def test_untestable_over_20pct_blocks_pass_signout():
@@ -241,12 +241,43 @@ def test_untestable_over_20pct_blocks_pass_signout():
     assert rep["signout"] == "blocked_availability"
     assert rep["verdict"] == "PASS"  # 统计判定本身过（0/380 可检误报）
     assert rep["warns"] == ["availability", "untestable_over_20pct"]  # S1 词表对齐
-    # 20% 恰好不阻签（> 20% 才阻）
+    assert abs(rep["availability_rate"] - 0.76) < 1e-12  # 可用率 = 1 − 120/500（修4）
+    # 20% 恰好不阻签（> 20% 才阻，审核①裁决第 4 项）
     reps2 = [_neg_rep(False, 4, untestable_struct=True) for _ in range(100)]
     reps2 += [_neg_rep(False, 6) for _ in range(400)]
     rep2 = t234gates.false_positive_report(reps2, m_min=5, must_verify=True)
     assert rep2["signout"] == "allowed"
-    assert rep2["availability_rate"] == 0.20
+    assert rep2["availability_rate"] == 0.80
+
+
+def test_incomplete_stage1_blocks_early_pass():
+    """修4（审核①裁决第 4 项）：首段只有 100 rep 时 0/100 的单侧上界
+    2.9513%，不得提前 PASS——核齐 500（或追加后的 1,000）才算完成。"""
+    reps = [_neg_rep(False, 6) for _ in range(100)]
+    rep = t234gates.false_positive_report(reps, m_min=5, must_verify=True)
+    assert rep["verdict"] == "INCOMPLETE"
+    # 550 rep（超额）同样不完整——负端只认 500 或 1,000
+    reps2 = [_neg_rep(False, 6) for _ in range(550)]
+    rep2 = t234gates.false_positive_report(reps2, m_min=5, must_verify=True)
+    assert rep2["verdict"] == "INCOMPLETE"
+    # 500 齐了才 PASS
+    reps3 = [_neg_rep(False, 6) for _ in range(500)]
+    rep3 = t234gates.false_positive_report(reps3, m_min=5, must_verify=True)
+    assert rep3["verdict"] == "PASS"
+
+
+def test_780_of_1000_pass_gate_still_blocked_by_availability():
+    """审核①裁决第 4 项例：终局可检 780/1,000，误报即使过门也不能签。"""
+    reps = [_neg_rep(False, 4, untestable_struct=True) for _ in range(220)]
+    # 首段（前 500）里可检 280、误报 12 → 落追加区（9–14）；终局可检 780、
+    # 合计误报 12 ≤ 28 → 误报门过
+    reps += [_neg_rep(i < 12, 6) for i in range(280)]
+    reps += [_neg_rep(False, 6) for _ in range(500)]
+    rep = t234gates.false_positive_report(reps, m_min=5, must_verify=True)
+    assert rep["verdict"] == "PASS"  # 误报门本身过（12 ≤ 28）
+    assert rep["n_testable"] == 780
+    assert rep["signout"] == "blocked_availability"  # 22% 不可检 → 阻签
+    assert "untestable_over_20pct" in rep["warns"]
 
 
 def test_failed_point_still_records_verdict_with_signout_allowed():
@@ -265,6 +296,19 @@ def test_d2_must_failure_fails_claim():
                                   "N2-200-b3": "PASS"}) is False
     assert t234gates.d2_claim_ok({"N2-1000-b10": "PASS",
                                   "N2-200-b3": "PASS"}) is True
+
+
+def test_d2_claim_ok_also_requires_signout_allowed():
+    """修4（审核①裁决第 4 项）：d2_claim_ok 不只看 verdict——可用率阻签
+    同样否决"覆盖全部所列结构"的主张。"""
+    blocked = {"verdict": "PASS", "signout": "blocked_availability"}
+    allowed = {"verdict": "PASS", "signout": "allowed"}
+    failed = {"verdict": "FAIL_point", "signout": "allowed"}
+    assert t234gates.d2_claim_ok({"N2-1000-b10": blocked}) is False
+    assert t234gates.d2_claim_ok({"N2-1000-b10": allowed,
+                                  "N2-200-b3": allowed}) is True
+    assert t234gates.d2_claim_ok({"N2-1000-b10": allowed,
+                                  "N2-200-b3": failed}) is False
 
 
 def test_binomial_cdf_matches_frozen_values():

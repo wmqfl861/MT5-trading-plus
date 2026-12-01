@@ -313,12 +313,14 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
     d1 = stage1_decision(k1, n1_test)
     warns: list[str] = []
     appended = False
+    # 完成度（审核①裁决第 4 项）：负端按预定 500 或追加后的 1,000 核齐——
+    # 首段 100 rep 时 0/100 的单侧上界 2.9513%，不得提前 PASS
     if d1 == "na":
         verdict = "NA_struct" if n_struct == n_total else "NA_capacity"
-    elif d1 == "pass":
-        verdict = "PASS"
     elif d1 == "fail_point":
-        verdict = "FAIL_point"
+        verdict = "FAIL_point"  # 失败判定不依赖完成度（缺 rep 也不得改判通过）
+    elif d1 == "pass":
+        verdict = "PASS" if n_total == stage1_n else "INCOMPLETE"
     else:  # extend → 终局（追加一次、不再扩）
         appended = True
         if n_total < stage1_n * 2:
@@ -331,8 +333,12 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
     # warns 词表对齐 §4.7 {untestable_over_20pct, capacity, availability,
     # overdetect}）
 
-    availability_rate = (n_union / n_total) if n_total else 0.0
-    if must_verify and availability_rate > AVAILABILITY_LIMIT:
+    # availability_rate 存**可用率**（1 − S∪C 不可用比例；审核①裁决第 4 项
+    # 更正原"实存不可用比例"的命名）；必验档 S∪C 严格 > 20% → WARN 并
+    # blocked_availability（恰为 20% 不触发）
+    unavailability = (n_union / n_total) if n_total else 0.0
+    availability_rate = 1.0 - unavailability
+    if must_verify and unavailability > AVAILABILITY_LIMIT:
         warns.append("untestable_over_20pct")
         warns.append("availability")
         signout = "blocked_availability"
@@ -362,6 +368,15 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
 # ---------------------------------------------------------------- D2 必验主张
 
 
-def d2_claim_ok(d2_verdicts: dict) -> bool:
-    """任一必验 D2 条件失败（非 PASS）→ "覆盖全部所列结构"的主张不通过。"""
-    return all(v == "PASS" for v in d2_verdicts.values())
+def d2_claim_ok(d2_results: dict) -> bool:
+    """任一必验 D2 条件不满足 → "覆盖全部所列结构"的主张不通过（审核①
+    裁决第 4 项：不只看 verdict）——条目为 dict 时须 verdict == "PASS" 且
+    signout == "allowed"（可用率阻签同样否决主张）；条目为字符串时按
+    verdict == "PASS" 判。"""
+    for v in d2_results.values():
+        if isinstance(v, dict):
+            if v.get("verdict") != "PASS" or v.get("signout") != "allowed":
+                return False
+        elif v != "PASS":
+            return False
+    return True
