@@ -442,10 +442,14 @@ def test_shard_resources_and_failure_convention(tmp_path):
     assert payload["meta"]["failed_reps"] == []
     assert "永不写入" in payload["meta"]["failure_convention"]
     inv = runner.shard_inventory(tmp_path)[p.name]
-    assert inv["failed"] == list(range(1, 500))  # expected 0–499 − completed {0}
-    assert inv["n_failed"] == 499
+    assert inv["keys"] == [0] and inv["failed_reps_sealed"] == []
     assert inv["resources"]["0"]["status"] == "ok"
     assert "永不写入" in inv["failure_convention"]
+    # 阶段还缺哪些键：missing = 阶段预期键 − 所有分片完成键并集（第3项——
+    # 单片成功不再被计成阶段失败 499）
+    stage = runner.stage_inventory(tmp_path, "S-3", 1)
+    assert stage["missing"] == list(range(1, 500))
+    assert stage["n_missing"] == 499 and stage["failed_attempts"] == []
     # manifest 写明失败约定
     assert "永不写入" in runner.build_manifest()["failure_convention"]
 
@@ -467,9 +471,13 @@ def test_fill_missing_seals_failures(tmp_path, monkeypatch):
     assert payload["meta"]["failed_reps"] == [2]
     assert payload["meta"]["resources"]["2"]["status"] == "failed"
     assert payload["meta"]["resources"]["1"]["status"] == "ok"
-    inv = runner.shard_inventory(tmp_path)[runner.list_shards(tmp_path, "S-3", 1)[0].name]
-    assert 2 in inv["failed"] and 0 in inv["failed"]  # expected − completed
-    assert inv["failed_reps_sealed"] == [2]
+    stage = runner.stage_inventory(tmp_path, "S-3", 1)
+    assert 2 in stage["missing"] and 0 in stage["missing"]  # expected − completed
+    assert stage["failed_attempts"] == [2]
+    shard_inv = runner.shard_inventory(tmp_path)
+    failed_shards = [v for v in shard_inv.values()
+                     if v["failed_reps_sealed"] == [2]]
+    assert len(failed_shards) == 1  # 该次尝试的失败索引封存在它自己的片里
 
 
 def test_manifest_f5_fields(tmp_path):
@@ -495,7 +503,7 @@ def test_manifest_f5_fields(tmp_path):
         inv = man["shards"][p.name]
         payload = runner.load_shard(p)
         assert inv["sha256"] == payload["sha256"]
-        assert inv["reps"] == sorted(int(r) for r in payload["records"])
+        assert inv["keys"] == sorted(int(r) for r in payload["records"])
         assert inv["scenario"] == "S-3" and inv["stage"] == 1
     # 无分片的目录 → 空清单
     with tempfile.TemporaryDirectory() as td:

@@ -540,36 +540,85 @@ def condition_registry() -> dict:
 
 
 def shard_inventory(out_dir: Path | None) -> dict:
-    """各分片与已完成 rep 的哈希（§5.3）：out_dir 里每个分片文件的 SHA-256、
-    情景、阶段与已完成 rep 列表；无分片时为空 dict（矩阵启动后填充）。
-
-    **哈希对象（第8项，审核①二轮）**：`sha256` 是该分片 canonical JSON
-    （键排序、紧凑分隔、ASCII）**去掉自哈希字段 `sha256` 后**字节的
-    SHA-256——清单逐条写明 `hash_object`；每片另封存逐 rep 指纹
-    （`meta.rep_fingerprints`）与失败索引。"""
+    """各分片清单（§5.3；审核①四轮第 3 项修正）：每片回答"**哪次尝试**的
+    键、封存失败与资源"——含一致性核对（status="failed" 的索引 == 封存的
+    `failed_reps`；status="ok" 的索引 == 该片 `records` 的键，不一致即抛）。
+    **阶段还缺哪些键**由 `stage_inventory` 统一计算（阶段预期键 − 所有有效
+    分片完成键的并集）——单片的清单不再报阶段级 failed/n_failed（旧式会把
+    其他分片的成功 rep 计为该片失败）。`sha256` 的哈希对象见
+    `meta.sha256_object`。"""
     if out_dir is None or not Path(out_dir).is_dir():
         return {}
     inv = {}
     for scenario_id in gen.SCENARIOS:
         for stage in (1, 2):
-            expected = rep_range(scenario_id, stage)
             for path in list_shards(out_dir, scenario_id, stage):
                 payload = load_shard(path)
-                completed = sorted(int(r) for r in payload["records"])
-                # 审核①三轮：失败集合 = expected_reps − completed（可验证）
-                failed = sorted(set(expected) - set(completed))
+                meta = payload["meta"]
+                resources = meta.get("resources", {})
+                keys = sorted(int(r) for r in payload["records"])
+                sealed_failed = sorted(int(r) for r in meta.get("failed_reps", []))
+                failed_status = sorted(int(k) for k, v in resources.items()
+                                       if v.get("status") == "failed")
+                ok_status = sorted(int(k) for k, v in resources.items()
+                                   if v.get("status") == "ok")
+                if resources:
+                    # 一致性核对只在有资源记录的分片上执行（未记录资源的老
+                    # 分片无主张可核）
+                    if failed_status != sealed_failed:
+                        raise ValueError(
+                            f"分片 {path.name}：resources 的失败索引 "
+                            f"{failed_status} 与封存 failed_reps "
+                            f"{sealed_failed} 不一致")
+                    if ok_status != keys:
+                        raise ValueError(
+                            f"分片 {path.name}：resources 的成功索引 "
+                            f"{ok_status} 与 records 键 {keys} 不一致")
                 inv[path.name] = {
                     "sha256": payload["sha256"],
-                    "hash_object": payload["meta"].get("sha256_object", ""),
+                    "hash_object": meta.get("sha256_object", ""),
                     "scenario": scenario_id, "stage": stage,
-                    "reps": completed,
-                    "n_failed": len(failed), "failed": failed,
-                    "failed_reps_sealed": payload["meta"].get("failed_reps", []),
-                    "resources": payload["meta"].get("resources", {}),
-                    "failure_convention": payload["meta"].get(
+                    "keys": keys,
+                    "failed_reps_sealed": sealed_failed,
+                    "resources": resources,
+                    "failure_convention": meta.get(
                         "failure_convention", FAILURE_CONVENTION),
                 }
     return inv
+
+
+def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
+    """阶段聚合（审核①四轮第 3 项）：回答"**阶段还缺哪些键**"——
+    missing = 阶段预期键 − 所有有效分片完成键的并集；`failed_attempts` =
+    各片封存失败索引的并集（"哪次尝试失败"）。完整阶段的 missing 为空。"""
+    if out_dir is None or not Path(out_dir).is_dir():
+        return {"expected_n": len(rep_range(scenario_id, stage)),
+                "completed_keys": [], "missing": rep_range(scenario_id, stage),
+                "n_missing": len(rep_range(scenario_id, stage)),
+                "failed_attempts": [], "shards": {}}
+    expected = rep_range(scenario_id, stage)
+    completed_union: set = set()
+    failed_attempts: set = set()
+    shards = {}
+    for path in list_shards(out_dir, scenario_id, stage):
+        payload = load_shard(path)
+        keys = sorted(int(r) for r in payload["records"])
+        completed_union.update(keys)
+        failed_attempts.update(int(r) for r in payload["meta"].get("failed_reps", []))
+        shards[path.name] = {"keys": keys,
+                             "failed_reps_sealed": sorted(
+                                 int(r) for r in
+                                 payload["meta"].get("failed_reps", []))}
+    missing = sorted(set(expected) - completed_union)
+    extra = sorted(completed_union - set(expected))
+    if extra:
+        raise MergeError(f"阶段 {scenario_id} stage{stage} 出现预期之外的键："
+                         f"{extra[:10]}…")
+    return {"expected_n": len(expected),
+            "completed_keys": sorted(completed_union),
+            "missing": missing, "n_missing": len(missing),
+            "failed_attempts": sorted(failed_attempts),
+            "shards": shards}
 
 
 def frozen_constants() -> dict:
