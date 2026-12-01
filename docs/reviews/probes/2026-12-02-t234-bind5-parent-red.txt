@@ -1,0 +1,23 @@
+# T234 审核①绑定五轮 · 父提交红存档（脱敏）
+- 提交：067373e（反例先红，基于 182201c）
+- 命令：python -B -m pytest tests/test_t234_{calendar,generator,matcher,stats,gates,runner}.py -q --tb=no
+- 结果：16 failed / 221 passed in 110.76s——预期红 = 链1 can_start 冲突双向 2、内层身份/空内层/无 ID/重复 ID/索引一致性 5、回填 1、Fraction/Decimal 1、预检凭据 1、空片交付 1、原子写 1、驱动 4（run_id 验证/stage2 未获准键送门/A-2 逐 rep/检查点链/D2 跨批）= 16
+
+=========================== short test summary info ===========================
+FAILED tests/test_t234_runner.py::test_gate_inputs_rejects_conflicting_can_start_flag
+FAILED tests/test_t234_runner.py::test_gate_inputs_rejects_can_start_true_with_empty_derived
+FAILED tests/test_t234_runner.py::test_stage_inventory_rejects_inner_missing_identity
+FAILED tests/test_t234_runner.py::test_stage_inventory_rejects_empty_inner_records
+FAILED tests/test_t234_runner.py::test_stage_inventory_rejects_inner_without_hypothesis_ids
+FAILED tests/test_t234_runner.py::test_stage_inventory_rejects_ok_resource_marked_failed
+FAILED tests/test_t234_runner.py::test_run_rep_backfills_incomplete_sealed_resources
+FAILED tests/test_t234_runner.py::test_write_shard_rejects_fraction_and_decimal_keys
+FAILED tests/test_t234_runner.py::test_fill_missing_persists_precheck_credentials
+FAILED tests/test_t234_runner.py::test_delivered_conditions_excludes_empty_and_stop_only_shards
+FAILED tests/test_t234_runner.py::test_write_manifest_atomic_replace - Attrib...
+FAILED tests/test_t234_runner.py::test_run_id_must_be_single_directory_name
+FAILED tests/test_t234_runner.py::test_negative_final_routes_unapproved_stage2_keys_to_gate
+FAILED tests/test_t234_runner.py::test_diagnostic_detail_sealed_checks_every_rep
+FAILED tests/test_t234_runner.py::test_checkpoint_chain_detects_tampering - A...
+FAILED tests/test_t234_runner.py::test_d2_rows_persist_and_merge_across_batches
+16 failed, 221 passed in 110.76s (0:01:50)
