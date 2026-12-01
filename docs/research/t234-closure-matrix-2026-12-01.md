@@ -66,3 +66,42 @@
 | E3 正式跨批结论与 A-2 全量明细不成立 | **已修**：D2 行持久化 `d2-rows.jsonl` 跨批合并后 claim（BIND5EV-002 claim=True）；A-2 detail_sealed 逐 rep 核（字段+n_pairs 一致性） | `test_d2_rows_persist_and_merge_across_batches`、`test_diagnostic_detail_sealed_checks_every_rep`＋BIND5EV-002 实跑 |
 | 证据/正式差异超出输入规模（H=4/H=12 夹具矛盾量） | **已修**：接口按注册表核观察 Holm（覆盖/一致/冲突标志拒）——矛盾夹具被拒；证据树隔离 + 正式拒绝复用身份 | `test_gate_inputs_rejects_conflicting_can_start_flag` 等 + `test_run_batch_refuses_reused_evidence_identity`＋记录边界节 |
 | 实跑归属不实（a96af28） | **已更正**：BIND4EVID-002 归属 `61f5792` 一带；补记 ② 32a5aab 副本独立复跑；最新实跑 BIND5EV-002 @ `98873ae` | `docs/research/t234-evidence-run-batch-2026-12-01.md` 实跑归属节 |
+
+
+## 绑定六轮更新（对 d49b4b6，2026-12-01 UTC）——阻断项红→绿 + 引证更正
+
+红证据：`docs/reviews/probes/2026-12-02-t234-bind6-parent-red.txt`
+（**11 failed / 239 passed**，修复去掉即回到该状态）；绿：**250 passed**
+（修复提交 `9f072ab` runner / `f5690a9`+`81f428f`+`8bfa534` 驱动）。
+行号为第六次裁决指定的矩阵原始行号。
+
+| 矩阵行 | 阻断项 | 修复位置 | 判别用例（红→绿） |
+|---:|---|---|---|
+| 29 | 外层/内层 rep、假设 ID 有损 `int` 转换 | `runner.py:_as_int_exact` + stage_inventory 三处调用 | `test_stage_inventory_rejects_lossy_int_identity`（内层 rep=0.5 / hyp=1.9 / 外层 rep=0.5）+ `test_stage_inventory_rejects_duplicate_ids_by_length`（[1,2,3,4,4] 长度判别） |
+| 40 | 预检 `int()` 前崩、运行级凭据不被恢复消费 | `runner.py` fill_missing try/except 留痕 + `consume_run_level_credentials`；`run_fixed.py:_scan_run_directory`/`_resume_checkpoint` 双路消费 | `test_fill_missing_precheck_logs_before_conversion`（None/"abc"/inf 均留痕后 ValueError）+ `test_resume_consumes_run_level_credentials`（无 manifest/有 manifest 双路） |
+| 44 | 首次恢复缺 schema/内层身份核 | `run_fixed.py:_scan_run_directory` 改分组 `stage_inventory` 全套核 + 停止凭据阻断 | `test_scan_run_directory_enforces_schema_and_identity`（他条件成功键资源标 failed → 恢复入口即拒） |
+| 45 | `na` 时盘上第二段被忽略、固定单段角色不核磁盘阶段 | `run_fixed.py:_run_neg` 磁盘阶段合法性先行 + 所有未经 extend 批准的第二段送门 complete=False | `test_negative_na_with_unapproved_stage2`（na + 500 键第二段 → NA verdict/complete=False/unapproved=500）+ `test_fixed_single_stage_rejects_illegal_disk_stage`（S-3 盘上第二段 RuntimeError） |
+| 21 | 后续批封片与登记之间中断无法按原键续算；`_new_shard_entries` 登记所有未链片 | `run_fixed.py:_append_intent`/`_release_entries_for_intent`/`_checkpoint_adopted_shards`（发布片前意图行、重启只接纳与登记相符的片） | `test_checkpoint_intent_release_and_prev_discrimination`（意图→发布→未登记片不接纳→prev 独立判别） |
+| 56 | 链测试无 prev 判别力 | `_verify_checkpoint_chain` 前驱校验独立化（意图行无片可核跳过） | 同上用例"仅改 prev（片/摘要真实）→ 链断裂仍红"段 |
+| 54 | 门已判 INCOMPLETE 仍记完成并退出 0；`na` 未覆盖；未走到 main | `run_fixed.py` run_batch 批次完成门（角色逐条件核：负端 complete/无未批准第二段/合法 verdict、A-2 detail_sealed、正端 complete/合法 verdict、交付、--only 子集）+ main 以 batch_complete 门退出 | `test_main_gates_completion_for_na_unapproved_and_only`（走到 main：na+未批准第二段 rc=2、--only rc=2） |
+| 55 | A-2 明细只验非空与总数 | `run_fixed.py:_run_diagnostic` 逐对必填字段/pairs_retained==逐对数/按触发日计数与日级 d | `test_diagnostic_deep_detail_validation`（`a2_pairs=[{}]`、d 不一致、retained 不符 → detail_sealed=False + 违规 rep 列表） |
+| 57 | D2 账本未绑摘要、重复批 update 取末值、缺行不区分、--only 打印完成 | `run_fixed.py:_append_d2_rows`（绑来源片摘要/重复批拒）、`_load_d2_rows`（逐行核来源）、`_require_d2_lines`（缺行区分）、run_batch/main | `test_d2_ledger_binds_manifest_and_missing_line`（改写片→来源不符拒；重复批拒；缺行拒）+ main 用例 |
+| 58 | 证据入口在验名前写盘 | `run_fixed.py:run_evidence` 第一次文件操作前 `validate_run_id` + 目录包含核 | `test_run_evidence_validates_run_id_before_writes`（`"bad/id"` → ValueError 且零写盘） |
+| 66 | E3 手工合并替代正式入口 | `run_fixed.py` run_evidence 直接断言三次正式返回 D2 行数 11/16/16 与对应 claim | BIND5EV-002 后续复跑（本轮重写驱动后重跑，exit 0） |
+
+### 引证更正（非阻断，按第六次裁决）
+
+- 矩阵行 22（链3）：红证据为 **bind3 存档第 27 行**（非 bind4"链3 复验段"——bind4 无此段）。
+- 矩阵行 28（①）：写片碰撞与同批重复红证据在 **bind2**；磁盘已完成键在 **bind3**；停止键 7 阻断请求 8 在 **bind4**。
+- 矩阵行 31（④）：`test_write_shard_is_exclusive_creation` 的 FAILED 在 **bind2**（非 bind3）。
+- 矩阵行 43（非有限/回填）：全 NaN 父红在 **bind3**；非 ±1 在 **bind4**；回填在 **bind5**；实际回填位置 `runner.py:849–864`（非 834–846）。
+
+### 非阻断顺手项（本轮已完成）
+
+- E2 断言确指 P1/stage1/rep 3 与该原因（run_evidence 段断言）。
+- 正端摘要补 `detect_testable` 双分母整数账（run_batch 正端 entry）。
+- E1 覆盖范围表述与 H=4/H=12 夹具说明、实跑归属措辞：见
+  `docs/research/t234-evidence-run-batch-2026-12-01.md`（实跑归属节 +
+  边界节：伪造夹具只证明门如何消费给定字段，族几何与观察统计量的科学
+  结论须取自受控 rep）。
+- `--only` 子集不算批次完成（run_batch/main，阻断行 54/57 一并落地）。
