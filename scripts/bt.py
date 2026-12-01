@@ -1674,17 +1674,26 @@ def _declared_continues_family(card, cards_dir) -> tuple[tuple, str]:
 
 
 def _load_candidate_with_lineage(path) -> tuple:
-    """候选登记的**装载器外读法**（T242/codex B-2）：读 TOML 原文 → 取出
-    新顶层键 continues_families → 其余字典交钉死的 validate_candidate →
-    双谱系经 cards.continues_families_from_toml 校验（空/漏/多/重复/与
-    旧单串冲突均拒）。返回 (Candidate（path 已回填）, 声明元组, 完整原件
-    sha256——预筛绑定完整原件、含新键)。声明非法 → ValueError；
-    附录 C 模式违规 → CandidateError（钉死装载器原语义，逐字节不变）。"""
+    """候选登记读法（T242/codex B-2 + CI #600）：**只在 TOML 原文含新顶层
+    键 continues_families 时**走装载器外分支——取出该键，其余字典交钉死
+    的 validate_candidate，双谱系经 cards.continues_families_from_toml
+    校验（空/漏/多/重复/与旧单串冲突均拒）；返回 (Candidate（path 已回
+    填）, 声明元组, 完整原件 sha256)。**不含新键的候选与改动前逐字节同
+    路径**：原样 cand.load_candidate（CI #600：测试对钉死装载器的替身照
+    常命中，不借机加严既有候选的校验——加严属行为变更，需另案）。声明
+    非法（仅新键分支）→ ValueError；附录 C 模式违规 → CandidateError
+    （两分支同为钉死装载器原语义）。"""
     import dataclasses
     import tomllib
     p = Path(path)
     raw = p.read_bytes()
     data = tomllib.loads(raw.decode("utf-8"))
+    if "continues_families" not in data:
+        # CI #600：无新键 = 原路径（钉死的 load_candidate，含文件名主干
+        # 一致性检查；对它的替身/猴子补丁照常生效）
+        return (cand.load_candidate(p),
+                cards.continues_families_from_toml(data),
+                hashlib.sha256(raw).hexdigest())
     lineage = cards.continues_families_from_toml(data)
     candidate = dataclasses.replace(
         cand.validate_candidate(
