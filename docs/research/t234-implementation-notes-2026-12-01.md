@@ -13,9 +13,9 @@
 | `scripts/research/t234/calendar.py` | `8fe871a205451a7fd39f8f0a2c6bf35e4b3e5258369800eccb909f2e867f8a26` | §2.4 日历与时槽、§4.4 固定几何、§4.6 稀疏档 |
 | `scripts/research/t234/generator.py` | `d7b95d209fdd74358e845ca6f7c259c9315efbc6d6e0c4bf2610c757e802873d` | §2.4 种子/链、§2.1 两模式、§2.5 情景表、§3.3 A-2 |
 | `scripts/research/t234/matcher.py` | `9e00c986c008fa62bc1cf1de74206642d247f7e38615243ba0162dcc5164f299` | §2.3 R0 与跨月主口径、§4.3 错档断言 |
-| `scripts/research/t234/stats.py` | `c736f78ea07ca0eb68ed9311b6d41c0570fece07d9f5c87de9739c3b2ec8fe18` | §3.2 翻号、§3.4 Holm、§2.2 DE |
-| `scripts/research/t234/gates.py` | `d257bf23064e0576f1e0de3367b53c0fcd592706dad4e8c9560f5f11c94063b2` | §4.1 两段门、§4.2 检出门、§4.7 记账 |
-| `scripts/research/t234/runner.py` | `b856dcf236994b12b711dbce7288673f4411739f231bbd7c95b231ecc0fdafb6` | §5.2–5.4 分片/续算/合并/manifest/计时 |
+| `scripts/research/t234/stats.py` | `315919743b9a6e80954721a8bc0e5735bea1aa7eb414be41c58e5b25de35eac3` | §3.2 翻号、§3.4 Holm、§2.2 DE |
+| `scripts/research/t234/gates.py` | `9e495f776815cceb03d3c042d0dac296044f3936b19e64ecb01a57db96ce8acb` | §4.1 两段门、§4.2 检出门、§4.7 记账 |
+| `scripts/research/t234/runner.py` | `762e7a04d8c08ef262ecea972087b74c5816953547abab59094b0ee1b28959f8` | §5.2–5.4 分片/续算/合并/manifest/计时 |
 
 - **哈希表维护规则（评审 F1 后补）**：本表哈希由一次性脚本从当前 HEAD 字节重算写回（六模块逐个 `sha256`）；**每次改码提交后必须重跑这一步再更新本文档**，防止表过期（d6f3de9 改 generator.py 未刷新本表的教训）；评审修正全部落完后的最终值见本文末"F1 收尾刷新"节。
 - 依赖：标准库 + numpy（PCG64/leggauss）+ pandas（prob_mode 宿主与 manifest 软件版本）；`stats.py` 以文件路径只读装载 `src/mt5quant/validation/prob_mode.py` 复用 `holm()`（该模块只 import numpy/pandas——读码核实），源码 SHA-256 = **`30da71bda3281fad0aa281a16c826cca0964e52dd69d4d301a6e28b1bd0e7719`（Git blob 原始字节；评审 F6——旧工作树 CRLF 值 `6080b2…` 撤销）**。
@@ -390,8 +390,9 @@
 | 规范键字节 | `[20261201,"t234-a4-synth-01","P","P28",1,0,"permutation",-1]` | 同（canonical JSON 紧凑 ASCII） |
 | D0 的 DE | 1（潜相关恒 0；R(a,b;0)=Φ(a)Φ(b) 精确分解） | DE = 1.0 精确、尾界 0、误差账 0 |
 | 矩形概率原点闭式 | P(Z₁≤0,Z₂≤0;ρ)=1/4+arcsin(ρ)/2π | ρ∈{0,.2,.5,.9} 全部 <1e−11（`test_rect_prob_closed_form_at_origin`） |
-| DE（π_d=.10, Δp=0） | 数值积分（无解析闭式），误差账各 ≤1e−12 | D0=1；AR(.2)=1.216146243；AR(.5)=1.918283070；块3=1.873868599；块10=4.979549242；总绝对误差账依次 0 / 2.49e−14 / 5.86e−14 / 9.91e−14 / 7.31e−13 |
+| DE（π_d=.10, Δp=0；审核①二轮第 3 项修正：D2 混合 ρ_X=q·g(.5)、中心化协方差 + fsum） | 裁决独立复算：D0=1.000000000000；AR(.2)=1.216146243227；AR(.5)=1.918283069584；块3=1.970369439765；块10=5.366662478941 | 实现逐位一致（12 位）；误差账分项（加阶差/传播/舍入/截尾）依次 0 / 2.49e−14 / 5.86e−14 / 1.83e−14 / 4.20e−13，各 ≤1e−12 |
 | DE 尾界（块 10） | 2Σ_{k>300}0.9^k = 20×0.9^301 = 3.37306986699×10⁻¹³ | 3.3731e−13（`test_de_structures_ordering_and_tail_bounds` 断言 <1e−24 差） |
+| thresholded_corr 中心化（第3项） | r=0 精确 0（原误返 ≈.004016064）；P19 h2–h4（AR(.2)、π_d=.05、Δp=0）独立值 1.142604946189085 | 实现 = 1.142604946189086（差 6.7e−16，预算内）；深层滞后（k≥40）Σρ = 0 精确 |
 | D2 共享簇跨月 | 块起点与月界无关 → 4,010 日日历上必有跨月块 | `test_truth_latents_blocks_cross_month`：跨月块数 > 0 |
 | P28 rep 0（冒烟） | 339 对、68 月、π_d=.05 下多数月和为零 | m_nz=11、穷举分支 p=0.6025390625（= 1234/2^11，逐位复算一致） |
 | N0-400 rep 0（抽样分支） | p=(k+1)/10001，k 由同流预定向量重算 | k=9407 → p=0.9407059294070593，重算逐位同 |
@@ -435,9 +436,9 @@
 没有启动 73 条件矩阵；没有读任何真实行情；没有联网、没有 `pip install`、没有 `import MetaTrader5`；没有改 `src/`、`scripts/bt.py`、`config/`、手册、蓝图或 STATUS。评审签字栏（Spec／Quality 两栏）留给独立代码评审人。
 
 
-## 9. 哈希收尾（评审 F6 后：实现哈希口径闭合为 Git blob 原始字节）
+## 9. 哈希收尾（哈希对象 = Git blob 原始字节；评审 F6 + 审核①二轮第 3 项后的最终值）
 
-评审 F6（第二轮增量确认 §8.2）：修7 的 blob 口径原先只落方案与 Holm，实现哈希仍是运行文件字节、`git_blob_sha256` 未钉仓库、跨检出续算误拒。落实：`_module_hashes()` 改经 `git_blob_sha256`（git 以 `cwd=REPO_ROOT` 执行，REPO_ROOT 从模块路径推导；git 不可用或不在仓库内 fail-closed 并说明），`hash_semantics` 声明成真，跨检出（CRLF/LF）续算不再误拒（`test_cross_checkout_resume_crlf_lf`）；非仓库 cwd 构建 manifest / 运行 H>1 情景不再崩且哈希与仓库内一致（`test_manifest_and_family_run_from_non_repo_cwd`）。§1 表已同步为本值：
+评审 F6（实现哈希口径）与审核①二轮第 3 项（DE 修正）全部落完后，按 §1 维护规则重算：
 
 | 文件 | SHA-256（**Git blob 原始字节**） |
 | --- | --- |
