@@ -952,7 +952,8 @@ def _fake_env(sid, rep, *, rejected=False, m_nz=6, struct=False):
             "records": [{"rejected": bool(rejected), "m_nz": int(m_nz),
                          "capacity_insufficient": False,
                          "not_testable_struct": bool(struct),
-                         "hypothesis_id": 1}],
+                         "hypothesis_id": 1, "scenario": sid,
+                         "rep": int(rep)}],
             "family": None, "pair_table_sha": "0" * 64}
 
 
