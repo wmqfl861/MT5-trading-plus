@@ -411,6 +411,50 @@ def test_shard_saves_independent_audit_quantities(tmp_path):
         assert "retained_trigger_days" in rec2 and "distance_groups" in rec2
 
 
+def test_shard_resources_and_failure_convention(tmp_path):
+    """审核①三轮：每片资源记录（墙钟/峰值内存/输出字节/状态）入分片与
+    清单；失败约定写明并在清单可验证——failed = expected − completed。"""
+    out, res = runner.run_rep_with_resources("S-3", 0)
+    assert out is not None and res["status"] == "ok"
+    assert res["wall_seconds"] >= 0
+    assert res["peak_tracemalloc_bytes"] > 0 and res["output_bytes"] > 0
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                           records={0: out}, resources={0: res})
+    payload = runner.load_shard(p)
+    assert payload["meta"]["resources"]["0"]["status"] == "ok"
+    assert payload["meta"]["failed_reps"] == []
+    assert "永不写入" in payload["meta"]["failure_convention"]
+    inv = runner.shard_inventory(tmp_path)[p.name]
+    assert inv["failed"] == list(range(1, 500))  # expected 0–499 − completed {0}
+    assert inv["n_failed"] == 499
+    assert inv["resources"]["0"]["status"] == "ok"
+    assert "永不写入" in inv["failure_convention"]
+    # manifest 写明失败约定
+    assert "永不写入" in runner.build_manifest()["failure_convention"]
+
+
+def test_fill_missing_seals_failures(tmp_path, monkeypatch):
+    """审核①三轮：失败的 rep 永不写入 records——fill_missing 封存
+    failed_reps 与失败资源，清单给出 failed = expected − completed。"""
+    real = runner.run_scenario_rep
+
+    def flaky(sid, rep):
+        if rep == 2:
+            raise RuntimeError("boom")
+        return real(sid, rep)
+
+    monkeypatch.setattr(runner, "run_scenario_rep", flaky)
+    records = runner.fill_missing(tmp_path, "S-3", stage=1, missing=[1, 2, 3])
+    assert sorted(records) == [1, 3]  # rep 2 失败、不写入 records
+    payload = runner.load_shard(runner.list_shards(tmp_path, "S-3", 1)[0])
+    assert payload["meta"]["failed_reps"] == [2]
+    assert payload["meta"]["resources"]["2"]["status"] == "failed"
+    assert payload["meta"]["resources"]["1"]["status"] == "ok"
+    inv = runner.shard_inventory(tmp_path)[runner.list_shards(tmp_path, "S-3", 1)[0].name]
+    assert 2 in inv["failed"] and 0 in inv["failed"]  # expected − completed
+    assert inv["failed_reps_sealed"] == [2]
+
+
 def test_manifest_f5_fields(tmp_path):
     """F5（评审）：manifest 补齐 §5.3 的每条件重复数与阶段、各分片与已完成
     rep 的哈希、§2.4 全部冻结常量。"""

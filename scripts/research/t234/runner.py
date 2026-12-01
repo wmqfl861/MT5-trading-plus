@@ -338,9 +338,18 @@ def _shard_name(scenario_id: str, stage: int, rep_lo: int, rep_hi: int) -> str:
     return f"shard-{scenario_id}-stage{stage}-{rep_lo:05d}-{rep_hi:05d}.json"
 
 
+FAILURE_CONVENTION = ("失败的 rep 永不写入分片的 records；失败集合 = "
+                      "expected_reps − completed，由 shard_inventory 的 "
+                      "failed/n_failed 字段与 merge_shards 的无漏检查验证"
+                      "（审核①三轮）")
+
+
 def write_shard(out_dir: Path, scenario_id: str, stage: int, rep_lo: int,
-                rep_hi: int, records: dict) -> Path:
-    """写一个分片：meta（rep 键、协议）+ records，封存规范字节的 SHA-256。"""
+                rep_hi: int, records: dict, resources: dict | None = None,
+                failed_reps: list | None = None) -> Path:
+    """写一个分片：meta（rep 键、协议、资源记录、失败索引、约定）+ records，
+    封存规范字节的 SHA-256（审核①三轮：失败 rep 永不入 records，失败集合
+    = expected_reps − completed，由 shard_inventory 验证）。"""
     spec = gen.SCENARIOS[scenario_id]
     rep_keys = {str(r): [rep_key(scenario_id, hyp, r) for hyp in range(1, spec.h + 1)]
                 for r in sorted(records)}
@@ -348,13 +357,17 @@ def write_shard(out_dir: Path, scenario_id: str, stage: int, rep_lo: int,
                         "rep_lo": rep_lo, "rep_hi": rep_hi,
                         "rep_keys": rep_keys,
                         # 第8项（审核①二轮·固定运行指令）：每 rep 指纹（独立
-                        # 结果审可按指纹核账）、失败索引（runner 失败即抛，
-                        # 常规为空）、哈希对象说明
+                        # 结果审可按指纹核账）、失败索引、哈希对象说明
                         "rep_fingerprints": {
                             str(rep): hashlib.sha256(
                                 _canonical_bytes(rec)).hexdigest()
                             for rep, rec in sorted(records.items())},
-                        "failed_reps": [],
+                        # 审核①三轮：真实失败索引（有则封存；失败的 rep 永不
+                        # 写入 records）+ 每片资源记录（墙钟/峰值内存/输出
+                        # 字节/状态）+ 失败约定
+                        "failed_reps": sorted(int(r) for r in (failed_reps or [])),
+                        "resources": dict(resources or {}),
+                        "failure_convention": FAILURE_CONVENTION,
                         "sha256_object": "canonical JSON（键排序、紧凑分隔、"
                                          "ASCII）去掉自哈希字段 sha256 后字节"
                                          "的 SHA-256",
@@ -422,13 +435,51 @@ def resume_plan(out_dir: Path, scenario_id: str, stage: int,
             "missing": sorted(set(expected_reps) - completed)}
 
 
+def run_rep_with_resources(scenario_id: str, rep: int) -> tuple[dict | None, dict]:
+    """单 rep 运行 + 资源记录（审核①三轮）：墙钟、峰值内存（tracemalloc）、
+    输出字节与运行状态。失败时返回 (None, {status: "failed", error: …})，
+    失败的 rep 永不进入分片 records。"""
+    tracemalloc.start()
+    t0 = time.perf_counter()
+    try:
+        out = run_scenario_rep(scenario_id, rep)
+    except Exception as exc:  # noqa: BLE001 —— 失败照录（审核①三轮）
+        wall = time.perf_counter() - t0
+        _cur, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        return None, {"wall_seconds": round(wall, 3),
+                      "peak_tracemalloc_bytes": peak, "output_bytes": 0,
+                      "status": "failed", "error": repr(exc)[:300]}
+    wall = time.perf_counter() - t0
+    _cur, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    blob = json.dumps(out, ensure_ascii=False).encode("utf-8")
+    return out, {"wall_seconds": round(wall, 3),
+                 "peak_tracemalloc_bytes": peak,
+                 "output_bytes": len(blob), "status": "ok"}
+
+
 def fill_missing(out_dir: Path, scenario_id: str, stage: int,
                  missing: list) -> dict:
-    """只补原键缺项：跑缺失的 rep 并写入一个新分片。"""
-    records = {rep: run_scenario_rep(scenario_id, rep) for rep in missing}
-    if records:
-        lo, hi = min(records), max(records) + 1
-        write_shard(out_dir, scenario_id, stage, lo, hi, records)
+    """只补原键缺项：跑缺失的 rep 并写入一个新分片。失败的 rep 照录进
+    `failed_reps` 与失败资源（永不写入 records；审核①三轮），返回成功
+    records。"""
+    records: dict = {}
+    failed: list = []
+    resources: dict = {}
+    for rep in missing:
+        out, res = run_rep_with_resources(scenario_id, rep)
+        resources[str(rep)] = res
+        if out is None:
+            failed.append(rep)
+        else:
+            records[rep] = out
+    if records or failed:
+        lo = min([*records, *failed]) if records or failed else 0
+        hi = max([*records, *failed]) + 1 if (records or failed) else 1
+        lo, hi = min([*records, *failed]), max([*records, *failed]) + 1
+        write_shard(out_dir, scenario_id, stage, lo, hi, records,
+                    resources=resources, failed_reps=failed)
     return records
 
 
@@ -493,13 +544,22 @@ def shard_inventory(out_dir: Path | None) -> dict:
     inv = {}
     for scenario_id in gen.SCENARIOS:
         for stage in (1, 2):
+            expected = rep_range(scenario_id, stage)
             for path in list_shards(out_dir, scenario_id, stage):
                 payload = load_shard(path)
+                completed = sorted(int(r) for r in payload["records"])
+                # 审核①三轮：失败集合 = expected_reps − completed（可验证）
+                failed = sorted(set(expected) - set(completed))
                 inv[path.name] = {
                     "sha256": payload["sha256"],
                     "hash_object": payload["meta"].get("sha256_object", ""),
                     "scenario": scenario_id, "stage": stage,
-                    "reps": sorted(int(r) for r in payload["records"]),
+                    "reps": completed,
+                    "n_failed": len(failed), "failed": failed,
+                    "failed_reps_sealed": payload["meta"].get("failed_reps", []),
+                    "resources": payload["meta"].get("resources", {}),
+                    "failure_convention": payload["meta"].get(
+                        "failure_convention", FAILURE_CONVENTION),
                 }
     return inv
 
@@ -576,6 +636,7 @@ def build_manifest(out_dir: Path | None = None) -> dict:
         "hash_semantics": "git_blob_raw_bytes：方案/Holm/实现哈希均为 "
                           "git cat-file blob HEAD:<路径> 的原始字节 SHA-256"
                           "（审核①裁决第 7 项）",
+        "failure_convention": FAILURE_CONVENTION,
         "plan_sha256": t234stats.git_blob_sha256(PLAN_REL_PATH.as_posix()),
         "code_hashes": _module_hashes(),
         "holm_source_sha256": t234stats.holm_source_sha256(),
