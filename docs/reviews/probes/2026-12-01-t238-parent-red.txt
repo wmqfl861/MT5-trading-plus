@@ -1,0 +1,105 @@
+T238 父提交红测存档（D118）：G0 探针抽样器补足到指定个数
+============================================================
+日期：2026-12-01（运行 11:22 UTC）
+被测代码：main 41d698ed3d4cc9192caaec18d5fc298a4cc1febb（本分支 t238-probe-sampler 的
+父提交）——在系统临时目录里单独检出的一个游离工作树（detached HEAD，用完即删），
+HEAD 就是它；检出里唯一的改动是换入的本分支最终版测试文件（未跟踪）：
+  ?? tests/test_t238_probe_sampler.py
+换入文件 sha256（按字节计）：
+  9684cc460d55403a9a17524342bf40080924fea63e3dbcd83686d77b92829257  tests/test_t238_probe_sampler.py
+环境：Windows，Python 3.12.10，numpy 2.5.4，pandas 3.0.6，pytest 9.1.1，
+环境变量 PYTHONUTF8=1；解释器是主工作区的 .venv（本机路径略去）；
+-B 不写字节码，-p no:cacheprovider 不写缓存；一次只跑一个 pytest 进程，只给一个文件名。
+被测的是父提交的代码（pyproject 的 pythonpath=["src"] 使 pytest 用本检出自己的 src）。
+测试只用合成数据（numpy 随机数 + 既有测试文件里的合成 wiggle_bars），不读任何真实行情。
+
+命令（在父提交检出的根目录）：
+
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t238_probe_sampler.py -q -p no:cacheprovider --tb=short -rf
+
+结果：6 failed, 3 passed in 3.80s，退出码 1。新测试 9 条，6 条在父提交上失败
+（每条红因正对，逐条如下），3 条对照在父提交上通过（标注"改前改后都绿"的
+不变式与边界用例，本来就该改前改后都绿）：
+
+  1. test_dev_segment_seeds_under_draw_before_fix——开发段长度 [0, 39377]、
+     probes=100、seed=6/8/29（实测恰抽 99 个的种子）：父实现只返回 99 个
+     不同位置，"恰 100 个"失败。评审意见所说的抽不满，正面红。
+  2. test_small_intervals_under_draw_before_fix——小区间放大碰撞
+     （110 选 100、40 选 40）：父实现 seed=0 只抽 69 个。
+  3. test_interval_smaller_than_probes_returns_all_integers——区间 10 个整数、
+     probes=10：父实现漏位（少 3 个整数），修复后须返回区间内全部整数。
+  4. test_exact_count_sorted_in_range_generic_grid——常规窗口区间 [9, 599]、
+     probes=100、seed=0/1/2：父实现只有 94/92/94 个（碰撞不只在开发段长度上）。
+  5. test_run_g0_records_requested_available_and_actual_probes——run_g0 的记录
+     里没有 probes_available/probes_run 字段（KeyError）：请求多少、实际多少
+     无从看出。
+  6. test_run_g0_fail_closed_when_sampler_under_draws——把抽样器打补丁少抽一个，
+     run_g0 照常返回（DID NOT RAISE）：父提交没有 fail-closed，静默少跑。
+  对照（父提交上通过）：
+  7. test_original_positions_all_kept_superset——超集不变式（父实现上结果与
+     首抽恒等，平凡成立；补足后才是有内容的断言）。
+  8. test_probes_below_one_or_empty_interval_return_empty——probes<1 / 空区间。
+  9. test_deterministic_same_seed_differs_across_seeds——同种子同结果、不同种子不同。
+
+说明（如实记录）：这是第二次运行。第一次（7 failed, 2 passed，同一父提交、同一命令）
+用的是存档前一版的测试文件，有两处写得不干净：超集不变式那条多带了一个
+"恰 100 个"断言（与它"改前改后都绿"的标注矛盾，红因错位）；fail-closed 那条的
+前置断言 `len(base) == 100` 在父提交上先失败（红因是前置断言而不是"没有
+fail-closed"）。改掉这两处后才有上面这一次；两次只差那两条用例，其余逐字节相同。
+存档这一次的文件与分支提交里的文件逐字节相同（上面的 sha256）。
+
+背景数据（numpy 2.5.4 下 20,000 个种子、[0, 39377]、probes=100 的父实现去重计数分布，
+与 B2 第四轮独立评审的独立实测 11.34% / 0.69% 同现象）：99 个的 2,228 个（11.14%）、
+≤98 的 157 个（0.78%，最差 96 个）。
+
+下面是 pytest 的输出原样（输出里没有本机绝对路径；运行所在的游离检出与 venv 的
+本机路径在头部已换占位符）。
+
+HEAD=41d698ed3d4cc9192caaec18d5fc298a4cc1febb
+FFFF...FF                                                                [100%]
+================================== FAILURES ===================================
+________________ test_dev_segment_seeds_under_draw_before_fix _________________
+tests\test_t238_probe_sampler.py:52: in test_dev_segment_seeds_under_draw_before_fix
+    assert len(res) == 100, (
+E   AssertionError: seed=6 只返回 99 个不同位置（须补足到 100）
+E   assert 99 == 100
+E    +  where 99 = len([350, 1888, 1893, 2036, 2353, 2579, ...])
+_________________ test_small_intervals_under_draw_before_fix __________________
+tests\test_t238_probe_sampler.py:64: in test_small_intervals_under_draw_before_fix
+    assert len(draw_probe_positions(0, 109, 100, seed=seed)) == 100
+E   assert 69 == 100
+E    +  where 69 = len([0, 1, 2, 3, 4, 5, ...])
+E    +    where [0, 1, 2, 3, 4, 5, ...] = draw_probe_positions(0, 109, 100, seed=0)
+___________ test_interval_smaller_than_probes_returns_all_integers ____________
+tests\test_t238_probe_sampler.py:77: in test_interval_smaller_than_probes_returns_all_integers
+    assert draw_probe_positions(5, 14, 10, seed=seed) == list(range(5, 15))
+E   assert [5, 6, 7, 8, 10, 11, ...] == [5, 6, 7, 8, 9, 10, ...]
+E
+E     At index 4 diff: 10 != 9
+E     Right contains 3 more items, first extra item: 12
+E     Use -v to get more diff
+________________ test_exact_count_sorted_in_range_generic_grid ________________
+tests\test_t238_probe_sampler.py:100: in test_exact_count_sorted_in_range_generic_grid
+    assert len(res) == want, (lo, hi, probes, seed, len(res), want)
+E   AssertionError: (9, 599, 100, 0, 94, 100)
+E   assert 94 == 100
+E    +  where 94 = len([10, 12, 13, 18, 22, 25, ...])
+__________ test_run_g0_records_requested_available_and_actual_probes __________
+tests\test_t238_probe_sampler.py:151: in test_run_g0_records_requested_available_and_actual_probes
+    assert out["probes_available"] == 591       # lookback=10 → [9, 599]
+           ^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'probes_available'
+______________ test_run_g0_fail_closed_when_sampler_under_draws _______________
+tests\test_t238_probe_sampler.py:171: in test_run_g0_fail_closed_when_sampler_under_draws
+    with pytest.raises(RuntimeError, match="探针"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE RuntimeError
+=========================== short test summary info ===========================
+FAILED tests/test_t238_probe_sampler.py::test_dev_segment_seeds_under_draw_before_fix
+FAILED tests/test_t238_probe_sampler.py::test_small_intervals_under_draw_before_fix
+FAILED tests/test_t238_probe_sampler.py::test_interval_smaller_than_probes_returns_all_integers
+FAILED tests/test_t238_probe_sampler.py::test_exact_count_sorted_in_range_generic_grid
+FAILED tests/test_t238_probe_sampler.py::test_run_g0_records_requested_available_and_actual_probes
+FAILED tests/test_t238_probe_sampler.py::test_run_g0_fail_closed_when_sampler_under_draws
+6 failed, 3 passed in 3.80s
+exit=1
