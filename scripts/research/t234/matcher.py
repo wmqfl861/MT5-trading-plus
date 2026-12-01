@@ -47,6 +47,34 @@ class MatchResult:
     attribution_sensitivity: dict = field(default_factory=dict)
 
 
+def assert_occupancy_a1(pairs: list[dict]) -> None:
+    """A-1 占用断言（§5.4；审核①绑定二轮 D）：一个 UTC 日期在同一次匹配
+    中至多占一个角色——触发/对照互不复用；违规即 ValueError。"""
+    triggers: set = set()
+    controls: set = set()
+    for p in pairs:
+        t, c = int(p["t_idx"]), int(p["c_idx"])
+        if t in triggers or t in controls:
+            raise ValueError(f"角色占用：日期 {t} 重复使用")
+        if c in controls or c in triggers:
+            raise ValueError(f"角色占用：日期 {c} 重复使用")
+        triggers.add(t)
+        controls.add(c)
+
+
+def assert_occupancy_a2(pairs: list[dict]) -> None:
+    """A-2 占用断言（§5.4；审核①绑定二轮 D）：同一 (日期, 小时) 至多一个
+    角色；**同一日期可在不同小时占不同角色**（合法，保留规则）；违规即
+    ValueError。"""
+    seen: dict = {}
+    for p in pairs:
+        for slot in ((int(p["t_idx"]), int(p["hour"])),
+                     (int(p["c_idx"]), int(p["hour"]))):
+            if slot in seen:
+                raise ValueError(f"（日期,小时）槽复用：{slot}")
+            seen[slot] = True
+
+
 def pair_table_sha(pairs: list[dict]) -> str:
     """配对表 SHA-256：按 (t_idx, hour, c_idx) 排序后规范 JSON 的哈希——
     与行序无关（乱序重放逐位相同）。"""
@@ -135,6 +163,7 @@ def match_a1(view: dict, cal: t234cal.Calendar, hour: int = 13,
                        "intersection": n_inter, "union": union}
     res.unoccupied_controls = cal.n_days - len(used_as_control)
     res.attribution_sensitivity = sens
+    assert_occupancy_a1(res.pairs)  # §5.4 角色占用终检（整张表）
     return res
 
 
@@ -236,6 +265,7 @@ def match_a2(view: dict, cal: t234cal.Calendar) -> MatchResult:
                        "intersection": n_inter, "union": union}
     res.unoccupied_controls = cal.n_days * len(hours) - len(used_as_control)
     res.attribution_sensitivity = sens
+    assert_occupancy_a2(res.pairs)  # §5.4 槽占用终检（整张表）
     return res
 
 

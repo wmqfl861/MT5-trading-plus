@@ -44,6 +44,7 @@ PERM_VECTORS = 10_000
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 HOLM_SOURCE_PATH = REPO_ROOT / "src" / "mt5quant" / "validation" / "prob_mode.py"
+HOLM_SOURCE_REPO_POSIX = "src/mt5quant/validation/prob_mode.py"  # 仓库相对（哈希/清单用）
 
 _HOLM_MOD = None
 
@@ -82,7 +83,13 @@ def permutation_vectors(n: int, m: int, rng: np.random.Generator) -> np.ndarray:
 def sign_flip_test(month_sums: dict, m_min: int = 5,
                    perm_vectors: np.ndarray | None = None) -> dict:
     """月级符号翻转检验（§3.2）。返回 m_pairs/m_nz/t_obs/k/p/branch/
-    not_testable/min_p；not_testable 只记账，p 值照常产出。"""
+    not_testable/min_p；not_testable 只记账，p 值照常产出。
+    月和含非有限值（NaN/inf）即抛 ValueError（审核①绑定二轮 B：统计比较
+    前检查有限性——原实现 NaN 月和会得 T_obs=NaN、k=0、p=0 的假拒绝）。"""
+    import math as _math
+    bad = [m for m, v in month_sums.items() if not _math.isfinite(float(v))]
+    if bad:
+        raise ValueError(f"非有限月和（{bad[:5]}）——§5.4 封存类停止")
     m_pairs = len(month_sums)
     nz = {m: s for m, s in month_sums.items() if s != 0}
     m_nz = len(nz)
@@ -156,8 +163,9 @@ def git_blob_sha256(path_rel: str) -> str:
 
 def holm_source_sha256() -> str:
     """holm 宿主（prob_mode.py）的 Git 原始字节哈希。运行时装载的是同一
-    blob 的工作树检出（换行口径由 git 规范）；哈希对象明示为 HEAD blob。"""
-    return git_blob_sha256(HOLM_SOURCE_PATH.relative_to(REPO_ROOT).as_posix())
+    blob 的工作树检出（换行口径由 git 规范）；哈希对象明示为 HEAD blob。
+    路径用**仓库相对 POSIX 常量**（不随 REPO_ROOT 指向哪个检出而变）。"""
+    return git_blob_sha256(HOLM_SOURCE_REPO_POSIX)
 
 
 def _run_holm(pvalues: dict) -> dict:

@@ -360,7 +360,7 @@ def patch_repo_root(clean_checkout, monkeypatch):
     return clean_checkout
 
 
-def test_manifest_and_family_run_from_non_repo_cwd(clean_checkout):
+def test_manifest_and_family_run_from_non_repo_cwd(clean_checkout, patch_repo_root):
     """F6(b)（评审）+ CI 修正：git 命令钉仓库（cwd=REPO_ROOT，模块路径推
     导）——从仓库之外的 cwd 构建 manifest、运行 H>1 情景不再崩，哈希与仓
     库内一致；research_dir 取**干净检出**的 scripts/research（宿主工作树
