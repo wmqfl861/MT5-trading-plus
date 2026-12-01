@@ -229,27 +229,33 @@ def c1_wins(hot: np.ndarray, rng_outcome: np.random.Generator) -> np.ndarray:
     return (rng_outcome.random(len(hot)) < p).astype(np.int8)
 
 
-def c2_force_decoys(flags: np.ndarray, band: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """C2 故意放入错档日（claim-once，保证不因后续翻档失效）：触发日按升序
-    在距离 2 处认领一个候选日（先 t+2 再 t−2；须在日历内、非触发、未被认领），
-    若与触发日同档则翻到异档，认领后的日不再改动。返回 (错档后的档位数组,
-    认领掩码, 每触发日认领的候选日（未认领为 −1）)。赢率按错档后的同一档位
-    生成——匹配器看到的档 = 真档，规格正确的匹配器下 E[X]=0 不变；"错档
-    距 2 更近须让位给合法日"的确定性断言由匹配器测试手造覆盖。"""
+def c2_force_decoys(flags: np.ndarray, band: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
+    """C2 故意放入错档日（审核①裁决二批准的 claim-once 构造）：触发日按
+    升序冻结，依次尝试 t+2、t−2，只认领日历内、非触发、尚未认领的日子；
+    同档才翻档，认领后锁定；两侧都不可用如实记未认领。返回 (错档后的档位
+    数组, 认领掩码, 每触发日认领的候选日（未认领为 −1）, 合法候选总数——
+    各触发日在认领时点检查到的合格位（日历内、非触发、未认领）计数)。
+    赢率按错档后的同一档位生成——匹配器看到的档 = 真档，规格正确的匹配器
+    下 E[X]=0 不变；逐条件报认领数／触发数及合法候选数（runner 记账）。"""
     band2 = band.copy()
     n = len(band2)
     claimed = np.zeros(n, dtype=bool)
     claim_of = np.full(n, -1, dtype=np.int64)
+    eligible = 0
     for t in np.flatnonzero(flags == 1):
         t = int(t)
+        elig_here = 0
         for c in (t + 2, t - 2):
             if 0 <= c < n and flags[c] == 0 and not claimed[c]:
-                claimed[c] = True
-                if band2[c] == band2[t]:
-                    band2[c] = 1 - band2[t]
-                claim_of[t] = c
-                break
-    return band2, claimed, claim_of
+                elig_here += 1  # 该触发日在认领时点检查到的合格位（两侧都数）
+                if claim_of[t] == -1:
+                    # 首个合格位：认领（同档才翻档，认领后锁定）
+                    claimed[c] = True
+                    if band2[c] == band2[t]:
+                        band2[c] = 1 - band2[t]
+                    claim_of[t] = c
+        eligible += elig_here
+    return band2, claimed, claim_of, eligible
 
 
 def c2_decoy_coverage(flags: np.ndarray, band: np.ndarray,
@@ -359,9 +365,10 @@ def build_state(spec: "ScenarioSpec", cal: t234cal.Calendar, rep: int,
         state["flags"] = situation_chain(n, spec.r, spec.l_s, streams["situation"])
         band = atr_chain(n, streams["atr"])
         if spec.structure == "c2":
-            band, claimed, claim_of = c2_force_decoys(state["flags"], band)
+            band, claimed, claim_of, eligible = c2_force_decoys(state["flags"], band)
             state["c2_claimed"] = claimed  # 记账用（估计端不可见）
             state["c2_claim_of"] = claim_of
+            state["c2_eligible"] = eligible  # 合法候选总数（裁决二报告项）
         state["band"] = band
     if spec.outcome_mode == "injected":
         state["truth_zeta"] = truth_latents(n, spec.structure, streams["truth"])

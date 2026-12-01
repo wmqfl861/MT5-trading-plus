@@ -178,6 +178,11 @@ def _run_a1_scenario(spec, cal, rep) -> dict:
                              perm_rng=streams["permutation"])
         rec["delta_p"] = hyp_dp  # 逐条记录实际植入效应（审核①裁决第 1 项）
         rec["n_triggers"] = int(np.sum(state["flags"] == 1))
+        if spec.structure == "c2":
+            # 裁决二：逐条件报认领数／触发数及合法候选数
+            rec["c2_claimed"] = int(np.sum(state["c2_claimed"]))
+            rec["c2_triggers"] = rec["n_triggers"]
+            rec["c2_eligible_candidates"] = int(state["c2_eligible"])
         if spec.planned_n is not None:
             rec["planned_n"] = spec.planned_n
         records.append(rec)

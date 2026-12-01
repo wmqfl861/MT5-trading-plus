@@ -102,6 +102,19 @@ def test_run_a2_diagnostic_smoke():
     assert out["family"] is None
 
 
+def test_c2_claim_report_per_condition():
+    """裁决二：C2 逐条件报认领数／触发数及合法候选数（claim-once 记账）。"""
+    out = runner.run_scenario_rep("C2-200", 0)
+    rec = out["records"][0]
+    assert rec["c2_triggers"] == rec["n_triggers"]
+    assert 0 < rec["c2_claimed"] <= rec["c2_triggers"]
+    assert rec["c2_eligible_candidates"] >= rec["c2_claimed"]
+    # S-6 档（130 日、r=.50）同样有记账
+    out6 = runner.run_scenario_rep("C2-S6", 0)
+    rec6 = out6["records"][0]
+    assert rec6["c2_claimed"] >= 1 and rec6["c2_eligible_candidates"] >= rec6["c2_claimed"]
+
+
 # ---------------------------------------------------------- 分片与续算
 
 
