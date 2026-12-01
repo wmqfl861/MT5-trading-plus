@@ -731,14 +731,14 @@ def run_evidence(run_id: str, signature: str) -> dict:
     # 原检查点（登记全部片，含停止片）——中断前的落盘状态
     man = runner.build_manifest(d, commit=commit, run_id=rid,
                                 signature_sha256=signature)
+    runner.write_manifest(d, man)
     mp_bytes_before = (d / "manifest.json").read_bytes()
     before = sorted(p.name for p in d.glob("shard-*.json"))
     s6_keys_before = runner.stage_inventory(d, "S-6", 1)["completed_keys"]
-    stop_reason = json.loads(
-        (d / "manifest.json").read_text(encoding="utf-8")
-    )["shards"][sorted(
-        n for n in man["shards"] if n.startswith("shard-P1-stage1")
-    )]["resources"].get("3", {}).get("reason")
+    p1_name = sorted(n for n in man["shards"]
+                     if n.startswith("shard-P1-stage1"))[0]
+    stop_res = man["shards"][p1_name]["resources"].get("3", {})
+    stop_reason = stop_res.get("reason")
     assert stop_reason == "deterministic_error"  # 指定停止原因
     blocked = None
     try:
