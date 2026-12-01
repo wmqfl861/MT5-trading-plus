@@ -60,6 +60,19 @@ def test_run_neg_holm_family_four_hypotheses():
     assert len(fam["rejected_ids"]) <= 4
 
 
+def test_positive_family_truth_planted_only_h1():
+    """修1（审核①裁决第 1 项）：四假设正族真值 = (Δp, 0, 0, 0)——恰 h1
+    植入、逐条记录实际效应；植入检出只以 h1 的调整后拒绝计。"""
+    out = runner.run_scenario_rep("P5", 0)  # H=4、D0、Δp=.05、必须行
+    assert [r["delta_p"] for r in out["records"]] == [0.05, 0.0, 0.0, 0.0]
+    fam = out["family"]
+    assert isinstance(fam["planted_detected"], bool)
+    assert fam["planted_detected"] == ("h1" in fam["rejected_ids"])
+    # 负族（全零效应）没有"植入检出"概念
+    neg = runner.run_scenario_rep("H-200-d0", 0)["family"]
+    assert neg["planted_detected"] is None
+
+
 def test_run_a2_diagnostic_smoke():
     out = runner.run_scenario_rep("A2-1000", 0)
     rec = out["records"][0]

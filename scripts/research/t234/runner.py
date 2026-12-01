@@ -134,6 +134,9 @@ def _run_a1_scenario(spec, cal, rep) -> dict:
     records = []
     per_hyp_rows = []
     for hyp in range(1, spec.h + 1):
+        # 正族真值（审核①裁决第 1 项；v4 §3.4 冻结）：恰 h1 植入 Δp，
+        # 其余条目效应为 0——逐假设生成并逐条记录 (Δp, 0, 0, 0)
+        hyp_dp = spec.delta_p if hyp == 1 else 0.0
         streams = {
             "situation": gen.rng(spec.scenario, hyp, rep, "situation"),
             "atr": gen.rng(spec.scenario, hyp,
@@ -155,7 +158,7 @@ def _run_a1_scenario(spec, cal, rep) -> dict:
         if spec.outcome_mode == "injected":
             trig_idx = np.array([p["t_idx"] for p in retained], dtype=np.int64)
             xs = ([int(v) for v in gen.pair_diffs(state["truth_zeta"], trig_idx,
-                                                  spec.pi_d, spec.delta_p)]
+                                                  spec.pi_d, hyp_dp)]
                   if len(trig_idx) else [])
         elif spec.structure == "c1":
             wins = gen.c1_wins(state["hot"], streams["outcome"])
@@ -167,6 +170,7 @@ def _run_a1_scenario(spec, cal, rep) -> dict:
             raise ValueError(f"结局模式不支持：{spec.outcome_mode}")
         rec = _inject_record(spec, cal, hyp, rep, res, xs,
                              perm_rng=streams["permutation"])
+        rec["delta_p"] = hyp_dp  # 逐条记录实际植入效应（审核①裁决第 1 项）
         rec["n_triggers"] = int(np.sum(state["flags"] == 1))
         if spec.planned_n is not None:
             rec["planned_n"] = spec.planned_n
@@ -178,14 +182,17 @@ def _run_a1_scenario(spec, cal, rep) -> dict:
                [dict(p, hyp=hyp + 1) for hyp, rows in enumerate(per_hyp_rows)
                 for p in rows])}
     if spec.h > 1:
-        # neg/pos-Holm：保留原 H；真正缺统计量（无留存对）才 1 占位（§3.4）
+        # neg/pos-Holm：保留原 H；真正缺统计量（无留存对）才 1 占位（§3.4）。
+        # 植入检出（审核①裁决第 1 项）只以 h1 的调整后拒绝计。
         pv = {f"h{r['hypothesis_id']}": (r["p"] if r["pairs_retained"] else None)
               for r in records}
         filled, sha = t234stats.holm_with_placeholder(pv)
+        rejected_ids = [k for k, v in filled.items() if v <= ALPHA]
         out["family"] = {"adjusted": filled, "source_sha256": sha,
-                         "rejected_ids": [k for k, v in filled.items()
-                                          if v <= ALPHA],
-                         "can_start": any(v <= ALPHA for v in filled.values())}
+                         "rejected_ids": rejected_ids,
+                         "can_start": any(v <= ALPHA for v in filled.values()),
+                         "planted_detected": ("h1" in rejected_ids
+                                              if spec.role != "neg" else None)}
     return out
 
 
