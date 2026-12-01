@@ -171,6 +171,10 @@ def build_view(source_root, out_dir, symbol: str = "XAUUSD", timeframe: str = "H
     parquet = bars_path(out_dir, symbol, timeframe)
     bars.to_parquet(parquet, index=False)
     content_sha = sha256_hex(open(parquet, "rb").read())
+    ident = _source_identity(meta)
+    leaked = set(ident) & set(SOURCE_FORBIDDEN_KEYS)      # 防线自证：凭据键绝不进视图元数据
+    if leaked:
+        raise ValueError(f"来源身份混入凭据键 {sorted(leaked)}——拒绝写出")
     view_meta = {
         "symbol": symbol, "timeframe": timeframe.upper(), "rows": int(len(bars)),
         "first_time": times.iloc[0].isoformat(),
@@ -180,7 +184,7 @@ def build_view(source_root, out_dir, symbol: str = "XAUUSD", timeframe: str = "H
         "physical_window": {"start": VIEW_START.isoformat(), "end": VIEW_END.isoformat()},
         "physical_first_bar": times.iloc[0].isoformat(),
         "expected_cutoff": EXPECTED_CUTOFF.isoformat(),
-        "source_identity": _source_identity(meta),
+        "source_identity": ident,
         "source_meta_sha256": sha256_hex(open(meta_path(source_root, symbol, timeframe), "rb").read()),
         "known_gaps": [],                                  # 由 diff 子命令按 read_known_gaps 格式回填
         "generator": _GENERATOR,

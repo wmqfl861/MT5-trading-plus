@@ -151,6 +151,11 @@ def verify_freeze(freeze_path, view_dir=None) -> dict:
         raise FreezeError(f"源 meta 字节 sha256 不符（冻结 "
                           f"{str(fz.get('source_identity', {}).get('meta_sha256'))[:16]}… ≠ view meta "
                           f"{str(meta.get('source_meta_sha256'))[:16]}…）——视图元数据在冻结后被改动，拒绝")
+    for key in ("physical_window", "physical_first_bar", "effective_h1_start", "transition_start"):
+        if fz.get("view", {}).get(key) != meta.get(key):        # A-0 声明回核
+            raise FreezeError(f"A-0 声明 {key} 与视图 meta 不符（冻结 "
+                              f"{str(fz.get('view', {}).get(key))[:40]} ≠ meta "
+                              f"{str(meta.get(key))[:40]}）——视图元数据在冻结后被改动，拒绝")
     from mt5data.quality import read_known_gaps
     try:
         meta_gap_pairs = read_known_gaps(view_dir, symbol, tf)

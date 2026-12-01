@@ -309,7 +309,7 @@ def test_freeze_verifies_and_rejects_three_mismatches(tmp_path):
                                    lambda p: {**p, "summary": {**p["summary"],
                                                                "n_folds_effective": 99}}),
                   lambda: None),
-        "视图": (lambda: _append_byte(parquet), lambda: _truncate_last_byte(parquet)),
+        "视图内容": (lambda: _append_byte(parquet), lambda: _truncate_last_byte(parquet)),
     }
     for what, (tamper, restore) in cases.items():
         ledger = ShadowTrialLedger(str(ledger_path), round_id=ROUND, max_trials=8)
@@ -320,7 +320,7 @@ def test_freeze_verifies_and_rejects_three_mismatches(tmp_path):
                                   sessions_path=str(runner.SESSIONS_PATH),
                                   log=lambda *_: None, git=GIT, frozen_view=str(view / "freeze.json"),
                                   **REH)
-            assert what in str(ei.value)                              # 三种不符各有各的说明
+            assert what in str(ei.value) and "冻结核对失败" in str(ei.value)   # 钉住错误类别（非下游误报）
             assert ledger.used() == 0                                 # 任何占位之前拒绝
         finally:
             restore()
@@ -339,7 +339,7 @@ def _rewrite(path, fn):
 def _rebuild_frozen_view_files(view: Path) -> None:
     """还原被篡改的工件（重跑整条链最省事：数据没变，所有指纹都恢复原值）。
     测试里的日历未签认 → 冻结一律 --allow-unsigned-draft。"""
-    from mt5quant.research.iterate.devview import artifact_path
+    from mt5quant.research.iterate.devview import artifact_path, read_json
     from mt5quant.research.iterate.devview_freeze import make_freeze
     times = pd.read_parquet(artifact_path(view, "bars", "XAUUSD", "H1", "data.parquet"))["time"]
     actual = pd.DatetimeIndex(pd.to_datetime(times))
@@ -354,6 +354,13 @@ def _rebuild_frozen_view_files(view: Path) -> None:
         from mt5data.quality import write_known_gaps
         write_known_gaps(view, "XAUUSD", "H1", out["known_gaps"])
     write_json(artifact_path(view, "folds", "coverage.json"), fold_coverage(actual, out["gaps"]))
+    from mt5quant.research.iterate.devview_calendar import effective_h1_span
+    span = effective_h1_span(cal)                                 # 与 cmd_grid 同：A-0 声明回填
+    for path_ in (artifact_path(view, "view.json"),
+                  artifact_path(view, "bars", "XAUUSD", "H1", "meta.json")):
+        doc = read_json(path_)
+        doc.update(span)
+        write_json(path_, doc)
     write_json(artifact_path(view, "freeze.json"),
                make_freeze(view, repo_root=REPO_ROOT,
                            tool_relpaths=("src/mt5quant/research/iterate/devview.py",),
@@ -469,6 +476,18 @@ def test_verify_checks_data_root_meta_gap_endpoints(tmp_path):
     with pytest.raises(FreezeError, match="缺口端点"):
         verify_freeze(view / "freeze.json", view_dir=str(view))
     _rewrite(meta_path, lambda p: {**p, "known_gaps": original})
+    verify_freeze(view / "freeze.json", view_dir=str(view))
+
+
+def test_verify_back_checks_a0_declarations(tmp_path):
+    """评审必改 2：freeze.view 的 A-0 字段与实际视图 meta 回核——篡改即拒。"""
+    view = _build_frozen_view(tmp_path)
+    meta_path = view / "bars" / "XAUUSD" / "H1" / "meta.json"
+    original = json.load(open(meta_path, encoding="utf-8"))["effective_h1_start"]
+    _rewrite(meta_path, lambda p: {**p, "effective_h1_start": "2018-03-01"})
+    with pytest.raises(FreezeError, match="A-0 声明 effective_h1_start"):
+        verify_freeze(view / "freeze.json", view_dir=str(view))
+    _rewrite(meta_path, lambda p: {**p, "effective_h1_start": original})
     verify_freeze(view / "freeze.json", view_dir=str(view))
 
 
@@ -611,6 +630,16 @@ def test_reclass_refusals():
                                     window_start=VIEW_START, window_end=VIEW_END)
     with pytest.raises(ValueError, match="无实存 bar"):
         apply_reclassifications(cal, ok, signings, list(scenario_times()))
+    # 第 5 类（评审变异 c）：关闭窗内留一根实存 bar → 拒绝
+    drop = set(pd.date_range("2019-05-15 00:00", "2019-05-15 22:00", freq="h")) -         {pd.Timestamp("2019-05-15 10:00")}
+    kept = pd.DatetimeIndex([t for t in scenario_times() if t not in drop])
+    cal2 = derive_calendar(kept)
+    survivor = validate_reclassifications(
+        [{"date": "2019-05-15", "from": "gap", "to": "announced_closure",
+          "closure_utc": ["2019-05-14T19:00", "2019-05-15T23:01"], "announcement_ref": 0}],
+        signings, window_start=VIEW_START, window_end=VIEW_END)
+    with pytest.raises(ValueError, match="有实存 bar"):
+        apply_reclassifications(cal2, survivor, signings, list(kept))
 
 
 def test_reclass_empty_is_a_noop():

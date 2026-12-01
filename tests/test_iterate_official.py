@@ -251,10 +251,25 @@ def test_runner_refuses_ledger_whose_budget_is_not_the_preregistered_one(tmp_pat
     from mt5quant.research.iterate import round1 as proto
     cards = {s: (f"C-{s}", 1) for s in proto.EVALUABLE_SLOTS}
     with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        # --frozen-view 只要求非空（T241-b A-5）；其内容核对在预算检查之后才发生
         with pytest.raises(runner.ProtocolError, match="预算"):
             runner.run_round1(data_root=str(tmp_path), ledger=ad, sessions_path="x",
-                              git={}, log=lambda *_: None, card_map=cards)
+                              git={}, log=lambda *_: None, card_map=cards,
+                              frozen_view=str(tmp_path / "freeze.json"))
         assert ad.used() == 0                                               # 拒绝发生在任何占位之前
+
+
+def test_real_mode_requires_frozen_view(tmp_path):
+    """T241-b A-5：真实入口强制带 --frozen-view，缺省在读行情、占位之前拒绝。"""
+    path = tmp_path / "ledger.sqlite"
+    open_round(path, budget=20)
+    from mt5quant.research.iterate import round1 as proto
+    cards = {s: (f"C-{s}", 1) for s in proto.EVALUABLE_SLOTS}
+    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        with pytest.raises(runner.ProtocolError, match="必须带 --frozen-view"):
+            runner.run_round1(data_root=str(tmp_path), ledger=ad, sessions_path="x",
+                              git={}, log=lambda *_: None, card_map=cards)
+        assert ad.used() == 0                                               # 任何占位之前拒绝
 
 
 def test_card_map_must_cover_every_evaluable_slot(tmp_path):

@@ -176,8 +176,11 @@ def apply_reclassifications(cal: dict, recls, signings, times) -> dict:
             applied.append({"entry": {k: v for k, v in r.items() if not k.startswith("_")},
                             "date": r["date"], "removed_holiday": True,
                             "cancelled_previous_early_close": prev if cancelled else None})
+            cal["provenance"]["pending_review"] = [
+                e + "（签认改列后注记：孤立整日洞中的 2018-02-01 已按 from=holiday→to=gap "
+                "改列为有效缺口，其余仍待签认）" if e.startswith("待签认（A-3）") else e
+                for e in cal["provenance"].get("pending_review", [])]
         else:                                                  # gap → announced_closure
-            from mt5quant.research.iterate.devview_calendar import _rule_hours
             close, reopen = pd.Timestamp(r["closure_utc"][0]), pd.Timestamp(r["closure_utc"][1])
             reopen_floor = reopen.floor("h")
             rule_hours = _rule_hours(cal, date.date())
