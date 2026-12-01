@@ -9,7 +9,8 @@
 - 最近者入选、等距取较早；盲配一次（输入只含 flags/band——真值隔离）。
 - 跨月主口径：先盲配一次；只保留触发日、对照日及两端完整窗 [e, e+K] 都
   落在同一 UTC 月的对；剔除后不补配；三类跨月计数（两端异月／任一窗跨月／
-  交集）满足容斥恒等式并逐表对账；三种归属敏感性并列报告（只报不判）。
+  交集）满足容斥恒等式并逐表对账；三种归属敏感性（**全表**口径）并列报告
+  （只报不判）。
 - C2：跨档对数 > 0 即 INVALID（匹配器缺陷）——由计数器 cross_band_pairs
   报出，enforce_band=False 仅用于测试检查器本身。
 
@@ -110,6 +111,9 @@ def match_a1(view: dict, cal: t234cal.Calendar, hour: int = 13,
                 "month_c": cal.month_key(c), "both_diff_month": bool(both_diff),
                 "window_cross_t": bool(w_t), "window_cross_c": bool(w_c)}
         res.pairs.append(pair)
+        # 归属敏感性按全表记账（§2.3 预登记"全表三种归属"；留存对的三个
+        # 归属恒等，计数照记）
+        _attribute(res, sens, cal, pair)
         if both_diff:
             n_both += 1
         if w_t or w_c:
@@ -120,7 +124,6 @@ def match_a1(view: dict, cal: t234cal.Calendar, hour: int = 13,
             res.removed.append(pair)
             res.exclusions.append({"t_idx": t, "reason": "cross_month_removed",
                                    "c_idx": c})
-            _attribute(res, sens, cal, pair)
         else:
             res.retained.append(pair)
 
@@ -137,8 +140,10 @@ def match_a1(view: dict, cal: t234cal.Calendar, hour: int = 13,
 
 def _attribute(res: MatchResult, sens: dict, cal: t234cal.Calendar,
                pair: dict) -> None:
-    """三种归属敏感性（只报不判）：归触发月／归对照月／归两个窗中较晚结束
-    的月份。窗末用 min(idx+1, n−1) 兜底（末端不完整的对按窗首日所在月计）。"""
+    """三种归属敏感性（只报不判，**全表口径**，§2.3 预登记）：对全部配对
+    （留存与被剔除）各记 归触发月／归对照月／归两个窗中较晚结束的月份——
+    留存对两端同月且窗不跨月，三个归属恒等、计数照记。窗末用
+    min(idx+1, n−1) 兜底（末端不完整的对按窗首日所在月计）。"""
     t, c = pair["t_idx"], pair["c_idx"]
     sens["trigger_month"][pair["month_t"]] = \
         sens["trigger_month"].get(pair["month_t"], 0) + 1
@@ -207,6 +212,9 @@ def match_a2(view: dict, cal: t234cal.Calendar) -> MatchResult:
                 "both_diff_month": bool(both_diff), "window_cross_t": bool(w_t),
                 "window_cross_c": bool(w_c)}
         res.pairs.append(pair)
+        # 归属敏感性按全表记账（§2.3 预登记"全表三种归属"；留存对的三个
+        # 归属恒等，计数照记）
+        _attribute(res, sens, cal, pair)
         if both_diff:
             n_both += 1
         if w_t or w_c:
@@ -217,7 +225,6 @@ def match_a2(view: dict, cal: t234cal.Calendar) -> MatchResult:
             res.removed.append(pair)
             res.exclusions.append({"t_idx": t, "hour": h,
                                    "reason": "cross_month_removed", "c_idx": c})
-            _attribute(res, sens, cal, pair)
         else:
             res.retained.append(pair)
 

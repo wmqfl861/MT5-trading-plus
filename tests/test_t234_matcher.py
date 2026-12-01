@@ -216,17 +216,27 @@ def test_window_cross_only_intersection_zero():
 
 
 def test_three_attribution_sensitivities_reported():
+    """全表口径（评审 F4）：留存对与被剔除对都进三种归属记账。"""
     cal = _jan_feb_cal()
     last_jan = max(d for d in cal.dates if d.month == 1)
     j = cal.index_of_date(last_jan)
     view = _view(cal.n_days, {j - 2: 1, j: 1})
     res = t234match.match_a1(view, cal)
+    assert len(res.pairs) == 2  # 一对留存（全在 1 月）+ 一对被剔除（跨月）
     sens = res.attribution_sensitivity
     assert set(sens.keys()) == {"trigger_month", "control_month", "later_window_month"}
-    assert sens["trigger_month"] == {(last_jan.year, 1): 1}  # 归触发月
-    assert sens["control_month"] == {(last_jan.year, 2): 1}  # 归对照月
-    assert list(sens["later_window_month"].values()) == [1]  # 归较晚窗结束的月（2 月）
-    assert (last_jan.year, 2) in sens["later_window_month"]
+    # 归触发月：留存对 (j−2→1 月) + 被剔除对 (j→1 月) = 全表 2 个
+    assert sens["trigger_month"] == {(last_jan.year, 1): 2}
+    # 归对照月：留存对 1 月 + 被剔除对 2 月
+    assert sens["control_month"] == {(last_jan.year, 1): 1, (last_jan.year, 2): 1}
+    # 归较晚窗结束的月：留存对两窗都在 1 月；被剔除对窗末在 2 月
+    assert sens["later_window_month"] == {(last_jan.year, 1): 1, (last_jan.year, 2): 1}
+    # 留存对的三个归属恒等（两端同月、窗不跨月）——全表计数的内部一致性
+    retained_trig = sum(v for k, v in sens["trigger_month"].items() if k == (last_jan.year, 1))
+    assert retained_trig == 2
+    assert sum(sens["trigger_month"].values()) == len(res.pairs)
+    assert sum(sens["control_month"].values()) == len(res.pairs)
+    assert sum(sens["later_window_month"].values()) == len(res.pairs)
 
 
 # ---------------------------------------------------------- 真值隔离（盲配一次）
