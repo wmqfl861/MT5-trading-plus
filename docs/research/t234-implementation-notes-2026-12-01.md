@@ -13,7 +13,7 @@
 | `scripts/research/t234/calendar.py` | `8fe871a205451a7fd39f8f0a2c6bf35e4b3e5258369800eccb909f2e867f8a26` | §2.4 日历与时槽、§4.4 固定几何、§4.6 稀疏档 |
 | `scripts/research/t234/generator.py` | `d7b95d209fdd74358e845ca6f7c259c9315efbc6d6e0c4bf2610c757e802873d` | §2.4 种子/链、§2.1 两模式、§2.5 情景表、§3.3 A-2 |
 | `scripts/research/t234/matcher.py` | `114f3066a739ac663b5e0864f0a5f19099f58d145136f2c3310c8e00b0795363` | §2.3 R0 与跨月主口径、§4.3 错档断言 |
-| `scripts/research/t234/stats.py` | `315919743b9a6e80954721a8bc0e5735bea1aa7eb414be41c58e5b25de35eac3`（未变） | §3.2 翻号、§3.4 Holm、§2.2 DE |
+| `scripts/research/t234/stats.py` | `fd971506f5293f87d963c512dfaf98b7f0b73bd9e4059a3eae085dbb8af40a18` | §3.2 翻号、§3.4 Holm、§2.2 DE |
 | `scripts/research/t234/gates.py` | `61c6c40dfabdcfdefdfac3145aeb991441dc63c501b7d69dac4a92d038a227f9` | §4.1 两段门、§4.2 检出门、§4.7 记账 |
 | `scripts/research/t234/runner.py` | `c13600a908f46c75297ba4dded0c57ca3db0ef160b407edc380cfea31693c7e2` | §5.2–5.4 分片/续算/合并/manifest/计时 |
 
