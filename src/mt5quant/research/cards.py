@@ -109,6 +109,55 @@ def family_of(card_id: str) -> str:
     return _VERSION_SUFFIX.sub("", card_id)
 
 
+# continues_family 合法形态（T85）：卡谱系 id（H012 这类，family_of 的
+# 输出域）——字母前缀 + 数字，不带 -v 版本后缀（那是卡 id 不是谱系）。
+_FAMILY_ID_RE = re.compile(r"^[A-Z]+\d{2,}$")
+
+
+def normalize_continues_families(value, *, context: str = "continues_family") -> tuple:
+    """continues_family 声明归一化（T242/裁决点 5：候选装载器、正式台账、
+    B2 编排器和 bt **共读同一份声明**——四处的解析只有这一个实现）。
+
+    接受：None/""（全新机制 → 空元组）；旧的单串 "H012"；字符串列表
+    （["H002","H005"]——组合候选的双谱系声明）。每个元素必须形如 H012
+    （不带 -v 版本后缀）；重复元素拒绝（声明集没有顺序语义，重复只说明
+    写错）；非字符串元素拒绝。返回去序保原元组。声明非法 → ValueError
+    （消息含 context，调用方可包成自己的错误类型）。
+    """
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        v = value.strip()
+        if not v:
+            return ()
+        if not _FAMILY_ID_RE.match(v):
+            raise ValueError(
+                f"{context} {v!r} 必须是谱系 id（形如 H012——不带 -v "
+                "版本后缀，那是卡 id 不是谱系）")
+        return (v,)
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(
+            f"{context} 必须是谱系 id 字符串或字符串列表"
+            f"（如 \"H012\" 或 [\"H002\",\"H005\"]），收到 {value!r}")
+    out: list = []
+    for v in value:
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError(
+                f"{context} 的每个元素必须是非空谱系 id 字符串（形如 H012），"
+                f"收到 {v!r}")
+        v = v.strip()
+        if not _FAMILY_ID_RE.match(v):
+            raise ValueError(
+                f"{context} 元素 {v!r} 必须是谱系 id（形如 H012——不带 -v "
+                "版本后缀，那是卡 id 不是谱系）")
+        if v in out:
+            raise ValueError(
+                f"{context} 有重复谱系 {v!r}——声明是集合语义，重复即写错"
+                "（fail-closed）")
+        out.append(v)
+    return tuple(out)
+
+
 @dataclass(frozen=True)
 class Card:
     """一张已通过模式校验的假设卡（字段见附录 A v2）。"""

@@ -150,7 +150,6 @@ import hashlib
 import json
 import math
 import os
-import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1291,7 +1290,7 @@ def _select_params_auto(ledger, card, *, symbol: str, data_sha256: str,
 
 
 def _dedup_trial_sharpes(ledger, card_id: str, bars_per_year: float, *,
-                         scope: str = "family") -> tuple[int, list[float]]:
+                         scope: str = "family", families=None) -> tuple[int, list[float]]:
     """T21c/M4：试验夏普按 (strategy, params, symbol, timeframe,
     data_sha256, cost_model_version, strategy_sha) 去重——同一组参数先
     screen 后 gate 只计 1 次；T37：策略代码指纹进键（改代码重跑 = 新
@@ -1311,6 +1310,11 @@ def _dedup_trial_sharpes(ledger, card_id: str, bars_per_year: float, *,
       不计。试验夏普（经验方差）按 T85 冻结只作诊断——v3 主检验接线
       （T86）前，现行 G4 栈仍按此取数运行。
 
+    families（T242/裁决点 5）：rounds_lineage 的轮次外部分按候选**声明**
+    的谱系取（与 _v3_n_composition 共读同一声明；多族并集，跨族重复只
+    计一次——键本身去重）。None = 未给声明（旧卡兼容）→ 按卡自身谱系，
+    语义逐位不变；显式元组（含空）= 按声明取。仅 rounds_lineage 使用。
+
     返回 (去重后 N, 每根 bar 口径的试验夏普列表)；成功但无夏普的运行计入
     N、不进夏普列表（与 ledger.stats 的 n_dedup 同键口径）。
     """
@@ -1320,6 +1324,7 @@ def _dedup_trial_sharpes(ledger, card_id: str, bars_per_year: float, *,
             f"（[g4].dsr_trial_scope，T64/D33 + T85 冻结 L1），"
             f"收到 {scope!r}")
     family = cards.family_of(card_id)
+    declared = None if families is None else tuple(families)
     rows = ledger.conn.execute(
         "SELECT card_id, strategy, params_json, symbol, timeframe,"
         " data_sha256, strategy_sha, cost_model_version, actor, run_class,"
@@ -1337,8 +1342,10 @@ def _dedup_trial_sharpes(ledger, card_id: str, bars_per_year: float, *,
         else:               # rounds_lineage（T85 冻结 L1）：门槛口径
             if rc != "research":
                 continue
-            # 轮次内全项目计；轮次外只计被评估卡延续的谱系（lineage）
-            if not rid and cards.family_of(r["card_id"]) != family:
+            # 轮次内全项目计；轮次外只计被评估卡延续的谱系（T242：按候选
+            # 声明取——多族并集；未声明时按卡自身谱系，旧行为不变）
+            out_fams = declared if declared is not None else (family,)
+            if not rid and cards.family_of(r["card_id"]) not in out_fams:
                 continue
         payload = json.loads(r["metrics_json"])
         if not payload.get("ok"):
@@ -1493,9 +1500,8 @@ def _g3_reference_returns(ledger, card, spec, bars, costs, *,
 
 # ------------------------------------------------ 关卡 v3（T86 bt 接线）
 
-# 谱系 id（与 mt5quant.research.candidates._FAMILY_PATTERN 同式：字母前缀
-# + 数字，不带 -v 版本后缀——那是卡 id 不是谱系）
-_FAMILY_ID_RE = re.compile(r"^[A-Z]+\d{2,}$")
+# 谱系 id 的合法形态校验已并入 cards.normalize_continues_families（T242：
+# 候选装载器、正式台账、B2 编排器和 bt 共读同一份声明——解析只有一份实现）。
 
 
 def _round_eval_mode(card) -> str:
@@ -1642,33 +1648,36 @@ def _canonical_calendar(raw) -> dict:
     return _san(dict(raw))
 
 
-def _declared_continues_family(card, cards_dir) -> tuple[str, str]:
+def _declared_continues_family(card, cards_dir) -> tuple[tuple, str]:
     """候选登记声明的 continues_family（T85/K1；R14 §3 语义提示：候选
     声明的延续谱系与卡自身 family 不同时，**按候选声明取**——lineage
-    N 是候选延续的历史谱系，不是卡自己的谱系）。返回 (family, 来源)；无
-    候选/候选登记缺失/未声明 → ("", 说明)。声明值非法 → ValueError。"""
+    N 是候选延续的历史谱系，不是卡自己的谱系）。返回 (谱系元组, 来源)；
+    无候选/候选登记缺失/未声明 → ((), 说明)。声明值非法 → ValueError。
+    T242：声明接受旧单串或列表（组合候选双谱系，如 ["H002","H005"]），
+    解析与候选装载器/正式台账/B2 编排器共用一份实现
+    （cards.normalize_continues_families）。"""
     if not card.candidate:
-        return "", "卡不带 candidate（轮次制之前）——lineage 按全新机制计"
+        return (), "卡不带 candidate（轮次制之前）——lineage 按全新机制计"
     p = Path(cards_dir).parent / "candidates" / f"{card.candidate}.toml"
     if not p.is_file():
-        return "", f"候选登记缺失（{p}）——lineage 按全新机制计"
+        return (), f"候选登记缺失（{p}）——lineage 按全新机制计"
     import tomllib
     with open(p, "rb") as f:
         data = tomllib.load(f)
-    fam = str(data.get("continues_family", "") or "").strip()
-    if fam and not _FAMILY_ID_RE.match(fam):
-        raise ValueError(
-            f"{p}：continues_family {fam!r} 必须是谱系 id（形如 H012——不带"
-            "-v 版本后缀，那是卡 id 不是谱系；T85/K1）")
-    return fam, f"按候选登记 {p.name} 声明（≠卡自身谱系时以声明为准）"
+    try:
+        fams = cards.normalize_continues_families(data.get("continues_family", ""))
+    except ValueError as e:
+        raise ValueError(f"{p}：{e}（T85/K1；T242：组合候选声明列表）") from e
+    return fams, f"按候选登记 {p.name} 声明（≠卡自身谱系时以声明为准）"
 
 
 def _v3_n_composition(ledger, card, cards_dir) -> dict:
     """关卡 v3 主检验 N 的组成（T85 冻结 L1：rounds_lineage =
     ledger.primary_test_n 的门槛部分）。轮次内 + 候选声明谱系的轮次外
-    历史；其余历史只报告。来源注记随组成一并落关卡 details。"""
-    fam, source = _declared_continues_family(card, cards_dir)
-    comp = dict(ledger.primary_test_n(fam))
+    历史（T242：多谱系按跨族并集，跨族重复只计一次）；其余历史只报告。
+    来源注记随组成一并落关卡 details。"""
+    fams, source = _declared_continues_family(card, cards_dir)
+    comp = dict(ledger.primary_test_n(list(fams)))
     comp["continues_family_source"] = source
     return comp
 
@@ -1869,7 +1878,8 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
         bpy = summary.get("annualization_bars_per_year") \
             or bars_per_year(card.timeframe)
         _, diag_sharpes = _dedup_trial_sharpes(
-            ledger, card.id, float(bpy), scope="rounds_lineage")
+            ledger, card.id, float(bpy), scope="rounds_lineage",
+            families=tuple(comp.get("continues_families") or ()) or None)
         # T85 冻结 L1：台账试验夏普的经验方差只进诊断（对照锚点语义）
         diagnostics["dsr_empirical_variance"] = vgate.v3_primary_dsr(
             oos, n_trials=vgate.v3_n_eff(n_raw, cfg),
@@ -5474,10 +5484,16 @@ def cmd_gate(args) -> int:
                 # T21c/M4 + T64/D33：N 与试验夏普按 [g4].dsr_trial_scope
                 # 取数（D34 冻结后 = rounds_lineage——ledger.primary_test_n
                 # 的门槛部分，T85 冻结 L1；family/project 语义不变。经验
-                # 方差按冻结只作诊断，v3 主检验接线在 T86）
+                # 方差按冻结只作诊断，v3 主检验接线在 T86）。
+                # T242：rounds_lineage 的轮次外部分按候选**声明**的谱系取
+                # （与 _v3_n_composition 共读同一声明——组合候选双谱系按
+                # 并集；未声明/无候选时 None = 卡自身谱系，旧行为逐位不变）
                 scope = cfg.dsr_trial_scope
+                decl_fams, _decl_src = _declared_continues_family(
+                    card, Path(args.cards_dir))
                 n_dedup, trial_sharpes = _dedup_trial_sharpes(
-                    ledger, card.id, float(bpy), scope=scope)
+                    ledger, card.id, float(bpy), scope=scope,
+                    families=tuple(decl_fams) or None)
                 out = vgate.run_g4(
                     returns, n_trials=n_dedup, trial_sharpes=trial_sharpes,
                     actual_max_drawdown=summary.get("max_drawdown", 0.0),
@@ -5656,7 +5672,8 @@ def cmd_gate(args) -> int:
                 f"- 轮次内（project_n_dedup_rounds）："
                 f"{comp['project_n_dedup_rounds']}\n"
                 f"- 延续谱系（lineage_n_dedup，continues_family="
-                f"{fam or '—（全新机制）'}）：{comp['lineage_n_dedup']}"
+                f"{fam or '—（全新机制）'}，多谱系按并集计——跨族重复只计"
+                f"一次，T242）：{comp['lineage_n_dedup']}"
                 f"（{comp.get('continues_family_source', '')}）\n"
                 f"- 其余历史（pre_round_other_n_dedup，只报告不进门槛）："
                 f"{comp['pre_round_other_n_dedup']}\n"

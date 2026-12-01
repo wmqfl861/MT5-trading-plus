@@ -1542,16 +1542,19 @@ def test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint(tmp_
 
 
 def test_real_entry_accepts_the_frozen_spec(tmp_path):
-    """合法默认值（XAUUSD/H1、0.01 手、10000 初资）通行（走到预算/卡表检查）。"""
+    """合法默认值（XAUUSD/H1、0.01 手、10000 初资、双谱系 H002+H005）通行
+    （走到预算/卡表检查）。"""
     root = make_store(tmp_path / "store")
     (tmp_path / "store" / "synthetic.json").unlink()               # 真实入口要求无合成标记
     path = tmp_path / "ledger.sqlite"
     open_round(path, budget=20)                                       # 预算 20：规格检查之后的下一道守卫
     with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
-        # 规格检查通过后才会走到后面的前置条件（预算不符触发下一道，证明没被规格拦住）
+        # 规格检查（含 T242 双谱系：合法声明 ["H002","H005"]）通过后才会走到
+        # 后面的前置条件（预算不符触发下一道，证明没被规格拦住）
         with pytest.raises(runner.ProtocolError) as ei:
             runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS,
-                              log=lambda *_: None, git=GIT, mode="real", card_map=CARD_MAP)
+                              log=lambda *_: None, git=GIT, mode="real", card_map=CARD_MAP,
+                              continues_families=("H002", "H005"))
         assert "预算" in str(ei.value)
 
 

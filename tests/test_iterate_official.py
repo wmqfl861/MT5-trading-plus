@@ -190,9 +190,13 @@ def test_primary_n_code_fingerprint_and_stored_payload(tmp_path):
             led.record_run(**{**run_kw(i), "card_id": f"C-OTHER-{i}", "round_id": "R-OTHER",
                              "round_trial_budget": None})
     with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        # T242：返回值带谱系声明与并集交集（本轮外起点 = 跨轮 ∪ 延续谱系轮外）
         assert ad.primary_n_outside_round() == {
-            "n": 2, "project_n_dedup_rounds": 2, "lineage_n_dedup": 0, "this_round_dedup_runs": 0,
-            "note": "起点不含本轮自己的 run（去重并集只取一次）；本轮非 voided 占位由编排器另加"}
+            "n": 2, "project_n_dedup_rounds": 2, "lineage_n_dedup": 0,
+            "lineage_rounds_intersection": 0, "continues_families": [],
+            "this_round_dedup_runs": 0,
+            "note": "起点 = 跨轮（不含本轮）∪ 延续谱系轮外的八元键并集"
+                    "（跨族/跨集重复只计一次，T242）；本轮非 voided 占位由编排器另加"}
         assert ad.primary_n() == 2                                  # 旧口径此刻也等于 2
         ad.reserve("k1")
         assert not ad.has_run("C900-1") and ad.stored_payload("C900-1") is None
@@ -251,9 +255,12 @@ def test_runner_refuses_ledger_whose_budget_is_not_the_preregistered_one(tmp_pat
     from mt5quant.research.iterate import round1 as proto
     cards = {s: (f"C-{s}", 1) for s in proto.EVALUABLE_SLOTS}
     with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        # T242：谱系声明先按冻结规格核（与 check_frozen_spec 同一位点），
+        # 声明合法后才轮到预算检查——拒绝同样发生在任何占位之前
         with pytest.raises(runner.ProtocolError, match="预算"):
             runner.run_round1(data_root=str(tmp_path), ledger=ad, sessions_path="x",
-                              git={}, log=lambda *_: None, card_map=cards)
+                              git={}, log=lambda *_: None, card_map=cards,
+                              continues_families=("H002", "H005"))
         assert ad.used() == 0                                               # 拒绝发生在任何占位之前
 
 

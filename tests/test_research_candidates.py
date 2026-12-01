@@ -263,16 +263,22 @@ def test_load_optional_observed_in_sample(tmp_path):
 
 
 def test_load_optional_continues_family(tmp_path):
-    """T85/K1 失败测试：可选顶层字段 continues_family——候选延续的历史谱系
-    （如 "H012"，主检验 N 的 lineage 成分取数对象；全新机制缺省空串）；
-    非字符串拒绝；带版本后缀（是卡 id 不是谱系）拒绝。"""
+    """T85/K1 + T242 失败测试：可选顶层字段 continues_family——候选延续的
+    历史谱系（旧单串 "H012" 或字符串列表 ["H002","H005"]（T242 组合候选
+    双谱系），主检验 N 的 lineage 成分取数对象；全新机制缺省空元组）；
+    非字符串拒绝；带版本后缀（是卡 id 不是谱系）拒绝；重复元素与空列表
+    拒绝（fail-closed）。"""
     body = CANDIDATE_TOML.replace(
         'mechanism = "月末与月初的固定资金流（工资、养老金、再平衡）"',
         'mechanism = "月末与月初的固定资金流（工资、养老金、再平衡）"\n'
         'continues_family = "H012"')
     c = load_candidate(write_candidate(tmp_path, body))
-    assert c.continues_family == "H012"
-    assert load_candidate(write_candidate(tmp_path)).continues_family == ""
+    assert c.continues_family == ("H012",)          # 旧单串 → 单元素元组
+    assert load_candidate(write_candidate(tmp_path)).continues_family == ()
+    dual = body.replace('continues_family = "H012"',
+                        'continues_family = ["H002", "H005"]')
+    assert load_candidate(write_candidate(tmp_path, dual)).continues_family == (
+        "H002", "H005")                             # T242：列表声明
     bad_type = body.replace('continues_family = "H012"',
                             "continues_family = 12")
     with pytest.raises(CandidateError, match="continues_family"):
@@ -281,6 +287,14 @@ def test_load_optional_continues_family(tmp_path):
                             'continues_family = "H012-v1"')
     with pytest.raises(CandidateError, match="谱系"):
         load_candidate(write_candidate(tmp_path, bad_card))
+    dup = body.replace('continues_family = "H012"',
+                       'continues_family = ["H002", "H002"]')
+    with pytest.raises(CandidateError, match="重复"):
+        load_candidate(write_candidate(tmp_path, dup))
+    empty = body.replace('continues_family = "H012"',
+                         "continues_family = []")
+    with pytest.raises(CandidateError, match="空列表"):
+        load_candidate(write_candidate(tmp_path, empty))
 
 
 def test_repo_research_candidates_declare_window_bars():

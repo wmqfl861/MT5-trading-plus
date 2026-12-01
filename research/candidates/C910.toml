@@ -1,0 +1,42 @@
+# C910（组合候选，T242/裁决 2026-12-01 B 节第 3 行）：B2 首轮的固定状态路由组合——
+# ER24 状态路由在趋势族（唐奇安 20/4 有限窗，延续 H002 谱系）与震荡族
+# （20/2σ 均值回归有限窗，延续 H005 谱系）之间二选一。双谱系声明
+# continues_family = ["H002","H005"] 是预注册内容：候选装载器、正式台账
+# （lineage_n_dedup / primary_test_n）、B2 编排器（primary_n_outside_round）
+# 与正式 bt（_v3_n_composition / rounds_lineage 试验夏普）四处共读同一份
+# 声明；对本候选，空声明或漏一族在读数与占位之前拒绝（裁决点 5）。
+# 机制规格（两族定义、ER24 阈值 0.35/0.50、无路由对照、名额清单、判定与
+# 停止规则）全部在 B2 预注册草案
+# docs/research/b2-prereg-draft-round1-2026-11-30.md（§4-§7），本登记不重复。
+id = "C910"
+title = "ER24 固定状态路由组合（XAUUSD H1，唐奇安+均值回归，延续 H002+H005）"
+mechanism_class = "trend"   # 八类枚举里没有"组合/路由"类；按趋势族登记（路由的趋势腿是主方向来源）——枚举缺口见对账报告的待裁决项
+status = "registered"       # 研究状态（预筛五项待 U15 成本冻结后由 bt candidate check 签出——开轮前九步第 7 步）；登记 ≠ 通过
+symbols = ["XAUUSD"]
+holding = "H1"              # 首轮交易范围冻结为黄金 H1（裁决 A1 预审表）
+continues_family = ["H002", "H005"]   # T242 双谱系声明（旧单串仍兼容）：两族轮外成功研究身份按八元键取并集，跨族重复只计一次
+observed_in_sample = "docs/research/b2-exposure-disclosure-2026-11-30.md（§1.5/§2：H002 谱系 97 次研究运行、H005 谱系 142 次，全部读到 2025-10-23——拟定两年留出段对本组合的两族机制都不是盲的；逐次运行的身份对账见 docs/research/b2-identity-reconciliation-2026-12-01.md，mode=ro 重算，438/97/142 不直接代入 N）"
+mechanism = "趋势与震荡状态由 er24 = |Δc24|/Σ|Δc24| 判别：er24 ≥ 阈值走同向趋势族（唐奇安 20/4 有限窗：480 根突破印起算、96 根出场印、720 根时间止损复位），否则走震荡族（20 根收盘 ±2σ 的支撑印/退出印、96 根最长持有）；24/120 根收益波动比 ≥ 1.5 空仓。送钱方：在通道边界与统计边界被动成交的止损单与迟到的配置盘（H002/H005 两谱系机制的组合；两族规格与 B2 预注册草案 §4-§5 一字不改）。路由阈值 0.35/0.50 是裁决给出的预注册起点，不是从任何收益里挑的。"
+notes = "本轮七张正式卡都映射到本候选（single_spec 卡，裁决 B 节第 5 步）；ER24 阈值本身没跑过（披露 §1.5）。lineage N 的取数对象 = 两谱系轮外成功研究身份与跨轮成功研究身份的八元键并集（跨族重复只计一次），由 ledger.primary_test_n / official.primary_n_outside_round 按本声明重算——既往核查里的 97 / 142 / 438 是运行行数，不直接代入 N。H002/H005 两谱系的既往人工核查：docs/ops/phase-f-log.md §24；运行只记执行方（bt-screen/bt-gate）不记阅览者——缺记录不能当成无人看过，逐身份阅览者一律记'未知'。"
+
+[literature]
+original = [
+  "Moskowitz, T., Ooi, Y. H. & Pedersen, L. H. (2012). Time Series Momentum. Journal of Financial Economics 104(2): 228-250（趋势族机制；58 个期货与远期品种的过去 1-12 个月收益方向预测）",
+  "Nagel, S. (2012). Evaporating Liquidity. Review of Financial Studies 25(7): 2005-2039（震荡族机制：短期价格冲击后的流动性回补与做市商回摆收益）",
+]
+replications = [
+  "Huang, D., Li, F., Yu, L. & Zhou, G. (2020). Time Series Momentum Is Not Lost. Review of Asset Pricing Studies 10(1): 33-67——组合层面延续，但逐资产信号弱（趋势族发表后证据，按逐资产口径保守折算）",
+]
+rebuttals = []
+search_log = "检索 2026-11-30（登记随 B2 预注册草案一并评审，检索记录见草案 §1 与 docs/reviews/2026-11-30-b2-protocol-codex-ruling.md；H002 谱系的 Huang et al. (2020) 反驳检索见 C901）：'time series momentum post-publication decay per-asset'；'short-term reversal evaporating liquidity replication'。未从本项目任何数据取值（铁律 17）。"
+published_effect = "MOP (2012)：diversification 后 TSMOM 年化毛夏普 ≈ 0.7-1.0（58 品种组合，1965-2009）；单品种信号弱得多。Nagel (2012)：回摆收益集中在高波动期、短时界（日与日内）。Huang et al. (2020)：逐资产时间序列动量发表后几乎没有证据（C901 引为 H002 重定位依据）。"
+expected_effect = "折算（全部文献折算与设计常量，不取自本项目数据，铁律 17）：每笔毛收益按 MOP 组合口径折到单品种再按发表后衰减（McLean & Pontiff 2016：−58%）与逐资产弱证据（Huang et al. 2020）双重保守折算 ≈ 15bp；交易数按 H002 卡既有事前预期（8-15 笔/年/品种，10-40 日通道）加 20/4 有限窗出场更快、震荡族 96 根封顶的事前结构上限折中 ≈ 24 笔/年（路由只在单一状态持仓，两族不叠仓）；预期夏普按逐资产单市场、发表后折算的保守锚 ≈ 0.2。事前声明是登记值，五项预筛（含每笔毛 ≥ 3 倍来回成本、单次检验力 ≥ 50%）等 U15 成本冻结后由 bt candidate check 按声明与隐含较小者判定，签出前本候选不进轮（九步清单第 7 步）。"
+
+[declared]
+events_per_year = 24                 # 事前折算：H002 卡预期 8-15 笔/年（10-40 日通道换手低）+ 20/4 有限窗出场更快 + 震荡族 96 根封顶 + 路由单一状态持仓 → 折中 24 笔/年（设计常量与卡登记预期，非样本结果）
+gross_return_per_event = 0.0015      # 15bp：MOP (2012) 组合口径折单品种 × (1−0.58)（McLean & Pontiff 2016）× 逐资产弱证据再折（Huang et al. 2020）——保守事前锚
+window_bars = 96                     # 有限窗持仓上界：唐奇安出场通道 96 根 H1 / 震荡族最长持有 96 根（σ 按此窗长取——T84/K4；TP 3×ATR 通常更早出场，按最长窗保守）
+entry_hour_ny = 8                    # 信号驱动入场发生在全天任意小时；成本取样按伦敦-纽约重叠时段代表小时（最活跃）登记——近似声明，U15 成本冻结后由预筛按实测小时核
+exit_hour_ny = 8                     # 持仓 1-96 根 H1，出场小时随入场漂移；按同一代表小时登记（近似声明，同上）
+overnight_nights = 0.0               # B2 成本口径隔夜费为 0（点差单一口径，预注册草案 §3）；持仓可跨夜但事前不计费夜成本
+expected_sharpe = 0.2                # 文献折算：逐资产单市场 + 发表后衰减 + 逐资产弱证据（Huang et al. 2020）→ 保守锚 0.2；检验力取 min(声明, 隐含)——隐含夏普以 precheck JSON 为准
