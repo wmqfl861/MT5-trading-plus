@@ -140,14 +140,16 @@ def read_source_bars(source_root, symbol: str, timeframe: str) -> tuple[pd.DataF
 def _source_identity(meta: dict) -> dict:
     """来源身份（只挑允许键；login/server/绝对路径绝不复制）。
     源 meta 的内容指纹键以库里实际存在的为准（content_sha256 优先，
-    研究导出库用 data_sha256），键名一并记录。"""
+    研究导出库用 data_sha256），键名一并记录；generation 缺失显式记 null
+    （裁决 A-1：不用 U15 的批次号回填历史 bar 导出的发布代数）。"""
     ident = {}
     for key in ("content_sha256", "data_sha256"):
         if meta.get(key):
             ident["content_sha256"] = str(meta[key])
             ident["content_sha256_source_key"] = key
             break
-    for key in ("generation", "updated_at_utc", "exported_at_utc"):
+    ident["generation"] = meta.get("generation")
+    for key in ("updated_at_utc", "exported_at_utc"):
         if meta.get(key) is not None:
             ident[key] = meta[key]
     return ident
@@ -175,7 +177,8 @@ def build_view(source_root, out_dir, symbol: str = "XAUUSD", timeframe: str = "H
         "last_closed_time": times.iloc[-1].isoformat(),
         "source_cutoff": EXPECTED_CUTOFF.isoformat(),      # 声明上界（load_dev_view 的 _bound 核对）
         "content_sha256": content_sha,                     # 视图 parquet 字节指纹（X-04 同义）
-        "view_window": {"start": VIEW_START.isoformat(), "end": VIEW_END.isoformat()},
+        "physical_window": {"start": VIEW_START.isoformat(), "end": VIEW_END.isoformat()},
+        "physical_first_bar": times.iloc[0].isoformat(),
         "expected_cutoff": EXPECTED_CUTOFF.isoformat(),
         "source_identity": _source_identity(meta),
         "source_meta_sha256": sha256_hex(open(meta_path(source_root, symbol, timeframe), "rb").read()),
@@ -195,7 +198,8 @@ def build_view(source_root, out_dir, symbol: str = "XAUUSD", timeframe: str = "H
                "rows": int(len(bars)), "first_time": view_meta["first_time"],
                "last_time": view_meta["last_closed_time"],
                "content_sha256": content_sha,
-               "view_window": dict(view_meta["view_window"]),
+               "physical_window": dict(view_meta["physical_window"]),
+               "physical_first_bar": view_meta["physical_first_bar"],
                "source_identity": dict(view_meta["source_identity"]),
                "source_meta_sha256": view_meta["source_meta_sha256"],
                "synthetic_marker_mirrored": os.path.exists(

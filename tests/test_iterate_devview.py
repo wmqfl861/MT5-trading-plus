@@ -22,10 +22,15 @@ from mt5quant.research.iterate.devview import (
     sha256_json,
     write_json,
 )
-from mt5quant.research.iterate.devview_calendar import derive_calendar, expand_grid
+from mt5quant.research.iterate.devview_calendar import (
+    derive_calendar,
+    effective_h1_span,
+    expand_grid,
+)
 from mt5quant.research.iterate.devview_diff import diff_grid, fold_slices_from_times
 from mt5quant.research.iterate.devview_folds import fold_coverage
-from mt5quant.research.iterate.devview_freeze import FreezeError, verify_freeze
+from mt5quant.research.iterate.devview_freeze import FreezeError, make_freeze, verify_freeze
+from mt5quant.research.iterate.devview_signing import load_signing, signing_digests
 from mt5quant.research.iterate.ledger import ShadowTrialLedger
 
 REPO_ROOT = Path(mt5quant.__file__).resolve().parents[2]
@@ -332,7 +337,8 @@ def _rewrite(path, fn):
 
 
 def _rebuild_frozen_view_files(view: Path) -> None:
-    """还原被篡改的工件（重跑整条链最省事：数据没变，所有指纹都恢复原值）。"""
+    """还原被篡改的工件（重跑整条链最省事：数据没变，所有指纹都恢复原值）。
+    测试里的日历未签认 → 冻结一律 --allow-unsigned-draft。"""
     from mt5quant.research.iterate.devview import artifact_path
     from mt5quant.research.iterate.devview_freeze import make_freeze
     times = pd.read_parquet(artifact_path(view, "bars", "XAUUSD", "H1", "data.parquet"))["time"]
@@ -344,7 +350,177 @@ def _rebuild_frozen_view_files(view: Path) -> None:
     write_json(artifact_path(view, "gaps", "known_gaps.json"),
                {"schema": 1, "symbol": "XAUUSD", "timeframe": "H1", "gaps": out["gaps"],
                 "known_gaps": out["known_gaps"], "counts": out["counts"]})
+    if out["known_gaps"]:                              # 与 cmd_diff 同：回填视图 meta 的 known_gaps
+        from mt5data.quality import write_known_gaps
+        write_known_gaps(view, "XAUUSD", "H1", out["known_gaps"])
     write_json(artifact_path(view, "folds", "coverage.json"), fold_coverage(actual, out["gaps"]))
     write_json(artifact_path(view, "freeze.json"),
                make_freeze(view, repo_root=REPO_ROOT,
-                           tool_relpaths=("src/mt5quant/research/iterate/devview.py",)))
+                           tool_relpaths=("src/mt5quant/research/iterate/devview.py",),
+                           allow_unsigned_draft=True))
+
+
+# ---------------------------------------------------------------- 8) T241-b（codex 裁决 A-0/A-3/A-5/A-7）
+
+def test_effective_h1_span_and_physical_declarations():
+    """A-0：日线级残段 + 真时段组合 → transition_start=残段次日、effective_h1_start=其后月初。"""
+    daily = pd.date_range("2018-11-01", "2018-12-14", freq="D")
+    daily = daily[daily.dayofweek != 5]                       # 日线级残段：周六无 bar
+    combined = pd.DatetimeIndex(daily).union(
+        scenario_times("2018-12-16", "2019-08-26")).sort_values()
+    cal = derive_calendar(combined)
+    span = effective_h1_span(cal)
+    assert span["transition_start"] == "2018-12-15"
+    assert span["effective_h1_start"] == "2019-01-01"
+    assert cal["rules"]["daily_grade"]["segments"][0]["days"] == 38
+    clean = derive_calendar(scenario_times())                 # 无日线级段 → 双 None
+    assert effective_h1_span(clean) == {"transition_start": None, "effective_h1_start": None}
+
+
+def test_cli_grid_writes_a0_declarations_and_signing(tmp_path):
+    """A-0/A-7 端到端：build→grid(--calendar-signing) 把物理窗声明与签认件写进 meta/view.json/日历。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "b2_dev_view", str(Path(REPO_ROOT) / "scripts" / "research" / "b2_dev_view.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    daily = pd.date_range("2018-11-01", "2018-12-14", freq="D")
+    daily = daily[daily.dayofweek != 5]
+    times = pd.DatetimeIndex(daily).union(
+        scenario_times("2018-12-16", "2019-08-26")).sort_values()
+    root = make_store(tmp_path / "src", times)
+    view = tmp_path / "view"
+    mod.main(["build", "--source-root", str(root), "--out", str(view)])
+    signing = {"schema": 1, "calendar": "XAUUSD-H1", "signings": [{
+        "applies_from": "2017-01-01", "applies_to": "2023-10-23",
+        "original_timezone": "America/New_York",
+        "utc_conversion": "EST=UTC−5；EDT=UTC−4",
+        "announcement": {"title": "Trading Hours & Holidays", "version": "v1"},
+        "source_artifact_sha256": "a" * 64, "covers_rules": ["holidays"],
+        "signed_by": "数据维护方", "signed_at_utc": "2026-12-02T00:00:00+00:00"}]}
+    spath = tmp_path / "signing.json"
+    write_json(spath, signing)
+    mod.main(["grid", "--view-dir", str(view), "--calendar-signing", str(spath)])
+    vm = json.load(open(view / "bars" / "XAUUSD" / "H1" / "meta.json", encoding="utf-8"))
+    vj = json.load(open(view / "view.json", encoding="utf-8"))
+    for doc in (vm, vj):
+        assert doc["physical_window"] == {"start": "2017-01-01T00:00:00",
+                                          "end": "2023-10-24T00:00:00"}
+        assert doc["physical_first_bar"] == vm["first_time"]
+        assert doc["effective_h1_start"] == "2019-01-01" and doc["transition_start"] == "2018-12-15"
+    cal = json.load(open(view / "calendar" / "XAUUSD-H1.json", encoding="utf-8"))
+    assert len(cal["provenance"]["manual_confirmed"]) == 1
+    assert cal["provenance"]["calendar_signing"]["payload_sha256"]
+    mod.main(["diff", "--view-dir", str(view)])      # 先核差出工件，冻结才有 gaps/known_gaps.json
+    mod.main(["folds", "--view-dir", str(view)])
+    # 未签认状态被 grid 重跑覆盖 → 正式冻结拒绝；签认后 → 通过
+    mod.main(["grid", "--view-dir", str(view)])
+    cal = json.load(open(view / "calendar" / "XAUUSD-H1.json", encoding="utf-8"))
+    assert cal["provenance"]["manual_confirmed"] == []
+    with pytest.raises(FreezeError, match="manual_confirmed 为空"):
+        make_freeze(view, repo_root=REPO_ROOT,
+                    tool_relpaths=("src/mt5quant/research/iterate/devview.py",))
+    mod.main(["grid", "--view-dir", str(view), "--calendar-signing", str(spath)])
+    cal = json.load(open(view / "calendar" / "XAUUSD-H1.json", encoding="utf-8"))
+    assert len(cal["provenance"]["manual_confirmed"]) == 1
+    bpath = tmp_path / "bad.json"
+    write_json(bpath, {"schema": 1, "signings": [{"applies_from": "2017-01-01"}]})
+    with pytest.raises(ValueError, match="缺必填键"):
+        load_signing(bpath)
+    payload = load_signing(spath)
+    with open(spath, "rb") as f:
+        assert signing_digests(payload, f.read())["n"] == 1
+
+
+def test_frozen_view_must_live_in_the_data_root(tmp_path):
+    """A-5：冻结件在目录 A、运行用目录 B（内容逐字节相同、缺口相同）→ 读数前拒绝。"""
+    import shutil
+    view_a = _build_frozen_view(tmp_path)
+    view_b = tmp_path / "viewB"
+    shutil.copytree(view_a, view_b)
+    with pytest.raises(FreezeError, match="冻结件不在实际要读的视图目录内"):
+        verify_freeze(view_a / "freeze.json", view_dir=str(view_b))
+    verify_freeze(view_a / "freeze.json", view_dir=str(view_a))       # 同目录 → 通过
+    ledger = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"), round_id=ROUND, max_trials=8)
+    with pytest.raises(runner.ProtocolError, match="frozen-view 冻结核对失败"):
+        runner.run_round1(data_root=str(view_b), ledger=ledger,
+                          sessions_path=str(runner.SESSIONS_PATH),
+                          log=lambda *_: None, git=GIT,
+                          frozen_view=str(view_a / "freeze.json"), **REH)
+    assert ledger.used() == 0                                         # 读数、占位之前拒绝
+
+
+def test_real_mode_requires_frozen_view(tmp_path):
+    root = make_store(tmp_path / "src", scenario_times())
+    ledger = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"), round_id=ROUND, max_trials=8)
+    with pytest.raises(runner.ProtocolError, match="必须带 --frozen-view"):
+        runner.run_round1(data_root=root, ledger=ledger, sessions_path=str(runner.SESSIONS_PATH),
+                          log=lambda *_: None, git=GIT, mode="real")
+    assert ledger.used() == 0
+
+
+def test_verify_checks_data_root_meta_gap_endpoints(tmp_path):
+    """A-5：meta 的 known_gaps 端点在行情解码之前核（"验 A 用 B"的最后一道闸）。"""
+    view = _build_frozen_view(tmp_path)
+    meta_path = view / "bars" / "XAUUSD" / "H1" / "meta.json"
+    original = json.load(open(meta_path, encoding="utf-8"))["known_gaps"]
+    _rewrite(meta_path, lambda p: {**p, "known_gaps": original + [
+        {"start": "2019-05-15T10:00:00", "end": "2019-05-15T13:00:00", "reason": "extra"}]})
+    with pytest.raises(FreezeError, match="缺口端点"):
+        verify_freeze(view / "freeze.json", view_dir=str(view))
+    _rewrite(meta_path, lambda p: {**p, "known_gaps": original})
+    verify_freeze(view / "freeze.json", view_dir=str(view))
+
+
+def test_slot_marks_per_slot_lookback_and_regions():
+    """A-5：逐槽标记——各槽实际回看重排切片，训练/预热/测试分区 + post_gap 复位标记。"""
+    times = synthetic.synth_times(start="2017-01-01", end="2023-10-24")
+    gap_a, gap_b = pd.Timestamp("2021-03-01"), pd.Timestamp("2021-04-01")
+    t = pd.to_datetime(pd.Series(times))
+    kept = times[(t < gap_a) | (t >= gap_b)]
+    first_after = pd.to_datetime(pd.Series(kept))
+    first_after = first_after[first_after >= gap_b].iloc[0]
+    gaps = [{"start": gap_a.isoformat(), "end": first_after.isoformat(), "cause": "unexpected"}]
+    slots = [{"slot_id": "short", "lookback_bars": 200},
+             {"slot_id": "long", "lookback_bars": 1224}]
+    cov = fold_coverage(kept, gaps, slots=slots)
+    sm = cov["slot_marks"]
+    assert set(sm) == {"short", "long"}
+    assert sm["short"]["lookback_bars"] == 200 and sm["long"]["lookback_bars"] == 1224
+    f5s = [f for f in sm["short"]["folds"] if f["n"] == 5][0]
+    f5l = [f for f in sm["long"]["folds"] if f["n"] == 5][0]
+    assert f5s["affected"]["test"] == [gap_a.isoformat()]
+    assert f5l["affected"]["test"] == [gap_a.isoformat()]
+    assert f5s["affected"]["train"] == [] and f5s["affected"]["warmup"] == []
+    assert pd.Timestamp(f5l["slice_start"]) < pd.Timestamp(f5s["slice_start"])
+    r = f5s["post_gap_resets"][0]
+    assert r["region"] == "test" and r["reset_at"] == first_after.isoformat()
+    assert r["no_entry_bars"] == 200 and r["no_entry_overlaps_test"] is True
+
+
+def test_reconciliation_attachment_frozen_and_verified(tmp_path):
+    """A-4：独立复核对账附件——冻结后新增/篡改都被拒；重冻结后进哈希并通过。"""
+    from mt5quant.research.iterate.devview import canonical_json
+    view = _build_frozen_view(tmp_path)
+    fz0 = verify_freeze(view / "freeze.json")
+    assert fz0.get("reconciliation") is None            # 草稿先冻结：无附件
+    payload = {"schema": 1,
+               "review": {"reviewer": "独立复核人", "date": "2026-12-02",
+                          "method": "逐日签名 + ±70 天同(星期,夏令时制)局部众数网格"},
+               "day_table": {"2019-05-15": {"n_bars": 20, "first_h": 0, "last_h": 12,
+                                            "hours": [0, 1, 2]}},
+               "divergences": [{"hour": "2018-10-28T22:00:00", "draft": "missing_1_bar",
+                                "indep": "expected_present"}]}
+    from mt5quant.research.iterate.devview import artifact_path as _ap
+    write_json(_ap(view, "gaps", "reconciliation-attachment.json"), payload)
+    with pytest.raises(FreezeError, match="reconciliation 附件"):
+        verify_freeze(view / "freeze.json", view_dir=str(view))   # 冻结后新增 → 拒
+    _rebuild_frozen_view_files(view)                              # 重冻结：附件进哈希
+    fz = verify_freeze(view / "freeze.json", view_dir=str(view))
+    att = _ap(view, "gaps", "reconciliation-attachment.json")
+    import hashlib
+    assert fz["reconciliation"]["sha256"] == hashlib.sha256(
+        canonical_json(payload).encode("utf-8")).hexdigest()
+    _rewrite(att, lambda p: {**p, "tampered": True})
+    with pytest.raises(FreezeError, match="reconciliation 附件"):
+        verify_freeze(view / "freeze.json", view_dir=str(view))

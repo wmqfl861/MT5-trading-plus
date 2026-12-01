@@ -3,7 +3,8 @@
 用法（在仓库根目录执行；数据根、台账、汇总都走参数，脚本里没有本机路径）：
 
     # 真实运行（开轮之后；正式台账由主会话操作，这里只经适配层占位）
-    python -B scripts/research/b2_iterate.py --mode real --data-root <隔离研究库 data_research> \
+    python -B scripts/research/b2_iterate.py --mode real --data-root <冻结的开发视图目录> \
+        --frozen-view <冻结的开发视图目录>/freeze.json \
         --round-id R# --official-ledger <正式台账> --card-map <名额→卡号 json> --out <汇总 json>
 
     # 合成彩排（D67）：同一命令，数据根是带 synthetic.json 标记的合成沙盒库，台账是影子
@@ -15,7 +16,9 @@
 - 没有"读留出段"的开关：装载只走 data.load_dev_view；留出段只能由独立保管方持
   台账领取凭证读（data.load_holdout），本命令不提供那条路径；
 - 真实入口（--mode real，缺省）拒绝影子台账、拒绝 --rehearse-all-slots、拒绝带合成标记的库，
-  三项都在打开台账 / 读任何数据之前拒绝；彩排入口只接受带标记的合成库，指向正式台账须显式
+  **强制带 --frozen-view**（冻结件必须位于 --data-root 内；运行前核实际要读的视图：
+  parquet 字节 SHA、meta 缺口端点 SHA、各工件哈希——T241-b A-5），
+  各项都在打开台账 / 读任何数据之前拒绝；彩排入口只接受带标记的合成库，指向正式台账须显式
   加 --allow-official-in-rehearsal（评审 TS2）；
 - 预算从台账读（首轮 8），没有 --max-trials；研究上界钉在 data.EXPECTED_CUTOFF；
 - 点差输入的 tick 水位不早于留出段首根即拒绝装载；
@@ -71,6 +74,9 @@ def precheck(args, data_root: str | None = None) -> None:
             raise SystemExit("真实入口拒绝带 synthetic.json 标记的合成库")
         if args.mode == "rehearsal" and not marked:
             raise SystemExit("彩排模式只接受带 synthetic.json 标记的合成库——拒绝")
+    if args.mode == "real" and not getattr(args, "frozen_view", None):
+        raise SystemExit("真实入口必须带 --frozen-view <冻结件>（T241-b A-5：冻结件必须位于 "
+                         "--data-root 内，运行前核实际要读的视图）——拒绝")
 
 
 def open_ledger(args):

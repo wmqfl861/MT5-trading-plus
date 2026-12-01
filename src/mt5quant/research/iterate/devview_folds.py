@@ -54,10 +54,48 @@ def _gaps_in_slice(pairs, gaps, slice_start: int, t2: int, t) -> list[dict]:
     return out
 
 
+def _slot_marks(times, pairs, gaps, windows, *, slots) -> dict:
+    """A-5 逐槽标记：按各槽**实际回看**重排运行切片，区分训练/预热/测试里受缺口
+    影响的位置，并按 post_gap 规则给缺口后段（前 200 根禁入）出标记。"""
+    t = times
+    marks = {}
+    for s in slots:
+        lookback = int(s["lookback_bars"])
+        folds = []
+        for n, w in enumerate(windows, start=1):
+            ss = max(0, w["t1"] - lookback)
+            segs = fold_segments(w, ss, t, pairs)
+            spans = {"train": (t.iloc[w["t0"]], t.iloc[w["t1"] - 1]) if w["t1"] > w["t0"] else (None, None),
+                     "warmup": (t.iloc[ss], t.iloc[w["t1"] - 1]),
+                     "test": (t.iloc[w["t1"]], t.iloc[w["t2"] - 1])}
+            affected = {"train": [], "warmup": [], "test": []}
+            for (a, b), g in zip(pairs, gaps):
+                for region, (lo, hi) in spans.items():
+                    if lo is not None and a <= hi and b > lo:
+                        affected[region].append(g["start"])
+            resets = []
+            for seg in segs:
+                if not seg["post_gap"]:
+                    continue
+                pos = seg["start"]
+                region = "test" if pos >= w["t1"] else "warmup"
+                resets.append({"reset_at": t.iloc[pos].isoformat(), "region": region,
+                               "no_entry_bars": ENGINE_WARMUP_BARS,
+                               "no_entry_overlaps_test": bool(min(pos + ENGINE_WARMUP_BARS,
+                                                                  seg["stop"]) > w["t1"])})
+            folds.append({"n": n, "lookback_bars": lookback,
+                          "slice_start": t.iloc[ss].isoformat(), "affected": affected,
+                          "post_gap_resets": resets})
+        marks[s["slot_id"]] = {"lookback_bars": lookback, "folds": folds}
+    return marks
+
+
 def fold_coverage(times, gaps, *, warmup_bars: int = ENGINE_WARMUP_BARS,
-                  train_months: int = TRAIN_MONTHS, test_months: int = TEST_MONTHS) -> dict:
+                  train_months: int = TRAIN_MONTHS, test_months: int = TEST_MONTHS,
+                  slots=None) -> dict:
     """逐折覆盖表（含缺口归段与复位位置）。gaps：注记缺口 [{"start","end","cause"}, …]
-    （取自 gaps/known_gaps.json；只有这些会触发折内分段复位）。"""
+    （取自 gaps/known_gaps.json；只有这些会触发折内分段复位）。
+    slots：[{"slot_id","lookback_bars"}, …]（A-5）——给了就按各槽实际回看出逐槽标记。"""
     t = pd.to_datetime(pd.Series(list(times))).reset_index(drop=True)
     pairs = [(norm_ts(g["start"]), norm_ts(g["end"])) for g in gaps]
     windows = plan_monthly_windows(t, train_months=train_months, test_months=test_months)
@@ -99,6 +137,8 @@ def fold_coverage(times, gaps, *, warmup_bars: int = ENGINE_WARMUP_BARS,
             "window": {"train_months": train_months, "test_months": test_months,
                        "step_months": test_months, "warmup_bars": int(warmup_bars)},
             "folds": rows,
+            **({"slot_marks": _slot_marks(t, pairs, gaps, windows, slots=slots)}
+               if slots else {}),
             "summary": {"n_folds_effective": int(sum(1 for r in rows if r["valid"])),
                         "test_bars_total": int(test_bars_total),
                         "oos_years_calendar": round(cal_years, 6),

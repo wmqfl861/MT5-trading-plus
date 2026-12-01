@@ -285,8 +285,12 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
     frozen_view：freeze.json 路径（T241 / 评审员点 3）——给了就读行情、占位之前核对
     视图内容 sha256、规范化缺口清单 sha256、逐折表（与日历）工件 sha256，不符即拒绝。"""
     t_start = time.perf_counter()
-    if mode == "real":                     # T240 项 3：在读行情、占位之前核冻结规格
+    if mode == "real":
+        # T240 项 3：在读行情、占位之前核冻结规格；T241-b A-5：真实入口强制带冻结件
         check_frozen_spec(symbol, timeframe, volume_lots, initial_capital)
+        if not frozen_view:
+            raise ProtocolError("真实入口必须带 --frozen-view（冻结件位于 --data-root 内）"
+                                "——拒绝运行")
     check_mode(mode, ledger, rehearse_all, synthetic=is_synthetic(data_root),
                allow_official_in_rehearsal=allow_official_in_rehearsal)
     if ledger.budget() != proto.TRIAL_BUDGET:
@@ -295,7 +299,9 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
     frozen = None                       # T241：冻结核对在读任何行情、任何占位之前
     if frozen_view:
         try:
-            frozen = verify_freeze(frozen_view)
+            # T241-b A-5：核到**实际要读的视图**（--data-root）——冻结件必须就在该目录内，
+            # 且核该目录的 parquet 字节 SHA 与 meta 缺口端点 SHA，防"验 A 目录、运行 B 目录"
+            frozen = verify_freeze(frozen_view, view_dir=data_root)
         except FreezeError as e:
             raise ProtocolError(f"frozen-view 冻结核对失败：{e}") from e
         if (symbol, timeframe.upper()) != (frozen["symbol"], frozen["timeframe"]):

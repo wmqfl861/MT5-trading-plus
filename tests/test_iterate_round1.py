@@ -1284,11 +1284,12 @@ def test_cli_precheck_refuses_before_opening_any_ledger(tmp_path):
     (tmp_path / "unmarked" / "synthetic.json").unlink()
     base = dict(official_ledger=None, shadow_ledger="s.jsonl", card_map=None, probes=100,
                 rehearse_all_slots=False, mode="rehearsal", data_root=marked,
-                allow_official_in_rehearsal=False)
+                allow_official_in_rehearsal=False, frozen_view=None)
     cli.precheck(argparse.Namespace(**base), data_root=marked)                     # 合法：彩排 + 带标记
     cli.precheck(argparse.Namespace(**{**base, "mode": "real", "shadow_ledger": None,
                                        "official_ledger": "o.sqlite", "card_map": "c.json",
-                                       "data_root": unmarked}), data_root=unmarked)   # 合法：真实 + 无标记
+                                       "frozen_view": "freeze.json",
+                                       "data_root": unmarked}), data_root=unmarked)   # 合法：真实 + 无标记 + 冻结件
     cli.precheck(argparse.Namespace(**{**base, "shadow_ledger": None, "official_ledger": "o.sqlite",
                                        "card_map": "c.json", "allow_official_in_rehearsal": True}),
                  data_root=marked)                                                  # 合法：彩排 + 正式库 + 显式开关
@@ -1299,6 +1300,8 @@ def test_cli_precheck_refuses_before_opening_any_ledger(tmp_path):
         ({**base, "mode": "real", "shadow_ledger": None, "official_ledger": "o.sqlite",
           "card_map": "c.json"}, "合成库"),                                        # 真实 + 带标记的库
         ({**base, "mode": "real", "shadow_ledger": None, "official_ledger": "o.sqlite"}, "card-map"),
+        ({**base, "mode": "real", "shadow_ledger": None, "official_ledger": "o.sqlite",
+          "card_map": "c.json", "data_root": unmarked}, "--frozen-view"),            # 真实 + 缺冻结件（T241-b A-5）
         ({**base, "data_root": unmarked}, "synthetic.json"),                       # 彩排 + 无标记
         ({**base, "shadow_ledger": None, "official_ledger": "o.sqlite", "card_map": "c.json"},
          "allow-official-in-rehearsal"),                                           # 彩排 + 正式库，没有开关（TS2）
@@ -1567,10 +1570,13 @@ def test_real_entry_accepts_the_frozen_spec(tmp_path):
     path = tmp_path / "ledger.sqlite"
     open_round(path, budget=20)                                       # 预算 20：规格检查之后的下一道守卫
     with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
-        # 规格检查通过后才会走到后面的前置条件（预算不符触发下一道，证明没被规格拦住）
+        # 规格检查通过后才会走到后面的前置条件（预算不符触发下一道，证明没被规格拦住）。
+        # --frozen-view 只要求非空（T241-b A-5）；其内容核对在预算检查之后才发生。
+        import os
         with pytest.raises(runner.ProtocolError) as ei:
             runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS,
-                              log=lambda *_: None, git=GIT, mode="real", card_map=CARD_MAP)
+                              log=lambda *_: None, git=GIT, mode="real", card_map=CARD_MAP,
+                              frozen_view=os.path.join(root, "freeze.json"))
         assert "预算" in str(ei.value)
 
 
