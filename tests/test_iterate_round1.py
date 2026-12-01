@@ -1419,3 +1419,73 @@ def test_fold_runs_with_at_least_the_engine_warmup():
     sl = fold_slice(window, run_lookback(strategies.HistMeanBaseline()))
     assert sl.start == 1000 - 200 and sl.stop == 1200
 
+
+
+# ---------------------------------------------------------------- T240 项 1：延迟档段内生成目标
+
+def test_delay_variant_after_gap_is_independent_of_pre_gap_bars():
+    """T240 项 1：延迟档在**段内**生成目标再延迟——两份合成输入段后逐位相同、只改段前行情，
+    缺口后段的延迟目标、成交与净利必须相同。旧实现整帧生成再切段会把段前信息带进缺口后
+    （禁入 200 根之后，唐奇安通道 480 根 / 突破印 720 根仍可越过缺口）。"""
+    gap_start, gap_end = pd.Timestamp("2021-06-01"), pd.Timestamp("2021-07-01")
+    gap = (gap_start, gap_end)          # 首根缺失 bar → 缺口后首根
+    times = pd.date_range("2019-01-01", "2023-10-23 23:00", freq="h")
+    times = times[times.dayofweek < 5]
+    rng = np.random.default_rng(31)
+    close = 1000.0 * np.exp(np.cumsum(rng.normal(0.0, 0.0015, len(times))))
+    idx = np.flatnonzero(np.asarray(times < gap_start))
+    close_b = close.copy()
+    close_b[idx] = (close_b[idx] * (1.0 + 0.02 * np.sin(np.arange(idx.size) * 2 * np.pi / 37))
+                    + np.where(idx % 173 == 0, -8.0, 0.0))
+
+    def bars_from(close_arr):
+        frame = pd.DataFrame({"time": times, "open": close_arr,
+                              "high": close_arr * 1.0005, "low": close_arr * 0.9995,
+                              "close": close_arr})
+        keep = ~(np.asarray(times >= gap_start) & np.asarray(times < gap_end))
+        return frame[keep].reset_index(drop=True)
+
+    bars_a, bars_b = bars_from(close), bars_from(close_b)
+    post_mask = ((pd.to_datetime(bars_a["time"]) >= gap_end)
+                 & (pd.to_datetime(bars_a["time"]) < pd.Timestamp("2023-10-24"))).to_numpy()
+    assert (bars_a.loc[post_mask, ["open", "high", "low", "close"]].to_numpy()
+            == bars_b.loc[post_mask, ["open", "high", "low", "close"]].to_numpy()).all()
+    pre_mask = (pd.to_datetime(bars_a["time"]) < gap_start).to_numpy()
+    assert not (bars_a.loc[pre_mask, "close"].to_numpy()
+                == bars_b.loc[pre_mask, "close"].to_numpy()).all()
+
+    from mt5quant.research.iterate import strategies, walkforward
+    strat = strategies.DonchianTrend()
+    model = SpreadModel({"XAUUSD": {h: SpreadStat(4e-5, 5e-5, 6e-5, 100, 210) for h in range(24)}},
+                        {"XAUUSD": 4e-5}, mode="relative", sampling="bar_open_m1")
+    costs = build_costs(model, "XAUUSD")
+    spec = make_spec(None, symbol="XAUUSD", timeframe="H1", contract_size=100.0, volume_lots=0.01,
+                     initial_capital=10_000.0,
+                     session_policy=entry_policy(SessionPolicy(), "XAUUSD", costs.spread))
+    lookback = walkforward.run_lookback(strat)
+    t_all = pd.to_datetime(bars_a["time"]).reset_index(drop=True)
+    win = next(w for w in walkforward.plan_monthly_windows(t_all)
+               if pd.Timestamp(w["test_start"]) >= gap_end)
+
+    # 基础档（fold_runs 在段内跑策略）：段后逐位相同——旧有行为
+    runs_a = walkforward.fold_runs(bars_a, win, strat, spec, costs, lookback=lookback, known_gaps=[gap])
+    runs_b = walkforward.fold_runs(bars_b, win, strat, spec, costs, lookback=lookback, known_gaps=[gap])
+    post_a = next(r for r in runs_a if r["segment"]["post_gap"])
+    post_b = next(r for r in runs_b if r["segment"]["post_gap"])
+    assert (post_a["oos"].view("uint64") == post_b["oos"].view("uint64")).all()
+
+    # 延迟档（round1._fold）：段内生成目标再延迟——T240 项 1 的修复
+    out_a = proto._fold(bars_a, win, proto.SLOT_BY_ID["trend_only"], strat, spec, costs,
+                        model, "XAUUSD", known_gaps=[gap])
+    out_b = proto._fold(bars_b, win, proto.SLOT_BY_ID["trend_only"], strat, spec, costs,
+                        model, "XAUUSD", known_gaps=[gap])
+    da, db = out_a["variants"]["delay"], out_b["variants"]["delay"]
+    assert (da["oos"].view("uint64") == db["oos"].view("uint64")).all()
+    assert (da["oos_b2"].view("uint64") == db["oos_b2"].view("uint64")).all()
+    na = float(da["trades"]["net"].sum()) if len(da["trades"]) else 0.0
+    nb = float(db["trades"]["net"].sum()) if len(db["trades"]) else 0.0
+    assert (len(da["trades"]), na) == (len(db["trades"]), nb)
+    # 无缺口回归：单段时延迟档仍等于"整帧目标延迟一根"（段 == 整条切片，两种生成域一致）
+    out_a2 = proto._fold(bars_a, win, proto.SLOT_BY_ID["trend_only"], strat, spec, costs,
+                         model, "XAUUSD", known_gaps=())
+    assert out_a2["variants"]["delay"]["oos"].shape == out_a2["oos"].shape

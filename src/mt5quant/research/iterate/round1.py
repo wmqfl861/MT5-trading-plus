@@ -70,6 +70,7 @@ from mt5quant.research.iterate.walkforward import (
     TRAIN_MONTHS,
     fit_slice,
     fold_runs,
+    fold_segments,
     fold_slice,
     plan_monthly_windows,
     run_lookback,
@@ -189,7 +190,17 @@ def _fold(bars: pd.DataFrame, window: dict, slot: Slot, strategy, spec, costs,
                              purge_bars=int(getattr(strategy, "HORIZON_BARS", 0) or 0))
         runner = strategy.with_model(model)
     sl = fold_slice(window, lookback)
-    values_full = np.asarray(runner.generate_signals(bars, slot.params), dtype="int64")
+    # 延迟档的目标在**段内**生成再延迟（T240 项 1）：缺口后的段从空仓重算，段内目标不得带入段前
+    # 行情——整帧生成再切段会让段后第 201 根起（禁入 200 根之后）的延迟目标重新继承段前状态
+    # （唐奇安入场通道 480 根、突破印可持续 720 根）。与基础/压力档一致：它们由 fold_runs 在段内
+    # 跑策略生成信号。无缺口时只有一个段，覆盖整条切片。
+    delay_segments = fold_segments(window, sl.start,
+                                   pd.to_datetime(bars["time"]).reset_index(drop=True), known_gaps)
+    values_delay = np.zeros(len(bars), dtype="int64")
+    for seg in delay_segments:
+        a, b = seg["start"], seg["stop"]
+        sv = np.asarray(runner.generate_signals(bars.iloc[a:b], slot.params), dtype="int64")
+        values_delay[a:b] = np.concatenate((np.zeros(1, dtype="int64"), sv[:-1]))
 
     def runs(cv, *, values=None, shift=0):
         return fold_runs(bars, window, runner, spec, cv, lookback=lookback, known_gaps=known_gaps,
@@ -216,7 +227,7 @@ def _fold(bars: pd.DataFrame, window: dict, slot: Slot, strategy, spec, costs,
                                               slippage_fraction=SLIPPAGE_SENSITIVITY))):
         v = stitch(runs(cv))
         out["variants"][name] = {"oos": v["oos"], "oos_b2": v["oos_b2"], "trades": v["trades"]}
-    d = stitch(runs(costs, values=values_full, shift=1))
+    d = stitch(runs(costs, values=values_delay))
     out["variants"]["delay"] = {"oos": d["oos"], "oos_b2": d["oos_b2"], "trades": d["trades"]}
     return out
 
