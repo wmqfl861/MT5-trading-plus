@@ -313,6 +313,20 @@ def test_fixed_geometry_shared_atr_state_across_conditions():
     assert len(shas) == 1
 
 
+def test_fixed_geometry_month_band_fingerprint():
+    """第5项（审核①二轮）：68 枚公共 ATR 月档独立封存——按 2017-01 起、
+    每月一枚 0/1 单字节（月序升序）的 SHA-256 与审核①二轮裁决给出的封存
+    值逐位一致（编码相同）。"""
+    import hashlib
+    cal = t234cal.fixed_geometry_calendar()
+    state = gen.fixed_geometry_state(cal, gen.fixed_geometry_atr_rng())
+    month_starts = t234cal.fixed_geometry_marks(cal)["month_starts"]
+    month_band = bytes(int(state["band"][s]) for s in month_starts[:-1])
+    assert len(month_band) == 68
+    assert hashlib.sha256(month_band).hexdigest() == (
+        "d581c5c7bd26b76fcb7212839f6b18498d6b0baa44e98b1c119a5cec114cec85")
+
+
 def test_c1_outcome_order_swap_bit_identical():
     """裁决一（C1）：结局先行——"先盲配、后抽赢标签"与"先抽赢标签、后盲配"
     逐位等价的证据：同一流键重建两条序，X 与配对表两序完全一致（匹配器不
