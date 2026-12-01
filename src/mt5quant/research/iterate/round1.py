@@ -47,7 +47,6 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from mt5quant.research.iterate import evaluator
 from mt5quant.research.iterate.evaluator import (
     PRESSURE_SCALES,
     SLIPPAGE_SENSITIVITY,
@@ -77,7 +76,7 @@ from mt5quant.research.iterate.walkforward import (
     window_table,
 )
 from mt5quant.strategies.library.buy_hold import BuyHold
-from mt5quant.validation.lookahead import draw_probe_positions, g0_seed, run_g0
+from mt5quant.validation.lookahead import run_g0
 
 PROTOCOL_VERSION = "b2-round1-v3"
 TRIAL_BUDGET = 8                      # 裁决三 D

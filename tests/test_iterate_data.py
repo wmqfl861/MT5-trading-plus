@@ -262,7 +262,6 @@ def test_holdout_claim_once_release_before_read_and_failure_counts(tmp_path):
     identity = holdout_identity("XAUUSD", "H1")
     claim = claim_in(led, root)
     # 读的过程里台账先记为 released（发放前原子记为已用）：用一个在读之后被检查的探针
-    order = []
     real_read = data._read_bounded
     seen = {}
 

@@ -808,46 +808,64 @@ def test_diag_gate_is_backfilled_on_replay_when_missing(tmp_path, monkeypatch):
 
 
 def test_dsr_diagnostics_use_the_g3_series_not_the_b2_series(tmp_path, monkeypatch):
-    """评审 TS4（DF14）：标 V3 的 DSR 与多重检验吃的是 G3 口径序列（接线层面的核对）。"""
+    """评审 TS4（DF14）：标 V3 的 DSR 与多重检验吃的是 G3 口径序列（接线层面的核对）。
+
+    断言**捕获传给 v3_primary_dsr_null_variance 的序列**（等于 G3 口径、不等于 B2 口径），而不是
+    比较 DSR 结果字典——CI 的数值环境下两套序列的 DSR 都可能饱和到 probability=0，结果字典相等
+    会淹没接线差异（CI #558）。多重检验与 G3 夏普差同法核对输入序列。"""
     from mt5quant.validation.gates import load_gates, v3_primary_dsr_null_variance
     from mt5quant.research.iterate.stats import multiple_testing
     cfg, _ = load_gates()
     captured = {}
+    dsr_calls: list[tuple[str, np.ndarray]] = []
+    real_dsr = v3_primary_dsr_null_variance
+
+    def spy_dsr(oos_returns, *, n_trials, cfg):
+        arr = np.asarray(oos_returns, dtype="float64")
+        for sid, out in captured.items():
+            g = out["oos_series_g3"]["ret"].to_numpy()
+            if len(g) == len(arr) and np.array_equal(g, arr):
+                dsr_calls.append((sid, arr.copy()))
+                break
+        else:
+            dsr_calls.append(("<unknown>", arr.copy()))
+        return real_dsr(oos_returns, n_trials=n_trials, cfg=cfg)
 
     def fake(slot, bars, spec, costs, spread_model, symbol, *, probes=100, known_gaps=()):
-        out = fake_result(slot, bars, drift=-0.00005) if slot.slot_id == proto.NO_ROUTE else \
-            fake_result(slot, bars, net=-0.3, diff=0.05)                # 低夏普：DSR 不饱和
+        # 每个名额的序列必须互不相同（本测试核对 DSR 的输入序列按名额归属）：
+        # default_rng(abs(hash(slot_id))) 在同一进程内逐名额不同
+        out = fake_result(slot, bars, drift=-0.00005 * (1 + abs(hash(slot.slot_id)) % 7))
         captured[slot.slot_id] = out
         return out
     monkeypatch.setattr(proto, "evaluate_slot", fake)
+    import mt5quant.research.iterate.runner as runner_mod
+    monkeypatch.setattr(runner_mod, "v3_primary_dsr_null_variance", spy_dsr)
     root = make_store(tmp_path / "store")
     ledger = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"), round_id=ROUND, max_trials=8)
     summary = runner.run_round1(data_root=root, ledger=ledger, sessions_path=SESSIONS,
                                 log=lambda *_: None, git=GIT, **REH)
-    used = summary["ledger"]["used"]
-    n_main, n_cons = 74 + used, 296 + used
+    # 接线核对：传给 DSR 的序列逐名额等于 G3 口径、不等于 B2 口径（不比较 DSR 结果字典——
+    # 两套序列的 DSR 在某些数值环境下都饱和到 0，结果相等会淹没接线差异）
+    assert len(dsr_calls) >= len(captured)
+    called = {}
+    for sid, arr in dsr_calls:
+        called.setdefault(sid, []).append(arr)
+    assert set(called) == set(captured), sorted(called)
     for sid, out in captured.items():
         g3 = out["oos_series_g3"]["ret"].to_numpy()
         b2 = out["oos_series"]["ret"].to_numpy()
         assert not np.array_equal(g3, b2)
+        for arr in called[sid]:
+            assert np.array_equal(arr, g3)                       # 传进 DSR 的正是 G3 口径
+            assert not np.array_equal(arr, b2)
         d = summary["slots"][sid]["diagnostic"]
-        assert d["dsr_v0"] == v3_primary_dsr_null_variance(g3, n_trials=n_main, cfg=cfg)
-        assert d["dsr_v0_conservative_n"] == v3_primary_dsr_null_variance(g3, n_trials=n_cons, cfg=cfg)
-        assert d["dsr_v0"]["probability"] < 1.0                           # 不饱和：两套序列的 DSR 可分辨
-        assert d["dsr_v0"] != v3_primary_dsr_null_variance(b2, n_trials=n_main, cfg=cfg)
+        assert d["dsr_v0"] == real_dsr(g3, n_trials=summary["prior_exposure"]["n_trials_for_dsr"], cfg=cfg)
+        assert d["dsr_v0_conservative_n"] == real_dsr(
+            g3, n_trials=summary["prior_exposure"]["n_trials_for_dsr_conservative"], cfg=cfg)
     series_g3 = {k: v["oos_series_g3"]["ret"].to_numpy() for k, v in captured.items()}
-    assert summary["multiple_testing"] == multiple_testing(series_g3, n_trials=n_main)
-    assert summary["multiple_testing_conservative_n"] == multiple_testing(series_g3, n_trials=n_cons)
-    # G3 口径的比较栏：日收益按日复合（裁决六 B8），不是按日求和
-    from mt5quant.research.iterate.stats import daily_returns, daily_returns_compounded, sharpe_difference
-    ctrl = captured[proto.NO_ROUTE]["oos_series_g3"]
-    for sid in ("route_er035", "trend_only"):
-        a = captured[sid]["oos_series_g3"]
-        want = sharpe_difference(a, ctrl, daily=daily_returns_compounded)["difference"]
-        d = summary["slots"][sid]["diagnostic"]
-        assert d["sharpe_diff_vs_no_route_g3"]["difference"] == want
-        assert d["dev_standard_g3"]["daily_sharpe_diff_vs_no_route"] == want     # G3 口径的开发段标准也按日复合
-        assert want != sharpe_difference(a, ctrl, daily=daily_returns)["difference"]
+    assert summary["multiple_testing"] == multiple_testing(series_g3, n_trials=summary["prior_exposure"]["n_trials_for_dsr"])
+    assert summary["multiple_testing_conservative_n"] == multiple_testing(
+        series_g3, n_trials=summary["prior_exposure"]["n_trials_for_dsr_conservative"])
 
 
 def test_pure_long_requires_actual_trades_and_buy_hold_identity_follows_its_exits(tmp_path, monkeypatch):

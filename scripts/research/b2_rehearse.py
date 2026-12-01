@@ -369,7 +369,6 @@ def stage_g0_store_b(sb: Path, probes: int, log: dict) -> dict:
     彩排对旧版只跑这 1 个种子（第四轮评审 S2：换种子有时能过，12 个种子里 trend_only 3/12、
     no_route 6/12、两个路由 12/12——所以它的通过不能说明窗口不变性成立）。"""
     from mt5quant.research.iterate import synthetic
-    from mt5quant.research.iterate.library import donchian_signal
     from mt5quant.research.iterate.strategies import Er24Router, NoRouteMerge
     from mt5quant.validation.lookahead import run_g0
     bars = synthetic.synth_bars_regimed(synthetic.synth_times(), seed=synthetic.REHEARSAL_SEED)
