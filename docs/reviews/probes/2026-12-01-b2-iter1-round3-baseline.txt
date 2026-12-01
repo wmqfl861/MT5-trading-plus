@@ -1,0 +1,16 @@
+B2 迭代线第三轮评审（对 fc854eb）的探针存档：baseline.txt
+原名：baseline.txt；来源：python -B rr_tests.py <评审临时目录>（9 个测试文件各一个 pytest 进程，串行，带 -p pathprobe）
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+start 23:23:33
+tests/test_iterate_ledger.py: rc=0 11 passed in 2.25s (4.0s)
+tests/test_iterate_data.py: rc=0 24 passed in 6.30s (8.1s)
+tests/test_iterate_spread_input.py: rc=0 13 passed in 2.10s (3.9s)
+tests/test_iterate_stats.py: rc=0 11 passed in 2.42s (4.1s)
+tests/test_iterate_evaluator.py: rc=0 15 passed in 2.36s (4.2s)
+tests/test_iterate_features.py: rc=0 54 passed in 37.77s (39.6s)
+tests/test_iterate_official.py: rc=0 10 passed in 19.67s (21.6s)
+tests/test_iterate_walkforward.py: rc=0 8 passed in 47.47s (49.3s)
+tests/test_iterate_round1.py: rc=0 34 passed in 330.85s (0:05:30) (332.6s)
+合计通过 180
+exit=0
+end 23:31:20

@@ -1,0 +1,87 @@
+B2 迭代线第三轮评审（对 fc854eb）的探针存档：mutations.txt
+原名：out-mut3.txt；来源：python -B -u rr_mutations3.py <评审临时目录>（38 处内存变异，一次一个 pytest 进程）
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+start 00:29:29
+B2 第三轮评审 — 定向变异（内存里改被评审模块的源码，不改文件；一次一个 pytest 进程，串行）
+HG1 load_holdout：先读盘、后记 released（发放前不再原子记为已用）
+   KILLED by test_iterate_data.py[holdout_claim_once or read_failure_after_release]: 2 failed, 22 deselected in 2.75s (4.3s)；变红：test_holdout_claim_once_release_before_read_and_failure_counts、test_read_failure_after_release_still_counts
+HG2 _claim_matches 不核对 ledger_uid（另一本影子台账的同号凭证可过）
+   KILLED by test_iterate_data.py[claim_fields_are_bound or claim_from_another_ledger]: 2 failed, 22 deselected in 2.69s (4.2s)；变红：test_claim_fields_are_bound_to_the_ledger_record、test_claim_from_another_ledger_is_refused
+HG3 claim_holdout：revealed / failed 之后同身份可再领
+   KILLED by test_iterate_data.py[holdout_claim_once]: 1 failed, 23 deselected in 2.36s (3.8s)；变红：test_holdout_claim_once_release_before_read_and_failure_counts
+HG4 正式库 release 不看状态（released 的凭证可再 release）
+   KILLED by test_iterate_official.py[holdout_claim_is_atomic]: 1 failed, 9 deselected in 2.64s (4.1s)；变红：test_holdout_claim_is_atomic_across_connections_and_counts_once
+HG5 load_holdout：不看记录状态（released 的凭证还能读）
+   KILLED by test_iterate_data.py[holdout_claim_once or read_failure_after_release]: 1 failed, 1 passed, 22 deselected in 2.44s (4.0s)；变红：test_holdout_claim_once_release_before_read_and_failure_counts
+HG6 load_holdout：内容绑定不核对本库此刻的指纹
+   KILLED by test_iterate_data.py[content_binding]: 1 failed, 23 deselected in 2.43s (4.0s)；变红：test_content_binding_must_match_the_store_now
+MD1 check_mode：真实入口接受影子台账
+   KILLED by test_iterate_round1.py[check_mode_refuses]: 1 failed, 4 passed, 29 deselected in 2.42s (3.9s)；变红：test_check_mode_refuses_before_anything_else
+MD2 check_mode：彩排模式接受无标记的库
+   KILLED by test_iterate_round1.py[check_mode]: 1 failed, 5 passed, 28 deselected in 2.50s (4.1s)；变红：test_check_mode_refuses_before_anything_else
+MD3 validate_card_map：不查覆盖
+   KILLED by test_iterate_official.py[card_map_must_cover_every_evaluable_slot]: 1 failed, 9 deselected in 3.04s (4.9s)；变红：test_card_map_must_cover_every_evaluable_slot
+MD4 预算不核对（台账预算不是 8 也跑）
+   KILLED by test_iterate_official.py[runner_refuses_ledger_whose_budget]: 1 failed, 9 deselected in 2.56s (4.2s)；变红：test_runner_refuses_ledger_whose_budget_is_not_the_preregistered_one
+CB1 effective_model：不去薄桶
+   KILLED by test_iterate_spread_input.py[thin_bucket_is_dropped or build_costs_uses_the_effective_model]: 2 failed, 11 deselected in 2.36s (3.9s)；变红：test_build_costs_uses_the_effective_model_and_policy_forbids_thin_hours、test_thin_bucket_is_dropped_before_assembly_and_exits_at_max_valid_p90
+CB2 build_costs：跳过 effective_model（薄桶留在装配里）
+   KILLED by test_iterate_evaluator.py[thin_hour or costs_are_spread_only]: 1 failed, 2 passed, 12 deselected in 2.23s (3.9s)；变红：test_thin_hour_exit_is_charged_max_valid_p90_on_the_fill_path
+CB3 水位互核关掉：样本数之和 ≤ tick 行数
+   KILLED by test_iterate_spread_input.py[watermark_must_be_consistent]: 1 failed, 12 deselected in 2.38s (4.0s)；变红：test_watermark_must_be_consistent_with_the_model
+CB4 水位互核关掉：覆盖天数 ≤ 跨度日期数
+   KILLED by test_iterate_spread_input.py[watermark_must_be_consistent]: 1 failed, 12 deselected in 2.43s (4.0s)；变红：test_watermark_must_be_consistent_with_the_model
+CB5 spread-only 断言的阈值 0 改成 1
+   KILLED by test_iterate_round1.py[nonzero_cost_component_is_refused]: 1 failed, 33 deselected in 11.88s (13.7s)；变红：test_nonzero_cost_component_is_refused
+CB6 输入指纹不含水位（改水位元组不改身份）
+   KILLED by test_iterate_spread_input.py[watermark_is_bound_into_the_input_fingerprint]: 1 failed, 12 deselected in 2.36s (4.1s)；变红：test_watermark_is_bound_into_the_input_fingerprint
+RR1 failed 不再是终态（同身份照跑）
+   KILLED by test_iterate_round1.py[failed_slot_is_terminal]: 1 failed, 33 deselected in 16.22s (18.0s)；变红：test_failed_slot_is_terminal_and_refused
+RR2 到达主检验后的落盘失败也被 voided
+   SURVIVED —— test_iterate_round1.py[recording_failure_after_primary] 1 passed, 33 deselected in 15.96s (17.9s)
+RR3 已完成的名额不走重放分支（当作新试次重算重落）
+   KILLED by test_iterate_round1.py[same_command_twice_replays]: 1 failed, 33 deselected in 15.93s (17.6s)；变红：test_same_command_twice_replays_without_using_budget
+RR4 重放不一致不拒绝（只在没存过时才拒绝）
+   KILLED by test_iterate_round1.py[replay_mismatch_is_refused]: 1 failed, 33 deselected in 17.51s (19.3s)；变红：test_replay_mismatch_is_refused - Failed...
+RR5 先计算、后占位（占位挪到 reached_primary 之前一刻；上一轮存活项 R3 的新形态）
+   KILLED by test_iterate_round1.py[reserve_happens_before_any_computation]: 1 failed, 33 deselected in 11.21s (12.9s)；变红：test_reserve_happens_before_any_computation
+DF1 window_target：窗口边界多含一根（> 改 ≥）
+   KILLED by test_iterate_features.py[mr_finite_window]: 2 failed, 52 deselected in 8.38s (9.9s)；变红：test_mr_finite_window_equals_its_definition_and_reentry_semantics、test_mr_finite_window_survives_a_path_that_never_reverts
+DF2 window_target：退出印不再清仓
+   KILLED by test_iterate_features.py[mr_finite_window]: 1 failed, 1 passed, 52 deselected in 12.40s (14.0s)；变红：test_mr_finite_window_equals_its_definition_and_reentry_semantics
+DF3 bb_mr_window：支撑印边界 < 改 ≤
+   SURVIVED —— test_iterate_features.py[mr_finite_window_equals] 1 passed, 53 deselected in 2.27s (3.8s)
+DF4 历史均值：不用 24 个月窗（用训练切片里全部月）
+   KILLED by test_iterate_features.py[hist_mean]: 1 failed, 1 passed, 52 deselected in 2.64s (4.1s)；变红：test_hist_mean_baseline_definition_monthly_mean_and_direction
+DF5 历史均值：最少观测 18 不生效
+   KILLED by test_iterate_features.py[hist_mean_baseline_goes_flat]: 1 failed, 53 deselected in 2.48s (3.9s)；变红：test_hist_mean_baseline_goes_flat_when_months_are_insufficient_or_mean_is_zero
+DF6 历史均值：方向取反
+   KILLED by test_iterate_features.py[hist_mean]: 1 failed, 1 passed, 52 deselected in 2.55s (4.1s)；变红：test_hist_mean_baseline_definition_monthly_mean_and_direction
+DF7 历史均值：拟合用 time ≤ train_end（多含一根）
+   KILLED by test_iterate_features.py[hist_mean]: 1 failed, 1 passed, 52 deselected in 2.62s (4.1s)；变红：test_hist_mean_baseline_definition_monthly_mean_and_direction
+DF8 历史均值：月初锚不再要求落在上一个日历月
+   SURVIVED —— test_iterate_features.py[hist_mean] 2 passed, 52 deselected in 2.70s (4.3s)
+DF9 历史均值：切片末月一律当已走完
+   SURVIVED —— test_iterate_features.py[hist_mean] 2 passed, 52 deselected in 3.08s (4.8s)
+DF10 历史均值：薄月规则去掉
+   SURVIVED —— test_iterate_features.py[hist_mean] 2 passed, 52 deselected in 3.07s (4.7s)
+DF11 历史均值：训练窗 24 改 12
+   KILLED by test_iterate_features.py[hist_mean]: 2 failed, 52 deselected in 2.83s (4.4s)；变红：test_hist_mean_baseline_definition_monthly_mean_and_direction、test_hist_mean_baseline_goes_flat_when_months_are_insufficient_or_mean_is_zero
+DF12 fit_slice：训练切片不带 t0 前一根（首月没有月初锚）
+   KILLED by test_iterate_walkforward.py[fitted_strategy_is_refit]: 1 failed, 7 deselected in 2.64s (4.2s)；变红：test_fitted_strategy_is_refit_per_fold_on_the_complete_training_window
+DF13 折的预热条数 200 改 0
+   KILLED by test_iterate_round1.py[fold_runs_with_at_least_the_engine_warmup]: 1 failed, 33 deselected in 2.55s (4.2s)；变红：test_fold_runs_with_at_least_the_engine_warmup
+DF14 标 V3 的 DSR 用了 B2 口径序列
+   SURVIVED —— test_iterate_round1.py[dsr_labelled_v3_reconciles] 1 passed, 33 deselected in 19.92s (21.6s)
+A2 路由阈值边界：er ≥ 阈值 改成 er > 阈值
+   SURVIVED —— test_iterate_features.py[er24] 4 passed, 50 deselected in 2.79s (4.4s)
+F1 开发段标准：去掉'净收益 > 0'
+   SURVIVED —— test_iterate_round1.py[dev_standard_requires or order or improvement or end_to_end_with_shadow] 9 passed, 25 deselected in 136.28s (0:02:16) (138.0s)
+G1 封存：改进规格优先于首规格
+   KILLED by test_iterate_round1.py[order or improvement or both_routing]: 1 failed, 2 passed, 31 deselected in 24.88s (26.6s)；变红：test_both_routing_specs_pass_seals_the_first_in_order
+R1 试次身份：不含数据指纹
+   KILLED by test_iterate_round1.py[data_fingerprint_is_part_of_the_trial_identity or slots]: 2 failed, 1 passed, 31 deselected in 17.01s (18.5s)；变红：test_data_fingerprint_is_part_of_the_trial_identity、test_slots_table_matches_the_ruling - As...
+
+合计 39 处：生效 39，被杀 31，存活 8（RR2, DF3, DF8, DF9, DF10, DF14, A2, F1），没有生效 0
+exit=0
+end 00:36:54

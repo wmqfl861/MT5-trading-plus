@@ -1,0 +1,69 @@
+B2 迭代线第三轮评审（对 fc854eb）的探针存档：probe-resume.txt
+原名：out-resume3.txt；来源：python -B -u probe_resume3.py <评审临时目录>（约 9 分钟）
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+start 00:20:10
+B2 第三轮评审 — 探针 R3（续跑 / 重放）
+
+=== R3-0 干净跑一遍（合成库 2019-01 起） ===
+[PASS] 干净跑：正常结束 —— used 7/8，封存 route_er050，69.544s
+   评估的名额：['no_route', 'route_er035', 'route_er050', 'trend_only', 'range_only', 'buy_hold', 'hist_mean_baseline']
+[PASS] 干净跑的足迹：7 个占位全 completed、7 条 ok 的 run、14 条诊断关卡行（每名额 B2.g0 与 B2.dev_segment），额度 7/8 —— {'trial_reservations': 7, 'runs': 7, 'gates': 14, 'ledger_events': 14}
+[PASS] 没有重放、没有续跑
+
+=== R3-1 在 started 之后硬中断（评估第 2 个名额时 KeyboardInterrupt——不是 Exception，阶段机的 except 接不住）===
+   （70s）
+[PASS] 中断后的足迹：名额 1 completed（run + 2 条关卡）；名额 2 的占位停在 started，没有 run、没有关卡 —— KeyboardInterrupt；占位 ['completed', 'started']；{'trial_reservations': 2, 'runs': 1, 'gates': 2, 'ledger_events': 2}
+[PASS] 额度：到达 started 即计——此刻 2/8（崩溃不回收） —— 2
+
+=== R3-2 续跑（同一命令再跑一次）===
+   （85s）
+[PASS] 续跑：名额 1 走重放（重算核对、不写行、不占额度），名额 2 从 started 接着算，其余名额新算 —— ok；重放 ['no_route']；续跑 ['route_er035']
+[PASS] 续跑后的台账足迹与干净跑逐项相同（占位/阶段、runs、gates、事件、行数） —— {'trial_reservations': 7, 'runs': 7, 'gates': 14, 'ledger_events': 14}
+[FAIL] 续跑后的 7 个名额结果（台账载荷）、多重检验诊断、封存判定与干净跑逐项相同 —— 多重检验 /expected_max_sharpe_emp：0.01832729171662728 vs 0.01836028894786075
+[PASS] 额度 7/8，与干净跑相同 —— 7
+
+=== R3-3 在 reached_primary 之后、写 run 之前失败（record_run 抛异常：主指标已算完，阶段已推进到 reached_primary）===
+   （156s）
+[PASS] 失败后的足迹：名额 2 停在 reached_primary（没有被推成 failed，也没有被 voided）；没有 run —— RuntimeError：模拟：写 run 之前磁盘故障；占位 ['completed', 'reached_primary']
+[PASS] 额度：到达主检验即计，崩溃不回收——2/8 —— 2
+[PASS] 续跑：名额 2 从 reached_primary 接着算——重算后补落 run 与关卡、推进 completed —— ok；续跑 ['route_er035']
+[PASS] 续跑后的台账足迹与干净跑逐项相同 —— {'trial_reservations': 7, 'runs': 7, 'gates': 14, 'ledger_events': 14}
+[FAIL] 续跑后的各名额结果与干净跑逐项相同 —— 多重检验 /expected_max_sharpe_emp：0.01832729171662728 vs 0.01836028894786075
+
+=== R3-4 写了 run 之后、推进 completed 之前进程被杀 ===
+   （263s）
+[PASS] 被杀后的足迹：名额 2 的 run 与 2 条关卡已写、占位仍是 reached_primary —— RuntimeError：模拟：写了 run 之后、推进 completed 之前进程被杀；占位 ['completed', 'reached_primary']；{'trial_reservations': 2, 'runs': 2, 'gates': 4, 'ledger_events': 3}
+[PASS] 续跑：名额 2 从 reached_primary 接着算 —— ok；续跑 ['route_er035']
+[PASS] 续跑后：没有重复的 run / 关卡（has_run 为真 → 只核对不重写），足迹与干净跑逐项相同 —— {'trial_reservations': 7, 'runs': 7, 'gates': 14, 'ledger_events': 14}
+[FAIL] 续跑后的各名额结果与干净跑逐项相同 —— 多重检验 /expected_max_sharpe_emp：0.01832729171662728 vs 0.01839283897517642
+
+=== R3-5 全部完成后再跑一遍（重放）===
+   （370s）
+[PASS] 重放：7 个名额全部'重放核对一致'，没有续跑 —— ok；重放 ['buy_hold', 'hist_mean_baseline', 'no_route', 'range_only', 'route_er035', 'route_er050', 'trend_only']
+[PASS] 重放后的台账足迹与干净跑完全相同（没有新行、没有新占位）
+[FAIL] 重放后的结果逐项相同 —— 多重检验 /expected_max_sharpe_emp：0.01832729171662728 vs 0.018549267768169647
+[PASS] 额度不变 —— 7
+
+=== R3-6 failed 是终态 ===
+   （443s）
+[PASS] 再跑：名额 2 的同身份试次已是 failed → ProtocolError（按预注册停止规则不得重跑）；台账没有被动过 —— ProtocolError：名额 route_er035 的同身份试次已是 failed（终态）——按预注册停止规则不得重跑；需要人工裁决（新身份 = 新代码/新数据/新成本，且占新额度）
+[PASS] 额度：failed 仍计——2/8（主检验后失败不回收） —— 2
+[PASS] 终态再改也被阶段机拒绝（failed → completed） —— ValueError: 试验占位 R-R3/21b937e50748c7b3967a3c991e54c78495b133a32965519fad
+
+=== R3-7 重放不一致 ===
+   （459s）
+[FAIL] 把台账里名额 1 的一个数改掉再跑：重算结果与存的不一致 → ProtocolError（REPLAY_MISMATCH）；台账没有被'顺手改回去' —— LedgerTamperedError：台账哈希链校验失败，拒绝写入（R6/C5 防洗链：不完整台账上的任何写入都会销毁篡改证据）：
+  - runs run#1: 行内容与 row_hash 不符（疑似篡改）
+——请人工比对 docs/ops/ledger-anchors.md 的锚定历史核查后再决定处置，绝不静默修复
+
+=== R3-8 未达主检验的异常 → voided（名额释放）===
+   （465s）
+[PASS] 评估名额 2 时抛普通异常：占位被标 voided（未达主检验的取消释放名额） —— ValueError；占位 ['completed', 'voided']
+[PASS] 额度：voided 不计——1/8 —— 1
+[PASS] 再跑：voided 的名额当作新试次重做（不计入续跑），名额 1 重放 —— ok
+[FAIL] 重做后：7 个占位都 completed、足迹与干净跑逐项相同（voided 那一行被原样复用，没有多出占位） —— {'trial_reservations': 7, 'runs': 7, 'gates': 14, 'ledger_events': 16}
+[FAIL] 重做后的各名额结果与干净跑逐项相同 —— 多重检验 /expected_max_sharpe_emp：0.01832729171662728 vs 0.01836028894786075
+
+SUMMARY: fail=2  （总耗时 556s）
+exit=0
+end 00:29:29
