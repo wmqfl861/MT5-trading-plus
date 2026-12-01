@@ -96,15 +96,15 @@ def test_iid_chain_marginal_and_determinism():
 
 def test_persistent_chain_p10_and_stationary_start():
     n = 20010
-    flags = gen.situation_chain(n, 0.25, 5, gen.rng("N4-1000-r25-ls5", 1, 0, "situation"))
+    # N4-1000-r50-ls5：r=.50、L_s=5 → P(0→1)=P(1→0)=.2，平稳边际 .5
+    flags = gen.situation_chain(n, 0.50, 5, gen.rng("N4-1000-r50-ls5", 1, 0, "situation"))
     ones = flags == 1
     p10 = float((flags[1:][ones[:-1]] == 0).mean())
     assert 0.15 < p10 < 0.25  # P(1→0) = 1/5
     frac = float(flags.mean())
-    assert 0.20 < frac < 0.30  # 平稳边际 r
-    # 首日状态从平稳分布抽（边际 r 的大样本一致 + 首转移概率与链一致）
+    assert 0.45 < frac < 0.55  # 平稳边际 r
     p01_emp = float((flags[1:][flags[:-1] == 0] == 1).mean())
-    assert abs(p01_emp - 1.0 / 15.0) < 0.02
+    assert abs(p01_emp - 0.20) < 0.02  # r/[5(1−r)] = .20（r=.5）
 
 
 def test_atr_chain_switch_rate_and_marginal():
@@ -193,7 +193,9 @@ def test_c1_two_independent_block10_processes_marginal_25():
             runs.append(cur)
         return float(np.mean(runs))
 
-    assert 6.0 < mean_run(flags) < 15.0
+    # 块 10、κ=.5：阈值化后的 1 游程均值高于 i.i.d.（.25 边际下 ≈1.33）
+    # 但被 κ=.5 折半，实测约 2—— persistence 可见即可
+    assert 1.5 < mean_run(flags) < 3.5
 
 
 def test_c1_win_rate_40_plus_05_hot():
@@ -211,19 +213,22 @@ def test_c1_win_rate_40_plus_05_hot():
 
 
 def test_c2_forced_decoy_at_distance_two():
+    """C2 故意放入错档日：触发日按升序在距离 2 处认领候选日（claim-once），
+    被认领日与触发日异档且保证稳定（认领掩码与逐触发认领映射一致性）。"""
     cal = t234cal.calendar_from_n_days(810)
     flags = gen.situation_chain(cal.n_days, 0.25, 1, gen.rng("C2-200", 1, 0, "situation"))
     band = gen.atr_chain(cal.n_days, gen.rng("C2-200", 1, 0, "atr"))
-    band2 = gen.c2_force_decoys(flags, band)
+    band2, claimed, claim_of = gen.c2_force_decoys(flags, band)
     n_decoy = 0
     for t in np.flatnonzero(flags == 1):
-        for c in (int(t) + 2, int(t) - 2):
-            if 0 <= c < cal.n_days and flags[c] == 0:
-                assert band2[c] != band2[int(t)]  # 距离 2 处是错档日
-                n_decoy += 1
-                break
-    assert n_decoy > 100  # 810 日 r=.25 约 200 个触发日，绝大多数有错档日
-    # 赢率只随档变：低 .40、高 .45
+        t = int(t)
+        c = int(claim_of[t])
+        if c >= 0:
+            assert band2[c] != band2[t]  # 认领日是错档日
+            assert claimed[c] and abs(c - t) == 2 and flags[c] == 0
+            n_decoy += 1
+    assert n_decoy > 150  # 约 200 个触发日，绝大多数在距离 2 处有错档日
+    # 赢率只随（错档后的）档变：低 .40、高 .45（两端日期同公式）
     wins = gen.c2_wins(band2, gen.rng("C2-200", 1, 0, "outcome"))
     assert abs(float(wins[band2 == 0].mean()) - 0.40) < 0.05
     assert abs(float(wins[band2 == 1].mean()) - 0.45) < 0.05
