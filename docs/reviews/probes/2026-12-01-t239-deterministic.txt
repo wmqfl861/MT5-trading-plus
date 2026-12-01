@@ -1,0 +1,152 @@
+T239 存档：把靠机器快慢的 T226 用例改成确定性（CI #524 的时序假象）
+====================================================================
+
+日期：2026-12-01
+分支：t239-t226-test（从 main e5c011664929a30f582c64a8bbaa22f230e57a0c 建立）
+改动范围：只有 tests/fake_roles/_t222_fake_role.py、tests/test_demo_run_ps1.py 和本存档；
+scripts/、src/、config/ 一个字没动。
+解释器：<工作区>\.venv\Scripts\python.exe（主工作区的 venv），环境变量 PYTHONUTF8=1，
+-B 不写字节码，-p no:cacheprovider 不写缓存；一次只跑一个 pytest 进程，只给一个文件名。
+机器上同时有生产侧的 Demo 观察运行和 PaperSoak 在跑（全程未触碰）。
+
+--------------------------------------------------------------------
+一、机理（取证；行号是改前的）
+
+假角色 tests/fake_roles/_t222_fake_role.py 的主循环受两个条件约束：
+
+  - 第 140 行：deadline = time.monotonic() + float(os.environ.get("T222_FAKE_LIFETIME", "180"))
+  - 第 142 行：while not (stop and os.path.exists(stop)) and time.monotonic() < deadline:
+
+即"停机文件出现就退，或者到了按秒的寿命也退"。寿命从每个假角色进程自己启动的那一刻
+起算；夹具 tests/test_demo_run_ps1.py 的 fake_roles（第 870 行）设 T222_FAKE_LIFETIME="240"，
+而停机文件（T222_FAKE_STOP）只在夹具 with 块退出时才写（原第 890 行）。寿命存在的目的
+只是兜底："测试没来得及收尾也不会留下进程"（假角色 docstring 第 8 行）。
+
+目标用例 test_t226_a_successful_start_says_when_the_risk_control_is_still_stopped
+（改前第 2486 行，评审 S8）在同一个 fake_roles with 块里做两次完整启动（fixed_demo_launch，
+每次 timeout 300 秒）：第一次启动的四个假角色必须活到第二次启动的最终核对结束——第二次
+启动是恢复/重启路径，四个角色都活着、全部跳过。这条隐式前提靠机器快慢：慢跑机上从第一次
+启动的角色创建到第二次启动的最终核对，墙钟时间可以超过 240 秒。
+
+CI #524（main 154bda0，纯文档提交）job1 的输出（脱敏摘录，ci524-job1.log 第 400–540 行）
+正是这个形状：第二次启动时四个角色都因存活被跳过（runner 902601→启动器 PID 6292、
+runner 902602→7324、risk→6232、reconcile→9632），逐角色最终核对四条全过
+（[OK] deploy-ready …×4），随后的整查那一遍抓到——
+
+  [!] 各自都通过之后再整查一遍，runner 902601（启动器 PID 6292 不在进程表里（整棵树
+      已经退出）；heartbeat pid not in the launcher process tree）
+  × deploy-not-ready runner 902601：45 秒内没有通过最终核对……→ 写 killSwitch、退出 1
+
+末尾的启动器清单给出了决定性的证据：四个角色的创建时刻是
+  runner 902601  2026-12-01T11:22:15.8476067Z   进程：已退出
+  runner 902602  2026-12-01T11:22:15.9935487Z   进程：在
+  risk           2026-12-01T11:22:16.2199222Z   进程：在
+  reconcile      2026-12-01T11:22:17.3096992Z   进程：在
+只有最先启动的那个假运行器（比其余三个早 0.15–1.5 秒）整棵树退出了。240 秒的寿命从
+11:22:15.85 起算在 11:26:15.85 到期——逐角色核对刚好挤在到期之前过去、整查刚好落在
+到期之后，其余三个因为晚启动零点几秒还没到期。三条用例（#523/#524/#525）挤在同一台
+跑机上把这段墙钟推过了 240 秒；#505、#508、#518、#522、#523、#525 都绿。
+
+结论：假运行器 902601 在第二次启动的最终核对之前到了按秒的寿命、自己退出（os._exit(0)，
+_t222_fake_role.py 第 142 行的循环条件）；启动器把"角色在启动过程中退出"判成启动失败是
+实现的正确行为。红是测试前提靠机器快慢的时序假象，不是实现的问题。
+
+--------------------------------------------------------------------
+二、改法（只改 tests/）
+
+1. tests/fake_roles/_t222_fake_role.py——加主人进程监视，按秒的寿命退居"没有主人可看时"
+   的兜底：
+   - 新增 _owner_gone(pid)（改后第 117 行）：OpenProcess(SYNCHRONIZE) + WaitForSingleObject(0)，
+     打不开句柄就是主人没了；和测试文件里 _process_alive 是同一个问法（ctypes，仅标准库）。
+   - 新增 _done(stop, owner, deadline)（改后第 135 行）：停机文件出现，或主人进程没了
+     （不管它怎么死的），或没有主人可看时到了寿命——三者任一即退；主循环（改后第 182 行）
+     每拍（0.25 秒）问一次。
+   - run()（改后第 171–180 行）：给了 T222_FAKE_OWNER_PID 就不设 deadline（测试进行当中
+     不再有按秒的自退）；没给（手工直接跑假角色）保持原行为，缺省仍 180 秒。
+   主人监视同时比原寿命兜底更强：pytest 进程无论怎么死（被杀、崩溃），假角色都在 0.25 秒
+   内退出，而原来的按秒兜底要等最多 240 秒。唯一的让步是"主人 pid 被复用"这种巧合下可能
+   留下进程——Windows 的 pid 顺序分配、短时间复用刚活跃 pid 的概率可以忽略，且夹具的
+   收尾（写停机文件→等 30 秒→按登记 taskkill）照旧。
+
+2. tests/test_demo_run_ps1.py——夹具 fake_roles（改后第 874 行）：T222_FAKE_LIFETIME="240"
+   换成 T222_FAKE_OWNER_PID=str(os.getpid())。夹具是全文件共用的，这一处把所有隐式依赖
+   假角色寿命的用例一起改成确定性；docstring 同步改写（改后第 865–868 行）。
+
+3. 同一条用例（改后第 2490 行）补了两处：
+   - docstring 补 T239 一段（改后第 2493–2495 行）；
+   - 第二次启动之前显式确认第一次登记的四个角色都还活着（改后第 2505–2509 行），
+     不在就以清晰的断言失败（点名 T239 和前提），不再让实现的最终核对去撞这个时序。
+     用例本来的意思一字未放宽：第二次启动仍要成功、仍要恰好一行 [!] 风控处于停机状态、
+     运行窗仍是 ["start", "restart"]。
+
+--------------------------------------------------------------------
+三、同类用例排查
+
+同一个文件里，在同一个 fake_roles with 块里做两次完整启动、因而隐式依赖假角色寿命的
+还有三条（都由夹具层面的改动一起确定化，没有单独再加前提检查）：
+
+  - test_t225_registered_deployment_with_a_position_still_restarts（改前第 1831 行，
+    restart/recover 参数化）：restart 变体四个角色跨两次启动保持存活（recover 变体自己
+    显式停树，不依赖寿命）。它的失败模式（跳过没发生→运行窗 kinds 断言、role-not-ready
+    断言）本来就说得清，没有再堆一条前提检查。
+  - test_t226_a_failed_evidence_copy_on_a_restart_restores_the_run_manifest（改前第
+    2240 行）：四个角色跨两次启动保持存活；结尾本来就断言 len(entries)==4 且全部存活
+    （改前第 2262 行），前提破坏会被它抓住。
+  - test_t226_final_check_is_the_only_check_of_a_skipped_role_with_a_stale_heartbeat
+    （改前第 2437 行）：跨两次启动存活；结尾同样有存活断言（改前第 2459 行）。第一次与
+    第二次启动之间那个 time.sleep(2) 等的是 go_bad 触发文件被假对账看见并重写心跳（每
+    0.25 秒看一次），上界明确，不是寿命类时序脆弱点，保留。
+
+没有别的用例依赖寿命：T222_FAKE_LIFETIME 全仓库只有夹具和假角色两处用到（grep 证实）；
+假网关 _t224_fake_gateway.py 与 sitecustomize 路由没有任何计时依赖；单次启动的用例本来
+就远够不到 240 秒，改后连这个上限也没有了。静态钉 test_t222_fixed_sleeps_are_gone…
+钉的是 demo_run.ps1，不碰假角色，不受影响。
+
+--------------------------------------------------------------------
+四、测试证据（命令与结果；一次只跑一个 pytest 进程）
+
+环境：工作树根目录，PYTHONUTF8=1，
+解释器 <工作区>\.venv\Scripts\python.exe，-B -m pytest … -q -p no:cacheprovider。
+
+  1) 子集三遍（改后）：
+     python -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider -k t226_a_successful_start
+     → 第 1 遍：1 passed, 112 deselected in 29.15s
+     → 第 2 遍：1 passed, 112 deselected in 28.51s
+     → 第 3 遍：1 passed, 112 deselected in 28.07s
+
+  2) 整文件一遍（改后）：
+     python -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider
+     → 113 passed in 898.81s (0:14:58)，退出码 0。
+     （期间机器上生产侧的 Demo 观察运行和 PaperSoak 一直在跑。）
+
+  3) 仓库卫生一次（最后）：
+     python -B -m pytest tests/test_repo_hygiene.py -q -p no:cacheprovider
+     → 11 passed in 6.84s，退出码 0。
+
+  4) 独立小验证（非 pytest，起跑整文件之前）：
+     直接 import 假角色模块调 _owner_gone/_done：
+       _owner_gone(活着的 pid) -> False
+       _owner_gone(已退出子进程的 pid) -> True
+       _done("", 活主人, None) -> False（不停）
+     py_compile 通过。
+
+没有跑完整测试套件；没有直接运行 demo_run.ps1（只经测试夹具）；没有 import MetaTrader5、
+没有 pip install、没有碰生产根/计划任务/终端。
+
+--------------------------------------------------------------------
+五、执行过的命令清单（本机绝对路径用占位符）
+
+  git status / git log --oneline -5 / git branch --show-current            （工作树自检）
+  grep -n … tests/…、ls、wc -l、cat tests/fake_roles/sitecustomize.py       （取证，只读）
+  sed -n '395,545p' <临时目录>\ci524-job1.log                               （取证，只读）
+  git log/show 8c9b3a0、f5d200e                                             （取证，只读）
+  git remote -v / git branch -vv                                            （只读）
+  <venv>\python.exe -B -c "…_owner_gone 小验证…"                            （非 pytest）
+  pytest -k t226_a_successful_start × 3
+  pytest tests/test_demo_run_ps1.py × 1（后台，一个进程）
+  pytest tests/test_repo_hygiene.py × 1
+  mkdir <临时>\t239-logs（存整文件运行的日志；存档写完即删）
+  git diff / git add（只 add 上述三个文件）/ git commit / git push origin t239-t226-test
+
+超出以上清单的写操作只有：本存档、tests/ 两个文件的编辑、以及上面那个临时日志目录
+（已删）。main 未动，其它工作树未动。

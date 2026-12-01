@@ -862,12 +862,16 @@ def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting
     时候（那时风控已经过了 T222 的核对）；reconcile_wait_bad 是对账要等到哪个角色的心跳坏了才
     clean——最终核对要等对账 clean 才能结束，所以这个次序不靠机器快慢。
     退出时写停机文件，等这次启动登记过的启动器都走了；等不走的（用例自己失败时）按 PID
-    结束整棵树——只结束这次启动登记过的那些。假角色自己也有寿命上限（T222_FAKE_LIFETIME）。
+    结束整棵树——只结束这次启动登记过的那些。pytest 进程本身死掉（不管怎么死的）时，假角色
+    看到主人不在（T222_FAKE_OWNER_PID）自己就退，不用等收尾——按秒的寿命上限没有了（T239）：
+    慢跑机上第一次启动的假角色会在第二次启动的核对之前到寿命自退，启动被实现正确地判成失败
+    （CI #524 的时序假象）。
     """
     stop = tmp_path / "stop-roles"
     env = dict(os.environ)
     env.update(PYTHONPATH=str(FAKE_ROLES), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
-               T222_FAKE_ROLES="1", T222_FAKE_STOP=str(stop), T222_FAKE_LIFETIME="240",
+               T222_FAKE_ROLES="1", T222_FAKE_STOP=str(stop),
+               T222_FAKE_OWNER_PID=str(os.getpid()),
                T222_FAKE_STALL=stall, T222_FAKE_DEGRADED=degraded,
                T222_FAKE_FOREIGN_PID=foreign_pid, T222_FAKE_WAITING_TERMINAL=waiting_terminal,
                T222_FAKE_EXIT=exit_now, T222_FAKE_NO_INTENT=no_intent,
@@ -2486,7 +2490,9 @@ def test_t226_no_kill_switch_when_not_a_single_role_was_started(tmp_path):
 def test_t226_a_successful_start_says_when_the_risk_control_is_still_stopped(tmp_path):
     """【56b1160 上红】评审 S8（探针 P4）：固定部署第一次启动成功；live\\ 里留下 killSwitch 和 halt.json（失败的启动
     留下的就是这两样）；再启动一次——四个角色都活着、全部跳过，启动成功。这时输出里要有一行 [!] 说风控处于停机状态
-    （点名这两个文件）：部署其实停着，启动器的"完成"不是"在开仓"。改前一个字都不提。"""
+    （点名这两个文件）：部署其实停着，启动器的"完成"不是"在开仓"。改前一个字都不提。
+    T239（CI #524 的时序假象）：第二次启动之前先确认第一次的四个角色都还活着、不在就明确失败——假角色曾经有按秒的
+    寿命，慢跑机上最先启动的那个运行器会在第二次启动的最终核对之前自退（夹具现在让假角色只在主人进程消失或收尾时退）。"""
     dep, sha = fixed_deployment(tmp_path)
     cfg_dir = two_magics(tmp_path)
     data = _data_dir(tmp_path)
@@ -2496,6 +2502,11 @@ def test_t226_a_successful_start_says_when_the_risk_control_is_still_stopped(tmp
         assert "风控处于停机状态" not in flat(out_text(first))
         (data / "live" / "killSwitch").write_text("", encoding="utf-8")
         (data / "live" / "halt.json").write_text("{}", encoding="utf-8")
+        first_roles = read_instances(data)["instances"]
+        alive_then = {e["pid"]: _process_alive(e["pid"]) for e in first_roles}
+        assert len(first_roles) == 4 and all(alive_then.values()), \
+            ("第二次启动的前提没了：第一次启动的四个假角色应该都还活着（假角色只在主人进程消失或"
+             "夹具收尾时才退，T239）\n") + repr((first_roles, alive_then))
         second = fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir)
         out = out_text(second)
     assert second.returncode == 0, _diag(second)
