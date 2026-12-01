@@ -250,6 +250,26 @@ def load_known_gaps(data_root: str, symbol: str, timeframe: str, times: pd.Serie
     return out
 
 
+FROZEN_SYMBOL = "XAUUSD"                 # 预注册的交易范围（裁决 A1 预审表：冻结交易范围与试次身份）
+FROZEN_TIMEFRAME = "H1"
+FROZEN_SPEC_NOTE = ("trial_identity 固定登记 0.01 手、10000 初资、XAUUSD/H1；真实路径的实跑规格必须与"
+                    "登记身份相同，偏离在产生任何足迹（留痕、占位、run）之前拒绝（T240 项 3）")
+
+
+def check_frozen_spec(symbol: str, timeframe: str, volume_lots: float,
+                      initial_capital: float) -> None:
+    """真实入口的冻结规格检查（T240 项 3）：品种 / 周期 / 手数 / 本金与登记身份一致——偏离在
+    读行情、占位之前拒绝。影子 / 合成路径不受影响（可用别的参数做沙盒）。"""
+    if symbol != FROZEN_SYMBOL:
+        raise ProtocolError(f"品种 {symbol!r} ≠ 预注册的 {FROZEN_SYMBOL!r}——真实入口拒绝")
+    if timeframe.upper() != FROZEN_TIMEFRAME:
+        raise ProtocolError(f"周期 {timeframe!r} ≠ 预注册的 {FROZEN_TIMEFRAME!r}——真实入口拒绝")
+    if abs(float(volume_lots) - proto.VOLUME_LOTS) > 1e-12:
+        raise ProtocolError(f"手数 {volume_lots!r} ≠ 试次身份登记的 {proto.VOLUME_LOTS!r} 手——真实入口拒绝")
+    if abs(float(initial_capital) - proto.INITIAL_CAPITAL) > 1e-9:
+        raise ProtocolError(f"本金 {initial_capital!r} ≠ 试次身份登记的 {proto.INITIAL_CAPITAL!r}——真实入口拒绝")
+
+
 def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | None = None,
                log=print, git: dict, symbol: str = "XAUUSD", timeframe: str = "H1",
                volume_lots: float = proto.VOLUME_LOTS,
@@ -259,6 +279,8 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
                allow_official_in_rehearsal: bool = False) -> dict:
     """跑首轮协议。ledger 是 TrialGate（影子或正式适配层），已由调用方打开。"""
     t_start = time.perf_counter()
+    if mode == "real":                     # T240 项 3：在读行情、占位之前核冻结规格
+        check_frozen_spec(symbol, timeframe, volume_lots, initial_capital)
     check_mode(mode, ledger, rehearse_all, synthetic=is_synthetic(data_root),
                allow_official_in_rehearsal=allow_official_in_rehearsal)
     if ledger.budget() != proto.TRIAL_BUDGET:

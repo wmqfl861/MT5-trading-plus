@@ -72,3 +72,71 @@ FAILED tests/test_iterate_features.py::test_hist_mean_missing_table_enumerates_w
 .                                                                        [100%]
 1 passed, 59 deselected in 2.03s
 ```
+## T240 项 3（父提交 564ecd8 红）：真实入口未锁品种/周期/手数/本金——偏离值在读行情前被放行
+- 时刻（UTC）：2026-12-01T14:36:37+00:00；HEAD 564ecd8；已跟踪文件无未提交改动
+- 命令：python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider --tb=short -k "frozen_spec"
+- 退出码：5
+
+```
+
+57 deselected in 2.30s
+```
+## T240 项 3（父提交 564ecd8 红）：真实入口未锁品种/周期/手数/本金——四个偏离值都被放行（未抛 ProtocolError），读正式库那条也没有规格守卫
+- 时刻（UTC）：2026-12-01T14:37:24+00:00；HEAD 564ecd8；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider --tb=short -k "real_entry_rejects_deviation or real_entry_accepts"
+- 退出码：1
+
+```
+FFFFF                                                                    [100%]
+================================== FAILURES ===================================
+_ test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs0-\u54c1\u79cd] _
+tests\test_iterate_round1.py:1508: in test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint
+    with pytest.raises(runner.ProtocolError, match=word):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: '品种'
+E     Actual message: '真实入口只走正式台账——拒绝影子台账模式'
+_ test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs1-\u5468\u671f] _
+tests\test_iterate_round1.py:1508: in test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint
+    with pytest.raises(runner.ProtocolError, match=word):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: '周期'
+E     Actual message: '真实入口只走正式台账——拒绝影子台账模式'
+_ test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs2-\u624b\u6570] _
+tests\test_iterate_round1.py:1508: in test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint
+    with pytest.raises(runner.ProtocolError, match=word):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: '手数'
+E     Actual message: '真实入口只走正式台账——拒绝影子台账模式'
+_ test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs3-\u672c\u91d1] _
+tests\test_iterate_round1.py:1508: in test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint
+    with pytest.raises(runner.ProtocolError, match=word):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: '本金'
+E     Actual message: '真实入口只走正式台账——拒绝影子台账模式'
+___________________ test_real_entry_accepts_the_frozen_spec ___________________
+tests\test_iterate_round1.py:1537: in test_real_entry_accepts_the_frozen_spec
+    assert "预算" in str(ei.value)
+E   AssertionError: assert '预算' in '真实入口拒绝带合成标记的库'
+E    +  where '真实入口拒绝带合成标记的库' = str(ProtocolError('真实入口拒绝带合成标记的库'))
+E    +    where ProtocolError('真实入口拒绝带合成标记的库') = <ExceptionInfo ProtocolError('真实入口拒绝带合成标记的库') tblen=3>.value
+=========================== short test summary info ===========================
+FAILED tests/test_iterate_round1.py::test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs0-\u54c1\u79cd]
+FAILED tests/test_iterate_round1.py::test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs1-\u5468\u671f]
+FAILED tests/test_iterate_round1.py::test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs2-\u624b\u6570]
+FAILED tests/test_iterate_round1.py::test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs3-\u672c\u91d1]
+FAILED tests/test_iterate_round1.py::test_real_entry_accepts_the_frozen_spec
+5 failed, 57 deselected in 4.19s
+```
+## T240 项 3（分支绿）：真实入口在读行情/占位前核品种/周期/手数/本金——四个偏离值被拒且零足迹，合法默认值通行
+- 时刻（UTC）：2026-12-01T14:39:23+00:00；HEAD 564ecd8；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider --tb=short -k "real_entry_rejects_deviation or real_entry_accepts"
+- 退出码：0
+
+```
+.....                                                                    [100%]
+5 passed, 57 deselected in 3.72s
+```

@@ -17,6 +17,7 @@ from mt5quant.research.iterate.ledger import ShadowTrialLedger
 from mt5quant.strategies.base import BaseStrategy, ExitRules, RequiredData
 from mt5quant.research.iterate.official import DIAG_GATE, OfficialTrialLedger
 from mt5quant.research.ledger import Ledger
+import sqlite3
 from mt5quant.validation.gates import load_gates
 from mt5data.sessions import SessionPolicy
 
@@ -1489,3 +1490,50 @@ def test_delay_variant_after_gap_is_independent_of_pre_gap_bars():
     out_a2 = proto._fold(bars_a, win, proto.SLOT_BY_ID["trend_only"], strat, spec, costs,
                          model, "XAUUSD", known_gaps=())
     assert out_a2["variants"]["delay"]["oos"].shape == out_a2["oos"].shape
+
+
+# ---------------------------------------------------------------- T240 项 3：真实入口冻结规格
+
+@pytest.mark.parametrize("kwargs,word", [
+    ({"symbol": "BTCUSD"}, "品种"),
+    ({"timeframe": "M15"}, "周期"),
+    ({"volume_lots": 0.02}, "手数"),
+    ({"initial_capital": 20_000.0}, "本金"),
+])
+def test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint(tmp_path, kwargs, word):
+    """T240 项 3：真实入口（读正式台账那条）在读行情、占位之前核品种、周期、手数、本金与登记身份
+    一致——trial_identity 固定登记 XAUUSD/H1、0.01 手、10000 初资；偏离就在产生任何足迹前拒绝。
+    影子/合成路径不受影响（可用别的参数做沙盒）。"""
+    root = make_store(tmp_path / "store")
+    shadow = ShadowTrialLedger(str(tmp_path / f"shadow-{word}.jsonl"), round_id=ROUND, max_trials=8)
+    with pytest.raises(runner.ProtocolError, match=word):
+        runner.run_round1(data_root=root, ledger=shadow, sessions_path=SESSIONS,
+                          log=lambda *_: None, git=GIT, mode="real", **kwargs)
+    assert shadow.used() == 0 and len(shadow.rows()) == 1             # 只读过 header：无留痕、无占位
+    path = tmp_path / f"ledger-{word}.sqlite"
+    open_round(path)
+    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        with pytest.raises(runner.ProtocolError, match=word):
+            runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS,
+                              log=lambda *_: None, git=GIT, card_map=CARD_MAP, mode="real", **kwargs)
+        assert ad.used() == 0                                          # 任何占位之前拒绝
+    conn = sqlite3.connect(str(path))
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM trial_reservations").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_real_entry_accepts_the_frozen_spec(tmp_path):
+    """合法默认值（XAUUSD/H1、0.01 手、10000 初资）通行（走到预算/卡表检查）。"""
+    root = make_store(tmp_path / "store")
+    (tmp_path / "store" / "synthetic.json").unlink()               # 真实入口要求无合成标记
+    path = tmp_path / "ledger.sqlite"
+    open_round(path, budget=20)                                       # 预算 20：规格检查之后的下一道守卫
+    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        # 规格检查通过后才会走到后面的前置条件（预算不符触发下一道，证明没被规格拦住）
+        with pytest.raises(runner.ProtocolError) as ei:
+            runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS,
+                              log=lambda *_: None, git=GIT, mode="real", card_map=CARD_MAP)
+        assert "预算" in str(ei.value)
