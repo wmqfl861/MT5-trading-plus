@@ -2599,3 +2599,81 @@ def test_t226_static_pins_for_the_launch_tail():
     assert final.count("return $true") == 1 and "各自都通过之后再整查一遍" in final
     assert src.index("[!] 风控处于停机状态") < src.index('"deploy_completed_utc="')
     assert "Stop-Process" not in src and "taskkill" not in src
+
+
+def test_t239b_fake_role_survives_a_reader_holding_the_heartbeat_handle(tmp_path):
+    """T239b（CI #551/#564 的假角色之死）：读者占着心跳文件的句柄（Windows 上不带
+    FILE_SHARE_DELETE 的 open）的那几毫秒里 os.replace 抛 PermissionError(13)，假角色的
+    原子写曾经不带重试、整进程带 traceback 退出——运行器每拍要写心跳和意图两个文件，暴露
+    面最大，第二次启动的最终核对总是它不在。现在假角色对齐生产
+    （src/mt5gw/snapshot.py::_atomic_replace）的预算：最多 10 次、间隔 0.3 秒。
+    不起 demo_run.ps1：经 sitecustomize 注入直接起一个假运行器，测试进程自己把心跳文件
+    按住 1.5 秒（比"多久写一拍 1.0 秒 + 多久看一次 0.25 秒"还长，期间必有一拍撞上），
+    断言按住期间及其后 2 秒进程还活着、松开后 3 秒内心跳的 ts 前进。"""
+    data = tmp_path / "data"
+    live = data / "live"
+    live.mkdir(parents=True)
+    cfg = tmp_path / "cfg.toml"
+    cfg.write_text(f"magic = {MAGIC}\n", encoding="utf-8")
+    entry = tmp_path / "live_runner.py"     # 只取 basename；sitecustomize 先接管，正文不会被执行
+    entry.write_text("", encoding="utf-8")
+    stop = tmp_path / "stop-roles"
+    env = dict(os.environ)
+    env.update(PYTHONPATH=str(FAKE_ROLES), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
+               T222_FAKE_ROLES="1", T222_FAKE_STOP=str(stop),
+               T222_FAKE_OWNER_PID=str(os.getpid()))
+    proc = subprocess.Popen(
+        [sys.executable, "-u", str(entry), "--data-dir", str(data), "--config", str(cfg)],
+        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    heartbeat = live / f"heartbeat-{MAGIC}.json"
+
+    def read_ts():
+        try:
+            with open(heartbeat, encoding="utf-8") as f:
+                return json.load(f)["ts"]
+        except (OSError, ValueError):
+            return None
+
+    def dead_reason():
+        """断言消息用：进程不在了就把 stderr（traceback）带出来。"""
+        if proc.poll() is None:
+            return "进程还在"
+        err = proc.stderr.read() if proc.stderr is not None else b""
+        return "rc=%s\n[stderr] %s" % (proc.returncode, err.decode("utf-8", errors="replace")[-800:])
+
+    try:
+        first_ts = None
+        deadline = time.monotonic() + 15
+        while first_ts is None and time.monotonic() < deadline:
+            first_ts = read_ts()
+            if first_ts is None:
+                time.sleep(0.1)
+        assert first_ts, "假运行器 15 秒内没写出第一条心跳\n" + dead_reason()
+        held = open(heartbeat, "r")          # Windows：不带 FILE_SHARE_DELETE，os.replace 必失败
+        try:
+            hold_until = time.monotonic() + 1.5
+            while time.monotonic() < hold_until:
+                time.sleep(0.05)
+        finally:
+            held.close()
+        alive_until = time.monotonic() + 2.0     # 按住期间及其后 2 秒：进程都还在
+        while time.monotonic() < alive_until:
+            assert proc.poll() is None, "假角色在读者占着句柄期间/之后死了\n" + dead_reason()
+            time.sleep(0.1)
+        deadline = time.monotonic() + 3.0        # 松开后 <= 3 秒：心跳的 ts 前进
+        advanced = False
+        while time.monotonic() < deadline:
+            ts = read_ts()
+            if ts is not None and ts != first_ts:
+                advanced = True
+                break
+            time.sleep(0.05)
+        assert advanced, "松开句柄 3 秒内心跳没有前进\n" + dead_reason()
+        assert proc.poll() is None, "心跳前进之后进程却不在了\n" + dead_reason()
+    finally:
+        stop.write_text("stop", encoding="utf-8")
+        try:
+            proc.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            proc.wait(timeout=15)
