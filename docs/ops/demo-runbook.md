@@ -1699,7 +1699,9 @@ phase-f-log。
 
      1. **验证身份一代的恢复（不需要开关）**。本版起 `demo_run.ps1` 给 PaperSoak 的每条新登记写一个 `verified_identity`
         块：`{tree_head, deployment_dir, data_dir, mode}`——`tree_head` 是部署树 HEAD（`git rev-parse HEAD`；PaperSoak
-        不能带 `-DeploymentSha`，把树 HEAD 作为身份记进登记；`deployment_sha` 语义不变，保持空串）。这次登记的角色
+        不能带 `-DeploymentSha`，把树 HEAD 作为身份记进登记；`deployment_sha` 语义不变，保持空串）。**`tree_head`
+        标识提交代次，工作副本完整性另核**（风控配置身份 T224、策略配置真解析等照旧；`tree_head` 本身不证明工作
+        副本与 HEAD 一致）。这次登记的角色
         死亡后再以**同一部署树、同一数据目录、同一模式**启动：启动器逐条核对身份与本次一致 + 整棵树确证不在（登记
         pid 不在进程表，且进程表里没有命令行同时含登记 `data_dir` 与该角色脚本的进程）→ 把整份 `instances.json`
         **原样归档**到 `live\evidence\instances\retired-<utc>.json`（附 `.sha256` 与 `.reason.json`，原件不删不改）→
