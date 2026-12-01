@@ -837,7 +837,7 @@ def _read_jsonl(path: Path) -> list[dict]:
 @contextlib.contextmanager
 def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting_terminal="",
                gateway="", account="", exit_now="", reconcile_dirty=False, no_intent="",
-               wrong_sha=False, go_bad="", go_bad_file="", reconcile_dirty_for=0):
+               wrong_sha=False, go_bad="", go_bad_file="", reconcile_wait_bad=""):
     """demo_run.ps1 启动的角色换成假角色（tests/fake_roles）：真解释器、真 argv、真的
     Start-Process 和登记，脚本不跑——每个进程每秒往 <DataDir>/live 写自己角色的心跳。
 
@@ -857,9 +857,10 @@ def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting
     让所有心跳里的 deployment_sha 是一个假的 SHA（和本次部署的不一致）。
     T226 评审之后的三项（角色起先是好的、后来变坏——最终核对里"再核一遍心跳"的反例）：
     go_bad 是 ``<角色键>:<方式>:<延迟秒>``（方式 degraded / stale，见 _t222_fake_role.py），什么时候
-    开始算由 go_bad_file 定：给了就是这个文件出现的时候（两次启动之间由用例写进去），没给就是对账的
-    心跳出现的时候（那时风控已经过了 T222 的核对）；reconcile_dirty_for 是对账先有几拍不带
-    reconcile_clean。
+    开始算由 go_bad_file 定：给了就是这个文件出现的时候（两次启动之间由用例写进去，或由
+    trigger_after_deploy_ready_prelude 在启动器打印某一行之后写进去），没给就是对账的心跳出现的
+    时候（那时风控已经过了 T222 的核对）；reconcile_wait_bad 是对账要等到哪个角色的心跳坏了才
+    clean——最终核对要等对账 clean 才能结束，所以这个次序不靠机器快慢。
     退出时写停机文件，等这次启动登记过的启动器都走了；等不走的（用例自己失败时）按 PID
     结束整棵树——只结束这次启动登记过的那些。假角色自己也有寿命上限（T222_FAKE_LIFETIME）。
     """
@@ -871,7 +872,7 @@ def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting
                T222_FAKE_FOREIGN_PID=foreign_pid, T222_FAKE_WAITING_TERMINAL=waiting_terminal,
                T222_FAKE_EXIT=exit_now, T222_FAKE_NO_INTENT=no_intent,
                T222_FAKE_GO_BAD=go_bad, T222_FAKE_GO_BAD_FILE=str(go_bad_file),
-               T222_FAKE_RECONCILE_DIRTY_FOR=str(reconcile_dirty_for))
+               T222_FAKE_RECONCILE_WAIT_BAD=reconcile_wait_bad)
     if reconcile_dirty:
         env["T222_FAKE_RECONCILE_DIRTY"] = "1"
     if wrong_sha:
@@ -915,14 +916,15 @@ def launch(tmp_path, roles, *extra, cfg_dir=None, prelude=None) -> subprocess.Co
                    timeout=180, env=roles.env, prelude=prelude)
 
 
-def demo_launch(tmp_path, roles, cfg_dir=None, *extra) -> subprocess.CompletedProcess:
+def demo_launch(tmp_path, roles, cfg_dir=None, *extra, prelude=None) -> subprocess.CompletedProcess:
     """Demo 模式走完整启动分支（T224；假网关 + 假角色，不连终端）：真的 DEMO 保险丝和网关预检
-    流程、真的 Start-Process/登记/就绪核对/证据留存。网关配置是假网关夹具建的那个 {} 文件。"""
+    流程、真的 Start-Process/登记/就绪核对/证据留存。网关配置是假网关夹具建的那个 {} 文件。
+    prelude（T226 评审后）：调脚本之前先点源的 .ps1（run_ps1）。"""
     return run_ps1("-Mode", "Demo", "-ConfigDir", str(cfg_dir or two_magics(tmp_path)),
                    "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
                    "-GatewayConfig", str(tmp_path / "gateway.json"),
                    *precheck_artifact_args(tmp_path), *extra,
-                   timeout=180, env=roles.env)
+                   timeout=180, env=roles.env, prelude=prelude)
 
 
 def ready_labels(out: str) -> list[str]:
@@ -2357,17 +2359,44 @@ def test_t226_final_check_refuses_a_heartbeat_whose_deployment_sha_is_not_this_d
 # ---- T226 评审之后补的（docs/reviews/2026-11-30-t226-review.md 的 S2、S3、S5、S6、S8） ----
 # 角色起先是好的、后来才变坏（_t222_fake_role.py 的 T222_FAKE_GO_BAD）：最终核对里"再核一遍心跳"的那一步、
 # 和"各自都过了之后同一刻再整查一遍"的那一步，只有这种角色才考得到。
+#
+# 这几条不靠机器快慢（CI #502 上 S3 那条就是靠时序才红的）。两样东西把次序钉死：
+#   · 对账要等到变坏的那个角色的心跳真的坏了，才写带 reconcile_clean 的心跳（T222_FAKE_RECONCILE_WAIT_BAD）——
+#     最终核对要等对账 clean 才能结束，所以"那个角色已经坏了"一定发生在最终核对结束之前；
+#   · S3 那条还要"风控先通过一次"：prelude 盖住 Write-Host，启动器打印 [OK] deploy-ready risk 那一行之后才写
+#     触发文件，假风控见到文件才变坏——所以风控一定是在最终核对里通过过一轮之后才坏的。
+# 于是最终核对只有在"对账 clean"之后才可能返回真，而那时风控的心跳已经是坏的：有整查那一遍就抓到，没有就
+# 放行（变异）。用例断言的是可观察的输出：[OK] deploy-ready risk 在前，[!] …整查一遍…risk… 在后，再是
+# × deploy-not-ready risk。
+
+def trigger_after_deploy_ready_prelude(path: Path, trigger: Path, label: str) -> Path:
+    """点源之后，启动器每打印一行都照原样打印；打印的是 [OK] deploy-ready <label>（最终核对里那个角色刚通过）
+    时写下触发文件（只写一次）。被测的脚本本身不改。"""
+    path.write_text(
+        "function global:Write-Host {\n"
+        "    Microsoft.PowerShell.Utility\\Write-Host @args\n"
+        "    foreach ($a in $args) {\n"
+        "        if ($a -is [string] -and $a.Contains('deploy-ready " + label + "') -and -not (Test-Path -LiteralPath '" +
+        str(trigger).replace("'", "''") + "')) {\n"
+        "            [IO.File]::WriteAllText('" + str(trigger).replace("'", "''") + "', 'go')\n"
+        "        }\n"
+        "    }\n"
+        "}\n", encoding="utf-8")
+    return path
+
 
 @pytest.mark.parametrize("role_key, reason", [
     ("risk", "risk cycle not completed"), (f"runner:{MAGIC}", "still waiting for the terminal")])
 def test_t226_final_check_rejects_a_role_that_was_ready_and_then_went_bad(tmp_path, role_key, reason):
     """【改前改后都绿；评审 S2，钉住变异 M15】角色先通过 T222 的核对（对账因此才起得来），对账的心跳一出现它就变坏
     ——风控的心跳不再带 risk_cycle_ok、运行器的心跳回到"还在等交易终端"（进程还在、树是完整的、SHA 是对的）。
-    最终核对里再核一遍心跳的那一步要抓到：点名它和那一条。把那一步去掉（M15）这条就死。"""
+    对账要等它真的坏了才 clean，所以最终核对结束之前它一定已经坏了：再核一遍心跳的那一步要抓到，点名它和那一条。
+    把那一步去掉（M15）这条就死。"""
     data = _data_dir(tmp_path)
     log_dir = tmp_path / "demo"
     label = role_key.replace(":", " ")
-    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", go_bad=f"{role_key}:degraded:0") as roles:
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", go_bad=f"{role_key}:degraded:0",
+                    reconcile_wait_bad=role_key) as roles:
         proc = demo_launch(tmp_path, roles, two_magics(tmp_path), "-ReadinessTimeoutSec", "8")
         out = out_text(proc)
         entries = read_instances(data)["instances"]
@@ -2379,20 +2408,28 @@ def test_t226_final_check_rejects_a_role_that_was_ready_and_then_went_bad(tmp_pa
 
 
 def test_t226_final_check_looks_at_every_role_together_once_more_at_the_end(tmp_path):
-    """【56b1160 上红】评审 S3：风控在最终核对的第一轮是好的（过了、打印了 deploy-ready），对账拖了两拍才 clean；
-    风控在对账起来 3 秒之后变坏。各自都过了之后要对全部角色整查一遍——这一遍发现风控又没过，启动失败、点名风控。
-    改前一个角色过了就不再看，启动会成功。"""
+    """【56b1160 上红】评审 S3：风控在最终核对里通过了一轮（启动器打印了 [OK] deploy-ready risk，prelude 这时才写触发
+    文件），假风控见到文件立刻变坏；对账等风控的心跳坏了才 clean。各自都过了之后要对全部角色整查一遍——这一遍发现
+    风控又没过（[!] …整查一遍…risk…），到上限报启动失败、点名风控。改前一个角色过了就不再看，对账 clean 之后就
+    返回真、启动成功。次序由触发文件和"对账等风控坏"钉死，不靠机器快慢。"""
     data = _data_dir(tmp_path)
     log_dir = tmp_path / "demo"
-    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", go_bad="risk:degraded:3",
-                    reconcile_dirty_for=2) as roles:
-        proc = demo_launch(tmp_path, roles, two_magics(tmp_path), "-ReadinessTimeoutSec", "10")
+    trigger = tmp_path / "risk-passed-once"
+    prelude = trigger_after_deploy_ready_prelude(tmp_path / "after-deploy-ready.ps1", trigger, "risk")
+    with fake_roles(tmp_path, data, gateway=tmp_path / "gateway.json", go_bad="risk:degraded:0", go_bad_file=trigger,
+                    reconcile_wait_bad="risk") as roles:
+        proc = demo_launch(tmp_path, roles, two_magics(tmp_path), "-ReadinessTimeoutSec", "10", prelude=prelude)
         out = out_text(proc)
         entries = read_instances(data)["instances"]
     assert proc.returncode != 0, "风控在最终核对中间变坏了，启动却成功了\n" + _diag(proc)
-    assert deploy_not_ready(out) == ["risk"] and "risk cycle not completed" in flat(out), out
-    assert "[OK] role-ready risk" in flat(out) and "role-not-ready" not in flat(out), out
-    assert "整查一遍" in flat(out) and "risk" in flat(out.split("整查一遍", 1)[1].split("deploy-not-ready", 1)[0]), out
+    said = flat(out)
+    assert trigger.exists(), "启动器没有打印 [OK] deploy-ready risk，触发文件没写\n" + out
+    assert "[OK] role-ready risk" in said and "role-not-ready" not in said, out
+    assert "[OK] deploy-ready risk" in said, out                           # 风控在最终核对里先通过了一轮
+    again = re.search(r"\[!\] 各自都通过之后再整查一遍，(.+?)又没过", said)
+    assert again and again.group(1).startswith("risk（risk cycle not completed）"), out   # 整查那一遍抓到它
+    assert said.index("[OK] deploy-ready risk") < again.start() < said.index("deploy-not-ready"), out
+    assert deploy_not_ready(out) == ["risk"], out
     assert_preserved_and_blocked(data, out, listed=entries)
     assert_no_completion_anchor(data, log_dir, out)
 
