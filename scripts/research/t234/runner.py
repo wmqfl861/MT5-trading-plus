@@ -263,10 +263,13 @@ def write_shard(out_dir: Path, scenario_id: str, stage: int, rep_lo: int,
 
 
 def load_shard(path: Path) -> dict:
-    """读分片并核哈希（篡改/损坏即 ShardHashError）。"""
+    """读分片并核哈希（篡改/损坏即 ShardHashError）；返回的 payload 保留
+    `sha256` 字段（分片清单 shard_inventory 要用它）。"""
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    expected = payload.pop("sha256")
-    if hashlib.sha256(_canonical_bytes(payload)).hexdigest() != expected:
+    expected = payload.get("sha256")
+    body = dict(payload)
+    body.pop("sha256", None)
+    if hashlib.sha256(_canonical_bytes(body)).hexdigest() != expected:
         raise ShardHashError(f"分片哈希不符：{path}")
     return payload
 
@@ -350,9 +353,104 @@ def _fixed_geometry_pair_table_sha() -> str:
     return t234match.pair_table_sha(res.pairs)
 
 
+def condition_registry() -> dict:
+    """每条件的重复数与阶段（§5.3）：73 个条件逐个列角色、假设数、首段/
+    最坏 rep 数、各阶段 rep 范围、规划 n 与日历（§4.7 行身份的可机读版）。"""
+    out = {}
+    for sid, spec in gen.SCENARIOS.items():
+        out[sid] = {
+            "role": spec.role, "h": spec.h,
+            "n_stage1": spec.n_stage1, "n_max": spec.n_max,
+            "stage1_reps": rep_range(sid, 1), "stage2_reps": rep_range(sid, 2),
+            "planned_n": spec.planned_n, "m_min": spec.m_min,
+            "design": spec.design, "structure": spec.structure,
+            "delta_p": spec.delta_p, "pi_d": spec.pi_d,
+            "fixed_geometry": spec.fixed_geometry,
+            "sparse_months": spec.sparse_months,
+            "t_target": spec.t_target, "r": spec.r,
+        }
+    return out
+
+
+def shard_inventory(out_dir: Path | None) -> dict:
+    """各分片与已完成 rep 的哈希（§5.3）：out_dir 里每个分片文件的 SHA-256、
+    情景、阶段与已完成 rep 列表；无分片时为空 dict（矩阵启动后填充）。"""
+    if out_dir is None or not Path(out_dir).is_dir():
+        return {}
+    inv = {}
+    for scenario_id in gen.SCENARIOS:
+        for stage in (1, 2):
+            for path in list_shards(out_dir, scenario_id, stage):
+                payload = load_shard(path)
+                inv[path.name] = {
+                    "sha256": payload["sha256"],
+                    "scenario": scenario_id, "stage": stage,
+                    "reps": sorted(int(r) for r in payload["records"]),
+                }
+    return inv
+
+
+def frozen_constants() -> dict:
+    """§2.4（与 §3、§4 冻结数值）的全部冻结常量——manifest 逐项记账。"""
+    p01_25, p10_25 = gen.chain_transitions(0.25, 5)
+    return {
+        # 日历与时槽（§2.4）
+        "calendar_start": t234cal.CAL_START.isoformat(),
+        "slots_per_day": t234cal.SLOTS_PER_DAY,
+        "k_hold": t234cal.K_HOLD,
+        "decision_hours_a1": list(t234cal.DECISION_HOUR_A1),
+        "decision_hours_a2": list(t234cal.DECISION_HOUR_A2),
+        "signal_close_minutes": list(t234cal.SIGNAL_CLOSE_MINUTES),
+        "fixed_utc_offset": t234cal.FIXED_UTC_OFFSET,
+        "n_days_formula": "ceil(T_target/r)+10",
+        "a2_n_days": t234cal.A2_N_DAYS,
+        "fixed_geometry_months": t234cal.FIXED_GEOMETRY_MONTHS,
+        "fixed_geometry_mark_days": list(t234cal.FIXED_GEOMETRY_MARK_DAYS),
+        "fixed_geometry_last_month_marks": list(t234cal.FIXED_GEOMETRY_LAST_MONTH_MARKS),
+        # 链（§2.4）
+        "chain_iid": {"p_01": "r", "p_10": "1-r"},
+        "chain_persistent_l_s5": {"p_10": 0.2, "p_01_formula": "r/[5(1-r)]",
+                                  "r0.25": {"p_01": p01_25, "p_10": p10_25}},
+        "atr_switch_prob": 0.05,
+        "stationary_start": True,
+        # 匹配（§2.3）
+        "control_distance_lo": t234match.DIST_LO,
+        "control_distance_hi": t234match.DIST_HI,
+        "attribution_scope": "全表（§2.3 预登记；评审 F4）",
+        # 阈值化与结局（§2.1、§2.2、§3.3）
+        "block_kappa": gen.BLOCK_KAPPA,
+        "c1_win_base": gen.C1_WIN_BASE, "c1_win_hot": gen.C1_WIN_HOT,
+        "c2_win_low": gen.C2_WIN_LOW, "c2_win_high": gen.C2_WIN_HIGH,
+        "a2_hour_rate": gen.A2_HOUR_RATE,
+        "a2_day_rate": gen.A2_DAY_RATE,
+        "sparse_r": gen.SPARSE_R,
+        # 种子与翻号（§2.4、§3.2）
+        "seed_base": gen.SEED_BASE, "version": gen.VERSION,
+        "rng": gen.RNG_NAME,
+        "perm_vectors": t234stats.PERM_VECTORS,
+        "exhaustive_max_m_nz": 13,
+        "m_min": {"h1": 5, "h4": 7, "h12": 8},
+        # DE（§2.2）
+        "de_max_lag": t234stats.MAX_LAG,
+        "de_total_tol": t234stats.DE_TOTAL_TOL,
+        "de_tail_bound_b10": 20 * 0.9 ** (t234stats.MAX_LAG + 1),
+        # 门（§4.1、§4.2、§4.7）
+        "alpha": t234gates.ALPHA,
+        "stage1_n": t234gates.STAGE1_N, "final_n": t234gates.FINAL_N,
+        "pos_n": t234gates.POS_N,
+        "detect_must_cp": t234gates.DETECT_MUST_CP,
+        "detect_report_cp": t234gates.DETECT_REPORT_CP,
+        "overdetect_p0": t234gates.OVERDETECT_P0,
+        "overdetect_warn_k": t234gates.OVERDETECT_WARN_K,
+        "availability_limit": t234gates.AVAILABILITY_LIMIT,
+        "fixed_geometry_rep": gen.FIXED_GEOMETRY_REP,
+    }
+
+
 def build_manifest(out_dir: Path | None = None) -> dict:
-    """运行 manifest（§5.3）：方案 SHA（v4）、实现哈希、种子基与规范键格式、
-    固定几何配对表 SHA（实际匹配器产出）、软件版本、UTC 时刻。"""
+    """运行 manifest（§5.3，评审 F5 补齐）：方案 SHA（v4）、实现哈希、种子基
+    与规范键格式、固定几何配对表 SHA（实际匹配器产出）、软件版本、**每条件
+    的重复数与阶段、各分片与已完成 rep 的哈希、§2.4 全部冻结常量**、UTC 时刻。"""
     plan_path = REPO_ROOT / PLAN_REL_PATH
     return {
         "seed_base": gen.SEED_BASE,
@@ -366,6 +464,9 @@ def build_manifest(out_dir: Path | None = None) -> dict:
         "code_hashes": _module_hashes(),
         "holm_source_sha256": t234stats.holm_source_sha256(),
         "fixed_geometry_pair_table_sha": _fixed_geometry_pair_table_sha(),
+        "conditions": condition_registry(),
+        "shards": shard_inventory(out_dir),
+        "frozen_constants": frozen_constants(),
         "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 

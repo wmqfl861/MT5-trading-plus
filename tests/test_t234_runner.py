@@ -202,6 +202,51 @@ def test_manifest_roundtrip():
         assert len(man["plan_sha256"]) == 64
 
 
+def test_manifest_f5_fields(tmp_path):
+    """F5（评审）：manifest 补齐 §5.3 的每条件重复数与阶段、各分片与已完成
+    rep 的哈希、§2.4 全部冻结常量。"""
+    _write_two_shards(tmp_path)
+    man = runner.build_manifest(tmp_path)
+    # 每条件的重复数与阶段：73 个条件逐个入账
+    assert len(man["conditions"]) == 73
+    c28 = man["conditions"]["P28"]
+    assert c28["role"] == "must" and c28["n_stage1"] == 200 and c28["n_max"] == 200
+    assert c28["planned_n"] == 339 and len(c28["stage1_reps"]) == 200
+    assert c28["stage2_reps"] == []
+    n0 = man["conditions"]["N0-200"]
+    assert n0["n_stage1"] == 500 and n0["n_max"] == 1000
+    assert len(n0["stage1_reps"]) == 500 and len(n0["stage2_reps"]) == 500
+    assert man["conditions"]["S-3"]["stage2_reps"] == []  # S-3 无追加路径
+    assert man["conditions"]["S-6"]["stage2_reps"] == list(range(500, 1000))
+    # 各分片与已完成 rep 的哈希
+    shard_names = {p.name for p in runner.list_shards(tmp_path, "S-3", 1)}
+    assert set(man["shards"]) == shard_names
+    for p in runner.list_shards(tmp_path, "S-3", 1):
+        inv = man["shards"][p.name]
+        payload = runner.load_shard(p)
+        assert inv["sha256"] == payload["sha256"]
+        assert inv["reps"] == sorted(int(r) for r in payload["records"])
+        assert inv["scenario"] == "S-3" and inv["stage"] == 1
+    # 无分片的目录 → 空清单
+    with tempfile.TemporaryDirectory() as td:
+        assert runner.build_manifest(Path(td))["shards"] == {}
+    # §2.4 冻结常量
+    fc = man["frozen_constants"]
+    assert fc["calendar_start"] == "2017-01-02" and fc["slots_per_day"] == 24
+    assert fc["k_hold"] == 24 and fc["atr_switch_prob"] == 0.05
+    assert fc["chain_persistent_l_s5"]["p_10"] == 0.2
+    assert abs(fc["chain_persistent_l_s5"]["r0.25"]["p_01"] - 1 / 15) < 1e-15
+    assert fc["a2_day_rate"] == 0.4375
+    assert fc["decision_hours_a1"] == [13] and fc["decision_hours_a2"] == [13, 17]
+    assert fc["perm_vectors"] == 10000 and fc["exhaustive_max_m_nz"] == 13
+    assert fc["m_min"] == {"h1": 5, "h4": 7, "h12": 8}
+    assert fc["de_max_lag"] == 300 and fc["de_tail_bound_b10"] == 20 * 0.9 ** 301
+    assert fc["control_distance_lo"] == 2 and fc["control_distance_hi"] == 5
+    assert fc["alpha"] == 0.05 and fc["pos_n"] == 200
+    assert fc["overdetect_warn_k"] == 56 and fc["availability_limit"] == 0.20
+    assert fc["fixed_geometry_rep"] == -1
+
+
 def test_default_output_dir_is_temp_not_worktree():
     d = runner.default_output_dir()
     assert str(Path(tempfile.gettempdir())) in str(d)
