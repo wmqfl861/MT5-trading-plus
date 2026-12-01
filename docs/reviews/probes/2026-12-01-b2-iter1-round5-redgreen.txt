@@ -1,0 +1,151 @@
+B2 iter1 第四轮评审后的红 / 绿存档（研究子代理，2026-12-01；只跑点名的测试文件，一次一个 pytest 进程；输出已脱敏——用户目录、系统临时目录、工作树根都换成占位符）
+
+## 父提交 f6e99bc（红）：MR1 / S3 / S1 的测试先写、实现未做
+- 时刻（UTC）：2026-12-01T11:13:02+00:00；HEAD f6e99bc；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider --tb=short -k "mr1_illegal or s3_forced_all_never_seals or s1_probe_positions or s1_g0_coverage"
+- 退出码：1
+
+```
+FFFF                                                                     [100%]
+================================== FAILURES ===================================
+__________ test_mr1_illegal_known_gaps_entry_is_refused_fail_closed ___________
+tests\test_iterate_round1.py:1109: in test_mr1_illegal_known_gaps_entry_is_refused_fail_closed
+    with pytest.raises(runner.ProtocolError, match="known_gaps"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ProtocolError
+________ test_s3_forced_all_never_seals_when_the_first_spec_failed_g0 _________
+tests\test_iterate_round1.py:1146: in test_s3_forced_all_never_seals_when_the_first_spec_failed_g0
+    assert summary["decision"]["sealed_routing_spec"] is None       # ……但首规格 G0 失败后不得递补
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: assert 'route_er050' is None
+_____ test_s1_probe_positions_are_topped_up_along_the_same_random_stream ______
+tests\test_iterate_round1.py:1156: in test_s1_probe_positions_are_topped_up_along_the_same_random_stream
+    from mt5quant.research.iterate.round1 import probe_positions_topped_up
+E   ImportError: cannot import name 'probe_positions_topped_up' from 'mt5quant.research.iterate.round1' (<home>\.zcode\workspace\b2-iteration\src\mt5quant\research\iterate\round1.py)
+_____ test_s1_g0_coverage_marks_shortfall_and_checks_topped_up_positions ______
+tests\test_iterate_round1.py:1186: in test_s1_g0_coverage_marks_shortfall_and_checks_topped_up_positions
+    from mt5quant.research.iterate.round1 import complete_g0_coverage, g0_coverage
+E   ImportError: cannot import name 'complete_g0_coverage' from 'mt5quant.research.iterate.round1' (<home>\.zcode\workspace\b2-iteration\src\mt5quant\research\iterate\round1.py)
+=========================== short test summary info ===========================
+FAILED tests/test_iterate_round1.py::test_mr1_illegal_known_gaps_entry_is_refused_fail_closed
+FAILED tests/test_iterate_round1.py::test_s3_forced_all_never_seals_when_the_first_spec_failed_g0
+FAILED tests/test_iterate_round1.py::test_s1_probe_positions_are_topped_up_along_the_same_random_stream
+FAILED tests/test_iterate_round1.py::test_s1_g0_coverage_marks_shortfall_and_checks_topped_up_positions
+4 failed, 51 deselected in 12.32s
+```
+## 分支（绿）：MR1 fail-closed + S3 封存规则 + S1 探针补足已实现（测试与实现同在一个提交；此段为提交前的工作树验证）
+- 时刻（UTC）：2026-12-01T11:27:28+00:00；HEAD f6e99bc；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider --tb=short -k "mr1_illegal or s3_forced_all_never_seals or s1_probe_positions or s1_g0_coverage"
+- 退出码：0
+
+```
+....                                                                     [100%]
+4 passed, 51 deselected in 11.82s
+```
+## 分支（绿，补充）：tests/test_iterate_round1.py 全文件复跑（55 例全过；两次串行的前台运行，一次一个 pytest 进程）
+- 命令：python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider -k "not end_to_end and not reconciles and not in_fold_known_gap and not equals_formal" → 50 passed；-k "end_to_end or reconciles or in_fold_known_gap or equals_formal" → 5 passed
+- 说明：全文件一次跑约 12 分钟、超过单次前台 600 秒上限，按两个互斥的 -k 组串行跑完（同一次一个进程的约束）；运行时工作树与最终提交内容一致（含实现与测试）。
+
+## T240 项 2（父提交 47a09ae 红）：窗尾整月无 bar 的月进不了缺月表（旧实现从实际首末 bar 枚举）
+- 时刻（UTC）：2026-12-01T14:34:38+00:00；HEAD 47a09ae；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_features.py -q -p no:cacheprovider --tb=short -k "enumerates_window_tail"
+- 退出码：1
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+__________ test_hist_mean_missing_table_enumerates_window_tail_month __________
+tests\test_iterate_features.py:711: in test_hist_mean_missing_table_enumerates_window_tail_month
+    assert len(table) == 24 and pd.Timestamp("2022-12-01") in table.index
+E   assert (23 == 24)
+E    +  where 23 = len(            first_bar  bars   ret incomplete_reason  complete\nmonth                                                   ...-10-01        630    30  0.01               NaN      True\n2022-11-01        660    35  0.01               NaN      True)
+=========================== short test summary info ===========================
+FAILED tests/test_iterate_features.py::test_hist_mean_missing_table_enumerates_window_tail_month
+1 failed, 59 deselected in 2.57s
+```
+## T240 项 2（分支绿）：月表按 [start_month, end_month) 枚举后，窗尾整月无 bar 的月进表（no_bars）、有效+缺失=24
+- 时刻（UTC）：2026-12-01T14:36:23+00:00；HEAD 47a09ae；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_features.py -q -p no:cacheprovider --tb=short -k "enumerates_window_tail"
+- 退出码：0
+
+```
+.                                                                        [100%]
+1 passed, 59 deselected in 2.03s
+```
+## T240 项 3（父提交 564ecd8 红）：真实入口未锁品种/周期/手数/本金——偏离值在读行情前被放行
+- 时刻（UTC）：2026-12-01T14:36:37+00:00；HEAD 564ecd8；已跟踪文件无未提交改动
+- 命令：python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider --tb=short -k "frozen_spec"
+- 退出码：5
+
+```
+
+57 deselected in 2.30s
+```
+## T240 项 3（父提交 564ecd8 红）：真实入口未锁品种/周期/手数/本金——四个偏离值都被放行（未抛 ProtocolError），读正式库那条也没有规格守卫
+- 时刻（UTC）：2026-12-01T14:37:24+00:00；HEAD 564ecd8；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider --tb=short -k "real_entry_rejects_deviation or real_entry_accepts"
+- 退出码：1
+
+```
+FFFFF                                                                    [100%]
+================================== FAILURES ===================================
+_ test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs0-\u54c1\u79cd] _
+tests\test_iterate_round1.py:1508: in test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint
+    with pytest.raises(runner.ProtocolError, match=word):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: '品种'
+E     Actual message: '真实入口只走正式台账——拒绝影子台账模式'
+_ test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs1-\u5468\u671f] _
+tests\test_iterate_round1.py:1508: in test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint
+    with pytest.raises(runner.ProtocolError, match=word):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: '周期'
+E     Actual message: '真实入口只走正式台账——拒绝影子台账模式'
+_ test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs2-\u624b\u6570] _
+tests\test_iterate_round1.py:1508: in test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint
+    with pytest.raises(runner.ProtocolError, match=word):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: '手数'
+E     Actual message: '真实入口只走正式台账——拒绝影子台账模式'
+_ test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs3-\u672c\u91d1] _
+tests\test_iterate_round1.py:1508: in test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint
+    with pytest.raises(runner.ProtocolError, match=word):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: '本金'
+E     Actual message: '真实入口只走正式台账——拒绝影子台账模式'
+___________________ test_real_entry_accepts_the_frozen_spec ___________________
+tests\test_iterate_round1.py:1537: in test_real_entry_accepts_the_frozen_spec
+    assert "预算" in str(ei.value)
+E   AssertionError: assert '预算' in '真实入口拒绝带合成标记的库'
+E    +  where '真实入口拒绝带合成标记的库' = str(ProtocolError('真实入口拒绝带合成标记的库'))
+E    +    where ProtocolError('真实入口拒绝带合成标记的库') = <ExceptionInfo ProtocolError('真实入口拒绝带合成标记的库') tblen=3>.value
+=========================== short test summary info ===========================
+FAILED tests/test_iterate_round1.py::test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs0-\u54c1\u79cd]
+FAILED tests/test_iterate_round1.py::test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs1-\u5468\u671f]
+FAILED tests/test_iterate_round1.py::test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs2-\u624b\u6570]
+FAILED tests/test_iterate_round1.py::test_real_entry_rejects_deviation_from_frozen_spec_before_any_footprint[kwargs3-\u672c\u91d1]
+FAILED tests/test_iterate_round1.py::test_real_entry_accepts_the_frozen_spec
+5 failed, 57 deselected in 4.19s
+```
+## T240 项 3（分支绿）：真实入口在读行情/占位前核品种/周期/手数/本金——四个偏离值被拒且零足迹，合法默认值通行
+- 时刻（UTC）：2026-12-01T14:39:23+00:00；HEAD 564ecd8；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider --tb=short -k "real_entry_rejects_deviation or real_entry_accepts"
+- 退出码：0
+
+```
+.....                                                                    [100%]
+5 passed, 57 deselected in 3.72s
+```
+## T240 项 4（分支绿）：推进判定核实跑 ≥ 100——probes_run 为 99/60 时不达标、不封存、按 g0_failed 停止；100 时封存 0.35
+- 时刻（UTC）：2026-12-01T14:46:44+00:00；HEAD 19034b2；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_round1.py -q -p no:cacheprovider --tb=short -k "promotion_requires or s3_forced_all or tr1_candidate"
+- 退出码：0
+
+```
+.....                                                                    [100%]
+5 passed, 60 deselected in 39.79s
+```

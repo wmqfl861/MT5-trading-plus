@@ -1,0 +1,21 @@
+B2 迭代线第三轮评审（对 fc854eb）的探针存档：probe-hygiene.txt
+原名：out-hygiene3.txt；来源：python -B probe_hygiene3.py <主工作区> <评审临时目录> <评审临时目录>/archive
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+B2 第三轮评审 — 探针 X3（卫生）
+   研究库 meta.json 里找到的真实标识：['login（长度 9）', 'server（长度 16）', 'source_root（长度 81）']（值不打印）
+   本轮改动的 B2 文件（7 个提交）：26 个文件；含真实标识的文件 0 个
+   实现者的探针存档（iter2-followup）：3 个文件；含真实标识的文件 0 个
+   评审记录与前两轮探针存档：40 个文件；含真实标识的文件 0 个
+   本轮的文档（草案、披露、彩排报告）：3 个文件；含真实标识的文件 0 个
+   本轮待存档的探针输出：27 个文件；含真实标识的文件 0 个
+[PASS] 真实 server / login / source_root 在上述全部文件里的出现次数 = 0
+   本机用户目录（C:\\Users 或 /Users/）：0 处
+   mt5-prod：0 处
+   terminal64：0 处
+   IPv4 字面量：0 处
+   调试断点/打印（src）：0 处
+   TODO/FIXME/XXX：0 处
+   文档里用反引号引用、但仓库里不存在的文件：0
+   源码/脚本里引用、但仓库里不存在的测试文件：1 → [('library.py', 'tests/test_iterate_library.py')]
+
+SUMMARY: fail=0

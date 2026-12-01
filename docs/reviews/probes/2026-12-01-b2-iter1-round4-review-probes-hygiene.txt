@@ -1,0 +1,21 @@
+B2 迭代线第四轮评审（对 2e97fa7）的探针存档：probes-hygiene.txt
+原名：out-hygiene4.txt；来源：python -B probe_hygiene4.py <主工作区> <评审临时目录> <评审临时目录>/archive
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+B2 第四轮评审 — 探针 X4（卫生）
+   研究库 meta.json 里找到的真实标识：['login（长度 9）', 'server（长度 16）', 'source_root（长度 81）']（值不打印）
+   本轮改动的 B2 文件（70937cc..HEAD）：28 个文件；含真实标识的文件 0 个
+   评审记录与前三轮探针存档：70 个文件；含真实标识的文件 0 个
+   本轮待存档的探针输出：24 个文件；含真实标识的文件 0 个
+[PASS] 真实 server / login / source_root 在上述全部文件里的出现次数 = 0
+   本机用户目录：0 处
+   mt5-prod：0 处
+   terminal64：0 处
+   IPv4 字面量：0 处
+   调试断点：0 处
+   src 里的 print：0 处
+   TODO/FIXME/XXX：0 处
+   本轮文档里用反引号引用、但仓库里不存在的文件：0
+   源码/脚本/测试里引用、但仓库里不存在的测试文件：0
+   超过 300 行的文件与是否带行数说明：[('data.py', 330, True), ('ledger.py', 431, True), ('library.py', 412, True), ('official.py', 369, True), ('round1.py', 330, True), ('runner.py', 632, True), ('strategies.py', 315, True), ('walkforward.py', 383, True), ('b2_rehearse.py', 784, True)]
+
+SUMMARY: fail=0

@@ -1,0 +1,207 @@
+// B2 迭代线第一轮基础设施 独立评审 —— 探针输出：repro
+// 内容：复现第一轮（只跑一次）后的独立复算 P1–P8：37 行逐位对比、PSR/DSR 独立实现、绩效与成本恒等式、OOS 拼接与选择规则复算、报告数字抽查、成本口径差估计
+// 命令：python -B repro_run.py <研究库> <评审临时目录>\real_out   （一次，83.4 秒）
+  python -B repro_analyse.py <评审临时目录>\real_out
+// 解释器：<工作区>\.venv\Scripts\python.exe -B（PYTHONUTF8=1，工作目录 <工作树>）；输出文件最后写入 2026-11-30 12:58:33 UTC
+// 脱敏：研究库、评审临时目录、工作区、工作树的路径一律以占位符代替；meta.json 的值不打印。
+// 被评审对象：分支 b2-iteration @ aee36de（评审时工作树干净）
+
+B2 iter1 review — reproduction analysis (phase 2)
+dry_run: False | elapsed_s(round): 83.4 | argv: ['--data-root', '<研究库>', '--ledger', '<评审临时目录>\\…', '--out', '<评审临时目录>\\…', '--variant', 'review_repro']
+mt5quant.iterate.runner loaded from: src\mt5quant\research\iterate\runner.py
+
+=== P1 复现 vs 已提交台账（复现行 37） ===
+[PASS] 复现台账首行是 observed_in_sample
+[PASS] observed_in_sample 先于第一条 trial 写入 —— 2026-11-30T12:20:52+00:00 <= 2026-11-30T12:20:57+00:00
+   复现的 code_version: {'branch': 'b2-iteration', 'commit': 'aee36dec38b499111f542f907f62ebb53bb68124', 'dirty': False}
+[PASS] 已提交台账主口径行数 = 37 —— 37
+   逐位相同：metrics 37/37（已提交行的全部键）、sensitivity 37/37、selections 11/11；其它字段不同的个数 0
+[PASS] 37 个试次的指标、敏感性、选择与已提交台账逐位相同
+[PASS] 多重检验块与已提交汇总逐位相同 —— n_eff 11.6351 vs 11.6351
+[PASS] 状态画像块与已提交汇总逐位相同
+[PASS] 逐窗选择块与已提交汇总逐位相同
+
+=== P2 PSR / DSR 独立实现（Bailey & López de Prado 2014, JPM 40(5)） ===
+[PASS] 37 个试次 × PSR(0)/DSR(V₀)/DSR(经验)/DSR(N_eff)/每 bar 夏普 与独立实现一致 —— 最大绝对差 1.67e-16
+[PASS] 有效试次数（特征值熵）独立复算一致 —— 11.6351 vs 11.6351（N = 37）
+   V₀ = 1/(n−1) = 4.421e-05；经验方差 Var(每 bar 夏普) = 4.073e-05（是 V₀ 的 0.9 倍）
+   SR₀：V₀ 口径 0.01435，经验口径 0.01378；最好的每 bar 夏普 0.00877
+   完全相同的收益流对数：4：policy:S1_adx_ma:best_sharpe == policy:S1_adx_ma:stable_sharpe, policy:S2_vr_spike:best_sharpe == policy:S2_vr_spike:stable_sharpe, policy:S3_ma_slope:best_sharpe == policy:S3_ma_slope:stable_sharpe, policy:S0_none:best_sharpe == policy:S0_none:stable_sharpe
+   零假设蒙特卡洛（200 次 × 37 条 iid 正态流 × 22619 根）：最好一条的 PSR(0) 均值 0.974（≥0.95 的比例 0.88），DSR 均值 0.486（≥0.95 的比例 0.00）
+
+=== P3 绩效指标独立复算 + P6 成本恒等式（主口径） ===
+[PASS] 主口径 performance 调用数 = 试次数 —— 37
+[PASS] 买入持有入场名义 = 资金 —— 1.000000000000
+[PASS] 绩效指标（净值/年化/夏普/回撤/敞口/换手/点差/费前/笔数/胜率/均持）+ 逐年收益/逐年点差 独立复算与台账一致 —— 最大绝对差 0.00e+00
+[PASS] 逐笔两腿各半个点差之和 = spread_cost 合计（点差取成交 bar 的纽约小时；入场按成交 bar 开盘价，出场按价位或成交价） —— 最大绝对差 2.78e-17
+[PASS] 盈亏恒等式：每笔 pnl =（出场价−入场价）× 手数 × 方向；Σpnl = Σret = 期末权益−1 —— 最大绝对差 8.88e-16
+[PASS] 没有任何两笔持仓在时间上重叠 —— 0
+   出场原因合计（主口径）： {'signal': 20701, 'stop': 12116, 'take_profit': 4909, 'take_profit_gap': 89, 'stop_gap': 77, 'end_of_data': 25, 'time_stop': 2}
+[PASS] 出场原因都在文档枚举内
+
+=== P4 OOS 拼接独立重建 + P5 选择规则独立复算（状态策略） ===
+[PASS] S1_adx_ma×static_map: 测试窗首尾相接、无重叠；OOS = 首个测试窗起点 → 开发段终点 —— t1/t2 = [(16759, 22732), (22732, 28672), (28672, 34584), (34584, 39378)]
+[PASS] S1_adx_ma×static_map: 窗口 0 的年份一致
+[PASS] S1_adx_ma×static_map: 窗口 1 的年份一致
+[PASS] S1_adx_ma×static_map: 窗口 2 的年份一致
+[PASS] S1_adx_ma×static_map: 窗口 3 的年份一致
+   S1_adx_ma   × static_map   逐窗被选者：2020:donchian/donchian/bb_mr/空仓 | 2021:donchian/donchian/bb_mr/空仓 | 2022:donchian/donchian/bb_mr/空仓 | 2023:donchian/donchian/bb_mr/空仓
+[PASS] S1_adx_ma×best_sharpe: 测试窗首尾相接、无重叠；OOS = 首个测试窗起点 → 开发段终点 —— t1/t2 = [(16759, 22732), (22732, 28672), (28672, 34584), (34584, 39378)]
+[PASS] S1_adx_ma×best_sharpe: 窗口 0 的年份一致
+[PASS] S1_adx_ma×best_sharpe: 窗口 1 的年份一致
+[PASS] S1_adx_ma×best_sharpe: 窗口 2 的年份一致
+[PASS] S1_adx_ma×best_sharpe: 窗口 3 的年份一致
+   S1_adx_ma   × best_sharpe  逐窗被选者：2020:donchian/voltrend_long[vol]/donchian/bb_mr | 2021:donchian/rsi_mr/breakout_atr/ma_cross | 2022:donchian/voltrend_long[vol]/voltrend_long[vol]/ma_cross[vol] | 2023:rsi_mr/voltrend_long[vol]/ma_cross[vol]/ma_cross
+[PASS] S1_adx_ma×stable_sharpe: 测试窗首尾相接、无重叠；OOS = 首个测试窗起点 → 开发段终点 —— t1/t2 = [(16759, 22732), (22732, 28672), (28672, 34584), (34584, 39378)]
+[PASS] S1_adx_ma×stable_sharpe: 窗口 0 的年份一致
+[PASS] S1_adx_ma×stable_sharpe: 窗口 1 的年份一致
+[PASS] S1_adx_ma×stable_sharpe: 窗口 2 的年份一致
+[PASS] S1_adx_ma×stable_sharpe: 窗口 3 的年份一致
+   S1_adx_ma   × stable_sharpe 逐窗被选者：2020:donchian/voltrend_long[vol]/donchian/bb_mr | 2021:donchian/rsi_mr/breakout_atr/ma_cross | 2022:donchian/voltrend_long[vol]/voltrend_long[vol]/ma_cross[vol] | 2023:rsi_mr/voltrend_long[vol]/ma_cross[vol]/ma_cross
+[PASS] S2_vr_spike×static_map: 测试窗首尾相接、无重叠；OOS = 首个测试窗起点 → 开发段终点 —— t1/t2 = [(16759, 22732), (22732, 28672), (28672, 34584), (34584, 39378)]
+[PASS] S2_vr_spike×static_map: 窗口 0 的年份一致
+[PASS] S2_vr_spike×static_map: 窗口 1 的年份一致
+[PASS] S2_vr_spike×static_map: 窗口 2 的年份一致
+[PASS] S2_vr_spike×static_map: 窗口 3 的年份一致
+   S2_vr_spike × static_map   逐窗被选者：2020:donchian/donchian/bb_mr/空仓 | 2021:donchian/donchian/bb_mr/空仓 | 2022:donchian/donchian/bb_mr/空仓 | 2023:donchian/donchian/bb_mr/空仓
+[PASS] S2_vr_spike×best_sharpe: 测试窗首尾相接、无重叠；OOS = 首个测试窗起点 → 开发段终点 —— t1/t2 = [(16759, 22732), (22732, 28672), (28672, 34584), (34584, 39378)]
+[PASS] S2_vr_spike×best_sharpe: 窗口 0 的年份一致
+[PASS] S2_vr_spike×best_sharpe: 窗口 1 的年份一致
+[PASS] S2_vr_spike×best_sharpe: 窗口 2 的年份一致
+[PASS] S2_vr_spike×best_sharpe: 窗口 3 的年份一致
+   S2_vr_spike × best_sharpe  逐窗被选者：2020:ma_cross/voltrend_long[vol]/ma_cross[vol]/bb_mr | 2021:breakout_atr/voltrend_long[vol]/breakout_atr/bb_mr | 2022:breakout_atr/voltrend_long[vol]/breakout_atr/bb_mr | 2023:ma_cross[vol]/breakout_atr/donchian/bb_mr
+[PASS] S2_vr_spike×stable_sharpe: 测试窗首尾相接、无重叠；OOS = 首个测试窗起点 → 开发段终点 —— t1/t2 = [(16759, 22732), (22732, 28672), (28672, 34584), (34584, 39378)]
+[PASS] S2_vr_spike×stable_sharpe: 窗口 0 的年份一致
+[PASS] S2_vr_spike×stable_sharpe: 窗口 1 的年份一致
+[PASS] S2_vr_spike×stable_sharpe: 窗口 2 的年份一致
+[PASS] S2_vr_spike×stable_sharpe: 窗口 3 的年份一致
+   S2_vr_spike × stable_sharpe 逐窗被选者：2020:ma_cross/voltrend_long[vol]/ma_cross[vol]/bb_mr | 2021:breakout_atr/voltrend_long[vol]/breakout_atr/bb_mr | 2022:breakout_atr/voltrend_long[vol]/breakout_atr/bb_mr | 2023:ma_cross[vol]/breakout_atr/donchian/bb_mr
+[PASS] S3_ma_slope×static_map: 测试窗首尾相接、无重叠；OOS = 首个测试窗起点 → 开发段终点 —— t1/t2 = [(16759, 22732), (22732, 28672), (28672, 34584), (34584, 39378)]
+[PASS] S3_ma_slope×static_map: 窗口 0 的年份一致
+[PASS] S3_ma_slope×static_map: 窗口 1 的年份一致
+[PASS] S3_ma_slope×static_map: 窗口 2 的年份一致
+[PASS] S3_ma_slope×static_map: 窗口 3 的年份一致
+   S3_ma_slope × static_map   逐窗被选者：2020:donchian/donchian/bb_mr | 2021:donchian/donchian/bb_mr | 2022:donchian/donchian/bb_mr | 2023:donchian/donchian/bb_mr
+[PASS] S3_ma_slope×best_sharpe: 测试窗首尾相接、无重叠；OOS = 首个测试窗起点 → 开发段终点 —— t1/t2 = [(16759, 22732), (22732, 28672), (28672, 34584), (34584, 39378)]
+[PASS] S3_ma_slope×best_sharpe: 窗口 0 的年份一致
+[PASS] S3_ma_slope×best_sharpe: 窗口 1 的年份一致
+[PASS] S3_ma_slope×best_sharpe: 窗口 2 的年份一致
+[PASS] S3_ma_slope×best_sharpe: 窗口 3 的年份一致
+   S3_ma_slope × best_sharpe  逐窗被选者：2020:ma_cross/voltrend_long[vol]/breakout_atr | 2021:donchian/voltrend_long[vol]/voltrend_long[vol] | 2022:ma_cross[vol]/voltrend_long[vol]/voltrend_long[vol] | 2023:donchian/ma_cross/voltrend_long[vol]
+[PASS] S3_ma_slope×stable_sharpe: 测试窗首尾相接、无重叠；OOS = 首个测试窗起点 → 开发段终点 —— t1/t2 = [(16759, 22732), (22732, 28672), (28672, 34584), (34584, 39378)]
+[PASS] S3_ma_slope×stable_sharpe: 窗口 0 的年份一致
+[PASS] S3_ma_slope×stable_sharpe: 窗口 1 的年份一致
+[PASS] S3_ma_slope×stable_sharpe: 窗口 2 的年份一致
+[PASS] S3_ma_slope×stable_sharpe: 窗口 3 的年份一致
+   S3_ma_slope × stable_sharpe 逐窗被选者：2020:ma_cross/voltrend_long[vol]/breakout_atr | 2021:donchian/voltrend_long[vol]/voltrend_long[vol] | 2022:ma_cross[vol]/voltrend_long[vol]/voltrend_long[vol] | 2023:donchian/ma_cross/voltrend_long[vol]
+[PASS] S0_none×best_sharpe: 测试窗首尾相接、无重叠；OOS = 首个测试窗起点 → 开发段终点 —— t1/t2 = [(16759, 22732), (22732, 28672), (28672, 34584), (34584, 39378)]
+[PASS] S0_none×best_sharpe: 窗口 0 的年份一致
+[PASS] S0_none×best_sharpe: 窗口 1 的年份一致
+[PASS] S0_none×best_sharpe: 窗口 2 的年份一致
+[PASS] S0_none×best_sharpe: 窗口 3 的年份一致
+   S0_none     × best_sharpe  逐窗被选者：2020:ma_cross | 2021:voltrend_long[vol] | 2022:voltrend_long[vol] | 2023:ma_cross[vol]
+[PASS] S0_none×stable_sharpe: 测试窗首尾相接、无重叠；OOS = 首个测试窗起点 → 开发段终点 —— t1/t2 = [(16759, 22732), (22732, 28672), (28672, 34584), (34584, 39378)]
+[PASS] S0_none×stable_sharpe: 窗口 0 的年份一致
+[PASS] S0_none×stable_sharpe: 窗口 1 的年份一致
+[PASS] S0_none×stable_sharpe: 窗口 2 的年份一致
+[PASS] S0_none×stable_sharpe: 窗口 3 的年份一致
+   S0_none     × stable_sharpe 逐窗被选者：2020:ma_cross | 2021:voltrend_long[vol] | 2022:voltrend_long[vol] | 2023:ma_cross[vol]
+[PASS] 选择规则独立复算与记录一致：11 条试次全部窗口/状态（best/stable 只用训练窗 [t0,t1) 收益流切片打分；top3 及其夏普也一致） —— 236/236
+[PASS] OOS 组合序列独立重建与 combined 逐位相同（11 条） —— 11
+[PASS] 年界：上一窗最后一根 bar 的目标方向取自上一窗的被选者（能区分的年界） —— 8/8
+
+=== P7 报告数字 vs 台账/汇总（抽数；容差 = 报告末位半个单位） ===
+   ok  基线 净值/夏普/回撤/点差/费前/笔数/胜率/换手/敞口: 台账 -0.1759/-0.3971/-0.3661/0.1290/-0.0469/2913.0000/0.3721/1357.8113/0.8228 ｜ 报告 -0.176/-0.4/-0.366/0.129/-0.047/2913/0.37/1358/0.82
+   ok  买入持有 净值/夏普/回撤: 台账 0.2996/0.4210/-0.2192 ｜ 报告 0.3/0.42/-0.219
+   ok  唐奇安 20/4 净值/夏普/回撤: 台账 0.1672/0.6758/-0.0668 ｜ 报告 0.167/0.68/-0.067
+   ok  S1×滚动最优 净值/夏普/回撤/点差/笔数: 台账 0.1275/0.5173/-0.0855/0.0413/1478.0000 ｜ 报告 0.127/0.52/-0.085/0.041/1478
+   ok  S0×滚动最优 净值/夏普/回撤: 台账 0.0619/0.2339/-0.1728 ｜ 报告 0.062/0.23/-0.173
+   ok  S2×静态映射 净值/夏普/回撤: 台账 -0.3316/-1.0327/-0.4249 ｜ 报告 -0.332/-1.03/-0.425
+   ok  S3×滚动最优 净值/夏普/回撤: 台账 -0.0524/-0.2095/-0.1737 ｜ 报告 -0.052/-0.21/-0.174
+   ok  S1×静态映射 净值/夏普/回撤: 台账 0.0377/0.1377/-0.1075 ｜ 报告 0.038/0.14/-0.108
+   ok  rsi_mr(2,10,90) 净值/夏普/回撤/点差/费前: 台账 0.1370/0.4559/-0.0703/0.1358/0.2728 ｜ 报告 0.137/0.46/-0.07/0.136/0.273
+   ok  3 倍口径 S1×滚动最优 净值/夏普/回撤: 台账 0.2582/1.0697/-0.0705 ｜ 报告 0.258/1.07/-0.07
+   ok  3 倍口径 基线 净值/夏普/回撤: 台账 -0.2007/-0.4096/-0.4158 ｜ 报告 -0.201/-0.41/-0.416
+   ok  3 倍口径 S0×滚动最优 净值/夏普/回撤: 台账 0.0930/0.4866/-0.0970 ｜ 报告 0.093/0.49/-0.097
+[PASS] 报告 §0/§3.3/§3.4/§3.7 抽查 12 行与台账一致 —— 12/12
+[PASS] 报告 §3.4 逐年收益表 6 行与台账一致
+   净值为正 22 个，其中 2021–2023 合计为负 9 个（报告 §4.1：22 / 9）；2021–2023：S1×最优 -0.022、S0×最优 -0.047、ma_cross(10,30) -0.075、rsi_mr(2,10,90) +0.168、唐奇安 20/4 +0.088、买入持有 +0.052
+[PASS] 报告 §4.1 的 22 / 9
+   S1×滚动最优 逐年好于基线 3/4、好于 S0 3/4（报告：3/4、3/4）；胜率/笔数等见上
+   多重检验：N = 37，N_eff = 11.64；按 PSR(0) 排序 每 bar 夏普/PSR(0)/DSR(V₀)/DSR(经验)/DSR(N_eff)：
+     single:donchian(entry_days=20,exit_days=4)         0.00877 0.906 0.201 0.226 0.390
+     single:voltrend_long(sma_n=200)[vol k=3.0 w=60]    0.00798 0.885 0.169 0.192 0.345
+     single:breakout_atr(atr_k=2.5,entry_n=24)          0.00755 0.872 0.152 0.174 0.321
+     single:donchian(entry_days=10,exit_days=2)         0.00708 0.857 0.137 0.157 0.297
+     single:breakout_atr(atr_k=3.5,entry_n=96)          0.00674 0.845 0.126 0.144 0.279
+     policy:S1_adx_ma:best_sharpe                       0.00671 0.844 0.125 0.144 0.278
+     policy:S1_adx_ma:stable_sharpe                     0.00671 0.844 0.125 0.144 0.278
+     single:voltrend_long(sma_n=200)[vol k=2.0 w=20]    0.00661 0.840 0.122 0.140 0.273
+     其余 29 个：PSR(0) 最大 0.829，最小 0.022
+   3 倍口径：N_eff = 11.14；最好 policy:S1_adx_ma:best_sharpe 0.982 / 0.472 / 0.393 / 0.624；其余 35 个最大 0.905 / 0.196 / 0.146 / 0.320
+   主口径：报告表 8 行之外 PSR(0) > 0.829 的试次 0 个：[]（报告：'其余 29 个试次的 PSR(0) 都低于 0.829'）
+[PASS] 报告 §3.7：上限 3 倍时没有入场触顶 —— 0
+   主口径 capped_share 按族 %（本次复现；报告 §3.7 引 seq 77）： {'ma_cross': (43, 50), 'donchian': (3, 11), 'bb_mr': (39, 47), 'rsi_mr': (34, 53), 'breakout_atr': (5, 7), 'voltrend_long[vol]': (0, 0), 'ma_cross[vol]': (0, 0), 'buy_hold': (0, 0)}
+     policy:S1_adx_ma:static_map                capped_share 44%;     policy:S1_adx_ma:best_sharpe               capped_share 10%;     policy:S1_adx_ma:stable_sharpe             capped_share 10%;     policy:S2_vr_spike:static_map              capped_share 47%;     policy:S2_vr_spike:best_sharpe             capped_share 5%;     policy:S2_vr_spike:stable_sharpe           capped_share 5%;     policy:S3_ma_slope:static_map              capped_share 32%;     policy:S3_ma_slope:best_sharpe             capped_share 28%;     policy:S3_ma_slope:stable_sharpe           capped_share 28%;     policy:S0_none:best_sharpe                 capped_share 15%;     policy:S0_none:stable_sharpe               capped_share 15%;
+[PASS] S1_adx_ma: 稳定最优与滚动最优的 metrics、selections 逐位相同（报告 §0.8）
+[PASS] S2_vr_spike: 稳定最优与滚动最优的 metrics、selections 逐位相同（报告 §0.8）
+[PASS] S3_ma_slope: 稳定最优与滚动最优的 metrics、selections 逐位相同（报告 §0.8）
+[PASS] S0_none: 稳定最优与滚动最优的 metrics、selections 逐位相同（报告 §0.8）
+   S1×滚动最优逐窗选择（台账 selections；报告 §3.4 的表）：
+     2020: high_vol → bb_mr(k=2.0,n=20); range → donchian(entry_days=40,exit_days=8); trend_down → voltrend_long(sma_n=100)[vol k=2.0 w=20]; trend_up → donchian(entry_days=40,exit_days=8)
+     2021: high_vol → ma_cross(fast=5,slow=15); range → breakout_atr(atr_k=2.5,entry_n=24); trend_down → rsi_mr(hi=70,lo=30,n=14); trend_up → donchian(entry_days=20,exit_days=4)
+     2022: high_vol → ma_cross(fast=20,slow=50)[vol k=3.0 w=20]; range → voltrend_long(sma_n=100)[vol k=2.0 w=20]; trend_down → voltrend_long(sma_n=100)[vol k=2.0 w=20]; trend_up → donchian(entry_days=20,exit_days=4)
+     2023: high_vol → ma_cross(fast=5,slow=15); range → ma_cross(fast=10,slow=30)[vol k=2.0 w=20]; trend_down → voltrend_long(sma_n=100)[vol k=2.0 w=20]; trend_up → rsi_mr(hi=90,lo=10,n=2)
+   状态画像 S1_adx_ma: switches 2311, switch_rate 6.53%, unlabeled 10.2%
+     trend_up    占比 19.3%  平均持续 12.3  前瞻均值 +6.5 bp  标准差 86 bp  自转移 91.9%
+     trend_down  占比 17.4%  平均持续 11.5  前瞻均值 +0.6 bp  标准差 78 bp  自转移 91.3%
+     range       占比 43.9%  平均持续 21.5  前瞻均值 +3.0 bp  标准差 81 bp  自转移 95.4%
+     high_vol    占比 19.3%  平均持续 13.7  前瞻均值 +1.6 bp  标准差 115 bp  自转移 92.7%
+   状态画像 S2_vr_spike: switches 726, switch_rate 1.92%, unlabeled 3.9%
+     trend_up    占比 13.7%  平均持续 20.0  前瞻均值 +0.5 bp  标准差 90 bp  自转移 95.0%
+     trend_down  占比 11.6%  平均持续 17.8  前瞻均值 +10.2 bp  标准差 78 bp  自转移 94.4%
+     range       占比 73.2%  平均持续 191.1  前瞻均值 +2.3 bp  标准差 87 bp  自转移 99.5%
+     high_vol    占比 1.4%  平均持续 7.2  前瞻均值 -10.1 bp  标准差 136 bp  自转移 86.1%
+   状态画像 S3_ma_slope: switches 1869, switch_rate 4.77%, unlabeled 0.5%
+     trend_up    占比 41.7%  平均持续 34.8  前瞻均值 +4.9 bp  标准差 87 bp  自转移 97.1%
+     trend_down  占比 35.6%  平均持续 29.3  前瞻均值 +1.2 bp  标准差 87 bp  自转移 96.6%
+     range       占比 22.7%  平均持续 9.6  前瞻均值 +2.3 bp  标准差 86 bp  自转移 89.6%
+   状态画像 S0_none: switches 0, switch_rate 0.00%, unlabeled 0.0%
+     all         占比 100.0%  平均持续 39378.0  前瞻均值 +3.1 bp  标准差 87 bp  自转移 100.0%
+   敏感性 single:ma_cross(fast=5,slow=15): 中位点差 -0.148/-0.33 | 加滑点 -0.208/-0.47 | ×1.5 -0.240/-0.54
+   敏感性 single:donchian(entry_days=20,exit_days=4): 中位点差 +0.167/+0.68 | 加滑点 +0.167/+0.67 | ×1.5 +0.164/+0.66
+   敏感性 single:rsi_mr(hi=90,lo=10,n=2): 中位点差 +0.165/+0.55 | 加滑点 +0.107/+0.35 | ×1.5 +0.064/+0.21
+   敏感性 policy:S1_adx_ma:best_sharpe: 中位点差 +0.135/+0.55 | 加滑点 +0.120/+0.49 | ×1.5 +0.100/+0.40
+   敏感性 policy:S0_none:best_sharpe: 中位点差 +0.077/+0.29 | 加滑点 +0.046/+0.17 | ×1.5 +0.039/+0.15
+[PASS] 37 个试次：中位点差净值 ≥ p90 净值 ≥ 加滑点净值、≥ 点差 ×1.5 净值（成本单调）
+   按族（报告 §3.6）：
+     bb_mr          n=4 费前 -0.184 点差 0.046 点差/费前 — 净值 -0.230 ×1.5 后 -0.264
+     breakout_atr   n=3 费前 +0.120 点差 0.014 点差/费前 12% 净值 +0.106 ×1.5 后 +0.092
+     buy_hold       n=1 费前 +0.300 点差 0.000 点差/费前 0% 净值 +0.300 ×1.5 后 +0.300
+     donchian       n=5 费前 +0.099 点差 0.003 点差/费前 3% 净值 +0.096 ×1.5 后 +0.093
+     ma_cross       n=6 费前 +0.086 点差 0.071 点差/费前 82% 净值 +0.015 ×1.5 后 -0.012
+     rsi_mr         n=4 费前 -0.041 点差 0.050 点差/费前 — 净值 -0.091 ×1.5 后 -0.116
+     voltrend_long  n=3 费前 +0.066 点差 0.007 点差/费前 10% 净值 +0.059 ×1.5 后 +0.056
+   均值回归族逐年点差：0.4% – 1.8%（报告：每年 0.4–1.8%）
+
+=== P8 成本口径差估计：本评估器的'买卖各半' vs 研究线裁决（三）C 的'Ask 腿按成交纽约小时计完整 p90' ===
+   37 个主口径试次，同一批成交：点差合计'买卖各半' Σ=1.3146，'Ask 腿全额' Σ=1.3146；逐试次差（Ask 腿 − 各半）最小 -0.0001、最大 +0.0002（占初始资金）
+     bb_mr           n= 4 各半 0.0461 → Ask 腿 0.0461（平均差 -0.0000）
+     breakout_atr    n= 3 各半 0.0144 → Ask 腿 0.0144（平均差 -0.0000）
+     buy_hold        n= 1 各半 0.0001 → Ask 腿 0.0001（平均差 -0.0000）
+     donchian        n= 5 各半 0.0029 → Ask 腿 0.0029（平均差 +0.0000）
+     ma_cross        n= 6 各半 0.0708 → Ask 腿 0.0708（平均差 +0.0000）
+     rsi_mr          n= 4 各半 0.0503 → Ask 腿 0.0503（平均差 -0.0000）
+     state_policy    n=11 各半 0.0388 → Ask 腿 0.0388（平均差 +0.0000）
+     voltrend_long   n= 3 各半 0.0066 → Ask 腿 0.0066（平均差 -0.0000）
+     差最大：single:ma_cross(fast=5,slow=15)                    各半 0.1290 → Ask 腿 0.1291（+0.0002）
+     差最大：policy:S1_adx_ma:best_sharpe                       各半 0.0413 → Ask 腿 0.0414（+0.0001）
+     差最大：policy:S1_adx_ma:stable_sharpe                     各半 0.0413 → Ask 腿 0.0414（+0.0001）
+     差最大：single:ma_cross(fast=50,slow=200)                  各半 0.0658 → Ask 腿 0.0657（-0.0001）
+     差最大：single:ma_cross(fast=10,slow=30)                   各半 0.0936 → Ask 腿 0.0936（-0.0001）
+   止盈触发：多头 2591 笔里 98 笔、空头 2318 笔里 54 笔在 Bid bar 基准下不会触发（中间价口径把止盈门槛放宽了约一个点差宽度）；止损门槛两种基准相同
+   这些止盈在台账里记到的盈亏合计（占初始资金；Bid 基准下这些笔会继续持有，结果未知，这里的数是乐观偏差的上界）最大的五个试次：ma_cross(fast=10,slow=30) +0.1269；ma_cross(fast=20,slow=50) +0.1256；ma_cross(fast=50,slow=200) +0.1066；ma_cross(fast=5,slow=15) +0.0959；ma_cross(fast=10,slow=30)[vol k=2. +0.0449
+[PASS] （P8 是口径差估计：同一批成交只换点差计法，不重跑路径；不是新的试次，数字同属开发段样本内）
+   点差模型 watermarks：1970-01-01 02:52:57.444000 → 2026-10-28 16:17:46.005000（model_sha256 abed3b8f…）；代码只核对了模式/分桶/采样/哈希，没有把水位和研究上界（cutoff 2025-10-24）比过
+
+SUMMARY: fail=0 (0 = 全部检查通过)

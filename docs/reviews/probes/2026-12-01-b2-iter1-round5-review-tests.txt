@@ -1,0 +1,7 @@
+B2 迭代线第五轮评审（对 29bee63）的探针存档：tests.txt
+原名：tests-r5.txt；来源：pytest 汇总：round1 全文件两个 -k 段（49+5 过、1 红 = MR2-a）+ test_t238_probe_sampler（9 过）+ test_validation_lookahead（29 过）+ test_iterate_features（59 过）；一次一个进程
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+== round1 chunk A（49 过 / 1 红：s1_probe_positions 钉了 T238 前的 99）
+== round1 chunk B：5 passed
+== t238：9 passed
+== lookahead：29 passed

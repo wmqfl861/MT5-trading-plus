@@ -1,0 +1,17 @@
+// B2 迭代线第一轮基础设施 独立复审 —— 探针输出：rehearse
+// 内容：彩排的五个阶段原样重跑（不调用 main()，不往仓库里写报告；沙盒在评审临时目录下，用完删除）
+// 命令：python -B rr_rehearse.py <评审临时目录>
+// 解释器：<工作区>\.venv\Scripts\python.exe -B（PYTHONUTF8=1，工作目录 <工作树>）；输出最后写入 2026-11-30 15:32:55 UTC
+// 脱敏：研究库、评审临时目录、工作区、工作树的路径一律以占位符代替；meta.json 的值不打印。
+// 被评审对象：分支 b2-iteration @ 97633ae（复审时的 HEAD；工作树干净）
+
+B2 复审 — 彩排五阶段原样重跑（沙盒在评审临时目录下；不写仓库里的报告）
+开始 2026-11-30T15:28:31Z；HEAD 由脚本自己记：{"branch": "b2-iteration", "commit": "97633ae4111fce2beebce610421dd3b69c10ee86", "dirty_tracked": false}
+[fixture] rc=0 2.2s
+[shadow_ledger] rc=0 129.9s  footprint={"header": 1, "observed_in_sample": 1, "trial": 7, "trial_reserve": 7, "trial_stage": 14}  ledger_args= R-B2-REHEARSAL 
+[official_ledger] rc=0 130.8s  footprint={"trial_reservations": 7, "runs": 7, "gates": 14, "lockbox_uses": 0, "stages": {"completed": 7}, "claims_table": false}  ledger_args= R-B2-REHEARSAL 
+[holdout_gate] rc=0 0.7s  checks={"shadow:no_claim_refused": true, "shadow:first_claim_reads_holdout_only": true, "shadow:settled_claim_cannot_read": true, "shadow:second_claim_refused_after_failure": true, "official:no_claim_refused": true, "official:first_claim_reads_holdout_only": true, "official:settled_claim_cannot_read": true, "official:second_claim_refused_after_failure": true, "target_command_has_no_holdout_or_budget_flag": true}
+[ledger_verify] rc=0 0.0s  verify={"shadow_rows": 30, "shadow_chain": "ok", "official_chain_problems": [], "official_budget": 8, "official_used": 7}
+本进程的路径记录：sqlite 6 次、parquet 4 次；全部在沙盒内：True
+沙盒已删除；总耗时 263.6 秒；结束 2026-11-30T15:32:55Z
+exit=0
