@@ -25,7 +25,7 @@ from mt5quant.research.iterate.devview import (
 from mt5quant.research.iterate.devview_calendar import derive_calendar, expand_grid
 from mt5quant.research.iterate.devview_diff import diff_grid, fold_slices_from_times
 from mt5quant.research.iterate.devview_folds import fold_coverage
-from mt5quant.research.iterate.devview_freeze import verify_freeze
+from mt5quant.research.iterate.devview_freeze import FreezeError, verify_freeze
 from mt5quant.research.iterate.ledger import ShadowTrialLedger
 
 REPO_ROOT = Path(mt5quant.__file__).resolve().parents[2]
@@ -225,6 +225,11 @@ def test_fold_coverage_marks_gapped_folds_and_reset_positions():
     for f in cov["folds"]:
         if f is not hit[0]:
             assert f["n_segments"] == 1 and f["post_gap_segments"] == 0 and f["gaps_in_slice"] == []
+    # 归段口径：gaps_in_slice 只列与运行切片的实际 bar 相交的缺口（切片末根早于测试窗末）
+    for f in cov["folds"]:
+        for gg in f["gaps_in_slice"]:
+            assert pd.Timestamp(gg["start"]) < pd.Timestamp(f["test_end"])
+            assert pd.Timestamp(gg["end"]) > pd.Timestamp(f["warmup_slice_start"])
     assert cov["summary"]["folds_with_gaps"] == 1
     tail = cov["summary"]["residual_tail"]
     assert tail is not None and tail["start"] == "2023-07-01T00:00:00" and tail["bars"] > 0
@@ -277,6 +282,16 @@ def test_freeze_verifies_and_rejects_three_mismatches(tmp_path):
     view = _build_frozen_view(tmp_path)
     fz = verify_freeze(view / "freeze.json")                          # 未篡改 → 通过
     assert fz["gaps"]["count"] == 2 and len(fz["gaps"]["sha256"]) == 64
+    # 源 meta 字节 sha256 绑定（T241 复核意见 2）：进 freeze、verify 对照 view meta 核验
+    meta_path = view / "bars" / "XAUUSD" / "H1" / "meta.json"
+    vm = json.load(open(meta_path, encoding="utf-8"))
+    original_meta_sha = vm["source_meta_sha256"]
+    assert fz["source_identity"]["meta_sha256"] == original_meta_sha
+    _rewrite(meta_path, lambda p: {**p, "source_meta_sha256": "0" * 64})
+    with pytest.raises(FreezeError, match="源 meta 字节 sha256 不符"):
+        verify_freeze(view / "freeze.json")
+    _rewrite(meta_path, lambda p: {**p, "source_meta_sha256": original_meta_sha})
+    verify_freeze(view / "freeze.json")
     ledger_path = tmp_path / "shadow.jsonl"
     parquet = view / "bars" / "XAUUSD" / "H1" / "data.parquet"
     # 三种不符各一条：缺口清单、逐折表、视图内容——都在读行情、占位之前被拒

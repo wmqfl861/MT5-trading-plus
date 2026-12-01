@@ -33,13 +33,17 @@ OOS_YEARS_DIVISOR_DAYS = 365.25
 
 
 def _gaps_in_slice(pairs, gaps, slice_start: int, t2: int, t) -> list[dict]:
-    """落进该折切片 [slice_start, t2) 的缺口：是否真的切开（切片两侧都有 bar）、
-    复位位置 = 缺口后首段首根（= 恢复首根在该切片内的位置；无 → None）。"""
+    """落进该折运行切片的缺口（口径：与切片的**实际 bar** 相交才列——切片末根是
+    t.iloc[t2−1]；落在切片末根与恢复首根之间"边界洞"里的缺口不列，它不接触本折
+    任何 bar、也不产生切段）。每条记 caused_cut（切片两侧都有 bar 才真的切开）与
+    reset_at（= 恢复首根在该切片内的位置；没切开 → None）。"""
     out = []
+    if t2 <= slice_start:
+        return out
     sub = t.iloc[slice_start:t2]
     for (a, b), g in zip(pairs, gaps):
         a, b = pd.Timestamp(a), pd.Timestamp(b)
-        if not (a < t.iloc[t2] and b > t.iloc[slice_start]):
+        if not (a <= t.iloc[t2 - 1] and b > t.iloc[slice_start]):
             continue
         caused = bool((sub < a).any() and (sub >= b).any())
         pos = int(sub.searchsorted(b, side="left"))

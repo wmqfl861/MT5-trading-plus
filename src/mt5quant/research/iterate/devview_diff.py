@@ -117,8 +117,9 @@ def diff_grid(grid: list[pd.Timestamp], actual_times, cal: dict, *,
     fold_slices = fold_slices or []
 
     def folds_of(a: pd.Timestamp, b: pd.Timestamp) -> list[int]:
+        """归段口径：与折运行切片的**实际 bar**（stop = 切片末根，含端点）相交才列。"""
         return [s["n"] for s in fold_slices
-                if pd.Timestamp(s["start"]) < b and pd.Timestamp(s["stop"]) > a]
+                if pd.Timestamp(s["start"]) < b and pd.Timestamp(s["stop"]) >= a]
 
     entries: list[dict] = []
     gaps: list[dict] = []
@@ -178,6 +179,16 @@ def diff_grid(grid: list[pd.Timestamp], actual_times, cal: dict, *,
         closed_by_cause[e["cause"]] += e["bars"]          # 按根数计（不是按段数）
     return {"schema": SCHEMA_VERSION,
             "domain": dict(cal["domain"]),
+            "conventions": {
+                "known_gaps_end": "恢复首根（含）：缺口 [首根缺失, 恢复首根)，end 是缺口后"
+                                  "第一根现存 bar；缺登记段（trailing/接缝）end 为哨兵",
+                "closure_end": "排他端点：normal_closure 条目的 end = 最后一个关闭钟点 + 1h",
+                "closure_counts": "normal_closure 计数含被 extra_bar 占用的钟点（这些钟点"
+                                  "既是规则内关闭、又有数据）：核算式 "
+                                  "data_actual + missing_bars + normal_closure_bars = "
+                                  "全域小时数 + extra_bars（占用与休市并存，各自自洽）",
+                "folds": "归段口径：与折运行切片的实际 bar 相交才列（stop=切片末根，含端点）；"
+                         "caused_cut=false 表示缺口在切片内但未产生切段"},
             "counts": {"missing_bars": n_missing, "missing_runs": len(
                 [e for e in entries if e["kind"] == "missing_bar_run"]),
                 "extra_bars": n_extra, "extra_bars_distinct": len(extra_times),
@@ -194,11 +205,14 @@ def diff_grid(grid: list[pd.Timestamp], actual_times, cal: dict, *,
 
 
 def fold_slices_from_times(times, *, warmup_bars: int) -> list[dict]:
-    """每个折的运行切片 [max(0, t1−warmup), t2)（与 walkforward.fold_slice 同一公式）。"""
+    """每个折的运行切片（与 walkforward.fold_slice 同一公式）：start = 切片首根
+    t.iloc[max(0, t1−warmup)]，stop = **切片末根** t.iloc[t2−1]（含端点）。
+    用末根而非恢复首根：边界洞里的缺口不接触本折任何 bar，不得归入本折。"""
     from mt5quant.research.iterate.walkforward import plan_monthly_windows
     t = pd.to_datetime(pd.Series(list(times))).reset_index(drop=True)
     out = []
     for n, w in enumerate(plan_monthly_windows(t), start=1):
         start = max(0, w["t1"] - int(warmup_bars))
-        out.append({"n": n, "start": t.iloc[start], "stop": t.iloc[w["t2"]]})
+        out.append({"n": n, "start": t.iloc[start],
+                    "stop": t.iloc[max(start, w["t2"] - 1)]})
     return out

@@ -1,23 +1,22 @@
 """B2 物理开发视图：预期 UTC 时间网格的**显式规则**与推导（T241；评审员点 3）。
 
 规则全部从视图数据里数出来（裁决要求：不凭记忆填节假日、不写未来的休市）。
-这套数据的交易时段在 2017–2023 间变过多次（券商改周末时段/每日休市钟点），
-所以规则是**按段**给的：每段有日期范围与时制（est=UTC−5 / edt=UTC−4），
+这套数据的交易时段在 2017–2023 间变过多次（券商改周末时段/每日休市钟点），所以
+规则是**按段**给的：每段有日期范围与时制（est=UTC−5 / edt=UTC−4），
 
-- 日线级残段（2017-01/02，每天只有 00:00 UTC 一根——伪 H1 的尾巴）：
-  连续 ≥ MIN_DAILY_GRADE_DAYS 天"只有 0 点一根"判成日线级段，网格只预期 0 点；
+- 日线级残段（2017-01/02，每天只有 00:00 UTC 一根——伪 H1 的尾巴）：连续
+  ≥ MIN_DAILY_GRADE_DAYS 天"只有 0 点一根"判成日线级段，网格只预期 0 点；
 - 每日休市（1 小时）：周一至周四"恰好缺一根"的钟点逐日采样，同值连续
   ≥ MIN_BREAK_RUN_DAYS 天成段；冬/夏时制分开（est 22 / edt 21 稳定段）；
 - 周五最后一根：各周五末根采样，同值连续 ≥ MIN_FRIDAY_RUN 个周五成段；
-- 周日微盘：每个周日的 bar 钟点集合采样（含"全天无 bar"），同集合连续
-  ≥ MIN_SUNDAY_RUN 个周日成段（这套数据里 Sunday 段从 {23} → ∅ → {0,23} →
-  {0,22,23} → {22,23}/∅ 多次变化，全部按段显式登记）；
+- 周日微盘：每个周日的 bar 钟点集合采样（含"全天无 bar"），同集合连续 ≥ MIN_SUNDAY_RUN 个周日成段（Sunday 段多次变化，全部按段显式登记）；
 - 节假日：工作日整天无 bar、以及"当日段规则预期有 bar 却整天无 bar"的周日；
 - 提前收盘：某日末根早于当日段规则、且形态干净（首根到末根是规则前缀、
   只缺每日休市那根）→ 按日登记实际末根钟点；晚开的日子记 derivation。
 
 不足门槛的散段不成规则，落回该量最长的段（fallback）——它们与规则的差就是
 核差清单里的逐条异常（不掩盖、不猜测）。周六出现任何 bar → 拒绝（前提不成立）。
+derivation 另带事实注记素材：周日偏离段规则的日子、时制过渡区逐日钟点集合。
 """
 from __future__ import annotations
 
@@ -122,6 +121,7 @@ def derive_calendar(times) -> dict:
     der: dict = {"thresholds": {"daily_grade_days": MIN_DAILY_GRADE_DAYS,
                                 "break_run_days": MIN_BREAK_RUN_DAYS,
                                 "friday_run": MIN_FRIDAY_RUN, "sunday_run": MIN_SUNDAY_RUN}}
+    fb_brk_start: dict = {}
     for regime in ("est", "edt"):
         brk = [(dd, min(set(range(24)) - hs)) for dd, hs in all_days
                if dd.weekday() in _MON_THU and hs and len(hs) >= 20 and not in_dg(dd.isoformat())
@@ -133,7 +133,9 @@ def derive_calendar(times) -> dict:
         sun = [(dd, frozenset(hs)) for dd, hs in all_days if dd.weekday() == 6
                and not in_dg(dd.isoformat()) and ny_regime(dd) == regime]
         sun_runs = _runs(sun, MIN_SUNDAY_RUN)
-        fallback_brk = max(brk_runs, key=lambda r: r["n"])["value"] if brk_runs else None
+        fb_brk = max(brk_runs, key=lambda r: r["n"]) if brk_runs else None
+        fallback_brk = fb_brk["value"] if fb_brk else None
+        fb_brk_start[regime] = fb_brk["start"].isoformat() if fb_brk else None
         fallback_fri = max(fri_runs, key=lambda r: r["n"])["value"] if fri_runs else None
         fallback_sun = (max(sun_runs, key=lambda r: r["n"])["value"] if sun_runs else None)
         if fallback_brk is None or fallback_fri is None or fallback_sun is None:
@@ -188,14 +190,29 @@ def derive_calendar(times) -> dict:
     rules["early_closes"] = early
     der["n_dates_with_bars"] = len(table)
     der["late_open_days"] = late_open
+    der["sunday_deviation_days"] = [   # 偏离所在段规则的周日（如 2018-10-21/28 的 22 点一有一无）
+        {"date": dd.isoformat(), "hours": sorted(hs), "rule": sorted(_day_rule(cal, dd))}
+        for dd, hs in all_days if dd.weekday() == 6 and hs and not in_dg(dd.isoformat())
+        and not _is_holiday(cal, dd) and set(hs) != _day_rule(cal, dd)]
+    fb_starts = [v for v in fb_brk_start.values() if v]        # 时制稳定段的起点 = 过渡区结束
+    if daily_grade and fb_starts:                              # 过渡区逐日钟点集合（含无 bar 日）
+        zone_end = min(fb_starts)
+        der["transition_zone_daily_hours"] = {
+            dd.isoformat(): sorted(hs) for dd, hs in all_days
+            if daily_grade[-1]["end"] < dd.isoformat() <= zone_end}
     cal["provenance"] = {
         "data_derived": ["daily_grade", "daily_break_utc_hour_segments",
                          "friday_last_bar_utc_segments", "sunday_session_utc_segments",
                          "holidays", "early_closes", "domain"],
         "manual_confirmed": [],        # 草稿运行：尚无人工签认；数据维护方签后回填
-        "pending_review": ["manual_confirmed 为空——全部规则与段边界来自视图数据推导，"
-                           "未经人工对照券商休市日历签认；2017-03→07 的时段切换过渡"
-                           "残余按异常如实进核差清单"]}
+        "pending_review": ["manual_confirmed 为空——全部规则与段边界来自视图数据推导，未经人工"
+                           "对照券商休市日历签认；2017 时制过渡区残余按异常如实进核差清单",
+                           "事实注记：周日 00:00 UTC bar 落在纽约周六 19:00（冬）/20:00（夏）；含它的"
+                           "周日起止与美国 DST 切换日不对齐（[0,23] 段 2018-07-01 起，晚于 03-11 十六周；"
+                           "2021-08-22 的切换在夏令时中途）——只按段登记、不解码成因（独立复核同观察）",
+                           "事实注记：2018-10-21 与 10-28 的周日 22:00 一有一无（换制翻转）；偏离段规则"
+                           "的周日全列在 derivation.sunday_deviation_days；2017 过渡区逐日钟点集合见 "
+                           "derivation.transition_zone_daily_hours"]}
     return cal
 
 

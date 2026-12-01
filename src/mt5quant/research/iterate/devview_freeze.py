@@ -88,7 +88,9 @@ def make_freeze(view_dir, symbol: str = "XAUUSD", timeframe: str = "H1", *,
             "folds": {"sha256": sha256_json(folds_art),
                       "n_folds": int(folds_art.get("summary", {}).get("n_folds_effective", 0)),
                       "oos_years_calendar": folds_art.get("summary", {}).get("oos_years_calendar")},
-            "source_identity": meta.get("source_identity", {}),
+            "source_identity": {**meta.get("source_identity", {}),
+                                # 源 meta.json 的字节指纹（钉住 updated_at/exported_at 等元数据整体）
+                                "meta_sha256": meta.get("source_meta_sha256")},
             "constants": {"view_start": VIEW_START.isoformat(), "view_end": VIEW_END.isoformat(),
                           "expected_cutoff": EXPECTED_CUTOFF.isoformat(),
                           "train_months": TRAIN_MONTHS, "test_months": TEST_MONTHS,
@@ -111,6 +113,11 @@ def verify_freeze(freeze_path) -> dict:
     if parquet_sha != fz["view"]["content_sha256"]:
         raise FreezeError(f"视图内容 sha256 不符（冻结 {fz['view']['content_sha256'][:16]}… ≠ 现算 "
                           f"{parquet_sha[:16]}…）——视图在冻结后被改动，拒绝")
+    meta = read_json(meta_path(view_dir, symbol, tf))
+    if fz.get("source_identity", {}).get("meta_sha256") != meta.get("source_meta_sha256"):
+        raise FreezeError(f"源 meta 字节 sha256 不符（冻结 "
+                          f"{str(fz.get('source_identity', {}).get('meta_sha256'))[:16]}… ≠ view meta "
+                          f"{str(meta.get('source_meta_sha256'))[:16]}…）——视图元数据在冻结后被改动，拒绝")
     for key, spec in (("gaps", fz.get("gaps", {}).get("artifact_sha256")),
                       ("calendar", fz.get("calendar", {}).get("sha256")),
                       ("folds", fz.get("folds", {}).get("sha256"))):
