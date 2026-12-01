@@ -145,6 +145,30 @@ def test_resume_rejects_protocol_or_version_change(tmp_path):
                            protocol=bad2)
 
 
+def test_resume_rejects_software_version_change(tmp_path):
+    """F2（评审）：续算协议含软件版本——解释器或 numpy/pandas 版本变化即
+    另立运行身份，不得续算。"""
+    _write_two_shards(tmp_path)
+    protocol = runner.default_protocol()
+    assert set(protocol["software_versions"]) == {"python", "numpy", "pandas"}
+    bad = dict(protocol)
+    bad["software_versions"] = dict(protocol["software_versions"])
+    bad["software_versions"]["numpy"] = "0.0-fake"
+    with pytest.raises(runner.ProtocolMismatchError):
+        runner.resume_plan(tmp_path, "S-3", stage=1, expected_reps=list(range(4)),
+                           protocol=bad)
+    bad2 = dict(protocol)
+    bad2["software_versions"] = dict(protocol["software_versions"])
+    bad2["software_versions"]["python"] = "3.99-fake"
+    with pytest.raises(runner.ProtocolMismatchError):
+        runner.resume_plan(tmp_path, "S-3", stage=1, expected_reps=list(range(4)),
+                           protocol=bad2)
+    # 同协议同软件版本：续算放行
+    plan = runner.resume_plan(tmp_path, "S-3", stage=1,
+                              expected_reps=list(range(4)), protocol=protocol)
+    assert plan["missing"] == []
+
+
 def test_shard_keys_do_not_contain_shard_number_or_worker(tmp_path):
     recs, paths = _write_two_shards(tmp_path)
     payload = json.loads(paths[0].read_text(encoding="utf-8"))

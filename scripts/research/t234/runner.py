@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from . import calendar as t234cal
 from . import gates as t234gates
@@ -72,9 +73,20 @@ def _module_hashes() -> dict:
     return out
 
 
+def software_versions() -> dict:
+    """解释器与关键库版本（方案 §5.3"解释器与库版本"；续算协议 F2 项）。"""
+    return {"python": platform.python_version(), "numpy": np.__version__,
+            "pandas": pd.__version__}
+
+
 def default_protocol() -> dict:
+    """续算协议（方案 §5.3、第六份裁决"续算先核协议、代码、软件版本和
+    已完成集合"）：种子基、运行版本、RNG、**软件版本**（Python/numpy/
+    pandas——任一变化即另立运行身份）、六模块代码哈希。`resume_plan`
+    对整个 dict 逐字段核对。"""
     return {"seed_base": gen.SEED_BASE, "version": gen.VERSION,
-            "rng": gen.RNG_NAME, "code_hashes": _module_hashes()}
+            "rng": gen.RNG_NAME, "software_versions": software_versions(),
+            "code_hashes": _module_hashes()}
 
 
 # ---------------------------------------------------------------- 单 rep 执行
@@ -349,8 +361,7 @@ def build_manifest(out_dir: Path | None = None) -> dict:
         "canonical_key": "[种子基,版本,block,scenario,hypothesis_id,rep,stream,hour]"
                          " 的规范 JSON（ASCII、紧凑分隔、无空白）→ SHA-256 前 16 字节大端",
         "fixed_utc_offset": t234cal.FIXED_UTC_OFFSET,
-        "software_versions": {"python": platform.python_version(),
-                              "numpy": np.__version__},
+        "software_versions": software_versions(),
         "plan_sha256": hashlib.sha256(plan_path.read_bytes()).hexdigest(),
         "code_hashes": _module_hashes(),
         "holm_source_sha256": t234stats.holm_source_sha256(),
