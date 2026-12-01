@@ -123,6 +123,10 @@ WEIGHTINGS: tuple[str, str] = ("row", "day")
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _P_SUM_TOL = 1e-9
+#: wald D40 行 ↔ prob_table 对应格的八个浮点字段的相对容差（裁决第 5 项，
+#: 2026-12-01）：接受条件 abs(x-y) <= 1e-9 * max(1, abs(x), abs(y))，等号放行；
+#: n_rows、层、键、版本、哈希继续精确核对。
+_D40_REL_TOL = 1e-9
 
 
 class ModelSchemaError(ValueError):
@@ -821,9 +825,11 @@ def _require_cell_unavailable(pt: dict, tc: dict, layer: str, where: str) -> Non
 
 
 def _crosscheck_wald_d40(entry: dict, pt: dict) -> None:
-    """wald 路径：d40 行必须与 prob_table 里它声明的那一层逐值一致，且声明的
-    层必须是 lookup 的真实行为——cell→parent→action 回退链双向核对（层谎报
-    'cell' 与谎报回退层都拒绝；评审 M1）。"""
+    """wald 路径：d40 行必须与 prob_table 里它声明的那一层一致——八个浮点
+    字段（p_win/p_loss/p_time、se_win/se_loss、r_win/r_loss/r_time）按相对
+    容差判等（`_D40_REL_TOL`；两侧都须已过各自取值域校验），n_rows 与声明
+    的层必须是 lookup 的真实行为——cell→parent→action 回退链双向核对（层
+    谎报 'cell' 与谎报回退层都拒绝；评审 M1；裁决第 5 项）。"""
     d40 = entry["d40"]
     tc = entry["target_cell"]
     sit, act = tc["situation"], tc["action"]
@@ -864,9 +870,12 @@ def _crosscheck_wald_d40(entry: dict, pt: dict) -> None:
         raise _err(f"{where}: n_rows={d40['n_rows']} 与 prob_table 该层 n="
                    f"{found['n']} 不一致")
     for f, v in row.items():
-        if found[f] != v:
-            raise _err(f"{where}: {f}={v!r} 与 prob_table 该层的 {found[f]!r} "
-                       "不一致——D40 行两处还原必须逐值一致")
+        x = found[f]
+        if abs(x - v) > _D40_REL_TOL * max(1.0, abs(x), abs(v)):
+            raise _err(f"{where}: {f}={v!r} 与 prob_table 该层的 {x!r} "
+                       "不一致——D40 行两处还原须在相对容差 "
+                       f"{_D40_REL_TOL}·max(1,|x|,|y|) 内一致（等号放行；"
+                       "裁决第 5 项；n_rows/层/键/版本/哈希仍精确核对）")
 
 
 # --------------------------------------------------------------- 构造/保存/装载
@@ -1396,7 +1405,8 @@ class LabelRecord:
 class PricingRecord:
     """机会计价与成本（第六份裁决②四层表第三层；冻结字段 17 项）。
 
-    - `p_fill`/`p_nofill` 成对且 `p_nofill = 1 − p_fill`；`p_fill_lower` 如有。
+    - `p_fill`/`p_nofill` 成对且各自须为非布尔有限数且在 [0,1]（裁决第 5 项）、
+      `p_nofill = 1 − p_fill`（1e-9 容差）；`p_fill_lower` 如有。
     - 成交条件下的三结局概率成组出现、和为 1、必须带整数分母
       `cond_denominator`（可与 `p_fill` 对账）。
     - `lower_net_uncond` 是"未成交记零后的无条件净 EV 下界"（R）——适配器唯一
@@ -1436,10 +1446,16 @@ class PricingRecord:
             p = _require_finite(self.p_fill, "p_fill")
             if not 0.0 <= p <= 1.0:
                 raise _err(f"p_fill 须在 [0,1]，收到 {p!r}")
+            # p_nofill 自身的域检查（裁决第 5 项）：非布尔有限数且在 [0,1]。
+            # 旧实现只核 p_fill、对 p_nofill 直接做差——NaN 的差比较恒 False、
+            # 接近零的负数差在容差内、bool 是 int 子类，都能绕过互补差一行。
+            pn = _require_finite(self.p_nofill, "p_nofill")
+            if not 0.0 <= pn <= 1.0:
+                raise _err(f"p_nofill 须在 [0,1]，收到 {pn!r}")
             # 容差判等（评审 S2）：独立指定的字面量对（如 0.83/0.17）与
             # 1−p_fill 的最近双允许有 1 ulp 级差异，位等会误拒合法记录；
             # 粗错（如 0.5 vs 0.4）仍拒。
-            if abs(self.p_nofill - (1.0 - p)) > _P_SUM_TOL:
+            if abs(pn - (1.0 - p)) > _P_SUM_TOL:
                 raise _err(f"p_nofill ({self.p_nofill!r}) 必须 = 1 − p_fill "
                            f"({p!r})——未成交质量单列、可与成交对账")
         if self.p_fill_lower is not None:

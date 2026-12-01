@@ -688,11 +688,37 @@ def test_d40_row_must_match_prob_table_entry():
     # 评审 S5：扰动换 se 类（旧扰动 p_win 0.41→0.42 同时破坏"三结局和=1"，
     # 会被 _validate_prob_table 的和门拦下，钉测不唯一定位交叉核对本身）。
     # se 不进任何和门，格值漂移只能由 wald d40↔prob_table 判等拒绝。
+    # T237-7（裁决第 5 项）放宽为容差后仍须红：0.05 与 0.03 的差远超
+    # 1e-9·max(1,|x|,|y|)——实质差异照拒，n_rows/层/键/版本/哈希不受影响。
     def bump_se(pt):
         pt["cells"][0]["se_win"] = 0.05
     with pytest.raises(ModelSchemaError):
         build_model_v2(**_model_kwargs(
             prob_table=_mutated_prob_table(bump_se)))
+
+
+def test_d40_row_float_near_diff_within_tolerance_accepted():
+    # T237-7（裁决第 5 项）：D40 八个浮点字段与 prob_table 对应格的核对改
+    # 容差——对已过各自取值域校验的有限数 x,y，接受条件
+    # abs(x-y) <= 1e-9 * max(1, abs(x), abs(y))（等号放行）。这里 se_win 差
+    # 5e-10，远在容差内但非位等——旧判等误拒，现放行；n_rows 仍精确核对。
+    def nudge_se_win(pt):
+        pt["cells"][0]["se_win"] = 0.03 + 5e-10
+
+    model = build_model_v2(
+        **_model_kwargs(prob_table=_mutated_prob_table(nudge_se_win)))
+    assert model["prob_table"]["cells"][0]["se_win"] == 0.03 + 5e-10
+    assert model["estimator"]["per_cell"][0]["d40"]["se_win"] == 0.03
+
+
+def test_d40_row_n_rows_still_exact():
+    # T237-7（裁决第 5 项）：容差只适用于八个浮点字段；n_rows（以及层、键、
+    # 版本、哈希）继续精确核对。
+    def off_by_one(pt):
+        pt["cells"][0]["n"] = 413          # d40.n_rows=412，差 1 不放行
+    with pytest.raises(ModelSchemaError):
+        build_model_v2(**_model_kwargs(
+            prob_table=_mutated_prob_table(off_by_one)))
 
 
 def test_cells_must_be_in_catalog_allowed():
@@ -1192,6 +1218,21 @@ def test_pricing_nofill_literal_pair_with_tolerance():
     validate_pricing_record(pr.to_dict())
     with pytest.raises(ModelSchemaError):
         _pricing(p_fill=0.83, p_nofill=0.5)
+
+
+def test_pricing_nofill_must_be_bool_free_finite_probability():
+    # T237-7（裁决第 5 项）：p_fill/p_nofill 成对出现时两者各自都须为非布尔
+    # 有限数且在 [0,1] 内，然后再核互补关系。旧实现只核 p_fill、对 p_nofill
+    # 直接做差——NaN 的差比较恒 False、接近零的负数差在 1e-9 内、bool 是
+    # int 子类，三者都能绕过互补差一行，须显式拒绝。
+    with pytest.raises(ModelSchemaError):
+        _pricing(p_fill=1.0, p_nofill=float("nan"))
+    with pytest.raises(ModelSchemaError):
+        _pricing(p_fill=1.0, p_nofill=-1e-15)
+    with pytest.raises(ModelSchemaError):
+        _pricing(p_fill=0.0, p_nofill=True)
+    with pytest.raises(ModelSchemaError):
+        _pricing(p_fill=1.0, p_nofill=1.5)
 
 
 def test_pricing_marginals_only_record_is_legal_but_unpriced():
