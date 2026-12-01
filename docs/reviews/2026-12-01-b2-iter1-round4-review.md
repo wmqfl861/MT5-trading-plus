@@ -329,3 +329,71 @@
 - 实时抽查：1 段 Python（非 pytest），真实 `evaluate_slot` 两个名额（`no_route`、`trend_only`）+ shortfall 分支确认（用截短的 bars 确认该分支在真实开发视图上不可达、由单元测试覆盖）；沙盒自删。
 - 只在合成数据上验证；没有读任何真实 bar、tick、parquet、sqlite（正式台账没有连过）；没有改工作树里的任何文件（实现者已停，本轮零写入，提交的只有 `docs/reviews/` 下我自己的文件）；没有 `pip install`、下载、连终端、`import MetaTrader5`、计划任务操作；没有碰 `mt5-prod`；pytest 一次一个进程（机器上有 Demo 观察运行与 PaperSoak）。
 - 提交与推送：本节追加进 `docs/reviews/2026-12-01-b2-iter1-round4-review.md`、存档新增 `docs/reviews/probes/2026-12-01-b2-iter1-round6-review-*`，提交在 `b2-iteration` 上，推 `origin/b2-iteration`；没有推 main，没有合入。
+
+## 第七轮（对 `efe55be`；T240 四项"合入前改"的处置）
+
+- **评审对象**：分支 `b2-iteration` 顶 `efe55be`，范围 `5eb01d7..efe55be`：合并 main（`a61d25a`，带入 A1 预审裁决 `docs/reviews/2026-12-01-b2-a1-prereview-codex-ruling.md` 与 P 线文档，与本分支代码无重叠）+ 四项修复（`47a09ae` 延迟档段内生成、`564ecd8` 缺月表按窗口枚举、`19034b2` 真实入口冻结规格、`8525d3b` 推进判定核实跑 ≥ 100）+ 收尾（`e8c57e9` S11 红段二标签更正、S12 删除无调用方的 `g0_coverage`、`_out` 替身补 `probes_run`）+ 新的 D67 报告（`efe55be`）。评审时 HEAD 就是它，工作树干净。实现者已停；本轮工作树零写入。
+- **方式**：对照裁决 A 节"合入前改"四行逐条核（读 diff + 跑测试 + 评审方 1 个证伪探针）；跑 `tests/test_iterate_round1.py` 全文件 65 例（两个互斥 `-k` 段）、`tests/test_iterate_features.py`、`tests/test_iterate_official.py`，一次一个 pytest 进程（机器上有 Demo 观察运行与 PaperSoak）。**只在合成数据上验证**；正式台账没有连过；工作树只读。
+- **记录时间**：2026-12-02 00:05 UTC（取自系统时钟；评审跨 12-01 15:46 – 12-02）。存档在 `docs/reviews/probes/2026-12-01-b2-iter1-round7-review-*`。
+- **证据级别**：同前几轮。**评审不等于批准。**
+- **结论：四项"合入前改"全部闭合，没有新的必改项；`efe55be` 可以按 T240 合入 main**（送正式 A1 仍按裁决 B 节九步清单，与合入无关）。两条建议（S13、S14）与一条 CI 备注（绑定 `efe55be` 的后续小提交待一句增量确认）都不拦合入。
+
+### 7.1 T240 项 1：缺口后的延迟目标。已验证（`…-round7-review-probes.txt`，评审方自己的两份输入）
+
+- **修复**（`47a09ae`，`round1._fold`）：延迟档不再整帧生成目标（旧代码 `values_full = runner.generate_signals(bars)` 覆盖整份开发视图，缺口后的段按 `values[start:stop]` 切——段后第 201 根（禁入 200 根）之后的延迟目标仍继承段前行情：唐奇安通道 480 根、突破印记忆 720 根都能越过缺口）。新代码按 `fold_segments` 的段界**在段内**生成目标、段内移一根（`values_delay`），再交给 `fold_runs`（shift=0）——与基础/压力档一致（它们由 `fold_runs` 在段内跑策略生成信号）。
+- **裁决的验收是"段后行情相同、只改段前行情的两份合成输入"**。实现者的测试用了一组（缺口 2021-06→07，正弦 + 偶发 −8 扰动段前；窗口选 `test_start ≥ 缺口尾` 的首折——该折的段前段整段在测试窗之前，所以全长 OOS 比较与段后比较等价）。评审方换了一组自己的输入（缺口 2021-02→03，种子 777，余弦 + 偶发 +11 扰动段前；窗口取含缺口的折 [2021-01→2021-07)，其段前段含 2021-01-01→01-29 的 OOS 行情——那段两份输入本来就不同，比较只对**缺口后段**）：
+  - **旧实现抓得住**：整帧生成 → `fold_runs(values=…, shift=1)`，两份输入的缺口后段延迟 OOS **2112 根里 1161 根不同（55.0%）**，段后成交 105 vs 98 笔、净利 −21.22 vs +20.96。
+  - **新实现闭合**：同样的两份输入，缺口后段延迟 OOS **逐位相同**（2112 根、成交 92 vs 92、净利 −9.20 vs −9.20）。
+  - 实现者红档的红因正对（父提交 `564ecd8` 上 `test_delay_variant_after_gap…` 的逐位断言红）。
+- **基础/压力档未动**：`47a09ae` 在 `round1.py` 的新增行全部是延迟档相关（diff 逐行核过）；基础与 ×1.5 / ×2 / 滑点档走 `fold_runs(values=None)` 的段内跑策略路径，该路径未改。
+- **无缺口回归**：无缺口时只有一个段、覆盖整条切片。评审方在同一份无缺口输入上对比新旧两种延迟 OOS：**形状相同**（3168 根，成交 118 vs 118 笔）；数值可以不同——旧方法整帧生成在切片起点是"暖"的（继承切片之前 480 根的历史），新方法与基础档一致从段首冷启动。这是与基础档对齐的语义修正：延迟档本来就是"基础档延迟一根"的敏感性口径，暖/冷不一致会让"延迟一根净利 > 0"（正式关卡否决项）的比较在每折切片的前 480 根失真；修正后才是干净的 1 根滞后比较。该口径变化已随 T240 项 1 进入预注册代码与最终 D67。
+- 一个实现细节核过：新代码对段内目标先移一根再交给 `fold_runs`（`shift=0`），移一根只发生一次、段首补零；段的并集恰好覆盖切片，`values_delay` 的切片外位置恒 0、不会被读到。
+
+### 7.2 T240 项 2：缺月表按窗口枚举。已验证（读码 + round1 测试）
+
+`monthly_returns` 给 `window` 时按 `[start_month, end_month)` 枚举（`last = window[1] − MonthBegin(1)`），不再从实际首末 bar 枚举——训练窗**尾月整月无 bar** 的月现在进表（`reason="no_bars"`），不再漏报；窗前整月无 bar 的月同理。`HistMeanBaseline.fit` 仍传 `window=(start_month, end_month)`，模型报 `calendar_months`、`months_with_bars`、`n_months`、`missing_months`（逐月原因）。裁决的验收不变式 **有效月数 + 逐月缺失原因条数 = 24** 由新增测试钉住（两个构造：窗尾 2022-12 整月无 bar → `no_bars` 进表且 `n+missing == 24`；窗前 2013-12 无 bar / 2014-01 无锚 → 同一不变式）。`round1` 全文件跑里这些测试全过。
+
+### 7.3 T240 项 3：真实入口冻结规格。已验证（读码 + 测试）
+
+`runner.check_frozen_spec`（XAUUSD / H1 / 0.01 手 / 10000 初资——与 `trial_identity` 的登记一致）在 `run_round1` 里 `mode="real"` 时**最先**调用（先于 `check_mode`、读行情、留痕、占位）。参数化 4 例偏离（BTCUSD / M15 / 0.02 手 / 20000 本金）都在产生任何足迹前拒绝：影子台账只有 header、正式库 0 run 0 占位；合法默认值通行（走到下一道守卫"预算不符"，证明不是被规格拦住的）。影子/合成路径不受影响（彩排可用别的参数）——文档写明。
+
+### 7.4 T240 项 4：推进判定核实跑 ≥ 100。已验证（读码 + 测试）
+
+- `_dev_standard` 的 `g0_ok` 追加 `probes_run ≥ G0_PROBES(100)`：值域不足时主仓如实 `shortfall`、B2 不推进。
+- 路由线停止判定对 `route_er035` 同样核（`probes_run < 100` → `g0_failed:route_er035`，不封存、不递补）。参数化 100（推进并封存）/ 99 / 60（不达标、按 g0_failed 停止）。
+- 草案 §7 与汇总 `G0_NOTE` 文案校正：编排器传 `card_id = slot.slot_id`（种子 = `crc32(slot_id)`）；正式 G0 由 bt 对正式卡以 `crc32(card.id)` 为种子运行、有否决力；bt 侧此前省略 `card_id`、取 `DEFAULT_G0_SEED=0` 的接线由主会话 T240-B 完成（已在 main `7c3ccef` 附近合入，本轮核裁决引文与草案说法一致）；B2 的 G0 只是诊断。
+- 一处记一笔（不是缺口）：无路由对照的停止分支只看 `g0.passed`，没有加 `probes_run` 守卫——`probes_run < 100` 只在开发视图短到凑不出任何 24 个月训练窗时才可能发生（那种输入 `evaluate_slot` 早已拒绝），而且即便发生，各名额自己的 `g0_ok` 也会是 False、什么都封存不了。真实路径不可达，记为外观上的不对称。
+
+### 7.5 S11 / S12 收尾。已验证（读码）
+
+- S11：`…-round6-redgreen.txt` 的红段二标签改为与输出一致（"此段运行时已按 MR2-b 删去对 `probe_positions_topped_up` 的导入"——所以红因是旧断言 `assert 100 == 99` 而不是 ImportError）。
+- S12：`round1.g0_coverage`（无调用方）已删；测试里种子规则的断言改为注释说明（种子规则本身由主仓 `run_g0` 顶层 `seed` 字段承载）。
+
+### 7.6 新的 D67 报告。已验证（读码；与最终代码对应）
+
+`docs/research/rehearse-B2-R1-20261201-152854.md`：彩排时刻 2026-12-01T15:14:38Z，分支 `@ e8c57e9`（四项修复 + S11/S12 都已在其父链上）、干净树，十一阶段退出码全 0（无 `rc=1`）。四项修复都在彩排面内或被其守卫覆盖：冻结规格检查进入 `real_entry_refusals` 阶段的拒绝面（`--symbol/--timeframe` 等偏离被拒）；`probes_run ≥ 100` 进入推进判定（`g0` 列与汇总）；缺月表与延迟档在逐折路径上（两个合成库无登记缺口 → 单段，延迟档的段内生成与整帧生成在该形态下同判据）。报告覆盖边界一节照旧如实声明（库 B 数字不作证据、编排器 G0 不是正式预演）。**这份报告与最终代码对应**（代码在 `e8c57e9` 后无 B2 实现改动，`efe55be` 只是报告入库）。
+
+### 7.7 CI #558 的两处红（绑定 `efe55be`；后续小提交待一句增量确认）
+
+主会话 12-01 16:06 UTC 补充：CI 上 6 处 ruff F401/F841（T240 删掉 B2 侧补足后的残留导入与两个未用局部变量——`round1.py` 里 `draw_probe_positions` / `g0_seed` 等在补足与 `g0_coverage` 删除后失去调用方）和 `test_dsr_diagnostics_use_the_g3_series_not_the_b2_series`（CI 数值环境下两套口径的 DSR 都饱和到 0、字典相等而断言 `!=` 失败；本机绿——本轮 round1 全文件跑亦含它、通过）。**记进评审记录**：这条用例钉的是"标 V3 的 DSR 吃 G3 序列"的接线，性质本身是对的；它的分辨力依赖 DSR 值不饱和（浮点细节），夹具不牢——建议实现者随小提交把夹具换成 DSR 不饱和的序列（或直接断言接线传的是哪个数组，而不是断言两个饱和值不等）。实现者的补救提交（只改导入与两个测试文件、不碰 `docs/reviews/`）推送后，评审方再做一句增量确认；本轮结论绑定 `efe55be`。
+（评审记录提交时的工作树注记：共享工作树里出现了**实现者未提交的** CI 修复补丁——`scripts/research/b2_rehearse.py`、`src/mt5quant/research/iterate/round1.py`、`tests/test_iterate_data.py`、`tests/test_iterate_round1.py` 四个文件的未提交改动加根目录补丁脚本 `.b2_patch.py`（内容与上述补救一致：DSR 夹具换"低夏普不饱和"序列、删残留导入）。**不是评审方的改动，本评审未核其内容、未包含进评审提交**；其正式增量确认待该提交推送后按 7.7 约定进行。）
+
+### 7.8 测试面（本轮实测，HEAD = `efe55be`）
+
+`tests/test_iterate_round1.py` 全文件 65 例 = 65 过 0 红（快速段 60 过 7:39、端到端与对账段 5 过 5:33）；`tests/test_iterate_features.py` 60 过；`tests/test_iterate_official.py` 11 过。一次一个 pytest 进程。
+
+### 7.9 建议与结论
+
+- **S13（建议，不拦合入）**：无路由对照的停止分支可加与 `route_er035` 相同的 `probes_run ≥ 100` 守卫（真实路径不可达，纯外观对称）。
+- **S14（建议，不拦合入）**：DSR 接线测试的夹具按 7.7 加强（不依赖饱和与否的浮点细节）。
+- **结论：四项"合入前改"闭合，没有新的必改项；`efe55be` 可以按 T240 合入 main。** 送正式 A1 仍按裁决 B 节九步清单（物理视图、对账、卡与接线、成本、预筛等），与本结论无关。CI 上 6 处 ruff + 1 条 DSR 夹具红的补救提交落地后，评审方补一句增量确认（不改变本结论，除非该提交触碰实现语义——其声明范围只有导入与两个测试文件）。
+
+### 7.10 执行过的命令与约束
+
+全部在被评审的工作树里执行；解释器 `<工作区>\.venv\Scripts\python.exe`，`PYTHONUTF8=1`，一律 `-B`。
+
+- git（只读）：`fetch`、`status`、`log`、`show`（四个修复提交与 `e8c57e9`）、`diff 47a09ae^ 47a09ae`（核新增行全部是延迟档相关）；`grep`、`sed`、`wc`、`cp`、`mkdir`。
+- pytest 4 个进程，串行、一次一个：round1 快速段 `-k "not end_to_end and not reconciles and not in_fold_known_gap and not equals_formal"`（459s，60 过）、端到端段 `-k "end_to_end or reconciles or in_fold_known_gap or equals_formal"`（333s，5 过）、`tests/test_iterate_features.py`（97s，60 过）、`tests/test_iterate_official.py`（20s，11 过）。
+- 探针：`probe_t7.py` 5 次（前 4 次是评审方自己的探针 bug：pandas 布尔索引取标量的写法、选折条件两次选错——选中的折切片不含缺口就不会切段；以及漏定义 `finding`；最后一次全绿）。探针要点：评审方自己的两份合成输入（缺口 2021-02→03、种子 777、余弦 + 偶发 +11 扰动段前）。
+- 只在合成数据上验证；没有读任何真实 bar、tick、parquet、sqlite（正式台账没有连过）；工作树只读（实现者已停），本轮零写入工作树，提交的只有 `docs/reviews/` 下我自己的文件；没有 `pip install`、下载、连终端、`import MetaTrader5`、计划任务操作；没有碰 `mt5-prod`；pytest 一次一个进程（机器上有 Demo 观察运行与 PaperSoak）。
+- 提交与推送：本节追加进 `docs/reviews/2026-12-01-b2-iter1-round4-review.md`、存档新增 `docs/reviews/probes/2026-12-01-b2-iter1-round7-review-*`，提交在 `b2-iteration` 上，推 `origin/b2-iteration`；没有推 main，没有合入。
