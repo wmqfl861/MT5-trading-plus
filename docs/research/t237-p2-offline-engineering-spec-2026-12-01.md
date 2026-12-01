@@ -1,7 +1,9 @@
 # T237 P2 离线工程规格：用合成数据贯通"信号时可见信息 → 各动作概率 → 净 EV 下界 → 选择或 A0 → 冻结模型 → T78 离线装载"（2026-12-01）
 
+> **v2，按 12-01 第四、五份裁决修订**：第四份裁决第三部分（T237 八项裁定）与第五份裁决第三部分"八处必须钉住的点"已逐条写进对应条款（①–⑧ 的落点在各节标明）；首版验收改为"分别签 T78 的 **v1 真入口**和 v2 的**研究侧重放**"；文末 §10 给 v2 修订记录，§11–§12 给 T237-1、T237-2 的实现任务书草案。
+
 - **性质**：纸面工程规格，**只做离线工程、只用合成数据**。只读代码和文档；没有读任何行情，没有运行估计器、策略、装载器或测试（只按任务说明在最后跑一次两个文档测试）。本稿不授予真实数据读取、P1/P2 主张或解封 T92 的许可；不改 `src/`、`config/`、主蓝图、P 线蓝图和 STATUS。
-- **依据**：第三份裁决 `docs/reviews/2026-12-01-pline-round3-codex-ruling.md` 第一部分任务表的 T237 行（"用合成数据贯通……验收至少包含概率变化导致策略选择变化、同向别名、反向冲突、待入场和弃权；复用现有概率表、模型工件和 T78 装载能力，v2 增量单独审。先交可重放的合成样例。真实 T237 仍须 P1 通过、D61 产品资格通过、合格独立验证段及该轮 A1"）与第二部分"决策表、模板和参照"表（决策时点表与 `trade_key`、概率和下界、P2 参照与多动作数、A0 验收）；设计 v2 `docs/research/pline-restart-designs-v2-2026-12-01.md` §3（时点表的 schema 与三条规则）、§4（模板冻结表）；`pline-restart-designs-v3` **尚不存在**（本稿写成时仓库里只有 v1、v2 两版），所以 `trade_key` 规则引用裁决第二部分的表；P 线蓝图 §2.2–§2.5、§3.3、D40–D44、附录 A/B；T236-a 方案 `docs/research/d61-v2-t236a-plan-2026-12-01.md`；T78 装载评审 `docs/reviews/2026-11-05-t78-model-loading-review.md` 与说明 `docs/ops/t78-model-loading-2026-11-05.md`；T121 离线入口 `docs/research/t121-offline-entry-2026-11-03.md`（合成输入与身份的做法）；主蓝图 D118、铁律 15／21／22。
+- **依据**：第三份裁决 `docs/reviews/2026-12-01-pline-round3-codex-ruling.md` 第一部分任务表的 T237 行（"用合成数据贯通……验收至少包含概率变化导致策略选择变化、同向别名、反向冲突、待入场和弃权；复用现有概率表、模型工件和 T78 装载能力，v2 增量单独审。先交可重放的合成样例。真实 T237 仍须 P1 通过、D61 产品资格通过、合格独立验证段及该轮 A1"）与第二部分"决策表、模板和参照"表（决策时点表与 `trade_key`、概率和下界、P2 参照与多动作数、A0 验收）；**第四份裁决第三部分**（`docs/reviews/2026-12-01-pline-round4-codex-ruling.md`，T237 的八项裁定与"九项用例保留、三处断言要改"）；**第五份裁决第三部分**（`docs/reviews/2026-12-01-pline-round5-codex-ruling.md`，批准开工与"八处必须钉住的点"及"给评审者"四条重点）——两份裁决的条款编号 ①–⑧ 在本稿对应节标明；设计 v2 `docs/research/pline-restart-designs-v2-2026-12-01.md` §3（时点表的 schema 与三条规则）、§4（模板冻结表）；**设计 v3** `docs/research/pline-restart-designs-v3-2026-12-01.md`（v2 修订时已在库；`trade_key` 完整规则见其 §3.2，时点表列见其 §3.1，三个数见其 §5——本稿 v1 写作时"设计 v3 尚不存在"的说法已过时，按裁决⑧勘误）；P 线蓝图 §2.2–§2.5、§3.3、D40–D44、附录 A/B；T236-a 方案 `docs/research/d61-v2-t236a-plan-2026-12-01.md`；T78 装载评审 `docs/reviews/2026-11-05-t78-model-loading-review.md` 与说明 `docs/ops/t78-model-loading-2026-11-05.md`；T121 离线入口 `docs/research/t121-offline-entry-2026-11-03.md`（合成输入与身份的做法）；主蓝图 D118、铁律 15／21／22。
 - **代码（只读）**：`src/mt5quant/prob/{tables,artifact,decision,labels,p1,counting,d61_v2a}.py`、`src/mt5quant/strategies/library/prob/{actions,features,level_decision,situations}.py`、`scripts/live_runner.py`、`src/mt5live/config.py`、`src/mt5quant/validation/walkforward.py`、`src/mt5quant/backtest/engine_a.py`（`Trade` 字段）；B2 的合成研究库 `src/mt5quant/research/iterate/synthetic.py` **只在 `b2-iteration` 分支**，本稿只用 `git show` 读了它的接口与文件头。
 - **标注**：**【规则】** 裁决、蓝图或决策里有原文；**【记录】** 已有审核记录里的陈述；**【读码结论】** 来自阅读代码，未运行；**【纸面算术】** 标准库复算；**【提案】** 本稿建议、替 codex 做的协议级取舍，要 codex 定并附理由；**【待核实】** 需要他人核实。本稿没有【已验证】项。
 
@@ -265,3 +267,9 @@ T78 的 v2 分支按 `schema_version` 分流：1 → 现有校验；2 → v2 校
 ## 9. 本稿没有做的事
 
 没有读任何行情、模型文件、台账或真实配置；没有运行策略、装载器、估计器、生成器或测试套件（只按任务说明在最后跑一次 `tests/test_p6_docs.py` 与 `tests/test_repo_hygiene.py`）；没有下载、联网、连接终端、操作计划任务、安装包；没有改 `src/`、`config/`、蓝图、STATUS 或任何旧文档；没有写任何代码或夹具。§4 用例 1 的两个数是 Wald 式的标准库复算。§2、§7 的"现有"来自读码，没有运行；`b2-iteration` 分支的 `synthetic.py` 只用 `git show` 读了接口与文件头，没有检出。所有【提案】都未经审核，所有【待核实】都还没有核实。
+
+## 10. v2 修订记录【骨架占位，正文由后续提交填充】
+
+## 11. T237-1 实现任务书草案【骨架占位，正文由后续提交填充】
+
+## 12. T237-2 实现任务书草案【骨架占位，正文由后续提交填充】
