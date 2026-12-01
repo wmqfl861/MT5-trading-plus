@@ -88,7 +88,9 @@ PRIOR_EXPOSURE_NOTE = (
     "（保守口径 296 = 同一批行按行内 3 个成本敏感性口径各算一次，并列报告、不相加）。")
 G0_NOTE = ("编排器自己的 G0（种子 = 名额号的 crc32、100 个随机探针 + 500 根连续比对 + 截断 + 静态扫描）"
            "只是开发段上的诊断，不是正式 bt gate 的预演（正式 G0 用正式卡号的种子、有否决力）；"
-           "封存与改进规格的评估把它的通过当必要条件，不换种子求过")
+           "封存与改进规格的评估把它的通过当必要条件，不换种子求过。有效探针沿同一条随机流补足到 100 个"
+           "（第四轮评审 S1：有放回抽 100 个会去重，约 12% 的种子只得到 99 个；正式 G0 以补足后的"
+           "100 个有效探针为准，抽样器的补足在主仓 T238）；probes_effective < probes 时汇总标 shortfall")
 REPLAY_MISMATCH = "同身份重放的结果与台账里存的结果不一致"
 
 
@@ -221,12 +223,19 @@ def _canonical(obj) -> str:
 
 def load_known_gaps(data_root: str, symbol: str, timeframe: str, times: pd.Series) -> list:
     """开发视图 meta 的已知数据缺口 [(start, end), …]，换成与 bar 时间同一时区口径；
-    只保留与开发段相交的。读不出来（没有键）→ 空列表。"""
+    只保留与开发段相交的。没有 known_gaps 键 → 空列表；**条目非法 → ProtocolError**
+    （第四轮评审 MR1：缺口清单是折内分段复位的唯一依据，读错了的后果是整折不做分段复位、
+    跳变进了收益、汇总还说能与正式 G3 对账——fail-closed，与主仓 read_known_gaps 的
+    "宁可拒读也不静默丢弃"同一方向）。"""
     from mt5data.quality import read_known_gaps
     try:
         raw = read_known_gaps(data_root, symbol, timeframe)
-    except (OSError, ValueError):
-        raw = []
+    except OSError as e:                       # 文件读不出来：按没有键处理（有键时主仓本就返回条目）
+        raise ProtocolError(f"{symbol}/{timeframe} 的 known_gaps 读不出来（{type(e).__name__}: {e}）"
+                            "——缺口清单是折内分段复位的唯一依据，拒绝猜测") from e
+    except ValueError as e:                    # 条目非法：主仓宁可拒读，这里同样拒绝
+        raise ProtocolError(f"{symbol}/{timeframe} 的 known_gaps 条目非法（{e}）——拒绝运行"
+                            "（不能当成没有缺口：折内分段复位会整折失效）") from e
     out = []
     for g_start, g_end in raw or ():
         s, e = pd.Timestamp(g_start), pd.Timestamp(g_end)
@@ -501,10 +510,11 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
         diags[k] = _diag_record(v)
     write_diags(diags)
     sealed = None
-    for sid in (proto.ROUTING_FIRST, proto.ROUTING_IMPROVEMENT):
-        if sid in results and standard(sid)["passed"]:
-            sealed = sid
-            break
+    if not str(stopped.get("reason") or "").startswith("g0_failed"):   # 第四轮评审 S3：G0 失败
+        for sid in (proto.ROUTING_FIRST, proto.ROUTING_IMPROVEMENT):   # 停止推进后不递补、也不封存
+            if sid in results and standard(sid)["passed"]:
+                sealed = sid
+                break
     disagreements = sorted(k for k, v in results.items()
                            if k != proto.NO_ROUTE and not v["diagnostic"]["dev_standard_agrees_across_conventions"])
     gaps_in_folds = any(f["post_gap_segments"] > 0 for v in results.values() for f in v["folds"])
@@ -560,7 +570,8 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
                                         "保留封存结果与分歧标记，不改分母、不重选（裁决六 B8）",
                      "sealing_rule": "first routing spec in pre-written order (0.35 then 0.50) passing the "
                                      "dev standard with its own and the control's G0 passed; improvement only "
-                                     "if first fails its dev standard with G0 passed"},
+                                     "if first fails its dev standard with G0 passed; no sealing once a G0 "
+                                     "failure stopped the routing line (review round 4, S3)"},
         "elapsed_s": round(time.perf_counter() - t_start, 3)}
     summary = _jsonable(summary)
     tail = (f"预算 {used}/{ledger.budget()}；重放 {len(replayed)}、续跑 {len(resumed)}；封存 {sealed}；"

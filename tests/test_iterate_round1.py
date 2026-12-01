@@ -4,6 +4,7 @@
 续跑与重放、关卡补齐、N 与诊断的落盘核对、异常按阶段机留痕、预算 / 模式 / 卡号前置条件）
 用替身快速验证；另有真实的折内缺口复位与按正式 G3 segments 的逐折逐时刻对账。不读任何真实行情。"""
 import json
+import pathlib
 
 import numpy as np
 import pandas as pd
@@ -1082,6 +1083,146 @@ def test_routing_single_specs_reconcile_with_formal_g3_segments_elementwise(tmp_
         assert out["oos_g3"]["sharpe_g3"] == g3["oos_sharpe"]
         # B2 口径的序列不在正式 G3 的对账范围（正式没有 B2 口径）：只报开发段标准
         assert not np.array_equal(mine, out["oos_series"]["ret"].to_numpy())
+
+
+# ---------------------------------------------------------------- 第四轮评审：MR1 / S1 / S3
+
+def _set_known_gaps(root, entries: list) -> None:
+    """往合成库的 meta.json 里写 known_gaps（只改这一个键）。"""
+    mp = pathlib.Path(root) / "bars" / "XAUUSD" / "H1" / "meta.json"
+    meta = json.loads(mp.read_text(encoding="utf-8"))
+    meta["known_gaps"] = entries
+    mp.write_text(json.dumps(meta), encoding="utf-8")
+
+
+def test_mr1_illegal_known_gaps_entry_is_refused_fail_closed(tmp_path, monkeypatch):
+    """第四轮评审 MR1：meta 的 known_gaps 里有非法条目（end 不是时间）。主仓 read_known_gaps 抛
+    ValueError（宁可拒读也不静默丢弃）；编排器必须同样拒绝（ProtocolError），而且发生在任何留痕与任何
+    占位之前——不能吞成"没有缺口"继续跑（那会让折内分段复位整折失效、汇总还说能与正式 G3 对账）。"""
+    from mt5data.quality import read_known_gaps
+    monkeypatch.setattr(proto, "evaluate_slot", fake_eval())            # 若编排器放行，这一遍会很快跑完
+    root = make_store(tmp_path / "store")
+    _set_known_gaps(root, [{"start": "2021-03-01T00:00:00", "end": "not-a-time", "reason": "broken"}])
+    with pytest.raises(ValueError):                                    # 主仓那头确实拒读
+        read_known_gaps(root, "XAUUSD", "H1")
+    times = pd.to_datetime(pd.Series(pd.date_range("2019-01-01", periods=10, freq="h")))
+    with pytest.raises(runner.ProtocolError, match="known_gaps"):
+        runner.load_known_gaps(root, "XAUUSD", "H1", times)
+    shadow = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"), round_id=ROUND, max_trials=8)
+    with pytest.raises(runner.ProtocolError, match="known_gaps"):
+        runner.run_round1(data_root=root, ledger=shadow, sessions_path=SESSIONS, log=lambda *_: None, git=GIT, **REH)
+    assert shadow.used() == 0 and len(shadow.rows()) == 1             # 只有 header：没有占位、没有留痕
+    # 正式台账路径同样拒绝，且在任何占位之前
+    path = tmp_path / "ledger.sqlite"
+    open_round(path)
+    with OfficialTrialLedger(str(path), round_id=ROUND) as ad:
+        with pytest.raises(runner.ProtocolError, match="known_gaps"):
+            runner.run_round1(data_root=root, ledger=ad, sessions_path=SESSIONS, log=lambda *_: None, git=GIT,
+                              card_map=CARD_MAP, **REH)
+        assert ad.used() == 0
+    # 合法条目照常读取；没有这个键 → 空列表（不是错误）
+    good = [{"start": "2021-03-01T00:00:00", "end": "2021-04-01T00:00:00", "reason": "ok"}]
+    _set_known_gaps(root, good)
+    gaps = runner.load_known_gaps(root, "XAUUSD", "H1", pd.to_datetime(pd.Series(pd.date_range("2019-01-01", periods=60000, freq="h"))))
+    assert len(gaps) == 1 and [pd.Timestamp(g[0]) for g in gaps] == [pd.Timestamp("2021-03-01")]
+    _set_known_gaps(root, [])
+    assert runner.load_known_gaps(root, "XAUUSD", "H1", times) == []
+
+
+def test_s3_forced_all_never_seals_when_the_first_spec_failed_g0(tmp_path, monkeypatch):
+    """第四轮评审 S3：彩排强制全槽下，首规格 G0 不过而改进规格的经济标准与 G0 都过——按裁决六 B1
+    "G0 失败不得递补"，封存判定仍为空（彩排与正式同一规则）；改进规格照评估（占 7/8）并如实报出。"""
+    monkeypatch.setattr(proto, "evaluate_slot", fake_eval(**{
+        proto.NO_ROUTE: {"net": 0.05, "diff": 0.0},
+        proto.ROUTING_FIRST: {"net": 0.05, "diff": 0.3, "g0": False},
+        proto.ROUTING_IMPROVEMENT: {"net": 0.05, "diff": 0.3}}))
+    root = make_store(tmp_path / "store")
+    ledger = ShadowTrialLedger(str(tmp_path / "shadow.jsonl"), round_id=ROUND, max_trials=8)
+    summary = runner.run_round1(data_root=root, ledger=ledger, sessions_path=SESSIONS,
+                                log=lambda *_: None, git=GIT, rehearse_all=True, **REH)
+    assert summary["decision"]["improvement_evaluated"] is True and ledger.used() == 7
+    d50 = summary["slots"][proto.ROUTING_IMPROVEMENT]["diagnostic"]["dev_standard"]
+    assert d50["passed"] is True and d50["g0_passed"] is True       # 改进规格自己达标……
+    assert summary["decision"]["sealed_routing_spec"] is None       # ……但首规格 G0 失败后不得递补
+    assert summary["decision"]["stopped"]["reason"] == "g0_failed:route_er035"
+    assert "no sealing once a G0 failure stopped the routing line" in summary["decision"]["sealing_rule"]
+
+
+def test_s1_probe_positions_are_topped_up_along_the_same_random_stream():
+    """第四轮评审 S1：正式 draw_probe_positions 抽 100 个会去重——按固定规则 no_route 的名额号种子在
+    开发段长度下只有 99 个有效探针。B2 侧按主仓将采用的同一条补足规则：抽完 probes 个后不够就沿同一条
+    随机流继续抽，直到凑满 probes 个不同位置（原抽到的位置一个不少，只有多补的）。"""
+    from mt5quant.validation.lookahead import draw_probe_positions, g0_seed
+    from mt5quant.research.iterate.round1 import probe_positions_topped_up
+    lo, hi, n = 1224 - 1, 40365 - 1, 100                                # 开发段 40,365 根、回看 1224
+    seed_no_route = g0_seed("no_route")
+    assert len(draw_probe_positions(lo, hi, n, seed_no_route)) == 99  # 评审的发现：固定规则下恰好 99
+    drawn = set(draw_probe_positions(lo, hi, n, seed_no_route))
+    positions, topped = probe_positions_topped_up(lo, hi, n, seed_no_route)
+    assert len(positions) == len(set(positions)) == n and drawn <= set(positions)
+    assert len(topped) == 1 and set(topped) == set(positions) - drawn
+    # 补的位置就是同一条随机流接下来抽到的、还不在里面的位置（按主仓的抽样调用逐次复算）
+    rng = np.random.default_rng(seed_no_route)
+    seen, expect = set(int(x) for x in rng.integers(lo, hi + 1, size=n)), []
+    while len(seen) < n:
+        x = int(rng.integers(lo, hi + 1, size=1)[0])
+        if x not in seen:
+            seen.add(x)
+            expect.append(x)
+    assert expect == topped
+    # 其它 6 个名额本来就是 100：不补；值域小于 probes 时补不满 → 如实返回（由调用方标记）
+    for sid in ("trend_only", "route_er035"):
+        pos, top = probe_positions_topped_up(lo, hi, n, g0_seed(sid))
+        assert len(pos) == 100 and top == []
+    small, top_small = probe_positions_topped_up(0, 59, 100, 7)
+    assert len(small) == 60 and set(small) == set(range(60))          # 值域只有 60 个位置：补满为止、不再多抽
+    rng_s = np.random.default_rng(7)
+    first_s = set(int(x) for x in rng_s.integers(0, 60, size=100))
+    assert set(top_small) == set(range(60)) - first_s                 # 补的恰是前 100 抽没抽到的那些
+    with pytest.raises(ValueError):
+        probe_positions_topped_up(10, 5, 100, 1)
+
+
+def test_s1_g0_coverage_marks_shortfall_and_checks_topped_up_positions():
+    """第四轮评审 S1：编排器的 G0 把有效探针补到 probes 个，补的位置照样做截窗重算比对，并把补的位置与
+    覆盖缺口记进 coverage；值域不够时如实标 shortfall，不静默。"""
+    from mt5quant.research.iterate.round1 import complete_g0_coverage, g0_coverage
+    rng = np.random.default_rng(3)
+    n = 400
+    frame = pd.DataFrame({"time": pd.date_range("2020-01-01", periods=n, freq="h"),
+                          "open": 100.0, "high": 101.0, "low": 99.0,
+                          "close": 100.0 * np.exp(np.cumsum(rng.normal(0, 0.001, n)))})
+
+    class Invariant:
+        required_data = RequiredData(symbols=("XAUUSD",), timeframe="H1", lookback_bars=30)
+
+        def generate_signals(self, bars, params):
+            return pd.Series(np.zeros(len(bars)), dtype="int64")
+
+    class BrokenOnWindow:                                                # 截窗重算与全历史不一致的替身
+        required_data = RequiredData(symbols=("XAUUSD",), timeframe="H1", lookback_bars=30)
+
+        def generate_signals(self, bars, params):
+            return pd.Series(np.ones(len(bars)), dtype="int64") if len(bars) < n else pd.Series(np.zeros(n), dtype="int64")
+
+    slot = proto.SLOT_BY_ID["range_only"]
+    g0 = {"passed": True, "window_violations": [], "probes": 100}
+    complete_g0_coverage(g0, Invariant(), frame, slot, {}, probes=100)
+    cov = g0["coverage"]
+    assert cov["probes_requested"] == 100 and cov["probes_effective"] == 100 and cov["shortfall"] is False
+    assert cov["topped_up_positions"] and len(cov["topped_up_positions"]) == 100 - len(set(
+        np.random.default_rng(cov["seed"]).integers(29, n, size=100)))
+    assert g0["passed"] is True and g0["window_violations"] == []
+    assert "topped_up_checked" in cov and cov["topped_up_checked"] == len(cov["topped_up_positions"])
+    broken = {"passed": True, "window_violations": [], "probes": 100}
+    complete_g0_coverage(broken, BrokenOnWindow(), frame, slot, {}, probes=100)
+    assert broken["passed"] is False and set(broken["window_violations"]) == set(broken["coverage"]["topped_up_positions"])
+    tiny = frame.iloc[:40]
+    short = {"passed": True, "window_violations": [], "probes": 100}
+    complete_g0_coverage(short, Invariant(), tiny, slot, {}, probes=100)
+    assert short["coverage"]["shortfall"] is True and short["coverage"]["probes_effective"] == 11   # 40 − 30 + 1：只有 11 个位置
+    assert short["coverage"]["topped_up_positions"] == []
+    assert g0_coverage(frame, slot, 100)["seed"] == cov["seed"]   # 种子规则不变：名额号的 crc32
 
 
 # ---------------------------------------------------------------- 入口检查（评审 RR2 / TS2）

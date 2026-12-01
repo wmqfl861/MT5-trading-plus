@@ -365,7 +365,9 @@ class OldDonchianStateMachine(DonchianTrend):
 def stage_g0_store_b(sb: Path, probes: int, log: dict) -> dict:
     """裁决六 B1：反例库 B 上，4 个用到唐奇安的名额 × 固定 7 个种子（名额号的 crc32 + 6 个固定整数）
     的正式 run_g0（截断 + 窗口不变性 probes 个 + 连续 500 根 + 静态扫描）——有限窗版必须全部通过；
-    抽样规则固定、报实际覆盖、不换种子求过。对照：旧状态机版在同样种子下不过。"""
+    抽样规则固定、报实际覆盖、不换种子求过。对照：旧状态机版（B1 同式）在**名额号种子**下不过——
+    彩排对旧版只跑这 1 个种子（第四轮评审 S2：换种子有时能过，12 个种子里 trend_only 3/12、
+    no_route 6/12、两个路由 12/12——所以它的通过不能说明窗口不变性成立）。"""
     from mt5quant.research.iterate import synthetic
     from mt5quant.research.iterate.library import donchian_signal
     from mt5quant.research.iterate.strategies import Er24Router, NoRouteMerge
