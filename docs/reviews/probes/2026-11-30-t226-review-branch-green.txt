@@ -1,0 +1,252 @@
+T226 评审：分支 a26a29b 上点名文件的输出。已验证
+==================================================
+环境：Windows 11（10.0.22624），Python 3.12.10，Windows PowerShell 5.1.22621.1037，git 2.56.0.windows.2；解释器是主工作区的 .venv（<venv>，只执行）；环境变量 PYTHONUTF8=1、PYTHONDONTWRITEBYTECODE=1；在工作树根目录跑 <venv>\Scripts\python.exe -B -m pytest <文件> -q -p no:cacheprovider；一次只有一个 pytest 进程，每次只给一个明确的文件名；没有传空参数。本机路径换成占位符：<工作树> 是被评审的工作树，<父提交工作树>、<变异工作树> 是我在系统临时目录建的临时工作树，<临时目录> 是 pytest 的 tmp_path 根，<venv> 是解释器所在目录，<基础解释器> 是 venv 启动器实际拉起的那个 python.exe。假网关的账号是 1、服务器是 fake。
+
+第 4 节是完整文件：105 通过、1 失败——失败的是 test_t226_the_completion_time_is_taken_once_printed_and_written_verbatim[1234567]，
+不稳定（评审记录 M1；机理见第 10、11 节）。其余各节全绿。
+
+
+===== 第 1 节 <工作树>：tests/test_demo_run_ps1.py -k t226 -q -p no:cacheprovider --tb=short → 16 passed, 90 deselected =====
+
+===== cd <worktree> && <venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -k t226 -q -p no:cacheprovider --tb=short =====
+worktree HEAD: a26a29b99559e0e99431f7816ac2371a02d1c8f7
+git status --short before (0 lines):
+start 2026-11-30T23:28:25Z
+................                                                         [100%]
+16 passed, 90 deselected in 227.55s (0:03:47)
+rc=0
+end 2026-11-30T23:32:14Z
+git status --short after (0 lines):
+
+
+===== 第 2 节 <工作树>：tests/test_t110_supervisor.py -k t226 → 2 passed, 45 deselected =====
+
+===== cd <worktree> && <venv>\Scripts\python.exe -B -m pytest tests/test_t110_supervisor.py -k t226 -q -p no:cacheprovider --tb=short =====
+worktree HEAD: a26a29b99559e0e99431f7816ac2371a02d1c8f7
+git status --short before (0 lines):
+start 2026-11-30T23:32:22Z
+..                                                                       [100%]
+2 passed, 45 deselected in 3.65s
+rc=0
+end 2026-11-30T23:32:27Z
+git status --short after (0 lines):
+
+
+===== 第 3 节 <工作树>：tests/test_t212_supervisor_deferred.py → 23 passed =====
+
+===== cd <worktree> && <venv>\Scripts\python.exe -B -m pytest tests/test_t212_supervisor_deferred.py -q -p no:cacheprovider --tb=short =====
+worktree HEAD: a26a29b99559e0e99431f7816ac2371a02d1c8f7
+git status --short before (0 lines):
+start 2026-11-30T23:32:28Z
+.......................                                                  [100%]
+23 passed in 20.65s
+rc=0
+end 2026-11-30T23:32:50Z
+git status --short after (0 lines):
+
+
+===== 第 4 节 <工作树>：tests/test_demo_run_ps1.py（整个文件）-q -p no:cacheprovider --tb=short --durations=8 → 1 failed, 105 passed =====
+
+===== cd <worktree> && <venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider --tb=short --durations=8 =====
+worktree HEAD: a26a29b99559e0e99431f7816ac2371a02d1c8f7
+git status --short before (0 lines):
+start 2026-11-30T23:53:12Z
+........................................................................ [ 67%]
+..........................F.......                                       [100%]
+================================== FAILURES ===================================
+_ test_t226_the_completion_time_is_taken_once_printed_and_written_verbatim[1234567] _
+tests\test_demo_run_ps1.py:2311: in test_t226_the_completion_time_is_taken_once_printed_and_written_verbatim
+    assert len(entries) == 4 and all(utc(e["started_utc"]) <= utc(raw) for e in entries), entries
+E   AssertionError: [{'pid': 18928, 'kind': 'runner', 'magic': 902601, 'mode': 'Demo', ...}, {'pid': 19932, 'kind': 'runner', 'magic': 902...': 'risk', 'magic': None, 'mode': 'Demo', ...}, {'pid': 8552, 'kind': 'reconcile', 'magic': None, 'mode': 'Demo', ...}]
+E   assert (4 == 4 and False)
+E    +  where 4 = len([{'pid': 18928, 'kind': 'runner', 'magic': 902601, 'mode': 'Demo', ...}, {'pid': 19932, 'kind': 'runner', 'magic': 902...': 'risk', 'magic': None, 'mode': 'Demo', ...}, {'pid': 8552, 'kind': 'reconcile', 'magic': None, 'mode': 'Demo', ...}])
+E    +  and   False = all(<generator object test_t226_the_completion_time_is_taken_once_printed_and_written_verbatim.<locals>.<genexpr> at 0x0000020DB9A457E0>)
+============================= slowest 8 durations =============================
+60.22s call     tests/test_demo_run_ps1.py::test_t226_final_check_refuses_a_heartbeat_whose_deployment_sha_is_not_this_deployment_s
+32.08s call     tests/test_demo_run_ps1.py::test_t225_registered_deployment_with_a_position_still_restarts[recover]
+28.66s call     tests/test_demo_run_ps1.py::test_t226_a_failed_evidence_copy_on_a_restart_restores_the_run_manifest
+27.32s call     tests/test_demo_run_ps1.py::test_t225_registered_deployment_with_a_position_still_restarts[restart]
+26.13s call     tests/test_demo_run_ps1.py::test_t224_tracked_risk_config_is_compared_with_the_head_blob
+17.95s call     tests/test_demo_run_ps1.py::test_t225_an_empty_registry_counts_as_no_registry
+17.53s call     tests/test_demo_run_ps1.py::test_t226_launcher_fails_when_the_reconcile_leaves_right_after_registration
+15.97s call     tests/test_demo_run_ps1.py::test_t226_launcher_fails_while_the_reconcile_never_reports_clean
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t226_the_completion_time_is_taken_once_printed_and_written_verbatim[1234567]
+1 failed, 105 passed in 725.44s (0:12:05)
+rc=1
+end 2026-12-01T00:05:19Z
+git status --short after (0 lines):
+
+
+===== 第 5 节 <工作树>：tests/test_t222_startup_readiness.py → 77 passed =====
+
+===== cd <worktree> && <venv>\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider --tb=short =====
+worktree HEAD: a26a29b99559e0e99431f7816ac2371a02d1c8f7
+git status --short before (0 lines):
+start 2026-12-01T00:05:20Z
+........................................................................ [ 93%]
+.....                                                                    [100%]
+77 passed in 49.90s
+rc=0
+end 2026-12-01T00:06:11Z
+git status --short after (0 lines):
+
+
+===== 第 6 节 <工作树>：tests/test_t180_formal_evidence.py → 13 passed =====
+
+===== cd <worktree> && <venv>\Scripts\python.exe -B -m pytest tests/test_t180_formal_evidence.py -q -p no:cacheprovider --tb=short =====
+worktree HEAD: a26a29b99559e0e99431f7816ac2371a02d1c8f7
+git status --short before (0 lines):
+start 2026-12-01T00:06:12Z
+.............                                                            [100%]
+13 passed in 37.81s
+rc=0
+end 2026-12-01T00:06:51Z
+git status --short after (0 lines):
+
+
+===== 第 7 节 <工作树>：tests/test_t211_supervisor_identity.py → 26 passed =====
+
+===== cd <worktree> && <venv>\Scripts\python.exe -B -m pytest tests/test_t211_supervisor_identity.py -q -p no:cacheprovider --tb=short =====
+worktree HEAD: a26a29b99559e0e99431f7816ac2371a02d1c8f7
+git status --short before (0 lines):
+start 2026-12-01T00:06:52Z
+..........................                                               [100%]
+26 passed in 9.36s
+rc=0
+end 2026-12-01T00:07:03Z
+git status --short after (0 lines):
+
+
+===== 第 8 节 <工作树>：tests/test_t220_restart_cap.py → 63 passed =====
+
+===== cd <worktree> && <venv>\Scripts\python.exe -B -m pytest tests/test_t220_restart_cap.py -q -p no:cacheprovider --tb=short =====
+worktree HEAD: a26a29b99559e0e99431f7816ac2371a02d1c8f7
+git status --short before (0 lines):
+start 2026-12-01T00:07:03Z
+...............................................................          [100%]
+63 passed in 49.69s
+rc=0
+end 2026-12-01T00:07:55Z
+git status --short after (0 lines):
+
+
+===== 第 9 节 探针 P1（恒定小数的可控时钟）、P2（每次调用前进 1 毫秒的时钟）、P3（Test-SameArgv 与 _argv_matches 对大小写）：a26a29b =====
+
+===== probe p1 on mutant-a26a29b: python -B -m pytest <probe> -k p1 -q -p no:cacheprovider --tb=short -c pyproject.toml --rootdir . -p tests.conftest -s =====
+HEAD a26a29b99559e0e99431f7816ac2371a02d1c8f7  status before: []
+start 2026-11-30T23:51:05Z
+
+PROBE printed='2026-11-30T23:51:21.1234567Z' run_manifest='2026-11-30T23:51:21.1234567Z' launcher='2026-11-30T23:51:21.1234567Z'
+.
+1 passed, 2 deselected in 16.59s
+rc=0 end 2026-11-30T23:51:23Z status after: []
+
+
+===== 第 9 节（续）P2 =====
+
+===== probe p2 on mutant-a26a29b: python -B -m pytest <probe> -k p2 -q -p no:cacheprovider --tb=short -c pyproject.toml --rootdir . -p tests.conftest -s =====
+HEAD a26a29b99559e0e99431f7816ac2371a02d1c8f7  status before: []
+start 2026-11-30T23:51:23Z
+
+PROBE printed='2026-11-30T23:51:39.3206036Z' run_manifest='2026-11-30T23:51:39.3206036Z' launcher='2026-11-30T23:51:39.3206036Z'
+.
+1 passed, 2 deselected in 15.52s
+rc=0 end 2026-11-30T23:51:40Z status after: []
+
+
+===== 第 9 节（续）P3 =====
+
+===== probe p3 on mutant-a26a29b: python -B -m pytest <probe> -k p3 -q -p no:cacheprovider --tb=short -c pyproject.toml --rootdir . -p tests.conftest -s =====
+HEAD a26a29b99559e0e99431f7816ac2371a02d1c8f7  status before: []
+start 2026-11-30T23:52:40Z
+
+PROBE nonpath+case=True abspath+case=True
+PROBE python _argv_matches nonpath+case=False abspath+case=True
+.
+1 passed, 2 deselected in 3.82s
+rc=0 end 2026-11-30T23:52:45Z status after: []
+
+
+===== 第 10 节 探针 P6：测试自己的 clock_prelude（小数 1234567）下打印的完成时刻和登记里四个角色的真实启动时刻，4 次 =====
+
+===== probe p6 on mutant-a26a29b: python -B -m pytest <probe> -k p6 -q -p no:cacheprovider --tb=short -c pyproject.toml --rootdir . -p tests.conftest -s =====
+HEAD a26a29b99559e0e99431f7816ac2371a02d1c8f7  status before: []
+start 2026-12-01T00:08:42Z
+
+PROBE P6 printed=2026-12-01T00:08:59.1234567Z late_vs_printed=[] starts={'runner 902601': '2026-12-01T00:08:54.7253495Z', 'runner 902602': '2026-12-01T00:08:54.8832196Z', 'risk': '2026-12-01T00:08:55.7998808Z', 'reconcile': '2026-12-01T00:08:57.2373251Z'}
+.
+1 passed, 5 deselected in 17.96s
+rc=0 end 2026-12-01T00:09:01Z status after: []
+
+
+===== 第 10 节（续）P6 第 2 次 =====
+
+===== probe p6 on mutant-a26a29b: python -B -m pytest <probe> -k p6 -q -p no:cacheprovider --tb=short -c pyproject.toml --rootdir . -p tests.conftest -s =====
+HEAD a26a29b99559e0e99431f7816ac2371a02d1c8f7  status before: []
+start 2026-12-01T00:09:01Z
+
+PROBE P6 printed=2026-12-01T00:09:17.1234567Z late_vs_printed=[] starts={'runner 902601': '2026-12-01T00:09:14.3304877Z', 'runner 902602': '2026-12-01T00:09:14.4883406Z', 'risk': '2026-12-01T00:09:15.1811027Z', 'reconcile': '2026-12-01T00:09:16.6712028Z'}
+.
+1 passed, 5 deselected in 15.72s
+rc=0 end 2026-12-01T00:09:18Z status after: []
+
+
+===== 第 10 节（续）P6 第 3 次 =====
+
+===== probe p6 on mutant-a26a29b: python -B -m pytest <probe> -k p6 -q -p no:cacheprovider --tb=short -c pyproject.toml --rootdir . -p tests.conftest -s =====
+HEAD a26a29b99559e0e99431f7816ac2371a02d1c8f7  status before: []
+start 2026-12-01T00:09:19Z
+
+PROBE P6 printed=2026-12-01T00:09:35.1234567Z late_vs_printed=[] starts={'runner 902601': '2026-12-01T00:09:31.1112729Z', 'runner 902602': '2026-12-01T00:09:31.2936126Z', 'risk': '2026-12-01T00:09:32.1125491Z', 'reconcile': '2026-12-01T00:09:33.4622222Z'}
+.
+1 passed, 5 deselected in 17.38s
+rc=0 end 2026-12-01T00:09:38Z status after: []
+
+
+===== 第 10 节（续）P6 第 4 次 =====
+
+===== probe p6 on mutant-a26a29b: python -B -m pytest <probe> -k p6 -q -p no:cacheprovider --tb=short -c pyproject.toml --rootdir . -p tests.conftest -s =====
+HEAD a26a29b99559e0e99431f7816ac2371a02d1c8f7  status before: []
+start 2026-12-01T00:09:38Z
+
+PROBE P6 printed=2026-12-01T00:09:53.1234567Z late_vs_printed=[] starts={'runner 902601': '2026-12-01T00:09:50.3276593Z', 'runner 902602': '2026-12-01T00:09:50.4838077Z', 'risk': '2026-12-01T00:09:51.3158370Z', 'reconcile': '2026-12-01T00:09:52.6821531Z'}
+.
+1 passed, 5 deselected in 15.74s
+rc=0 end 2026-12-01T00:09:55Z status after: []
+
+
+===== 第 11 节 探针 P6b：同一机理，把小数挪到 0000000（完成时刻=整秒），3 次里第 2 次对账的真实启动时刻晚于打印的完成时刻 =====
+
+===== probe p6b on mutant-a26a29b: python -B -m pytest <probe> -k p6b -q -p no:cacheprovider --tb=short -c pyproject.toml --rootdir . -p tests.conftest -s =====
+HEAD a26a29b99559e0e99431f7816ac2371a02d1c8f7  status before: []
+start 2026-12-01T00:10:13Z
+
+PROBE P6 printed=2026-12-01T00:10:28.0000000Z late_vs_printed=[] starts={'runner 902601': '2026-12-01T00:10:25.3841763Z', 'runner 902602': '2026-12-01T00:10:25.5793519Z', 'risk': '2026-12-01T00:10:26.3930076Z', 'reconcile': '2026-12-01T00:10:27.7718968Z'}
+.
+1 passed, 6 deselected in 16.14s
+rc=0 end 2026-12-01T00:10:30Z status after: []
+
+
+===== 第 11 节（续）P6b 第 2 次 =====
+
+===== probe p6b on mutant-a26a29b: python -B -m pytest <probe> -k p6b -q -p no:cacheprovider --tb=short -c pyproject.toml --rootdir . -p tests.conftest -s =====
+HEAD a26a29b99559e0e99431f7816ac2371a02d1c8f7  status before: []
+start 2026-12-01T00:10:31Z
+
+PROBE P6 printed=2026-12-01T00:10:46.0000000Z late_vs_printed=['reconcile'] starts={'runner 902601': '2026-12-01T00:10:43.6997376Z', 'runner 902602': '2026-12-01T00:10:43.8701320Z', 'risk': '2026-12-01T00:10:44.7479918Z', 'reconcile': '2026-12-01T00:10:46.1312290Z'}
+.
+1 passed, 6 deselected in 16.46s
+rc=0 end 2026-12-01T00:10:48Z status after: []
+
+
+===== 第 11 节（续）P6b 第 3 次 =====
+
+===== probe p6b on mutant-a26a29b: python -B -m pytest <probe> -k p6b -q -p no:cacheprovider --tb=short -c pyproject.toml --rootdir . -p tests.conftest -s =====
+HEAD a26a29b99559e0e99431f7816ac2371a02d1c8f7  status before: []
+start 2026-12-01T00:10:49Z
+
+PROBE P6 printed=2026-12-01T00:11:04.0000000Z late_vs_printed=[] starts={'runner 902601': '2026-12-01T00:11:01.5172915Z', 'runner 902602': '2026-12-01T00:11:01.6895117Z', 'risk': '2026-12-01T00:11:02.5517399Z', 'reconcile': '2026-12-01T00:11:03.9540929Z'}
+.
+1 passed, 6 deselected in 16.02s
+rc=0 end 2026-12-01T00:11:06Z status after: []

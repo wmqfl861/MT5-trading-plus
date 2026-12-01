@@ -1,0 +1,543 @@
+T226 补做之后再把 S3 用例改成确定性的：分支上的输出存档
+============================
+日期：2026-12-01（文件名按派工用 11-30）
+起因：CI #502（对 8c9b3a0）上 test_t226_final_check_looks_at_every_role_together_once_more_at_the_end 红——那条用例让假风控
+在"对账起来 3 秒之后"变坏，最终核对在它变坏之前就结束了（对账 clean、整查全过、返回真），启动成功。用例的前提
+"风控在最终核对中间变坏"靠机器快慢才成立。这次把次序钉死（见 tests/test_demo_run_ps1.py 里 T226 评审之后那一段的注释）：
+  · 假对账要等变坏的那个角色的心跳真的坏了，才写带 reconcile_clean 的心跳（T222_FAKE_RECONCILE_WAIT_BAD）——最终核对
+    要等对账 clean 才能结束，所以"那个角色已经坏了"一定在最终核对结束之前；
+  · S3 那条另加：prelude 盖住 Write-Host，启动器打印 [OK] deploy-ready risk 那一行之后才写触发文件，假风控见到文件
+    才变坏——风控一定是在最终核对里通过过一轮之后才坏的。
+被测代码：分支 t226-deploy-completion 的工作树（基于 8c9b3a0）；scripts/demo_run.ps1 这次没有改（字节同 8c9b3a0），
+改的是两个测试文件；跑这些测试时改动还没有提交，文件字节和之后的提交相同（sha256，按工作副本的 CRLF 字节计）：
+  34c27151fa6df1330c1d1e606c273c27a9f414a2452a9769a7826c331cf85cbd  scripts/demo_run.ps1
+  e22c15c14315be1e02855aadc7968fa20690833cf7c79d4651b43c60f21c3ca9  tests/test_demo_run_ps1.py
+  231d9476e5aade6d02844a9e4d94544d03633a6a199e94768214cba44802bf33  tests/fake_roles/_t222_fake_role.py
+这次提交只改测试，不触及 D118 列的实盘代码路径，不需要父提交红；它的证据是下面的变异检查——把整查那一遍的结果
+忽略掉（Wait-DeploymentReady 里 if ($again.Count -eq 0) { return $true } 改成无条件 return $true），S3 用例在
+钉死的次序下必红（三次都是"启动却成功"，各约 13 秒），检查完 git checkout 还原脚本（还原后 git status 只有那两个
+测试文件是改过的）。S2 的两条对应对账等它坏之后，变异 M15 下仍然必红（最终核对两遍都不看心跳）。
+环境：Windows，Python 3.12.10，Windows PowerShell 5.1.22621.1037，git 2.56.0.windows.2，环境变量 PYTHONUTF8=1，解释器是
+主工作区的 .venv（本机路径略去）；一次一个 pytest 进程，每次只给明确的文件名，串行；-B 不写字节码，
+-p no:cacheprovider 不写缓存。
+
+命令的形式（在分支工作树根目录）：<venv>\Scripts\python.exe -B -m pytest <文件> -q -p no:cacheprovider --tb=short [-k …]
+每节先列命令、起止 UTC、退出码和 pytest 的最后一行，再附该次运行的输出原样（通过时只有进度点和最后一行；本机路径
+换成占位符）。
+
+  变异检查 ×3   约 01:45–01:46 UTC   1 failed, 112 deselected（12.66–13.91 秒）    退出码 1（预期）
+  -k t226 第 1 遍   01:46:33–01:53:04 UTC   23 passed, 90 deselected in 389.57s   退出码 0
+  -k t226 第 2 遍   01:53:04–01:59:32 UTC   23 passed, 90 deselected in 387.02s   退出码 0
+  -k t226 第 3 遍   01:59:32–02:06:19 UTC   23 passed, 90 deselected in 405.77s   退出码 0
+  整个文件第 1 遍   02:06:20–02:21:20 UTC   113 passed in 898.97s (0:14:58)      退出码 0
+  整个文件第 2 遍   02:21:20–02:36:27 UTC   113 passed in 905.77s (0:15:05)      退出码 0
+
+
+===== 变异检查 1（整查那一遍的结果被忽略，脚本随后还原） =====
+命令：<venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider --tb=short -k "t226 and together_once_more"
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+___ test_t226_final_check_looks_at_every_role_together_once_more_at_the_end ___
+tests\test_demo_run_ps1.py:2424: in test_t226_final_check_looks_at_every_role_together_once_more_at_the_end
+    assert proc.returncode != 0, "风控在最终核对中间变坏了，启动却成功了\n" + _diag(proc)
+E   AssertionError: 风控在最终核对中间变坏了，启动却成功了
+E     rc=0
+E     == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+
+E       [OK] Python 
+
+E     解释器可用：<venv>\Scripts\python.exe
+
+E       [OK] Explicit gateway configuration: <临时目录>\pytest-of-<用户名>\pytest-3492\te
+
+E     st_t226_final_check_looks_at0\gateway.json
+
+E       [OK] 点差模型缓存存在：<临时目录>\pytest-of-<用户名>\pytest-3492\test_t226_final_check_loo
+
+E     ks_at0\precheck-spread.json
+
+E       [OK] 研究库缓存存在：<临时目录>\pytest-of-<用户名>\pytest-3492\test_t226_final_check_look
+
+E     s_at0\precheck-research.json
+
+E       [OK] 合约快照存在：<临时目录>\pytest-of-<用户名>\pytest-3492\test_t226_final_check_looks
+
+E     _at0\precheck-data\specs\latest.json
+
+E       [OK] 会话配置存在：<工作树>\config\sessions.toml
+
+E       [OK] 风控配置存在：config/risk.toml
+
+E       [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+
+E     dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+
+E     sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+
+E       [OK] 磁盘剩余 72.25 GB ≥ 5 GB（盘 C:）
+
+E       [OK] 配置目录 
+
+E     <临时目录>\pytest-of-<用户名>\pytest-3492\test_t226_final_check_looks_at0\configs 
+
+E     有 2 个 .toml
+
+E       [OK] 配置解析器存在：scripts/config_check.py
+
+E       [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+
+E       [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+
+E       [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+
+E       [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+
+E       [i] 全新启动（T225）：<临时目录>\pytest-of-<用户名>\pytest-3492\test_t226_final_check_lo
+
+E     oks_at0\precheck-data\live 里没有登记，本次配置的 magic（902601、902602）没有待恢复的执行日志条目。
+
+E       [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、对账阻断、别的心跳、全平指令及确认残件）
+
+E     
+
+E     == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+
+E     OK 网关连通；账户 1（trade_mode=0 模拟盘，USD 余额 0.0 服务器 fake）
+
+E     OK XAUUSD 报价 bid=3600.0 ask=3600.1
+
+E     OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+
+E     OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+
+E     
+
+E     == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+
+E     启动 runner 902601 -> runner-902601-20261201-094528.log
+
+E     启动 runner 902602 -> runner-902602-20261201-094528.log
+
+E     等待运行器完成一轮（每秒核对一次，上限 10 秒）……
+
+E       [OK] role-ready runner 902601
+
+E       [OK] role-ready runner 902602
+
+E     启动 risk account -> risk-account-20261201-094528.log
+
+E     等待风控完成一轮（每秒核对一次，上限 10 秒）……
+
+E       [OK] role-ready risk
+
+E     启动 reconcile all -> reconcile-all-20261201-094528.log
+
+E     宣布部署完成之前的最终核对（逐个角色，每秒一次，上限 10 秒）……
+
+E       [OK] deploy-ready runner 902601（启动器 PID 14288，解释器 PID 7216）
+
+E       [OK] deploy-ready runner 902602（启动器 PID 14332，解释器 PID 7836）
+
+E       [OK] deploy-ready risk（启动器 PID 7808，解释器 PID 9424）
+
+E       [OK] deploy-ready reconcile（启动器 PID 13220，解释器 PID 8104）
+
+E     
+
+E     == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+
+E     evidence run-0/manifest.json sha256=e6d6ef187a803050d7b634c8b00d0d0b27910602052e98879746a5a0f3d415c6
+
+E     evidence run-0/launcher.json sha256=49694f9be91a79f3b59ba81014830d759e5d6bd478cae98fad23a5c5113bc815
+
+E     evidence run-0/instances.json sha256=cd64875ab09348dfbda24011aa0942798d79c1fb6a9aacf88ab456be8ae251b4
+
+E     
+
+E     模式 Demo：本次新启动 4 个进程（登记表：<临时目录>\pytest-of-<用户名>\pytest-3492\test_t226_final_c
+
+E     heck_looks_at0\precheck-data\live\instances.json；PID 历史日志（追加式）：<临时目录>\pytest-of-Admi
+
+E     nistrator\pytest-3492\test_t226_final_check_looks_at0\demo\pids.txt；运行清单：<临时目录>\pyte
+
+E     st-of-<用户名>\pytest-3492\test_t226_final_check_looks_at0\demo\demo-run-Demo-20261201-094528.json；运行窗：<临时目录>\pytest-of-<用户名>\pytest-3492\test_t226_final_check_looks_at0\precheck-data\live\r
+
+E     un-manifest.json）
+
+E     deploy_completed_utc=2026-12-01T01:45:34.1544567Z
+
+E     停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+
+E     停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+
+E     日常检查        ：<venv>\Scripts\python.exe 
+
+E     scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+
+E     阶段 F 验收     ：<venv>\Scripts\python.exe 
+
+E     scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+
+E     
+E   assert 0 != 0
+E    +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...xb7\xe6\x9c\xac/\xe6\x9c\xaa\xe8\xa6\x86\xe7\x9b\x96=\xe6\x9c\xaa\xe9\xaa\x8c\xe6\x94\xb6\xef\xbc\x89\r\n', stderr=b'').returncode
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t226_final_check_looks_at_every_role_together_once_more_at_the_end
+1 failed, 112 deselected in 13.91s
+
+
+===== 变异检查 2（同上） =====
+命令：<venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider --tb=line -k "t226 and together_once_more"
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+E   AssertionError: 风控在最终核对中间变坏了，启动却成功了
+      rc=0
+      == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+
+        [OK] Python 
+
+      解释器可用：<venv>\Scripts\python.exe
+
+        [OK] Explicit gateway configuration: <临时目录>\pytest-of-<用户名>\pytest-3493\te
+
+      st_t226_final_check_looks_at0\gateway.json
+
+        [OK] 点差模型缓存存在：<临时目录>\pytest-of-<用户名>\pytest-3493\test_t226_final_check_loo
+
+      ks_at0\precheck-spread.json
+
+        [OK] 研究库缓存存在：<临时目录>\pytest-of-<用户名>\pytest-3493\test_t226_final_check_look
+
+      s_at0\precheck-research.json
+
+        [OK] 合约快照存在：<临时目录>\pytest-of-<用户名>\pytest-3493\test_t226_final_check_looks
+
+      _at0\precheck-data\specs\latest.json
+
+        [OK] 会话配置存在：<工作树>\config\sessions.toml
+
+        [OK] 风控配置存在：config/risk.toml
+
+        [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+
+      dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+
+      sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+
+        [OK] 磁盘剩余 72.24 GB ≥ 5 GB（盘 C:）
+
+        [OK] 配置目录 
+
+      <临时目录>\pytest-of-<用户名>\pytest-3493\test_t226_final_check_looks_at0\configs 
+
+      有 2 个 .toml
+
+        [OK] 配置解析器存在：scripts/config_check.py
+
+        [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+
+        [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+
+        [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+
+        [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+
+        [i] 全新启动（T225）：<临时目录>\pytest-of-<用户名>\pytest-3493\test_t226_final_check_lo
+
+      oks_at0\precheck-data\live 里没有登记，本次配置的 magic（902601、902602）没有待恢复的执行日志条目。
+
+        [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、对账阻断、别的心跳、全平指令及确认残件）
+
+      
+
+      == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+
+      OK 网关连通；账户 1（trade_mode=0 模拟盘，USD 余额 0.0 服务器 fake）
+
+      OK XAUUSD 报价 bid=3600.0 ask=3600.1
+
+      OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+
+      OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+
+      
+
+      == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+
+      启动 runner 902601 -> runner-902601-20261201-094554.log
+
+      启动 runner 902602 -> runner-902602-20261201-094554.log
+
+      等待运行器完成一轮（每秒核对一次，上限 10 秒）……
+
+        [OK] role-ready runner 902601
+
+        [OK] role-ready runner 902602
+
+      启动 risk account -> risk-account-20261201-094554.log
+
+      等待风控完成一轮（每秒核对一次，上限 10 秒）……
+
+        [OK] role-ready risk
+
+      启动 reconcile all -> reconcile-all-20261201-094554.log
+
+      宣布部署完成之前的最终核对（逐个角色，每秒一次，上限 10 秒）……
+
+        [OK] deploy-ready runner 902601（启动器 PID 248，解释器 PID 18968）
+
+        [OK] deploy-ready runner 902602（启动器 PID 14496，解释器 PID 18584）
+
+        [OK] deploy-ready risk（启动器 PID 7032，解释器 PID 18840）
+
+        [OK] deploy-ready reconcile（启动器 PID 10176，解释器 PID 11684）
+
+      
+
+      == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+
+      evidence run-0/manifest.json sha256=993e8aaacce7e2ee554f03c9d31b91c692a974356c1c007a7acb9701a0fa47e7
+
+      evidence run-0/launcher.json sha256=cf88fd17880317161d72cd53d74e7fdb5c81e0edd4f6c637fd77cb18adcafd91
+
+      evidence run-0/instances.json sha256=41329e992e1bea2f94a47e6f39255ab7e7a574ead9168c170d23627c583ce46d
+
+      
+
+      模式 Demo：本次新启动 4 个进程（登记表：<临时目录>\pytest-of-<用户名>\pytest-3493\test_t226_final_c
+
+      heck_looks_at0\precheck-data\live\instances.json；PID 历史日志（追加式）：<临时目录>\pytest-of-Admi
+
+      nistrator\pytest-3493\test_t226_final_check_looks_at0\demo\pids.txt；运行清单：<临时目录>\pyte
+
+      st-of-<用户名>\pytest-3493\test_t226_final_check_looks_at0\demo\demo-run-Demo-20261201-094554.json；运行窗：<临时目录>\pytest-of-<用户名>\pytest-3493\test_t226_final_check_looks_at0\precheck-data\live\r
+
+      un-manifest.json）
+
+      deploy_completed_utc=2026-12-01T01:45:59.6403003Z
+
+      停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+
+      停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+
+      日常检查        ：<venv>\Scripts\python.exe 
+
+      scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+
+      阶段 F 验收     ：<venv>\Scripts\python.exe 
+
+      scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+
+      
+    assert 0 != 0
+     +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...xb7\xe6\x9c\xac/\xe6\x9c\xaa\xe8\xa6\x86\xe7\x9b\x96=\xe6\x9c\xaa\xe9\xaa\x8c\xe6\x94\xb6\xef\xbc\x89\r\n', stderr=b'').returncode
+<工作树>\tests\test_demo_run_ps1.py:2424: AssertionError: 风控在最终核对中间变坏了，启动却成功了
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t226_final_check_looks_at_every_role_together_once_more_at_the_end
+1 failed, 112 deselected in 12.66s
+
+
+===== 变异检查 3（同上） =====
+命令：<venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider --tb=line -k "t226 and together_once_more"
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+E   AssertionError: 风控在最终核对中间变坏了，启动却成功了
+      rc=0
+      == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+
+        [OK] Python 
+
+      解释器可用：<venv>\Scripts\python.exe
+
+        [OK] Explicit gateway configuration: <临时目录>\pytest-of-<用户名>\pytest-3494\te
+
+      st_t226_final_check_looks_at0\gateway.json
+
+        [OK] 点差模型缓存存在：<临时目录>\pytest-of-<用户名>\pytest-3494\test_t226_final_check_loo
+
+      ks_at0\precheck-spread.json
+
+        [OK] 研究库缓存存在：<临时目录>\pytest-of-<用户名>\pytest-3494\test_t226_final_check_look
+
+      s_at0\precheck-research.json
+
+        [OK] 合约快照存在：<临时目录>\pytest-of-<用户名>\pytest-3494\test_t226_final_check_looks
+
+      _at0\precheck-data\specs\latest.json
+
+        [OK] 会话配置存在：<工作树>\config\sessions.toml
+
+        [OK] 风控配置存在：config/risk.toml
+
+        [OK] 风控配置身份核对（risk-config-identity）：-RiskConfig 就是部署树里的 config/risk.toml，内容和 HEAD 跟踪的那一份一致（HEAD blob 
+
+      dc717292f3bbbd3ee04bed3ff0e6221e39215ab2；文件 
+
+      sha256=e8db707b91177f4695bce888e011583892019a622011bb754a450ff75fd3e05a）——这个 sha256 照录进部署记录
+
+        [OK] 磁盘剩余 72.23 GB ≥ 5 GB（盘 C:）
+
+        [OK] 配置目录 
+
+      <临时目录>\pytest-of-<用户名>\pytest-3494\test_t226_final_check_looks_at0\configs 
+
+      有 2 个 .toml
+
+        [OK] 配置解析器存在：scripts/config_check.py
+
+        [OK] a.toml magic=902601 symbol=XAUUSD timeframe=M15
+
+        [OK] b.toml magic=902602 symbol=XAUUSD timeframe=M15
+
+        [OK] a.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+
+        [OK] b.toml 固定 volume_lots=0.01（实际加载值：0.01；Demo 手数上限）
+
+        [i] 全新启动（T225）：<临时目录>\pytest-of-<用户名>\pytest-3494\test_t226_final_check_lo
+
+      oks_at0\precheck-data\live 里没有登记，本次配置的 magic（902601、902602）没有待恢复的执行日志条目。
+
+        [OK] 全新启动的 live 目录里没有残留的控制文件（T225：登记、halt.json、halt-risk-veto.json、killSwitch、pause、对账阻断、别的心跳、全平指令及确认残件）
+
+      
+
+      == Demo 专项预检：DEMO 保险丝 + 网关连通（只读，不下单） ==
+
+      OK 网关连通；账户 1（trade_mode=0 模拟盘，USD 余额 0.0 服务器 fake）
+
+      OK XAUUSD 报价 bid=3600.0 ask=3600.1
+
+      OK 账户持仓与挂单明细已查询：持仓 0 张、活动挂单 0 张
+
+      OK 账户验空（T225）：全账户零持仓、零活动挂单——本配置的 magic：902601、902602
+
+      
+
+      == 启动模拟盘进程（Demo：真实 demo 账户成交路径，固定 0.01 手） ==
+
+      启动 runner 902601 -> runner-902601-20261201-094609.log
+
+      启动 runner 902602 -> runner-902602-20261201-094609.log
+
+      等待运行器完成一轮（每秒核对一次，上限 10 秒）……
+
+        [OK] role-ready runner 902601
+
+        [OK] role-ready runner 902602
+
+      启动 risk account -> risk-account-20261201-094609.log
+
+      等待风控完成一轮（每秒核对一次，上限 10 秒）……
+
+        [OK] role-ready risk
+
+      启动 reconcile all -> reconcile-all-20261201-094609.log
+
+      宣布部署完成之前的最终核对（逐个角色，每秒一次，上限 10 秒）……
+
+        [OK] deploy-ready runner 902601（启动器 PID 7920，解释器 PID 16188）
+
+        [OK] deploy-ready runner 902602（启动器 PID 12252，解释器 PID 6848）
+
+        [OK] deploy-ready risk（启动器 PID 4536，解释器 PID 1180）
+
+        [OK] deploy-ready reconcile（启动器 PID 7184，解释器 PID 18896）
+
+      
+
+      == 证据留存（T180；formal_descriptor.py 的锚点输入） ==
+
+      evidence run-0/manifest.json sha256=73ffcfc021de97ce581313e62789f994604549e2db1412246bac715c8aa8af85
+
+      evidence run-0/launcher.json sha256=cda6ab3f32b86d5f85d63815d74b0b6d89c502aceeac0582ba29a32344f78df7
+
+      evidence run-0/instances.json sha256=211a18cca510ed5329648216488c1799a4271efdf5fce35889b56ad3e2806105
+
+      
+
+      模式 Demo：本次新启动 4 个进程（登记表：<临时目录>\pytest-of-<用户名>\pytest-3494\test_t226_final_c
+
+      heck_looks_at0\precheck-data\live\instances.json；PID 历史日志（追加式）：<临时目录>\pytest-of-Admi
+
+      nistrator\pytest-3494\test_t226_final_check_looks_at0\demo\pids.txt；运行清单：<临时目录>\pyte
+
+      st-of-<用户名>\pytest-3494\test_t226_final_check_looks_at0\demo\demo-run-Demo-20261201-094609.json；运行窗：<临时目录>\pytest-of-<用户名>\pytest-3494\test_t226_final_check_looks_at0\precheck-data\live\r
+
+      un-manifest.json）
+
+      deploy_completed_utc=2026-12-01T01:46:14.4512444Z
+
+      停止（killSwitch）：New-Item -ItemType File data/live/killSwitch   （先停开仓；恢复=只移除停机信号，重启仅针对已确认退出的进程）
+
+      停止（-Stop）      ：复用同一完整固定部署参数；先禁用 supervisor 并设置 killSwitch，见 runbook §6.3（整树核验，保留登记）
+
+      日常检查        ：<venv>\Scripts\python.exe 
+
+      scripts/demo_check.py --day YYYY-MM-DD   或 --summary
+
+      阶段 F 验收     ：<venv>\Scripts\python.exe 
+
+      scripts/demo_check.py --accept   （严格：无样本/未覆盖=未验收）
+
+      
+    assert 0 != 0
+     +  where 0 = CompletedProcess(args=['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', "try { [Console]::OutputE...xb7\xe6\x9c\xac/\xe6\x9c\xaa\xe8\xa6\x86\xe7\x9b\x96=\xe6\x9c\xaa\xe9\xaa\x8c\xe6\x94\xb6\xef\xbc\x89\r\n', stderr=b'').returncode
+<工作树>\tests\test_demo_run_ps1.py:2424: AssertionError: 风控在最终核对中间变坏了，启动却成功了
+=========================== short test summary info ===========================
+FAILED tests/test_demo_run_ps1.py::test_t226_final_check_looks_at_every_role_together_once_more_at_the_end
+1 failed, 112 deselected in 13.35s
+
+
+===== -k t226 第 1 遍 =====
+命令：<venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider --tb=short -k t226
+
+start 2026-12-01T01:46:33Z
+.......................                                                  [100%]
+23 passed, 90 deselected in 389.57s (0:06:29)
+rc=0
+end 2026-12-01T01:53:04Z
+
+
+===== -k t226 第 2 遍 =====
+命令：<venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider --tb=short -k t226
+
+start 2026-12-01T01:53:04Z
+.......................                                                  [100%]
+23 passed, 90 deselected in 387.02s (0:06:27)
+rc=0
+end 2026-12-01T01:59:32Z
+
+
+===== -k t226 第 3 遍 =====
+命令：<venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider --tb=short -k t226
+
+start 2026-12-01T01:59:32Z
+.......................                                                  [100%]
+23 passed, 90 deselected in 405.77s (0:06:45)
+rc=0
+end 2026-12-01T02:06:19Z
+
+
+===== 整个文件第 1 遍 =====
+命令：<venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider --tb=short
+
+start 2026-12-01T02:06:20Z
+........................................................................ [ 63%]
+.........................................                                [100%]
+113 passed in 898.97s (0:14:58)
+rc=0
+end 2026-12-01T02:21:20Z
+
+
+===== 整个文件第 2 遍 =====
+命令：<venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -q -p no:cacheprovider --tb=short
+
+start 2026-12-01T02:21:20Z
+........................................................................ [ 63%]
+.........................................                                [100%]
+113 passed in 905.77s (0:15:05)
+rc=0
+end 2026-12-01T02:36:27Z
