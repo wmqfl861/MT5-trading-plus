@@ -161,11 +161,11 @@ def test_struct_and_capacity_union_for_availability():
 
 def test_untestable_over_20pct_blocks_pass_signout():
     """统计门全过而必验档不可检 > 20% → 独立签出字段阻签。"""
-    reps = [_neg_rep(False, 4, untestable_struct=True) for _ in range(50)]
-    reps += [_neg_rep(False, 6) for _ in range(450)]
+    reps = [_neg_rep(False, 4, untestable_struct=True) for _ in range(120)]
+    reps += [_neg_rep(False, 6) for _ in range(380)]
     rep = t234gates.false_positive_report(reps, m_min=5, must_verify=True)
     assert rep["signout"] == "blocked_availability"
-    assert rep["verdict"] == "PASS"  # 统计判定本身过
+    assert rep["verdict"] == "PASS"  # 统计判定本身过（0/380 可检误报）
     assert "untestable_over_20pct" in rep["warns"]
     # 20% 恰好不阻签（> 20% 才阻）
     reps2 = [_neg_rep(False, 4, untestable_struct=True) for _ in range(100)]
