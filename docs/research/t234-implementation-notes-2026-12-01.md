@@ -20,7 +20,7 @@
 - **哈希表维护规则（评审 F1 后补）**：本表哈希由一次性脚本从当前 HEAD 字节重算写回（六模块逐个 `sha256`）；**每次改码提交后必须重跑这一步再更新本文档**，防止表过期（d6f3de9 改 generator.py 未刷新本表的教训）；评审修正全部落完后的最终值见本文末"F1 收尾刷新"节。
 - 依赖：标准库 + numpy（PCG64/leggauss）+ pandas（prob_mode 宿主与 manifest 软件版本）；`stats.py` 以文件路径只读装载 `src/mt5quant/validation/prob_mode.py` 复用 `holm()`（该模块只 import numpy/pandas——读码核实），源码 SHA-256 = **`30da71bda3281fad0aa281a16c826cca0964e52dd69d4d301a6e28b1bd0e7719`（Git blob 原始字节；评审 F6——旧工作树 CRLF 值 `6080b2…` 撤销）**。
 - 方案 v4 SHA-256 = **`5fce6fad39b06f037a8703f0c6c6f14851b1103c01fc30f72d222073cc319f44`（Git blob 原始字节；评审 F7 后本表哈希对象统一为 blob）**——工作树 CRLF 字节哈希 `8183e12d…` 只作历史注记。
-- 真值隔离：`generator.matcher_view()` 只放行 `flags`/`band`；`tests/test_t234_generator.py::test_truth_isolation_view` 与 `tests/test_t234_matcher.py::test_matcher_rejects_views_smuggling_truth`（夹带额外字段的视图在匹配器入口即停——绑定四轮起入口拒绝投毒视图，原"投毒后成功返回"用例已替换）为守门用例。估计端拿不到 truth 流。
+- 真值隔离：`generator.matcher_view()` 只放行 `flags`/`band`；`tests/test_t234_generator.py::test_truth_isolation_view` 与 `tests/test_t234_matcher.py::test_matcher_rejects_views_smuggling_truth`（夹带额外字段的视图在匹配器入口即停——绑定三轮起入口拒绝投毒视图（417bb67 已有；原"投毒后成功返回"用例已替换）为守门用例。估计端拿不到 truth 流。
 
 ## 2. 固定状态日历（rep = −1）
 
@@ -418,8 +418,10 @@
   字段，`shard_inventory` 逐片转写。**封存停止的全部路径四项齐全**（绑定
   四轮收口：`InvalidStop` 与转换后的 `HolmSourceError` 实测挂回；基类
   `SealedStop` 无自带资源、`KeyError`/`ValueError` 转停止同样挂实测
-  墙钟/峰值/输出字节——不再只 status/reason），读端 `shard_inventory`
-  的 schema 核逐条验四项齐全。
+  墙钟/峰值/输出字节——不再只 status/reason；**绑定五轮收口**：基类
+  异常已带**非空但不完整**资源（如只有 status）时逐字段 setdefault
+  回填缺失三项、status 强制 sealed_stop，不再因非空而跳过），读端
+  `shard_inventory` 的 schema 核逐条验四项齐全。
 - **资源 schema 与独占创建（绑定二轮 A3/A4；绑定三轮补读端）**：
   `meta.resources_schema = 1` 标记新片——写端资源键字符串化前查归一碰撞
   （`{2, "2"}` 拒绝）、读端 `shard_inventory` 按 schema **核齐三类尝试**：

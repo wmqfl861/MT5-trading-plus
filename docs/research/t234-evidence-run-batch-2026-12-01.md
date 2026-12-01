@@ -1,62 +1,67 @@
 # T234 复送主证据：三组经正式 `run_batch`（2026-12-01，UTC）
 
-对应 codex 审核①第四次绑定 §5 末段："复送的主证据应直接经过正式
-`run_batch`"。`run_fixed.py --evidence` 用**写好的分片**（伪造外层包是
-夹具构造——p 值、Holm、CP、阈值全部仍由 `t234gates` 独立判定，驱动不
-注入任何结论）驱动正式 `run_batch` 路径，不真跑 1000 个 rep；其中 P28
-一条件为**真实运行**的 200 键（非伪造），证明真 rep 与伪造夹具走同一
-编排与门路径。
+对应 codex 审核①第五次绑定"三组主证据的证明力"一节：证据直接经过正式
+`run_batch`（逐 50 键生成、每片核账、门与终局分支原样生效）；与正式矩阵
+的差异**收窄到输入规模**（伪造外层包是夹具构造——p 值、Holm、CP、阈值
+全部仍由 `t234gates` 独立判定，驱动不注入结论）并**隔离**（证据目录收在
+`%LOCALAPPDATA%\T234\runs\evidence\` 子目录；正式入口**拒绝复用证据运行
+身份**——同 commit+run_id 已在证据树出现即拒）。
 
-- 驱动提交：`a96af28`（树干净，`run_identity` 通过）
-- 签件核验：`--signature-sha256` 与签件 v2 blob 实算 SHA-256 逐位一致
-  （`0438352411ef…586af`）
-- run_id：`BIND4EVID-002`（一次调用；正式三命令须共同使用同一 run_id）
-- 输出根：`%LOCALAPPDATA%\T234\runs\61f5792b…-BIND4EVID-002-*`
-- 退出码 0；总墙钟 ≈ 110 s（含 P28 真跑 200 rep）
+## 实跑归属（更正，绑定五轮指出 a96af28 归属不实）
 
-## ① 同一可追加负条件 S-6 三首段终局（键集按实际获准阶段）
+- **BIND4EVID-002 那次 exit-0 实跑的源状态**不是 `a96af28`：正端夹具
+  `pairs_retained` 字段在 `815870d` 才补、按规划容量给值在 `61f5792` 才
+  有——该次实跑对应 **`61f5792` 一带**的源状态（与本次目标之间仅
+  `merged1`→`_` 改名差异）。`a96af28` 版源码在正端转换即报错。
+- 审核②在 `4249b29` 记录了用 `32a5aab` 源树重建副本的独立复跑
+  （exit 0、P28 77/200）——副本有自己的运行提交身份。
+- **本文件现在记录的最新一次实跑**：`BIND5EV-002`，源状态为 **`98873ae`**
+  （绑定五轮驱动收口后；E1/E2/E3 全走重写后的正式分支，含 P28 的逐
+  50 键真实生成与每片核账）。退出码 0。
 
-| 首段数据 | stage1_decision | 获准键集 | 终局交付 | verdict / signout |
+## BIND5EV-002 实跑记录（驱动 = 绑定五轮收口版）
+
+- 驱动提交：`98873ae`（树干净，`run_identity` 通过）
+- 签件核验：`--signature-sha256` 与签件 v2 blob 实算逐位一致
+  （`0438352411ef…586af`）；正式入口拒绝复用证据运行身份
+- 输出根：`%LOCALAPPDATA%\T234\runs\evidence\98873aef…-BIND5EV-002-*`
+- 退出码 0；D2 合并 16 键 `d2_claim_ok=True`；交付 complete=true
+
+### ① 同一可追加负条件 S-6 三首段终局（键集按实际获准阶段）
+
+| 首段数据 | decision | 获准键集 | 交付 | verdict / signout（摘要含两套率） |
 | --- | --- | --- | --- | --- |
-| 0/500 拒 | pass | 仅 0–499 | **500 键** | PASS / allowed，complete=true |
-| 20/500 拒 | extend（CP95 上界 5.7596%>5%） | 0–999 | **1,000 键** | PASS / allowed，complete=true |
-| 30/500 拒 | fail_point | 仅 0–499 | **500 键** | FAIL_point / allowed，complete=true |
+| 0/500 拒 | pass | 0–499 | **500 键** | PASS / allowed（rate_all hi=0.5974%）|
+| 20/500 拒 | extend | 0–999 | **1,000 键** | PASS / allowed（hi=2.8930%）|
+| 30/500 拒 | fail_point | 0–499 | **500 键** | FAIL_point / allowed（hi=8.0505%）|
 
-pass/fail_point 不再被驱动要求 0–999（绑定四轮 §3 的终局键集修正）；门
-前逐项核 `rep_keys==获准键集` 且 `len(rep_keys)==len(reps)`；两次负端门
-均 `must_verify=True`（warns/signout 完整保全）。
+### ② 另一条件停止片在重启后首个新 rep 之前阻断（断言强化）
 
-## ② 另一条件停止片在重启后首个新 rep 之前阻断
-
-原检查点目录：S-6/stage1 仅前 50 键（待补目标）+ P1/stage1 真跑 3 键 +
-**P1 的停止凭据片**（另一条件），`build_manifest` 落盘登记。重启
+原检查点登记含 **P1 的停止凭据片**（另一条件）。重启
 `run_batch(1, only=["S-6"])`：恢复顺序先读原检查点 → `resume_plan`
-**运行级**对账（跨条件、跨阶段、run_id、签件、全部登记片）→ 在任何新
-rep/新片之前抛 RuntimeError（停止凭据不可越过）；断言分片集合前后
-逐名相同（`no_new_shards=true`）。
+运行级对账 → 首个新 rep 之前 RuntimeError。**强化断言全过**：指定停止
+原因 = `deterministic_error`；S-6 完成键前后相同（rep 尝试次数 0）；
+阻断前后**无新片**；原 manifest 字节不变。
 
-## ③ 完整 200 键正端、200 键 A-2、D2 十六键（冻结口径报告）
+### ③ D2 十六键 + 完整 200 键正端 + 200 键 A-2
 
-- **11 个负族 D2 条件**（8 N2 + H-200-b10/H-1000-b10 + H12-1000-b10，
-  h=1/4/12）：各 500 键、首段 pass → 终局 PASS / allowed、complete=true
-  （H>1 的伪造族 Holm 可观察且与 rejected_ids 一致——接口按注册表核）。
-- **5 个正端 D2 条件**（P4/P6/P16/P20/P25，h=1/4）：各 **200 键**、
-  `positive_report` 冻结口径：detect_all = 200/200（lo=0.9851）→
-  verdict=**PASS**、signout=**allowed**、complete=true、warns=[]。
-- **P28 真跑 200 键**（固定几何、Δp=0.02、must）：detect_all=77/200
-  （lo=0.3275）→ verdict=**FAIL_power** / allowed——真实 rep 经同一编排
-  与门路径的诚实结果。
-- **D2 十六键**：按整数账生成 `complete`、保全 `signout/warns`，
-  `d2_claim_ok({16 键})` = **True**（批内部分交付时 claim=False 如实
-  记录，十六键齐后才为真）。
-- **A2-1000 单列诊断**：200 键，`a2_pairs`/`a2_day_agg` 明细封存在位
-  （detail_sealed=true），不做负端门。
-- `check_delivery`（按内容判定）对每组交付 complete=true。
+- 11 个负族 D2 条件（h=1/4/12，伪造族 Holm 可观察且一致——接口按注册
+  表核）：各 500 键 → PASS / allowed / complete=true。
+- 5 个正端 D2 条件：各 **200 键**，detect_all=200/200（lo=0.9851）→
+  PASS / allowed；摘要含 `detect_testable` 整数账。
+- **P28 真跑 200 键**（走逐 50 键生成 + 每片核账分支）：detect_all=
+  77/200（lo=0.3275）→ FAIL_power / allowed——真实 rep 的诚实结果。
+- **A2-1000**：200 键，`detail_sealed` **逐 rep** 核（字段齐全 + 日级
+  n_pairs 计数与逐对数一致）→ true、违规 rep 列表为空。
+- 批内部分交付时 claim=False 如实记录；十六键合并后 claim=True。
 
-## 边界
+## 边界（与正式矩阵的差异声明）
 
-- 伪造外层包只提供夹具数据；任何 verdict 均由 `t234gates` 从这些数据
-  独立算出（20/500 的 extend、30/500 的 fail_point、77/200 的
-  FAIL_power 皆为门函数判定，非注入）。
-- 正式矩阵（全 73 条件、真跑全键集）仍待签出恢复后由主会话执行。
-- 写盘范围仅 `%LOCALAPPDATA%\T234\runs\` 之下；仓库工作树零写入。
+1. 夹具直接给逐 rep 的 rejected/调整值/结构标志——`t234gates` 据此计数
+   与算 CP，不会从月和重做翻号与 Holm（正式矩阵由真 rep 产生这些量）。
+   注意：伪造值受接口核约束（覆盖/有限/[0,1]/rejected_ids 一致/±1 结构
+   可检性由族字段给定），无法再注入"调整值与标志矛盾"一类数据。
+2. E1 的三段为整段预置（读片、合并、门、终局键数分支）；**E2/P28 走了
+   正式的逐 50 键 `fill_missing` 生成与每片核账分支**（本轮收窄）。
+3. 写盘范围仅 `%LOCALAPPDATA%\T234\runs\evidence\` 之下；正式矩阵待签出
+   恢复后由主会话执行。
