@@ -12,7 +12,8 @@
 | 产生的证据 | 无经纪商成交滑点/拒单/重连证据 | 真实成交滑点、服务器端 SL/TP、拒单与重连均可观测 |
 | 验收口径 | 只做日常检查（`--day`/`--summary`）；**PaperSoak 的证据不被正式机械预检采信** | 日常检查 + `--accept --formal-window` 离线机械预检（§4）；机械满足仍须独立核实历史真实性及 A5 |
 
-共同骨架：每策略一个运行器、一个风控 `--loop`、一个对账 `--loop`。验收
+共同骨架：每策略一个运行器、一个风控 `--loop`、一个对账 `--loop`（U16 / D121 之后，部署清单只有
+一个策略：一个运行器 + 一套风控 + 一套对账，共用一套 supervisor）。验收
 标准见蓝图 §7；检查器是 `scripts/demo_check.py`（两档口径，见 §2）。
 
 ## 1. 启动（第 0 天）
@@ -24,9 +25,15 @@
 powershell -ExecutionPolicy Bypass -File scripts\setup_scheduled_tasks.ps1 -Mode Demo
 
 # 影子盘延长观察（PaperSoak；示例配置 demo-configs\MA-XAUUSD-M15.toml）
+# 生产部署不用仓库里的示例目录：-ConfigDir 指向生产根目录的 data\demo-configs——
+# U16 / D121 之后那里只放已定版的 M15 配置一份，见 §6.2 与 §6.8。
 powershell -ExecutionPolicy Bypass -File scripts\demo_run.ps1 -Mode PaperSoak
 
 # MT5 模拟盘（Demo；示例配置 demo-configs\DEMO-MA-XAUUSD-M15.toml，固定 0.01 手）
+# 仓库里的同名文件只是示例：它的 magic 写的是 902601（第 20 行）。部署用的是生产
+# 副本 data\demo-configs\DEMO-MA-XAUUSD-M15.toml（MaCrossATR / XAUUSD / M15），
+# 经 scripts\config_check.py 真解析，magic、品种、周期处处取解析值——现行部署解析出
+# 902610 / XAUUSD / M15（U16 / D121），不要从 TOML 文本里手取值。
 powershell -ExecutionPolicy Bypass -File scripts\demo_run.ps1 -Mode Demo
 
 # 只做预检与生命周期检测（不启动任何进程；Demo 模式含网关 dry 预检）
@@ -267,6 +274,13 @@ PaperSoak 离线补跑不需要网关配置，也不连终端、不受换日窗�
 `--accept --formal-window` 与四个显式离线路径执行机械预检。exit3 仅表示
 机械满足，历史真实性及 A5 另审，不能从该旧提示推断 A5 已通过。
 
+本次部署的描述符是 `magics=[902610]`（U16 / D121）：`runner-902610` 加 `risk`、`reconcile`。
+描述符的校验本身仍接受任一合法非空部署集合——`magics` 为非空、不重复的正整数即可，期望角色是
+集合里全部 runner 加 `risk`、`reconcile`；描述符由 `scripts/formal_descriptor.py` 从唯一一次
+全角色启动的留存登记快照提取 runner magic 生成，一个 runner 也能生成。存活、重启、宿主退出演练
+的判据同样按登记的实际角色取（不再是固定的四个）。下面的四条显式离线路径、两轮全平、两份独立
+授权快照各有自己的含义，照原文执行；§6.7 的四组对照和当时的实况也保留原文。
+
 ```powershell
 # evidence 是已保全的离线材料根，下面四条路径必须逐一显式指定。
 .venv/Scripts/python.exe scripts/demo_check.py --accept `
@@ -451,7 +465,8 @@ known_positions 差分、state_corrupt、killSwitch、halt、halt-risk-veto
 自部署当天起输出：
 
 - **区间** `[起点, 终点)`，左闭右开。起点：锚点那次启动**留存并验过哈希**的
-  `instances.json`（`evidence\run-<序号>\`）里四个角色各自 `started_utc` 中最早的一个，
+  `instances.json`（`evidence\run-<序号>\`）里全部登记角色各自 `started_utc` 中最早的一个
+  （本次是 `runner-902610`、`risk`、`reconcile` 三个；T223），
   不取后来被 supervisor 更新的当前登记。终点：同一锚点**已核验的部署完成时刻**
   （描述符的 `deployment_claim.completed_utc`）。
 - **判据**：区间里的告警按实际原因、magic 和已有规则归属。异常类的种类算启动期异常；
@@ -646,7 +661,7 @@ stderr 为空，不回显参数、路径或原始错误；正常 `--help` 仍显
 ```powershell
 $deploy = (Resolve-Path '.\deployments\<fixed-sha>').Path
 $data = (Resolve-Path '.\data').Path
-$configs = (Resolve-Path '.\data\demo-configs').Path
+$configs = (Resolve-Path '.\data\demo-configs').Path   # 生产根目录里的配置目录，只放批准的文件（U16 / D121：现在只有 DEMO-MA-XAUUSD-M15.toml 这一份 M15 配置）；预检和启动都传这一目录。部署树里受跟踪的 demo-configs\ 是同名的示例目录，不要用（见 §6.8 迁移表）
 $python = (Resolve-Path '.\.venv\Scripts\python.exe').Path
 $gateway = (Resolve-Path '.\gateway.json').Path
 $risk = (Resolve-Path '.\config\risk.toml').Path   # 日常与正式窗口都用它；risk-demo.toml（日亏上限 0.5 USD）只用于全平演练。demo_run.ps1 只接受部署树里的这一份：别的路径、内容对不上 HEAD 的，零角色退出（T224）
@@ -667,7 +682,8 @@ $sha = '<40-character-fixed-sha>'
 启动前检查里有两项对着代码本身核对（T224）。一是**配置身份**：`demo_run.ps1` 两种模式都先用
 `scripts/config_check.py`（和运行器同一个 `mt5live.config.load`）解析每一个策略配置，magic、
 symbol、timeframe 只取解析结果——magic 唯一性、报价检查、角色参数、登记、就绪核对、运行窗
-共用这一份。脚本不再用正则从 TOML 文本里取值（合法 TOML `magic = 902_501`、
+共用这一份。脚本不再用正则从 TOML 文本里取值（下面这个是 T224 的 TOML 解析回归例，**历史例**——
+`902501` 不是现行部署的配置，现行只加载 902610 那一份 M15，见 §6.8：合法 TOML `magic = 902_501`、
 `symbol = 'XAUUSD'` 曾被读成 `902`、读不到品种，而角色进程读的是 `902501` 和 `XAUUSD`）。
 解析不了的配置不启动。二是**风控配置的身份**：拉起任何角色之前核对 `-RiskConfig` 就是部署
 树里的 `config\risk.toml`，并且内容和部署树 HEAD 跟踪的那一份一致——blob 的编号取自
