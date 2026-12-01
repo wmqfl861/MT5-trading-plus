@@ -1,0 +1,147 @@
+T237-1 红绿存档（脱敏）：研究侧合成样例与可重放夹具（只写 tests/ 与两份文档）
+================================================================================
+
+日期：2026-12-01（最后运行 13:31 UTC，时间取系统时钟 UTC）
+任务：规格 docs/research/t237-p2-offline-engineering-spec-2026-12-01.md §11——
+合成行情与信号生成器、逐字节可重放基准样例、用例 1 三模型变体、
+小/中/大 D* 接口夹具、用例 5(ii)(iii)(iv) 与用例 8 占位变体夹具、各自的测试。
+本任务无实盘代码改动（不改 src/、scripts/、config/），故无 D118 式"实现前
+父提交红测"的常规对象；按任务说明以"新测试文件在父提交上因模块不存在而
+失败（FileNotFound / ImportError），在本分支上通过"取证，见下第三节。
+
+工作树：分支 t237-1-fixtures（自 main 55a9128 建立，父提交即 55a9128）。
+交付文件（全部新增，git status 里只有这些）：
+  tests/p2v2_synthetic.py                  生成器 + 夹具装配
+  tests/test_t237_1_p2v2_fixtures.py       27 项验收测试
+  tests/fixtures_p2v2/（13 个文件 + .gitattributes 行尾钉子）
+                                           基准样例与模型变体（canonical JSON）
+  docs/research/t237-1-fixtures-2026-12-01.md
+  docs/reviews/probes/2026-12-01-t237-1-redgreen.txt（本文件）
+
+源文件 sha256（提交前字节）：
+  ca32c91a626c8674…  tests/p2v2_synthetic.py
+  88384be55412cdf8…  tests/test_t237_1_p2v2_fixtures.py
+夹具文件与模型的 SHA 以 tests/fixtures_p2v2/manifest.json 为准（其中记录
+了每个文件的 sha256 与三个模型变体的 SHA：甲 ad1bd98b…、乙 665245c3…、
+丙 eb3d1db0…；装配指纹 7447fb26cce2f07f…，复算一致——闭包按规范化
+UTF-8 文本哈希（\r\n→\n，37 个文件，仓库相对路径），跨 Windows/Linux
+检出的换行材料化稳定，先例是 gate.acceptance_snapshot 的源哈希；T78 v1
+真入口的六维实验指纹按 LiveConfig 契约由调用方在装载机器上现算，夹具不
+跨材料化钉它的值。tests/fixtures_p2v2/.gitattributes 以 `* -text` 钉住
+夹具字节（blob 字节 = 工作树字节），使"重生成 == 仓库夹具（逐字节）"
+跨 autocrlf 检出成立）。
+
+环境：Windows；Python 3.12.10、pandas 3.0.6（requirements 钉版）、
+pytest 9.1.1；PYTHONUTF8=1；解释器为主工作区的 .venv（本机路径略去）；
+-B 不写字节码、-p no:cacheprovider 不写缓存；一次只跑一个 pytest 进程，
+只给明确的文件名（不跑完整套件——机器上有活的 Demo 运行、PaperSoak 与
+别的子代理）。测试与生成器只用合成数据：不读真实行情（parquet/sqlite/
+csv/tick 未碰）、不联网、不 import MetaTrader5、不 pip install、不运行
+任何拟合；生成器不用 numpy（tick_volume 走哈希流，跨 numpy 版本字节一致）。
+
+--------------------------------------------------------------------------
+一、父提交红（main 55a9128）
+--------------------------------------------------------------------------
+
+做法：git archive 55a9128 导出到系统临时目录（对仓库只读，未建工作树、
+未动别的分支），在导出根目录跑同一命令；用完即删该临时目录。
+
+命令 1（父提交上，测试文件尚不存在）：
+
+  python -B -m pytest tests/test_t237_1_p2v2_fixtures.py -q -p no:cacheprovider
+
+结果：退出码 4。
+  ERROR: file or directory not found: tests/test_t237_1_p2v2_fixtures.py
+  no tests ran in 0.00s
+
+命令 2（把本分支最终版测试文件换入父提交检出——唯一的改动，未跟踪）：
+
+  python -B -m pytest tests/test_t237_1_p2v2_fixtures.py -q -p no:cacheprovider
+
+结果：退出码 2，收集期失败（模块不存在——ImportError 族）：
+  tests\test_t237_1_p2v2_fixtures.py:27: in <module>
+      from tests.p2v2_synthetic import (…
+  E   ModuleNotFoundError: No module named 'tests.p2v2_synthetic'
+  !!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!
+  1 error in 2.40s
+
+即：新测试依赖的生成器模块在父提交上不存在，红因正对。
+
+--------------------------------------------------------------------------
+二、本分支绿（t237-1-fixtures）
+--------------------------------------------------------------------------
+
+命令（分支根目录）：
+
+  python -B -m pytest tests/test_t237_1_p2v2_fixtures.py -q -p no:cacheprovider
+
+结果：27 passed（多次运行，含夹具重生成前后各一轮），退出码 0。
+逐条红因对应（父提交上全部因 ModuleNotFoundError 收集失败，本分支全绿）：
+  - 生成器确定性：regenerate_all() 两次调用字节相同（固定输入固定输出）；
+  - 重放：重生成的全部夹具与仓库内 tests/fixtures_p2v2/ 逐字节相同；
+  - 行情：连续合法 H1（逐小时无缺口、OHLC 逐根合法、合成标记与
+    payload_sha256 复算一致）；
+  - 用例 5(i)：第 2,013 根（下标 2012）首个 ATR14 的 2,000 点排名、
+    第 200 根 SMA200、第 2,100 根已就绪，按根断言；
+  - 触发表：现有代码在合成路径上的全部触发恰为预写的 8 行
+    （2050/2113/2162/2200/2296 的 S1:A3、2300 的 S1:A1+S1:A3、2301 的 S1:A4），
+    且 S2 只有 2200 一行（与 S1:A3 同向别名触点）；
+  - 时点表结构：7 时点、8 候选行、每行含规格 §3.2 的 15 个 trade_key 字段、
+    每个时点恰一行最终决定且决定列为"待适配器（T237-4 填）"、
+    白名单外候选只旁注（catalog_excluded=true + no_model_row）、
+    预热时点 in_denominator_reference=false；
+  - 用例 1：三份模型变体只差 S1:A3 一格的 p_win/p_loss、各带自己的 SHA
+    （3 个不同 SHA）、经 artifact.save_model 写出、load_model 读回相等、
+    改一字节 ModelIntegrityError；LevelDecisionV1.with_model 可装载；
+    Wald 手算数 .1705/.2605/.0505R 与规格一致（ev_lower，z=1，容差 1e-12），
+    门 .10R：甲/乙过、丙不过；
+  - 用例 1 的 V1 侧锚：generate_signals（fit 被测试桩封死）产出与仓库夹具
+    逐字节相同；甲/乙信号相同（四段持有，首个入场 bar 2113、持有 K=24、
+    第 i+K 根强制归零）；丙全程 0；
+  - 用例 5(ii)(iii)(iv)：特征故障时点 2113 为合格时点（有触发且 ≥ 预热末端）；
+    非法 OHLC 样例恰一根 high<low，被现有 engine_a._validate_bars 拒绝
+    （ValueError），合法基线照常通过；预热样例前 2,100 根 + 之后 500 根、
+    两侧各有触发（预热内 2050，之后 2113/2162/2200/2296/2300/2301）；
+  - 用例 2：(i) 同键同向别名对（代表=lower_net 最低者、同成本 .05R、键开放）；
+    (ii) 异成本别名（c_j=.14R）使该别名 lower_net−2c<0（整键关闭素材）；
+    (iii) 缺价别名（no_model_row）+ 旁边合法的不同键候选（入场规则哈希
+    不同→键不同，仍过门可选中）；
+  - 用例 3：反向冲突对（不同键、方向相反、双双过门）；
+  - 用例 4：(a) 无条件下界 .12R 过门；(b)/(c) 只有两个边际的占位
+    （pending_unpriced），(b) 的乘积 0.6×0.30=0.18 落在门内作诱饵、
+    夹具不提供 lower_net_uncond 字段；
+  - 用例 8：同向择优占位对（不同键、同向、双过门→计数 1）；基准样例
+    （同卡同括号立即入场）的择优计数结构性为零；
+  - D* 接口：200/400/800 三档只差 planned_days/d_star，免责声明在文件内
+    （仅接口夹具，不授予任何产品资格——裁决⑦）；
+  - manifest 自洽：每个文件的 sha256 与字节相符、模型 SHA 与文件名相符、
+    装配指纹复算一致（闭包键为仓库相对路径，无本机绝对路径泄漏）、
+    manifest 与全部夹具不含 created_utc；
+  - 卫生镜像：夹具文件无本机绝对路径、无 IPv4 字面量、无账号形态数字串。
+
+--------------------------------------------------------------------------
+三、收尾合并跑（同一 pytest 进程，一次）
+--------------------------------------------------------------------------
+
+命令（分支根目录）：
+
+  python -B -m pytest tests/test_t237_1_p2v2_fixtures.py tests/test_repo_hygiene.py \
+      tests/test_p6_docs.py -q -p no:cacheprovider
+
+结果：113 passed in 15.05s，退出码 0（27 项新测试 + 两个既有守卫文件全绿；
+git status 干净——除本任务的五个新增条目外无任何改动）。
+
+--------------------------------------------------------------------------
+四、边界声明
+--------------------------------------------------------------------------
+
+- 未跑完整测试套件；除上述命令外没有别的 pytest 进程。
+- 适配器行为断言（首次决定入/入/A0、别名折叠执行记账、冲突取 A0、
+  待入场弃权判定、三计数的权威重算、时间加权空仓率的仓位重放核对、
+  旧卡在改动后仍逐位不变的回归）归 T237-2/T237-4 的测试；本文件的红绿
+  只覆盖夹具输入与既有 v1 代码的参考值。
+- trade_key_ref、alias_of、reference_counts 为参考实现产出，权威归 T237-2；
+  若权威规范形不同，由 T237-2/T237-4 重算基准夹具相应列。
+- 未运行 ruff（本机未安装）；新文件按 CI 规则集（E9/F401/F821/F841）人工
+  自查通过；未改 pyproject、未加豁免。
+- 文档不含本机绝对路径、账号或服务器名；时间为 UTC、取自系统时钟。
