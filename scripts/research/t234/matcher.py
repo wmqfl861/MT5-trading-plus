@@ -54,6 +54,10 @@ def assert_occupancy_a1(pairs: list[dict]) -> None:
     controls: set = set()
     for p in pairs:
         t, c = int(p["t_idx"]), int(p["c_idx"])
+        if t == c:
+            # 绑定三轮（占用逐行）：单对内同日期自配对——两端先查集合后加入
+            # 的原实现漏网
+            raise ValueError(f"角色占用：日期 {t} 在同一对内既触发又对照")
         if t in triggers or t in controls:
             raise ValueError(f"角色占用：日期 {t} 重复使用")
         if c in controls or c in triggers:
@@ -90,6 +94,12 @@ def pair_table_sha(pairs: list[dict]) -> str:
 def match_a1(view: dict, cal: t234cal.Calendar, hour: int = 13,
              enforce_band: bool = True) -> MatchResult:
     """A-1 日期层 R0 匹配（§2.3）。view 只含 flags/band（真值隔离）。"""
+    # 绑定三轮（真值泄漏）：夹带额外字段的视图立即停止——正常入口只传
+    # flags/band，多出的字段（如 wins/truth_latents）意味着结局信息混入
+    extra = sorted(set(view) - {"flags", "band"})
+    if extra:
+        raise ValueError(f"视图夹带额外字段 {extra}——真值泄漏嫌疑，盲配"
+                         "只收 flags/band（绑定三轮；经运行层转封存类停止）")
     flags = view["flags"]
     band = view["band"]
     if hour not in t234cal.decision_hours(cal.design):
@@ -192,6 +202,11 @@ def match_a2(view: dict, cal: t234cal.Calendar) -> MatchResult:
     """A-2 日期-小时层 R0 匹配（§3.3）：每个触发的（日期,小时）各配一对，
     对照候选在其自身日期截至该小时（含）尚无触发；同一（日期,小时）至多
     一个角色；同一日期可在不同小时占不同角色。"""
+    # 绑定三轮（真值泄漏）：A-2 视图只收 flags——多带任何字段即停止
+    extra = sorted(set(view) - {"flags"})
+    if extra:
+        raise ValueError(f"视图夹带额外字段 {extra}——真值泄漏嫌疑，A-2"
+                         "盲配只收 flags（绑定三轮）")
     flags_by_hour = view["flags"]
     hours = sorted(flags_by_hour.keys())
     if tuple(hours) != t234cal.decision_hours(cal.design):

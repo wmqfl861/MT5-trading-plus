@@ -380,7 +380,41 @@ def positive_reps_from_run(out: dict) -> list[dict]:
         if fam is None or "rejected_ids" not in fam:
             raise ValueError(f"{sid}：H>1 须有完整族结果（family.rejected_ids"
                              " 缺失）")
-        h1_rejected = "h1" in fam["rejected_ids"]
+        # 逐行（绑定三轮）：完整 Holm 结果核——调整值覆盖原 H、各值有限且
+        # 在概率范围内、rejected_ids 为合法集合并与调整值一致（仅给
+        # rejected_ids 不得计检出；字符串 "h10" 的子串成员测试会把 h1 误判
+        # 为检出）
+        adjusted = fam.get("adjusted")
+        legal_ids = {f"h{i}" for i in range(1, spec.h + 1)}
+        if not isinstance(adjusted, dict) or set(adjusted) != legal_ids:
+            raise ValueError(
+                f"{sid}：族 Holm 调整值须覆盖原 H={spec.h} 的全部假设 ID "
+                f"h1…h{spec.h}（得到 {sorted(adjusted) if isinstance(adjusted, dict) else type(adjusted).__name__}）"
+                "——仅给 rejected_ids 不得计检出")
+        for k, v in adjusted.items():
+            if v is None:
+                raise ValueError(f"{sid}：族调整值 {k} 缺失（None）")
+            fv = float(v)
+            if fv != fv or not 0.0 <= fv <= 1.0:
+                raise ValueError(
+                    f"{sid}：族调整值 {k}={v!r} 须为 [0,1] 内有限数")
+        rid = fam["rejected_ids"]
+        if isinstance(rid, str) or not isinstance(rid, (list, tuple, set,
+                                                        frozenset)):
+            raise ValueError(
+                f"{sid}：family.rejected_ids 须为合法 ID 集合，得到 "
+                f"{type(rid).__name__}（字符串会按子串误判 h1）")
+        rid_set = {str(x) for x in rid}
+        if not rid_set <= legal_ids:
+            raise ValueError(
+                f"{sid}：rejected_ids 含合法集合之外的 ID："
+                f"{sorted(rid_set - legal_ids)}")
+        derived = {k for k, v in adjusted.items() if float(v) <= ALPHA}
+        if rid_set != derived:
+            raise ValueError(
+                f"{sid}：rejected_ids {sorted(rid_set)} 与调整值拒绝集 "
+                f"{sorted(derived)} 不一致")
+        h1_rejected = "h1" in rid_set
     else:
         # 第5项(a)（审核①四轮·固定运行指令 2）：13 个 H=1 条件（P1、P28
         # 等）没有族——按唯一 h1 的检验结果转换（单假设的 rejected 即最终
@@ -499,6 +533,16 @@ def _build_shard_payload(scenario_id: str, stage: int, rep_lo: int,
                              f"{ik} 重复）")
         norm[ik] = v
     records = norm
+    # 逐行（绑定三轮）：资源键在字符串化**前**查归一碰撞——{2, "2"} 两条
+    # 资源不得在字典推导中静默覆盖
+    seen_rk: dict = {}
+    for rk in (resources or {}):
+        sk = str(rk)
+        if sk in seen_rk:
+            raise ValueError(
+                f"write_shard：资源键归一碰撞（{rk!r} 与既有键 "
+                f"{seen_rk[sk]!r} 同为 {sk!r}）——两条资源不得静默合并")
+        seen_rk[sk] = rk
     resources = {str(rk): rv for rk, rv in (resources or {}).items()}
     rep_keys = {str(r): [rep_key(scenario_id, hyp, r) for hyp in range(1, spec.h + 1)]
                 for r in sorted(records)}
@@ -694,6 +738,10 @@ def run_rep_with_resources(scenario_id: str, rep: int) -> tuple[dict | None, dic
     t0 = time.perf_counter()
     try:
         out = run_scenario_rep(scenario_id, rep)
+        # 逐行（绑定三轮）：单 rep 输出序列化用 allow_nan=False——含非有限
+        # 值的输出立即在此失败（原实现在片末严格 JSON 才发现，过晚）
+        blob = json.dumps(out, ensure_ascii=False,
+                          allow_nan=False).encode("utf-8")
     except InvalidStop as exc:
         # 第4项(b)（审核①四轮）：§5.4 封存类停止不从通用 except 吞掉——
         # 清理 tracing 后向上抛，由 fill_missing 封存已完成并立即停止
@@ -706,6 +754,24 @@ def run_rep_with_resources(scenario_id: str, rep: int) -> tuple[dict | None, dic
                          "peak_tracemalloc_bytes": peak,
                          "output_bytes": 0, "status": "sealed_stop"}
         raise
+    except SealedStop:
+        # 逐行（绑定三轮）：下层直接抛出的**基类** SealedStop 不得落入通用
+        # except 记成普通 failed 继续——原地清理后向上抛
+        _cur, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        raise
+    except t234stats.HolmSourceError as exc:
+        # 逐行（绑定三轮）：Holm 路径读受控 Git blob 失败（专用异常）→
+        # 封存类停止，不记普通 failed
+        wall = time.perf_counter() - t0
+        _cur, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        raise SealedStop("holm_source_unreadable", rep=rep,
+                         detail=repr(exc)[:300],
+                         resources={"wall_seconds": round(wall, 3),
+                                    "peak_tracemalloc_bytes": peak,
+                                    "output_bytes": 0,
+                                    "status": "sealed_stop"}) from exc
     except KeyError as exc:
         # B（绑定二轮）：未知条件的查表失败 → 封存类停止（不落入普通 failed）
         _cur, peak = tracemalloc.get_traced_memory()
@@ -714,7 +780,7 @@ def run_rep_with_resources(scenario_id: str, rep: int) -> tuple[dict | None, dic
                          detail=repr(exc)[:300]) from exc
     except ValueError as exc:
         # B（绑定二轮）：确定性核算异常（Holm 非有限 p、容斥失衡、非有限
-        # 月和、阈值越界等）→ 封存类停止，不记成普通 failed 继续
+        # 月和、阈值越界、输出含非有限值等）→ 封存类停止，不记普通 failed
         _cur, peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
         raise SealedStop("deterministic_error", rep=rep,
@@ -729,7 +795,6 @@ def run_rep_with_resources(scenario_id: str, rep: int) -> tuple[dict | None, dic
     wall = time.perf_counter() - t0
     _cur, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
-    blob = json.dumps(out, ensure_ascii=False).encode("utf-8")
     return out, {"wall_seconds": round(wall, 3),
                  "peak_tracemalloc_bytes": peak,
                  "output_bytes": len(blob), "status": "ok"}
@@ -756,6 +821,11 @@ def fill_missing(out_dir: Path, scenario_id: str, stage: int,
     seen: set = set()
     for r in missing:
         rk = int(r)
+        # 逐行（绑定三轮）：非整数输入拒绝——int(-0.5)==0 会把越界键变成
+        # 合法 rep（静默改键）
+        if isinstance(r, bool) or not isinstance(r, int) or rk != r:
+            raise ValueError(f"fill_missing：非整数 rep 键 {r!r}——int 归一"
+                             "会截断成别的 rep，拒绝")
         if rk in seen:
             raise ValueError(f"fill_missing：重复的 rep 键 {rk}（先判重）")
         seen.add(rk)
@@ -771,6 +841,31 @@ def fill_missing(out_dir: Path, scenario_id: str, stage: int,
             rng = "该条件没有第二段（阶段范围为空，appendable=False）"
         raise SealedStop("rep_out_of_range", rep=out_of_range[0],
                          detail=f"越界键 {out_of_range[:10]}…（{rng}）")
+    # 逐行（绑定三轮）：跨调用查重——该次调用前已在磁盘完成/封存停止的键
+    # 不得重跑（重跑完成键会产生重复片、到阶段核账才发现；停止凭据不可越过）
+    prior_completed: set = set()
+    prior_stops: set = set()
+    for path in list_shards(out_dir, scenario_id, stage):
+        payload = load_shard(path)
+        if payload["meta"].get("protocol") != default_protocol():
+            raise ProtocolMismatchError(
+                f"分片协议与当前不一致（另立运行身份）：{path}")
+        prior_completed.update(int(r) for r in payload["records"])
+        for s in payload["meta"].get("stop_records") or []:
+            prior_stops.add(int(s["rep"]))
+        for k, v in (payload["meta"].get("resources") or {}).items():
+            if isinstance(v, dict) and v.get("status") == "sealed_stop":
+                prior_stops.add(int(k))
+    dup_done = sorted(seen & prior_completed)
+    if dup_done:
+        raise ValueError(
+            f"fill_missing：键 {dup_done[:10]} 已在磁盘完成——只补原键缺项，"
+            "不得重跑（跨调用查重，绑定三轮）")
+    dup_stop = sorted(seen & prior_stops)
+    if dup_stop:
+        raise RuntimeError(
+            f"键 {dup_stop[:10]} 已有封存的停止凭据——续算不能越过它，"
+            "须另立运行身份")
     if stage == 2:
         st1 = stage_inventory(out_dir, scenario_id, 1)
         if st1["missing"]:
@@ -902,6 +997,34 @@ def condition_registry() -> dict:
     return out
 
 
+def delivered_conditions(out_dir: Path | None) -> dict:
+    """实际交付的条件集合（绑定三轮·逐行）：磁盘上真实存在分片的条件与
+    其已交付阶段——全批缺条件的核查以此为据，manifest.conditions 的计划
+    清单（自动列出 73 个预期条件）不能证明交付齐全。"""
+    out: dict = {}
+    if out_dir is None or not Path(out_dir).is_dir():
+        return out
+    for sid in gen.SCENARIOS:
+        stages = [s for s in (1, 2) if list_shards(out_dir, sid, s)]
+        if stages:
+            out[sid] = stages
+    return out
+
+
+def check_delivery(out_dir: Path | None,
+                   expected_conditions: list | None = None) -> dict:
+    """全批交付核（绑定三轮·逐行）：实际交付 vs 计划集合——缺条件如实
+    列出（"缺"代表未交付，不代表通过）；expected 缺省为全注册表 73 条。"""
+    delivered = delivered_conditions(out_dir)
+    expected = list(expected_conditions) if expected_conditions is not None \
+        else list(gen.SCENARIOS)
+    missing = sorted(set(expected) - set(delivered))
+    return {"delivered": delivered,
+            "missing_conditions": missing,
+            "n_expected": len(expected),
+            "complete": not missing}
+
+
 def shard_inventory(out_dir: Path | None) -> dict:
     """各分片清单（§5.3；审核①四轮第 3 项修正）：每片回答"**哪次尝试**的
     键、封存失败与资源"——含一致性核对（status="failed" 的索引 == 封存的
@@ -947,12 +1070,38 @@ def shard_inventory(out_dir: Path | None) -> dict:
                         raise ValueError(
                             f"分片 {path.name}：resources 的成功索引 "
                             f"{ok_status} 与 records 键 {keys} 不一致")
+                # 逐行（绑定三轮）：resources_schema=1 的**读端**核——新分片
+                # 必须按 schema 核齐成功/失败/停止三类尝试的资源记录
+                # （原实现 schema 只写不读、`if resources:` 使空资源表跳过
+                # 索引核对）
+                stops_meta = meta.get("stop_records") or []
+                stop_keys_meta = sorted({int(s["rep"]) for s in stops_meta})
+                stop_res = sorted(int(k) for k, v in resources.items()
+                                  if isinstance(v, dict)
+                                  and v.get("status") == "sealed_stop")
+                if meta.get("resources_schema") == 1:
+                    if stop_res != stop_keys_meta:
+                        raise ValueError(
+                            f"分片 {path.name}：sealed_stop 资源键 "
+                            f"{stop_res} 与 stop_records "
+                            f"{stop_keys_meta} 不一致——schema=1 三类尝试"
+                            "须互相核齐")
+                    attempts = sorted(set(keys) | set(sealed_failed)
+                                      | set(stop_keys_meta))
+                    res_keys = sorted(int(k) for k in resources)
+                    if res_keys != attempts:
+                        raise ValueError(
+                            f"分片 {path.name}：resources_schema=1 的资源"
+                            f"记录键 {res_keys} 与尝试键（成功 {keys} ∪ "
+                            f"失败 {sealed_failed} ∪ 停止 {stop_keys_meta}）"
+                            "不一致——新分片必须逐尝试留资源记录")
                 inv[path.name] = {
                     "sha256": payload["sha256"],
                     "hash_object": meta.get("sha256_object", ""),
                     "scenario": scenario_id, "stage": stage,
                     "keys": keys,
                     "failed_reps_sealed": sealed_failed,
+                    "stopped_keys": stop_keys_meta,
                     "resources": resources,
                     "failure_convention": meta.get(
                         "failure_convention", FAILURE_CONVENTION),
@@ -968,12 +1117,13 @@ def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
         return {"expected_n": len(rep_range(scenario_id, stage)),
                 "completed_keys": [], "missing": rep_range(scenario_id, stage),
                 "n_missing": len(rep_range(scenario_id, stage)),
-                "failed_attempts": [], "shards": {}}
+                "failed_attempts": [], "stopped_keys": [], "shards": {}}
     expected = rep_range(scenario_id, stage)
     expected_set = set(expected)
     current_protocol = default_protocol()
     completed_union: set = set()
     failed_attempts: set = set()
+    stopped_union: set = set()
     shards = {}
     for path in list_shards(out_dir, scenario_id, stage):
         payload = load_shard(path)
@@ -990,8 +1140,40 @@ def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
         dup = completed_union & set(keys)
         if dup:
             raise MergeError(f"跨分片重复完成键：{sorted(dup)[:10]}…")
-        # 全部尝试键（完成键 + 封存失败索引）核越界
-        attempt = set(keys) | set(int(r) for r in meta.get("failed_reps", []))
+        # 逐行（绑定三轮）：记录身份核——键、记录内 rep、片头声明区间
+        # 三方一致才可入并集（原缺陷：内部 rep=0 的记录可写在任何键下、
+        # 键可越出片头区间而不被发现）
+        rep_lo = int(meta.get("rep_lo", 0))
+        rep_hi = int(meta.get("rep_hi", 0))
+        for k_str, rec in payload["records"].items():
+            k = int(k_str)
+            if not isinstance(rec, dict) or \
+                    "scenario" not in rec or "rep" not in rec:
+                raise ValueError(
+                    f"分片 {path.name}：记录 {k} 缺 scenario/rep 身份字段"
+                    "——无法核记录身份（绑定三轮）")
+            if rec["scenario"] != scenario_id or int(rec["rep"]) != k:
+                raise ValueError(
+                    f"分片 {path.name}：记录身份不符——键 {k} 的记录声明 "
+                    f"scenario={rec['scenario']!r} rep={rec['rep']!r}")
+            if not rep_lo <= k < rep_hi:
+                raise ValueError(
+                    f"分片 {path.name}：键 {k} 越出片头声明区间 "
+                    f"[{rep_lo},{rep_hi})")
+        # 逐行（绑定三轮）：停止键（stop_records 与资源里的 sealed_stop）
+        # 也属尝试键——计入越界核并单列 stopped_keys（原缺陷：首段完成
+        # 0–499、另有停止键 500 时仍报 missing=[] 假装完整）
+        stops = meta.get("stop_records") or []
+        stop_keys = {int(s["rep"]) for s in stops}
+        stop_res_keys = {int(k) for k, v in
+                         (meta.get("resources") or {}).items()
+                         if isinstance(v, dict)
+                         and v.get("status") == "sealed_stop"}
+        all_stops = stop_keys | stop_res_keys
+        stopped_union.update(all_stops)
+        # 全部尝试键（完成键 + 封存失败索引 + 停止键）核越界
+        attempt = set(keys) | set(int(r) for r in meta.get("failed_reps", [])) \
+            | all_stops
         out_of_range = sorted(attempt - expected_set)
         if out_of_range:
             raise ValueError(f"分片 {path.name}：尝试键越界 "
@@ -1001,7 +1183,8 @@ def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
         shards[path.name] = {"keys": keys,
                              "failed_reps_sealed": sorted(
                                  int(r) for r in
-                                 meta.get("failed_reps", []))}
+                                 meta.get("failed_reps", [])),
+                             "stopped_keys": sorted(all_stops)}
     missing = sorted(set(expected) - completed_union)
     extra = sorted(completed_union - set(expected))
     if extra:
@@ -1011,6 +1194,7 @@ def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
             "completed_keys": sorted(completed_union),
             "missing": missing, "n_missing": len(missing),
             "failed_attempts": sorted(failed_attempts),
+            "stopped_keys": sorted(stopped_union),
             "shards": shards}
 
 

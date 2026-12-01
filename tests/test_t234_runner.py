@@ -151,7 +151,9 @@ def test_positive_reps_uses_family_rejection_not_raw():
     poisoned["records"] = [dict(r) for r in out["records"]]
     poisoned["records"][0]["rejected"] = True          # 逐条未校正拒绝
     poisoned["family"] = dict(out["family"])
-    poisoned["family"]["rejected_ids"] = []            # 族级完整 Holm 未拒 h1
+    # 族级完整 Holm 未拒 h1（调整值与拒绝集一致——绑定三轮加核一致性）
+    poisoned["family"]["adjusted"] = {f"h{i}": 0.9 for i in range(1, 5)}
+    poisoned["family"]["rejected_ids"] = []
     reps = runner.positive_reps_from_run(poisoned)
     assert reps[0]["h1_rejected"] is False             # 取族级，不取逐条
 
@@ -208,10 +210,15 @@ def test_c2_claim_report_per_condition():
 
 def _write_two_shards(tmp):
     recs = {rep: runner.run_scenario_rep("S-3", rep) for rep in range(4)}
+    # 绑定三轮（读端 schema）：schema=1 分片必须逐尝试留资源记录
+    ok = lambda: {"status": "ok", "wall_seconds": 0.1,
+                  "peak_tracemalloc_bytes": 1024, "output_bytes": 64}
     p1 = runner.write_shard(tmp, "S-3", stage=1, rep_lo=0, rep_hi=2,
-                            records={rep: recs[rep] for rep in (0, 1)})
+                            records={rep: recs[rep] for rep in (0, 1)},
+                            resources={rep: ok() for rep in (0, 1)})
     p2 = runner.write_shard(tmp, "S-3", stage=1, rep_lo=2, rep_hi=4,
-                            records={rep: recs[rep] for rep in (2, 3)})
+                            records={rep: recs[rep] for rep in (2, 3)},
+                            resources={rep: ok() for rep in (2, 3)})
     return recs, [p1, p2]
 
 
@@ -724,7 +731,10 @@ def test_shard_saves_independent_audit_quantities(tmp_path):
     assert sum(v["x_sum"] for v in dg.values()) == sum(rec["month_sums"].values())
     assert set(dg) <= {"2", "3", "4", "5"}
     p = runner.write_shard(tmp_path, "C2-200", stage=1, rep_lo=0, rep_hi=1,
-                           records={0: out})
+                           records={0: out},
+                           resources={0: {"status": "ok", "wall_seconds": 0.1,
+                                          "peak_tracemalloc_bytes": 1024,
+                                          "output_bytes": 64}})
     payload = runner.load_shard(p)
     meta = payload["meta"]
     assert meta["failed_reps"] == []
@@ -1356,7 +1366,8 @@ def test_shard_inventory_rejects_stop_resource_without_stop_record(tmp_path):
     out = runner.run_scenario_rep("S-3", 0)
     p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
                            records={0: out},
-                           resources={"9": {"status": "sealed_stop",
+                           resources={0: dict(_OK_RES),
+                                      "9": {"status": "sealed_stop",
                                             "reason": "deterministic_error"}})
     with pytest.raises(ValueError, match="停止|stop"):
         runner.shard_inventory(tmp_path)
@@ -1502,3 +1513,11 @@ def test_run_scenario_rep_wires_occupancy_final_check_a2(monkeypatch):
     out = runner.run_scenario_rep("A2-1000", 0)
     assert out["records"]
     assert len(calls) == 1 and len(calls[0]) >= 1
+
+
+def test_fill_missing_rejects_non_integer_rep_keys():
+    """逐行（int(-0.5)==0）：非整数 rep 键在开跑前拒绝——int 归一会把
+    -0.5 截断成合法 rep 0（静默改键）。"""
+    with pytest.raises(ValueError, match="非整数"):
+        runner.fill_missing(Path(tempfile.gettempdir()), "S-3", stage=1,
+                            missing=[-0.5])

@@ -46,6 +46,12 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 HOLM_SOURCE_PATH = REPO_ROOT / "src" / "mt5quant" / "validation" / "prob_mode.py"
 HOLM_SOURCE_REPO_POSIX = "src/mt5quant/validation/prob_mode.py"  # 仓库相对（哈希/清单用）
 
+
+class HolmSourceError(RuntimeError):
+    """受控 Git blob 读取失败（哈希对象统一为 HEAD blob 原始字节；
+    fail-closed。绑定三轮：运行层据此转封存类停止，不落通用 except）。"""
+
+
 _HOLM_MOD = None
 
 
@@ -113,6 +119,11 @@ def sign_flip_test(month_sums: dict, m_min: int = 5,
         if arr.shape != (PERM_VECTORS, m_nz):
             raise ValueError(f"符号向量形状须 ({PERM_VECTORS}, {m_nz})，"
                              f"得到 {arr.shape}")
+        if not np.isfinite(arr).all():
+            # 绑定三轮（非有限核算）：形状正确、元素全为 NaN 的向量曾使比较
+            # 全假而给出假 p=1/10001——比较前验有限性
+            raise ValueError("符号向量含非有限值（NaN/inf）——§5.4 封存类"
+                             "停止（绑定三轮）")
         k = int(np.sum(arr @ sums >= t_obs))
         p = (k + 1) / (PERM_VECTORS + 1)
         branch = "sampled"
@@ -154,7 +165,9 @@ def git_blob_sha256(path_rel: str) -> str:
             ["git", "cat-file", "blob", f"HEAD:{path_rel}"],
             capture_output=True, check=True, cwd=str(REPO_ROOT))
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
-        raise RuntimeError(
+        # 绑定三轮：专用异常子类（仍为 RuntimeError）——运行层据此转
+        # SealedStop("holm_source_unreadable")，不落通用 except
+        raise HolmSourceError(
             f"无法取 Git blob（哈希对象统一为 Git 原始字节；须在受控检出内"
             f"运行，git 以仓库根 {REPO_ROOT} 执行）：{path_rel} —— {exc!r}"
         ) from exc

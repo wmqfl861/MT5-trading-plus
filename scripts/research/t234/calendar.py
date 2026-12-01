@@ -73,6 +73,13 @@ class Calendar:
     dates: tuple[date, ...] = field(compare=True)
     design: str = "A1"
 
+    def __post_init__(self):
+        # 绑定三轮（日 ID 冲突）：两个索引对应同一 UTC 日期即冲突——按索引
+        # 占用发现不了，构造处即停止
+        if len(set(self.dates)) != len(self.dates):
+            raise ValueError("日历日期须唯一：发现重复的 UTC 日期（绑定"
+                             "三轮）")
+
     @property
     def n_days(self) -> int:
         return len(self.dates)
