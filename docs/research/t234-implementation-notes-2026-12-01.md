@@ -15,7 +15,7 @@
 | `scripts/research/t234/matcher.py` | `b18a48181dac4f27dcc7be07941caba525a095742db105bfd762ed644b0bb30c` | §2.3 R0 与跨月主口径、§4.3 错档断言 |
 | `scripts/research/t234/stats.py` | `fbf85325d7b1e1d4cf3e985e7a0d13eb1850190c71becabaa4b3eb31fca65e1f` | §3.2 翻号、§3.4 Holm、§2.2 DE |
 | `scripts/research/t234/gates.py` | `61c6c40dfabdcfdefdfac3145aeb991441dc63c501b7d69dac4a92d038a227f9` | §4.1 两段门、§4.2 检出门、§4.7 记账 |
-| `scripts/research/t234/runner.py` | `c663ae6f32715c75479bba9971b2f9e9593baab64941fc4e51f430cba1f87317` | §5.2–5.4 分片/续算/合并/manifest/计时 |
+| `scripts/research/t234/runner.py` | `bc8882d3d97e5b258844af1b0568d5bafdbad641273e681c88e544cc106acf3f` | §5.2–5.4 分片/续算/合并/manifest/计时 |
 
 - **哈希表维护规则（评审 F1 后补）**：本表哈希由一次性脚本从当前 HEAD 字节重算写回（六模块逐个 `sha256`）；**每次改码提交后必须重跑这一步再更新本文档**，防止表过期（d6f3de9 改 generator.py 未刷新本表的教训）；评审修正全部落完后的最终值见本文末"F1 收尾刷新"节。
 - 依赖：标准库 + numpy（PCG64/leggauss）+ pandas（prob_mode 宿主与 manifest 软件版本）；`stats.py` 以文件路径只读装载 `src/mt5quant/validation/prob_mode.py` 复用 `holm()`（该模块只 import numpy/pandas——读码核实），源码 SHA-256 = **`30da71bda3281fad0aa281a16c826cca0964e52dd69d4d301a6e28b1bd0e7719`（Git blob 原始字节；评审 F6——旧工作树 CRLF 值 `6080b2…` 撤销）**。
@@ -471,7 +471,7 @@
 没有启动 73 条件矩阵；没有读任何真实行情；没有联网、没有 `pip install`、没有 `import MetaTrader5`；没有改 `src/`、`scripts/bt.py`、`config/`、手册、蓝图或 STATUS。评审签字栏（Spec／Quality 两栏）留给独立代码评审人。
 
 
-## 9. 哈希收尾（哈希对象 = **Git blob 原始字节**；审核①绑定五轮刷新后的最终值）
+## 9. 哈希收尾（哈希对象 = **Git blob 原始字节**；审核①绑定六轮刷新后的最终值）
 
 评审 F6、审核①二轮第 3 项、四轮第 1 项、绑定二轮 A–E、绑定三轮与绑定
 四轮（运行层逐行）全部落完后，按 §1 维护规则重算（calendar/matcher/
@@ -484,8 +484,8 @@ gates/generator 未变；stats/runner 随绑定四轮刷新）：
 | `scripts/research/t234/matcher.py` | `b18a48181dac4f27dcc7be07941caba525a095742db105bfd762ed644b0bb30c` |
 | `scripts/research/t234/stats.py` | `fbf85325d7b1e1d4cf3e985e7a0d13eb1850190c71becabaa4b3eb31fca65e1f` |
 | `scripts/research/t234/gates.py` | `61c6c40dfabdcfdefdfac3145aeb991441dc63c501b7d69dac4a92d038a227f9` |
-| `scripts/research/t234/runner.py` | `c663ae6f32715c75479bba9971b2f9e9593baab64941fc4e51f430cba1f87317` |
+| `scripts/research/t234/runner.py` | `bc8882d3d97e5b258844af1b0568d5bafdbad641273e681c88e544cc106acf3f` |
 
 holm 宿主 blob = `30da71bda3281fad0aa281a16c826cca0964e52dd69d4d301a6e28b1bd0e7719`；方案 v4 blob = `5fce6fad39b06f037a8703f0c6c6f14851b1103c01fc30f72d222073cc319f44`。
 
-**驱动 `run_fixed.py` 单列（绑定四轮 §3 哈希处置：六模块统计哈希表口径不变，完整提交锁定同树驱动，正式入口另列）**：blob 对象 ID `9f75cc08cd580db3689b6dc7b132759d71962e6c`，原始字节 SHA-256 `b3ed6782384e6c077c51292e52584c93dc0eb449247f91bbaaeff85d5821b78f`（44,360 字节；绑定五轮收口版）。审核①修正提交链：修1 `9f314b5` → 修2 `f0e9b23` → 修3 `57966df` → 修4 `d0d9580` → 修5 `42bbe14` → 修7 `53ad7f5` → 修8 `6abafb3` → 裁决一 C1 `a6bd6d2` → 裁决二 C2 `d28af76` → 签件 v2 `0e62d5f` → F6 `e382a6c` → 审核①二轮第1–8项与签件更正（`656930f`…`3f7ae31`）→ 评审 F7+S8 本提交 → 审核①三轮（资源记录/失败约定/键规范化 + F8 补写 §5b 与 runner 死代码清理）本提交 → 审核①四轮第1–6项（整数键去重、哈希表修正、清单失败归属、续算追加与停止规则、运行入口两处、manifest 三参数）本提交 → 绑定二轮 A–E 系统性停止路径扫描本提交 → 绑定三轮（三链受控接口/manifest 往返/单停止片 + 逐行 12 项 + F9/F10 + 驱动 `run_fixed.py` 与彩排）本提交 → 绑定四轮（完整负族接口/运行级续算/清单内层身份/预检持久凭据/±1 符号向量/驱动逐行重写与三组 run_batch 证据 + 评审②九轮 F11）本提交 → 绑定五轮（can_start 冲突拒/内层身份严格化/索引一致性入共享助手/非空不完整资源回填/Fraction-Decimal 键/预检 jsonl 留痕/空片不计交付/原子写 manifest/检查点链与首批全目录对账/D2 跨批聚合与整数账摘要/证据隔离与拒绝复用 + 闭合矩阵）本提交。
+**驱动 `run_fixed.py` 单列（绑定四轮 §3 哈希处置：六模块统计哈希表口径不变，完整提交锁定同树驱动，正式入口另列）**：blob 对象 ID `cf007e25f21e27ab098d0f2d87881e2622d242b7`，原始字节 SHA-256 `5c486c02e4ac6c9743b392134a32192faff080ed6881b5f0c9346266f085aadd`（54,699 字节；绑定六轮收口版）。审核①修正提交链：修1 `9f314b5` → 修2 `f0e9b23` → 修3 `57966df` → 修4 `d0d9580` → 修5 `42bbe14` → 修7 `53ad7f5` → 修8 `6abafb3` → 裁决一 C1 `a6bd6d2` → 裁决二 C2 `d28af76` → 签件 v2 `0e62d5f` → F6 `e382a6c` → 审核①二轮第1–8项与签件更正（`656930f`…`3f7ae31`）→ 评审 F7+S8 本提交 → 审核①三轮（资源记录/失败约定/键规范化 + F8 补写 §5b 与 runner 死代码清理）本提交 → 审核①四轮第1–6项（整数键去重、哈希表修正、清单失败归属、续算追加与停止规则、运行入口两处、manifest 三参数）本提交 → 绑定二轮 A–E 系统性停止路径扫描本提交 → 绑定三轮（三链受控接口/manifest 往返/单停止片 + 逐行 12 项 + F9/F10 + 驱动 `run_fixed.py` 与彩排）本提交 → 绑定四轮（完整负族接口/运行级续算/清单内层身份/预检持久凭据/±1 符号向量/驱动逐行重写与三组 run_batch 证据 + 评审②九轮 F11）本提交 → 绑定五轮（can_start 冲突拒/内层身份严格化/索引一致性入共享助手/非空不完整资源回填/Fraction-Decimal 键/预检 jsonl 留痕/空片不计交付/原子写 manifest/检查点链与首批全目录对账/D2 跨批聚合与整数账摘要/证据隔离与拒绝复用 + 闭合矩阵）本提交 → 绑定六轮（严格整数拒绝有损转换/预检先判型留痕/运行级凭据双路消费/发布前意图行与接纳限定/na 与未批准第二段送门/磁盘阶段合法性/A-2 逐对深核/D2 账本绑来源摘要与缺行区分/main 批次完成门/证据入口验名前移 + 非阻断顺手项）本提交。
