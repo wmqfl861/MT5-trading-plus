@@ -27,6 +27,7 @@ import hashlib
 import importlib.util
 import inspect
 import json
+import typing
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -58,10 +59,12 @@ from mt5quant.prob.model_v2 import (
 )
 from mt5quant.strategies import RequiredData
 from mt5quant.strategies.library.prob.level_decision_v2 import (
+    FeatureSnapshot,
     LevelDecisionV2,
     ModelMissingErrorV2,
     default_feature_snapshot,
     run_to_jsonable,
+    table_to_jsonable,
 )
 from mt5quant.strategies.library.prob.situations import Approach
 from tests.p2v2_synthetic import (
@@ -1242,3 +1245,226 @@ class TestT2377WarmupBoundary:
             LevelDecisionV2P2V2().with_model_v2(model)
         assert "warmup_bars" in str(ei.value), \
             "拒绝文案须点名预热根数（fail-closed 三角核对）"
+
+
+# S2 的独立三档夹具：cell/parent/action 各自的手写估计（p_win 可辨认：
+# 0.41 / 0.30 / 0.20）。期望不取自任何实现，只按真实 lookup 顺序
+# （src/mt5quant/prob/tables.py::ProbTable.lookup：格 n ≥ min_cell → 父级
+# （局面×动作）→ 动作基准）逐档手排，不用 `_lookup_layer` 自证。
+_S2_CELL_EST = dict(n=100, p_win=0.41, p_loss=0.52, p_time=0.07,
+                    se_win=0.03, se_loss=0.03, r_win=1.95, r_loss=-1.05,
+                    r_time=0.10)
+_S2_PARENT_EST = dict(n=50, p_win=0.30, p_loss=0.60, p_time=0.10,
+                      se_win=0.02, se_loss=0.02, r_win=1.90, r_loss=-1.02,
+                      r_time=0.08)
+_S2_ACTION_EST = dict(n=900, p_win=0.20, p_loss=0.70, p_time=0.10,
+                      se_win=0.01, se_loss=0.01, r_win=1.80, r_loss=-1.00,
+                      r_time=0.05)
+
+
+def _s2_d40(layer: str, est: dict) -> dict:
+    return d40_row(version="wald-v1", selected_layer=layer,
+                   n_rows=int(est["n"]), cost_unit="R",
+                   cost_source=COST_SOURCE_V2,
+                   p_win=est["p_win"], p_loss=est["p_loss"],
+                   p_time=est["p_time"], se_win=est["se_win"],
+                   se_loss=est["se_loss"], r_win=est["r_win"],
+                   r_loss=est["r_loss"], r_time=est["r_time"])
+
+
+def _s2_layer_model(*, with_parent: bool) -> dict:
+    """S2 的可辨认三档模型（T237-7）：格（above/high）n == min_cell、两个
+    稀疏格（below/high、below/low）n=10；父级有无由 with_parent 切换。
+    per_cell 行按真实 lookup 语义声明实际层，d40 取该层的值（与 model_v2
+    的 wald 交叉核对一致）。"""
+
+    def d40_for(feats: dict) -> dict:
+        cell_layer = "cell" if feats["trend_sma200"] == "above" else \
+            ("parent" if with_parent else "action")
+        est = _S2_CELL_EST if cell_layer == "cell" else \
+            (_S2_PARENT_EST if with_parent else _S2_ACTION_EST)
+        return _s2_d40(cell_layer, est)
+
+    per_cell = [
+        per_cell_entry(situation="S1", action="A3", features=feats,
+                       d40=d40_for(feats),
+                       d61=d61_bound(cost_unit="R",
+                                     cost_source=COST_SOURCE_V2))
+        for feats in ({"trend_sma200": "above", "atr_pct_2000": "high"},
+                      {"trend_sma200": "below", "atr_pct_2000": "high"},
+                      {"trend_sma200": "below", "atr_pct_2000": "low"})
+    ]
+    sparse = {**_S2_ACTION_EST, "n": 10}
+    return build_model_v2(
+        card=CARD_ID, strategy_ref=V2_STRATEGY_REF,
+        strategy_sha=V2_STRATEGY_SHA,
+        symbols=["XAUUSD"], timeframe="H1",
+        fit_window={"start": "2024-11-04T00:00:00",
+                    "end": "2025-01-30T11:00:00"},
+        purge_bars=26,
+        data_sha256={"XAUUSD": "ab" * 32},
+        cost_model_version=COST_MODEL_VERSION,
+        bracket={"sl_atr": 1.0, "tp_atr": 2.0, "horizon_bars": 24},
+        catalog={"version": "actions-v1", "tie_order": list(V1_TIE_ORDER),
+                 "trade_key_rules": "tk-v1", "allowed": ["S1:A3"]},
+        features={"names": list(FEATURE_NAMES),
+                  "warmup_bars": WARMUP_END_BAR, "unavailable": "A0"},
+        estimator={"name": "wald-v1", "lb_z": 1.0, "unit": "row",
+                   "support": None, "per_cell": per_cell},
+        cost={"unit": "R", "weighting": "row",
+              "per_pair": {"S1|A3": cost_pair(c=0.05, n=100,
+                                              source=COST_SOURCE_V2)}},
+        support=None,
+        prob_table={"schema_version": 1, "group_by": list(FEATURE_NAMES),
+                    "prior_strength": 100, "min_cell": 100,
+                    "base_rates": {"A3": dict(_S2_ACTION_EST)},
+                    "parents": ([{"situation": "S1", "action": "A3",
+                                  **_S2_PARENT_EST}] if with_parent else []),
+                    "cells": [
+                        {"situation": "S1", "action": "A3",
+                         "features": {"trend_sma200": "above",
+                                      "atr_pct_2000": "high"},
+                         **_S2_CELL_EST},
+                        {"situation": "S1", "action": "A3",
+                         "features": {"trend_sma200": "below",
+                                      "atr_pct_2000": "high"},
+                         **sparse},
+                        {"situation": "S1", "action": "A3",
+                         "features": {"trend_sma200": "below",
+                                      "atr_pct_2000": "low"},
+                         **sparse}]},
+    )
+
+
+def _provider_with_buckets(bars: pd.DataFrame, *, overrides: dict):
+    """缺省快照 + 指定 bar 的特征分档覆写（把触发压进指定格，可辨认）。"""
+    base = default_feature_snapshot(bars, warmup_bars=WARMUP_END_BAR)
+    sma, pct = list(base.sma), list(base.pct)
+    for bar, (s, p) in overrides.items():
+        sma[bar], pct[bar] = s, p
+    snap = FeatureSnapshot(sma=tuple(sma), pct=tuple(pct),
+                           fault_bars=frozenset())
+    return lambda b, *, atr=None: snap
+
+
+class TestT2377LayerFallbackAtEntry:
+    """裁决第 13 项 S2：在策略决策入口构造可辨认的 cell/parent/action 三档，
+    断言候选行与序列化后的 quote.layer——至少覆盖 n == min_cell、稀疏格回
+    父层、父层缺席回动作层；预期取独立夹具与真实 lookup 顺序（tables.py 的
+    ProbTable.lookup），不用 _lookup_layer 自证。"""
+
+    def test_cell_at_min_n_and_sparse_cell_fall_through(self, bars):
+        """model A（父级在场）：n == min_cell 的格返回 cell 层（含边界），
+        稀疏格回父层——候选行与序列化 quote.layer 一致，行值取被命中层的
+        手写估计。"""
+        strategy = LevelDecisionV2P2V2().with_model_v2(
+            _s2_layer_model(with_parent=True))
+        provider = _provider_with_buckets(bars, overrides={
+            2113: ("below", "high"),          # 稀疏格（below/high）→ 父层
+        })
+        run = strategy.generate_signals_v2(
+            bars, {}, decision_start=bar_time(bars, 2099),
+            feature_provider=provider)
+        t_cell = table_at_bar(run, bars, 2200)      # above/high，n=100=min_cell
+        t_parent = table_at_bar(run, bars, 2113)    # below/high 稀疏格
+        assert t_cell.rows[0].quote.layer == "cell"
+        assert t_cell.rows[0].quote.p_win == 0.41 and \
+            t_cell.rows[0].quote.n_obs == 100
+        assert t_parent.rows[0].quote.layer == "parent"
+        assert t_parent.rows[0].quote.p_win == 0.30 and \
+            t_parent.rows[0].quote.n_obs == 50
+        assert table_to_jsonable(t_cell)["rows"][0]["quote"]["layer"] == "cell"
+        assert (table_to_jsonable(t_parent)["rows"][0]["quote"]["layer"]
+                == "parent"), "序列化后的 quote.layer 照录实际层"
+
+    def test_parent_absent_falls_back_to_action_layer(self, bars):
+        """model B（父级缺席）：稀疏格（below/low）越过父层回动作层——
+        行值取动作基准的手写估计。"""
+        strategy = LevelDecisionV2P2V2().with_model_v2(
+            _s2_layer_model(with_parent=False))
+        provider = _provider_with_buckets(bars, overrides={
+            2162: ("below", "low"),           # 稀疏格（below/low）→ 动作层
+        })
+        run = strategy.generate_signals_v2(
+            bars, {}, decision_start=bar_time(bars, 2099),
+            feature_provider=provider)
+        t_action = table_at_bar(run, bars, 2162)
+        assert t_action.rows[0].quote.layer == "action"
+        assert t_action.rows[0].quote.p_win == 0.20 and \
+            t_action.rows[0].quote.n_obs == 900
+        assert (table_to_jsonable(t_action)["rows"][0]["quote"]["layer"]
+                == "action")
+
+
+class TestT2377HoldingRootFaults:
+    """裁决第 13 项 S3：持仓根（i <= held_until）与强制归零根（i ==
+    forced_zero）调 `_decide_timepoint_at(…, holding=True)` 时传
+    `fault=i in snap.fault_bars`——白名单内故障候选行记
+    `A0_feature_unavailable`、无报价，最终行仍记 `A0_already_holding`，
+    分母照计（T236-c 与 T78 都能信任候选行）。"""
+
+    def test_holding_root_fault_row_marked_and_final_already_holding(
+            self, v2_models, bars):
+        """持仓根：基准甲在 2296 起持有 24 根（2296..2319），bar 2300 的
+        触发落在持仓段内；注入故障后候选行记行级故障、不查表，最终行仍为
+        A0_already_holding、分母照计，信号路径不变。"""
+        run = replay(v2_models["jia"], bars, faults=frozenset({2300}))
+        t = table_at_bar(run, bars, 2300)
+        assert t.final_decision == "A0"
+        assert t.final_reason == "A0_already_holding"
+        assert t.in_denominator is True, "持仓时点照常入分母"
+        for r in t.rows:
+            if r.catalog_excluded:
+                continue
+            assert r.candidate_reason == "A0_feature_unavailable", \
+                "白名单内故障候选行须记行级特征故障（第六份裁决①）"
+            assert r.quote.lower_net is None and r.quote.p_win is None, \
+                "故障行无报价（不查表）"
+            assert r.gate_evaluated is False
+        segs = signal_segments([int(v) for v in run.signals.tolist()])
+        assert [(s["start_bar"], s["end_bar"], s["value"]) for s in segs] == [
+            (2113, 2136, -1), (2162, 2185, -1), (2200, 2223, -1),
+            (2296, 2319, -1)], "持仓根的故障不改变信号路径"
+        counts = run.counts
+        assert counts["reason_counts"].get("A0_already_holding") == 2, \
+            "2300/2301 两个持仓根时点照计 A0_already_holding 分母"
+
+    def test_forced_zero_root_fault_row_marked(self, v2_models, bars):
+        """强制归零根：K=4 的同卡子类——2296 入场持有 2296..2299、bar 2300
+        为本段终止根（新触发按持仓忽略）；注入故障后行级照记、最终仍
+        A0_already_holding。"""
+        model = dict(v2_models["jia"])
+        model["bracket"] = {"sl_atr": 1.0, "tp_atr": 2.0, "horizon_bars": 4}
+
+        class ShortHorizonV2(LevelDecisionV2P2V2):
+            HORIZON_BARS = 4
+
+        model["strategy_ref"] = ("tests.test_t237_4_acceptance:"
+                                 "ShortHorizonV2")   # 子类身份随类名（用例 6(d) 同核）
+
+        base = default_feature_snapshot(bars, warmup_bars=WARMUP_END_BAR)
+        snap = replace(base, fault_bars=frozenset({2300}))
+        run = ShortHorizonV2().with_model_v2(model).generate_signals_v2(
+            bars, {}, feature_provider=lambda b, *, atr=None: snap)
+        t = table_at_bar(run, bars, 2300)
+        assert t.final_decision == "A0"
+        assert t.final_reason == "A0_already_holding"
+        assert t.in_denominator is True
+        for r in t.rows:
+            if not r.catalog_excluded:
+                assert r.candidate_reason == "A0_feature_unavailable"
+                assert r.quote.lower_net is None and r.quote.p_win is None
+        assert run.counts["reason_counts"].get("A0_already_holding") == 1, \
+            "唯一带触发的归零根（2300）照计入分母"
+
+
+class TestT2377InterfaceContract:
+    """裁决第 13 项 S5：恒抛的 `with_model`（v1 装载名）返回注解改为
+    typing.NoReturn——装载入口的类型契约；显式拒绝保留。"""
+
+    def test_with_model_return_annotation_is_noreturn(self):
+        hints = typing.get_type_hints(LevelDecisionV2.with_model)
+        assert hints["return"] is typing.NoReturn, \
+            "with_model 恒抛，返回注解须为 typing.NoReturn"
+        with pytest.raises(ValueError):
+            LevelDecisionV2P2V2().with_model({})

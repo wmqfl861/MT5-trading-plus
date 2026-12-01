@@ -39,6 +39,7 @@ import hashlib
 import inspect
 import json
 import math
+import typing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -424,9 +425,11 @@ class LevelDecisionV2(BaseStrategy):
         new._min_cell = int(pt["min_cell"])
         return new
 
-    def with_model(self, model: dict) -> "LevelDecisionV2":
+    def with_model(self, model: dict) -> typing.NoReturn:
         """v1 装载名在 V2 上显式拒绝（用例 6(e)：不静默回退）。schema v2 一律
-        走 `with_model_v2`；v1 工件走 T78 的 v1 真入口 / `LevelDecisionV1`。"""
+        走 `with_model_v2`；v1 工件走 T78 的 v1 真入口 / `LevelDecisionV1`。
+        恒抛——返回注解 `typing.NoReturn`（裁决第 13 项 S5：装载入口的
+        类型契约；显式拒绝保留）。"""
         raise ValueError(
             f"{type(self).__name__} 只经 with_model_v2 装载 schema v2 模型"
             "——with_model（v1 装载名）不再可用，v1 工件须走 T78 的 v1 真入口"
@@ -655,7 +658,10 @@ class LevelDecisionV2(BaseStrategy):
           不出时点表；起点后从空状态处理新触发。
         - `feature_provider(bars, *, atr) -> FeatureSnapshot`：特征提供者；
           缺省用 `default_feature_snapshot`（预热后不可得 → 故障）。故障
-          bar 传 `feature_unavailable=True`、不查表（第六份裁决①）。
+          bar 传 `feature_unavailable=True`、不查表（第六份裁决①）。持仓根
+          与强制归零根同样传 `fault=i in snap.fault_bars`（裁决第 13 项 S3：
+          候选行保留行级故障事实、无报价，最终行按优先序仍记
+          `A0_already_holding`，分母照计）。
         - 强制归零根（第 i+K 根）仍属原持仓段：其上的新触发按持仓忽略
           （A0_already_holding）——"不链式续持"的 V1 语义。
         """
@@ -703,13 +709,15 @@ class LevelDecisionV2(BaseStrategy):
                 sig[i] = sig[i - 1] if i > 0 else 0
                 if trigs:
                     tables.append(self._decide_timepoint_at(
-                        bars, snap, trigs, i, holding=True))
+                        bars, snap, trigs, i, holding=True,
+                        fault=i in snap.fault_bars))
                 continue
             if i == forced_zero:
                 sig[i] = 0      # 第 i+K 根：本段决策的终止 bar，新触发忽略
                 if trigs:
                     tables.append(self._decide_timepoint_at(
-                        bars, snap, trigs, i, holding=True))
+                        bars, snap, trigs, i, holding=True,
+                        fault=i in snap.fault_bars))
                 continue
             if not trigs:
                 continue
