@@ -23,6 +23,7 @@ import pytest
 from mt5quant.backtest.engine_a import _validate_bars
 from mt5quant.prob.artifact import ModelIntegrityError, load_model
 from mt5quant.prob.decision import ev_lower
+from mt5quant.prob.decision_v2 import trade_key as authoritative_trade_key
 from mt5quant.prob.tables import CellEstimate, ProbTable
 from tests.p2v2_synthetic import (
     BASELINE_MODEL_VARIANT,
@@ -55,6 +56,7 @@ from tests.p2v2_synthetic import (
     same_direction_choice_pair,
     synth_bars_p2_baseline,
     synthetic_marker,
+    trade_key_ref,
     v1_anchor_signals,
 )
 
@@ -178,7 +180,7 @@ def test_point_table_structure_and_placeholder_final_decision(table):
         assert tp["in_denominator_reference"] == (not tp["warmup"])
     for row in rows:
         assert set(row["trade_key_fields"]) == TRADE_KEY_FIELDS   # §3.2 15 字段
-        assert row["trade_key_ref"].startswith("tk-v1:")
+        assert row["trade_key_ref"].startswith("tk:")   # 参考串（权威=元组）
         assert row["entry_kind"] == "market_next_open"
         if row["timepoint"]["bar"] == 2050:
             assert row["features"] == {"trend_sma200": "below",
@@ -223,6 +225,55 @@ def test_baseline_reference_counts_case8(table):
     assert counts["same_direction_two_open_keys"] == 0   # 结构性为零（§3.3）
     assert counts["priced_distinct_actions_ge2"] == 0
     assert counts["opposite_conflict"] == 0
+
+
+def test_s5_situations_s1_s2_trigger_set_adds_exactly_one_row(bars):
+    """S5 钉测：situations=("S1","S2") 的触发表恰比 S1-only 多一行
+    (bar 2200, S2, A3, −1)——前市高点别名触点；无其他计划外触发。"""
+    rows_s12 = collect_triggers(bars, situations=("S1", "S2"))
+    got = {(int(r["bar"]), r["situation"], r["action"], int(r["side"]))
+           for r in rows_s12.to_dict("records")}
+    assert got == EXPECTED_TRIGGERS | {(2200, "S2", "A3", -1)}
+    assert len(rows_s12) == len(EXPECTED_TRIGGERS) + 1 == 9
+
+
+def _iter_key_field_rows(obj):
+    """递归收集含 trade_key_fields 的候选行 dict。"""
+    if isinstance(obj, dict):
+        if "trade_key_fields" in obj:
+            yield obj
+        for value in obj.values():
+            yield from _iter_key_field_rows(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            yield from _iter_key_field_rows(value)
+
+
+def test_s1_all_fixture_key_fields_construct_with_authoritative_trade_key(
+        payload):
+    """S1 整改钉测：全部夹具的 trade_key_fields 喂给权威
+    `decision_v2.trade_key()` 都能构造成功（时间串是带 `Z` 的 RFC 3339、
+    entry_kind 在权威词表内）；参考串与权威元组对齐（重算一致）；
+    同键别名 → 同一 TradeKey 元组。参考串只是参考——权威键以元组为准。"""
+    rows = []
+    for name in sorted(payload):
+        if not name.endswith(".json") or name == "manifest.json":
+            continue
+        rows.extend(_iter_key_field_rows(json.loads(
+            payload[name].decode("utf-8"))))
+    assert len(rows) >= 15          # 时点表 8 行 + 占位/别名/冲突/择优 12 行
+    groups: dict[tuple, list[str]] = {}
+    for row in rows:
+        fields = row["trade_key_fields"]
+        key = authoritative_trade_key(**fields)   # 构造成功即对接（fail-closed）
+        assert key.timepoint_utc.endswith("Z")
+        assert key.atr_ref_bar_time.endswith("Z")
+        assert key.entry_kind in ("market_next_open", "pending")
+        assert row["trade_key_ref"] == trade_key_ref(fields)   # 参考串可复算
+        groups.setdefault(key, []).append(row["candidate_id"])
+    alias_groups = [ids for ids in groups.values() if len(ids) >= 2]
+    assert any("S1:A3" in " ".join(ids) and "S2:A3" in " ".join(ids)
+               for ids in alias_groups)                  # 别名对同键（同元组）
 
 
 # ------------------------------------------------ 用例 1：三份模型变体

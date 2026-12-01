@@ -47,6 +47,7 @@ import pandas as pd
 
 from mt5quant.prob.artifact import _canonical_bytes
 from mt5quant.prob.decision import ev_lower
+from mt5quant.prob.decision_v2 import trade_key as authoritative_trade_key
 from mt5quant.prob.tables import ProbTable
 from mt5quant.strategies import RequiredData
 from mt5quant.strategies.library.prob.actions import ActionParams, action_triggers
@@ -431,7 +432,8 @@ def model_case1(variant: str) -> dict:
         "symbols": [SYMBOL],
         "timeframe": TIMEFRAME,
         "fit_window": {"start": "2024-11-04T00:00:00",
-                       "end": "2025-01-30T03:00:00"},   # 预热段末根（合成窗）
+                       "end": "2025-01-30T11:00:00"},   # 预热段末根（第 2,100
+                                                        # 根，下标 2099）开盘
         "purge_bars": 26,
         "bracket": dict(BRACKET),
         "situations": list(CARD_SITUATIONS),
@@ -483,22 +485,31 @@ def case1_expectations() -> dict:
 
 
 # --------------------------------------------------------------------------
-# trade_key 参考构造（规格 §3.2 的 15 字段；权威实现归 T237-2）
+# trade_key 键字段与参考串（规格 §3.2 的 15 字段；权威实现 = T237-2 的
+# mt5quant.prob.decision_v2.trade_key / TradeKey，本分支已合入）
 # --------------------------------------------------------------------------
+
+def _utc_z(value: str) -> str:
+    """naive 时间串按 UTC 加 `Z` 后缀（RFC 3339 带偏移形）——权威
+    decision_v2.trade_key 的 _normalize_timepoint 只接受带偏移的时间串或
+    tz-aware datetime；本夹具的时点一律是 UTC naive，加 Z 即权威可解析。"""
+    return value if value.endswith("Z") else value + "Z"
+
 
 def trade_key_fields(*, timepoint_utc: str, side: int, bar_time_utc: str,
                      entry_kind: str = ENTRY_KIND_IMMEDIATE,
                      entry_rule_hash: str = ENTRY_RULE_HASH_IMMEDIATE) -> dict:
-    """规格 §3.2 的键字段（可哈希的规范 dict）。不含未来开盘价与成交根 e′。"""
+    """规格 §3.2 的键字段（可哈希的规范 dict）。不含未来开盘价与成交根 e′；
+    两个时间字段一律带 `Z`（RFC 3339 UTC 偏移形，权威 trade_key 可解析）。"""
     return {
         "symbol": SYMBOL,
         "card_version": CARD_ID,
-        "timepoint_utc": timepoint_utc,
+        "timepoint_utc": _utc_z(timepoint_utc),
         "side": int(side),
         "entry_kind": entry_kind,
         "entry_rule_hash": entry_rule_hash,
         "entry_policy_hash": ENTRY_POLICY_HASH,
-        "atr_ref_bar_time": bar_time_utc,
+        "atr_ref_bar_time": _utc_z(bar_time_utc),
         "sl_rule": SL_RULE,
         "tp_rule": TP_RULE,
         "horizon_bars": BRACKET["horizon_bars"],
@@ -514,11 +525,18 @@ def trade_key_fields(*, timepoint_utc: str, side: int, bar_time_utc: str,
 
 
 def trade_key_ref(fields: dict) -> str:
-    """参考串 tk-v1:<sha256 前 16 hex>（规范 JSON）——权威实现归 T237-2。"""
-    payload = json.dumps({"rules": KEY_RULES, "fields": fields},
-                         sort_keys=True, ensure_ascii=False,
+    """参考串 `tk:<sha256 前 16 hex>`（规范化键字段的规范 JSON 哈希）。
+
+    **参考串，权威键以 `decision_v2.TradeKey` 元组为准**：本函数先经权威
+    `decision_v2.trade_key(**fields)` 构造（构造成功本身即对接校验，
+    fail-closed——naive 时间串/非法 entry_kind 在夹具生成期就炸），再对
+    权威元组的规范化字段值（`_asdict()`，时间串已是 `…Z` 形）取哈希。
+    NamedTuple 没有官方规范串；测试钉"全部夹具字段都能构造成功"与
+    "同键别名 → 同一元组 → 同一参考串"。"""
+    key = authoritative_trade_key(**fields)
+    payload = json.dumps(key._asdict(), sort_keys=True, ensure_ascii=False,
                          separators=(",", ":"))
-    return f"{KEY_RULES}:{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:16]}"
+    return "tk:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 # --------------------------------------------------------------------------
@@ -557,7 +575,7 @@ def _lookup_quote(model: dict, situation: str, action: str,
 
 
 def _quote_row(bars: pd.DataFrame, model: dict, trig: dict, *,
-               whitelist: tuple[str, ...], warmup_end_bar: int) -> dict:
+               whitelist: tuple[str, ...]) -> dict:
     """一条候选行（§3.1 的列；概率与 ev_lower 来自现有 v1 代码）。"""
     bar = int(trig["bar"])
     time_utc = pd.Timestamp(bars["time"].iloc[bar]).isoformat()
@@ -612,7 +630,6 @@ def _quote_row(bars: pd.DataFrame, model: dict, trig: dict, *,
                                ("n", "p_win", "p_loss", "p_time", "r_win",
                                 "r_loss", "r_time", "se_win", "se_loss")})
     ev = ev_lower(cell_est, z=POLICY["z"])
-    ev = ev_lower(cell_est, z=POLICY["z"])
     row.update({
         "quote": est,
         "layer": layer,
@@ -640,8 +657,7 @@ def build_timepoint_table(bars: pd.DataFrame, model: dict, *,
     """
     triggers = collect_triggers(
         bars, situations=tuple(model.get("situations", CARD_SITUATIONS)))
-    rows = [_quote_row(bars, model, t, whitelist=whitelist,
-                       warmup_end_bar=warmup_end_bar)
+    rows = [_quote_row(bars, model, t, whitelist=whitelist)
             for t in triggers.to_dict("records")]
     fold_aliases(rows)
     timepoints: dict[int, dict] = {}
@@ -814,14 +830,14 @@ def pending_entry_variants() -> dict:
     return {
         "note": PLACEHOLDER_NOTE,
         "a_uncond_pass": _placeholder_row(
-            label="PA1", side=-1, entry_kind="pending_limit_retest",
+            label="PA1", side=-1, entry_kind="pending",
             entry_rule_hash="pnd-limit-retest-v1",
             expiry_rule="max-wait-6-bars-then-cancel",
             cancel_rule="cancel-on-close-beyond-level",
             quote={"quote_kind": "lower_net_uncond", "lower_net": 0.12},
             marginals=None, c_j=0.05),
         "b_marginals_positive": _placeholder_row(
-            label="PA2", side=-1, entry_kind="pending_limit_retest",
+            label="PA2", side=-1, entry_kind="pending",
             entry_rule_hash="pnd-limit-retest-v2",
             expiry_rule="max-wait-6-bars-then-cancel",
             cancel_rule="cancel-on-close-beyond-level",
@@ -830,7 +846,7 @@ def pending_entry_variants() -> dict:
                        "product_would_pass": True},
             c_j=0.05),
         "c_marginals_negative": _placeholder_row(
-            label="PA3", side=-1, entry_kind="pending_limit_retest",
+            label="PA3", side=-1, entry_kind="pending",
             entry_rule_hash="pnd-limit-retest-v3",
             expiry_rule="max-wait-6-bars-then-cancel",
             cancel_rule="cancel-on-close-beyond-level",
@@ -857,10 +873,8 @@ def alias_demo_quotes(bars: pd.DataFrame, model: dict) -> dict:
     trig_s2 = {"bar": 2200, "time": bars["time"].iloc[2200], "situation": "S2",
                "action": "A3", "side": -1, "level": 100.0, "kind": "resistance",
                "anchor": 2200}
-    row_s1 = _quote_row(bars, model, trig_s1, whitelist=("S1:A3", "S2:A3"),
-                        warmup_end_bar=WARMUP_END_BAR)
-    row_s2 = _quote_row(bars, model, trig_s2, whitelist=("S1:A3", "S2:A3"),
-                        warmup_end_bar=WARMUP_END_BAR)
+    row_s1 = _quote_row(bars, model, trig_s1, whitelist=("S1:A3", "S2:A3"))
+    row_s2 = _quote_row(bars, model, trig_s2, whitelist=("S1:A3", "S2:A3"))
     # 基准模型的 S2:A3 无行 → 注入别名演示用的父级估计（过门且高于 S1:A3）；
     # 演示成本沿用卡的手写 c_j=.05R（同卡同括号）
     est, layer = dict(_S2_A3_ALIAS), "parent"
@@ -889,8 +903,7 @@ def alias_demo_quotes(bars: pd.DataFrame, model: dict) -> dict:
                         {"bar": 2200, "time": bars["time"].iloc[2200],
                          "situation": "S1", "action": "A1", "side": -1,
                          "level": 100.0, "kind": "resistance", "anchor": 2200},
-                        whitelist=("S1:A3", "S2:A3", "S1:A1"),
-                        warmup_end_bar=WARMUP_END_BAR)
+                        whitelist=("S1:A3", "S2:A3", "S1:A1"))
     from mt5quant.prob.tables import CellEstimate as _CE
     ev_a1 = ev_lower(_CE(**_S1_A1_CELL), z=POLICY["z"])
     row_a1.update({"quote": dict(_S1_A1_CELL), "layer": "cell",
@@ -922,8 +935,7 @@ def conflict_pair_quotes(bars: pd.DataFrame, model: dict) -> list[dict]:
                  {"bar": 2300, "time": bars["time"].iloc[2300],
                   "situation": "S1", "action": "A3", "side": -1, "level": 102.0,
                   "kind": "resistance", "anchor": 2300}):
-        row = _quote_row(bars, model, trig, whitelist=("S1:A3", "S1:A1"),
-                         warmup_end_bar=WARMUP_END_BAR)
+        row = _quote_row(bars, model, trig, whitelist=("S1:A3", "S1:A1"))
         if row["action"] == "A1":
             from mt5quant.prob.tables import CellEstimate
             ev = ev_lower(CellEstimate(**_S1_A1_CELL), z=POLICY["z"])
@@ -953,7 +965,7 @@ def same_direction_choice_pair() -> dict:
                          quote={"quote_kind": "lower_net_uncond",
                                 "lower_net": 0.20},
                          marginals=None, c_j=0.05)
-    b = _placeholder_row(label="PB2", side=-1, entry_kind="pending_limit_retest",
+    b = _placeholder_row(label="PB2", side=-1, entry_kind="pending",
                          entry_rule_hash="pnd-limit-retest-v1",
                          expiry_rule="max-wait-6-bars-then-cancel",
                          cancel_rule="cancel-on-close-beyond-level",

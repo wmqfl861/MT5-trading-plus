@@ -145,3 +145,52 @@ git status 干净——除本任务的五个新增条目外无任何改动）。
 - 未运行 ruff（本机未安装）；新文件按 CI 规则集（E9/F401/F821/F841）人工
   自查通过；未改 pyproject、未加豁免。
 - 文档不含本机绝对路径、账号或服务器名；时间为 UTC、取自系统时钟。
+
+--------------------------------------------------------------------------
+五、评审建议整改（S1–S5，2026-12-01 约 13:52–14:0x UTC；评审记录
+    docs/reviews/2026-12-01-t237-1-review.md 结论 PASS 无必改项）
+--------------------------------------------------------------------------
+
+前置：git fetch origin main && git merge origin/main——把 T237-2 的
+src/mt5quant/prob/decision_v2.py（main 828de47）合进本分支（合并提交
+19e20a2，无冲突；本分支只新增 tests/ 与两份文档）。
+
+整改内容（只改 tests/ 与本文/研究文档）：
+- S1：trade_key_fields 的 timepoint_utc/atr_ref_bar_time 一律经 _utc_z()
+  加 `Z`（RFC 3339 带偏移形；权威 _normalize_timepoint 拒收 naive 串）；
+  trade_key_ref 重定义为"权威 TradeKey 元组规范化字段的规范 JSON 哈希前
+  16 位（tk:<hex>）"——生成期经权威 decision_v2.trade_key(**fields) 构造
+  （构造成功即对接校验）；占位候选 entry_kind 从自造的
+  "pending_limit_retest" 改为权威词表 "pending"（规则区分留在
+  entry_rule_hash，规格 §3.2 语义）。13 个夹具文件与 manifest 的 SHA 全变
+  （预期），模型 SHA 变为：甲 5edc899b…、乙 d573696d…、丙 a13eedab…；
+  regenerate_all() 两次逐字节一致保持成立（生成脚本断言）。
+- S2：删 _quote_row 里重复的 ev = ev_lower(...) 一行。
+- S3：删 _quote_row 的未用形参 warmup_end_bar（四个调用点同步）。
+- S4：fit_window.end 改为预热段末根（第 2,100 根，下标 2099）的开盘时刻
+  2025-01-30T11:00:00（旧值 03:00 为换算笔误；进模型哈希，SHA 随之变）。
+- S5：新增钉测 test_s5_situations_s1_s2_trigger_set_adds_exactly_one_row——
+  situations=("S1","S2") 的触发表恰比 S1-only 多一行 (2200, S2, A3, −1)。
+- 新增对接钉测 test_s1_all_fixture_key_fields_construct_with_authoritative_
+  trade_key——全部夹具（时点表 8 行 + 占位/别名/冲突/择优 12 行）的
+  trade_key_fields 喂给权威 decision_v2.trade_key() 全部构造成功、规范化
+  时间串带 Z、entry_kind 在权威词表内、参考串可复算且同键别名同元组。
+
+命令与结果（分支根目录；环境同前）：
+
+  python -B -m pytest tests/test_t237_1_p2v2_fixtures.py tests/test_prob_decision_v2.py -q -p no:cacheprovider
+  → 65 passed（本文件 29 + T237-2 的 36），退出码 0
+
+  python -B -m pytest tests/test_t237_1_p2v2_fixtures.py tests/test_prob_decision_v2.py tests/test_repo_hygiene.py tests/test_p6_docs.py -q -p no:cacheprovider
+  → 151 passed in 16.90s（14:00 UTC，退出码 0；29 本文件 + 36 对接 +
+    hygiene + p6 docs——一次 pytest 进程）
+
+重生成与过期文件清理：重生成后删除三个旧 SHA 的模型文件
+（model_ad1bd98b…/model_665245c3…/model_eb3d1db0…——"重生成==仓库夹具
+逐字节"钉测会拦住任何残留）。
+
+源文件 sha256（本轮提交前字节）：
+  6f0384dea83b8200…  tests/p2v2_synthetic.py
+  3076c7c4e1102da0…  tests/test_t237_1_p2v2_fixtures.py
+装配指纹：d9cecfaa58bcadcb…（闭包 38 个文件，含合入的 decision_v2.py；
+规范化哈希，跨材料化稳定——评审员已确认该做法）。
