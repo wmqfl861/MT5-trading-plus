@@ -37,7 +37,6 @@ from . import stats as t234stats
 
 ALPHA = t234gates.ALPHA
 FIXED_GEOMETRY_REP = gen.FIXED_GEOMETRY_REP
-REPO_ROOT = t234stats.REPO_ROOT
 PLAN_REL_PATH = Path("docs/research/t234-synthetic-prestudy-plan-2026-12-01.md")
 MODULE_NAMES = ("calendar", "generator", "matcher", "stats", "gates", "runner")
 
@@ -485,7 +484,6 @@ def build_manifest(out_dir: Path | None = None) -> dict:
     """运行 manifest（§5.3，评审 F5 补齐）：方案 SHA（v4）、实现哈希、种子基
     与规范键格式、固定几何配对表 SHA（实际匹配器产出）、软件版本、**每条件
     的重复数与阶段、各分片与已完成 rep 的哈希、§2.4 全部冻结常量**、UTC 时刻。"""
-    plan_path = REPO_ROOT / PLAN_REL_PATH
     return {
         "seed_base": gen.SEED_BASE,
         "version": gen.VERSION,
@@ -494,7 +492,10 @@ def build_manifest(out_dir: Path | None = None) -> dict:
                          " 的规范 JSON（ASCII、紧凑分隔、无空白）→ SHA-256 前 16 字节大端",
         "fixed_utc_offset": t234cal.FIXED_UTC_OFFSET,
         "software_versions": software_versions(),
-        "plan_sha256": hashlib.sha256(plan_path.read_bytes()).hexdigest(),
+        "hash_semantics": "git_blob_raw_bytes：方案/Holm/实现哈希均为 "
+                          "git cat-file blob HEAD:<路径> 的原始字节 SHA-256"
+                          "（审核①裁决第 7 项）",
+        "plan_sha256": t234stats.git_blob_sha256(PLAN_REL_PATH.as_posix()),
         "code_hashes": _module_hashes(),
         "holm_source_sha256": t234stats.holm_source_sha256(),
         "fixed_geometry_pair_table_sha": _fixed_geometry_pair_table_sha(),

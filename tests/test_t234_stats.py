@@ -118,9 +118,14 @@ def test_holm_five_month_variant_not_rejected():
 
 
 def test_holm_hash_matches_prob_mode_source():
+    """修7（审核①裁决第 7 项）：源码哈希对象统一为 Git 原始字节（blob）。"""
+    import subprocess
     adj, sha = t234stats.holm_with_hash({"a": 0.01, "b": 0.5})
-    src = t234stats.HOLM_SOURCE_PATH.read_bytes()
-    assert sha == hashlib.sha256(src).digest().hex()
+    rel = t234stats.HOLM_SOURCE_PATH.relative_to(t234stats.REPO_ROOT).as_posix()
+    blob = subprocess.run(["git", "cat-file", "blob", f"HEAD:{rel}"],
+                          capture_output=True, check=True).stdout
+    assert sha == hashlib.sha256(blob).hexdigest()
+    assert sha == t234stats.git_blob_sha256(rel)
     assert adj["a"] == 0.02 and adj["b"] == 0.5  # holm() 真实现：0.01×2 步进
     try:
         t234stats.holm_with_hash({"a": float("nan")})

@@ -254,6 +254,10 @@ def test_manifest_roundtrip():
         assert man["fixed_geometry_pair_table_sha"]
         assert len(man["code_hashes"]) >= 6  # 六个模块
         assert len(man["plan_sha256"]) == 64
+        # 修7（审核①裁决第 7 项）：方案哈希 = Git 原始字节（blob）
+        assert man["plan_sha256"] == runner.t234stats.git_blob_sha256(
+            runner.PLAN_REL_PATH.as_posix())
+        assert "git_blob_raw_bytes" in man["hash_semantics"]
 
 
 def test_manifest_f5_fields(tmp_path):

@@ -131,8 +131,22 @@ def _load_holm_module():
     return _HOLM_MOD
 
 
+def git_blob_sha256(path_rel: str) -> str:
+    """受控文件的哈希对象统一为 **Git 原始字节**（`git cat-file blob
+    HEAD:<路径>` 的输出；审核①裁决第 7 项——工作树 CRLF 字节的哈希只作
+    历史注记，不入签件与 manifest）。git 不可用或文件未入 HEAD 即抛错
+    （fail-closed）。"""
+    import subprocess
+
+    out = subprocess.run(["git", "cat-file", "blob", f"HEAD:{path_rel}"],
+                         capture_output=True, check=True)
+    return hashlib.sha256(out.stdout).hexdigest()
+
+
 def holm_source_sha256() -> str:
-    return hashlib.sha256(HOLM_SOURCE_PATH.read_bytes()).hexdigest()
+    """holm 宿主（prob_mode.py）的 Git 原始字节哈希。运行时装载的是同一
+    blob 的工作树检出（换行口径由 git 规范）；哈希对象明示为 HEAD blob。"""
+    return git_blob_sha256(HOLM_SOURCE_PATH.relative_to(REPO_ROOT).as_posix())
 
 
 def _run_holm(pvalues: dict) -> dict:
