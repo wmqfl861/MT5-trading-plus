@@ -1773,19 +1773,48 @@ def test_t227_timed_rejection_line_with_its_alert_is_one(tmp_path):
     assert "invalid_evidence" not in out
 
 
-def test_t227_execution_report_naming_a_decision_is_not_a_decision_line(tmp_path):
-    """【父提交上红】blocked_execution_unknown 的原因文本里有"未决决策 [...]（"这几个字。
-    带上时刻之后，父版本的检查器因为行里有"决策 "就把执行回报当成决策行去解析，
-    解析不出 decision_id，报 logs.decision 退出 2。检查器只把正文以"决策 "开头的行为
-    决策行；回报本身不是异常，这条是 3。"""
+@pytest.mark.parametrize("reason", [
+    # 现行生产者的字形：后面紧跟"['…']（"，没有 决策 <id>： 的形
+    "execution_unknown_pending: execution journal 存在未决决策 ['XAUUSD|M15|{bar}']（发送后崩溃/回报未知，"
+    "重启核对尚未裁决）——暂停开新仓（平仓不受影响），直到核对裁决或仲裁",
+    # 评审 S1（变异 B1）：原因文本里凑出"决策 <不是 bar 的词>："的形——只认锚定行首才不会
+    # 把它当决策行去解析；不锚定的 re.search 取得到它，_bar_close_key 认不出，报 logs.decision
+    "journal 未决决策 not-a-bar：尚未裁决",
+])
+def test_t227_execution_report_naming_a_decision_is_not_a_decision_line(tmp_path, reason):
+    """【父提交上红】带时刻的执行回报，原因文本里有"决策 "这几个字。
+    父版本的检查器因为行里有"决策 "就把执行回报当成决策行去解析（子串门 +
+    re.search），解析不出合法的 decision_id，报 logs.decision 退出 2。检查器只把行首是
+    时刻、紧接着"决策 <id>："的行当决策行；回报本身不是异常，这条是 3。"""
     f = build_evidence(tmp_path)
     at = f.start + timedelta(hours=12)
     append_runner_lines(f, MAGICS[0], timed_execution_lines(
         runner_stamp(at), "blocked_execution_unknown", 0.01, 0.01, [],
-        error="execution_unknown_pending: execution journal 存在未决决策 "
-              f"['XAUUSD|M15|{iso(f.start + timedelta(hours=11))}']（发送后崩溃/回报未知，"
-              "重启核对尚未裁决）——暂停开新仓（平仓不受影响），直到核对裁决或仲裁"))
+        error=reason.format(bar=iso(f.start + timedelta(hours=11)))))
     assert_result(formal(tmp_path), 3, "mechanical_checks_passed=true")
+
+
+def test_t227_deal_attribution_reads_decision_lines_only(tmp_path):
+    """【父提交上红】评审 S1：成交归因（check_deal_attribution）只从决策行取
+    decision_id——行首是时刻、紧接着"决策 <id>："的行，和正式读取器同一个正则。
+    T227 之后带时刻的执行回报进了窗内日志行；它的原因文本里有"决策 <合法 bar>："时，
+    不锚定的 re.search 会把这笔没有对应决策的开仓"归因"过去（父提交上 ok=True）。
+    这里只留台账之外的这一条路径：orders 里没有开仓请求，日志里只有那条执行回报。"""
+    f = build_evidence(tmp_path)
+    mod, ctx = raw_formal(f)
+    deal = next(d for d in ctx["deals"] if d.get("entry") == "in")
+    at = deal["_t"]
+    decision_id = f"XAUUSD|M15|{deal['comment']}"        # fill_open 的归因键 = decision_bar
+    ctx["orders"] = []
+    ctx["logs"] = [mod.LogFile(f"runner-{MAGICS[0]}.log", [
+        *timed_execution_lines(runner_stamp(at), "blocked_execution_unknown", 0.0, 0.0, [],
+                               error=f"journal 未决决策 {decision_id}：尚未裁决")],
+        MAGICS[0], "runner", at, at, ctx["now"])]
+    check = mod.check_deal_attribution(ctx, at.date())
+    assert check.ok is False and "无对应决策" in check.detail, check.detail
+    # 对照：真正的决策行（同一行形，正文以"决策 "开头）照旧能把这笔成交归因
+    ctx["logs"][0].lines.insert(0, f"[{runner_stamp(at)}] 决策 {decision_id}：signal=1")
+    assert mod.check_deal_attribution(ctx, at.date()).ok is True
 
 
 def test_t227_registered_role_stderr_with_content_is_one(tmp_path):

@@ -1,0 +1,39 @@
+T227 评审后续：本次提交的实际父提交 f00d858 上的结果（D118，如实记录）
+=========================================================
+日期：2026-12-01（运行 08:24 UTC 前后）
+被测代码：t227-log-attribution 的 f00d858609c2ea994516285cf2a0b2498c1d095b（2ac57c6 的实现 + 评审记录）——
+本次提交就以它为父提交。在系统临时目录里单独检出的一个游离工作树（用完即删），HEAD 就是它；
+scripts/、src/、config/、docs/ 与 f00d858 逐个核对相同，git status --short 只有两个测试文件是 M
+（本次提交最终版的测试文件原样拷入，sha256 同 2026-12-01-t227-m1-parent-red-t222.txt 的头部）；环境同。
+
+命令（在检出根目录，两条，一次一个进程）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider -rf --tb=short -k t227_only_plain
+  <venv>\Scripts\python.exe -B -m pytest tests/test_demo_formal_window.py -q -p no:cacheprovider -rf --tb=short -k "t227_execution_report_naming or t227_deal_attribution"
+
+结果：
+  - t222（M1）：1 passed, 79 deselected in 2.89s。
+  - formal-window（S1）：1 failed, 2 passed, 202 deselected in 7.41s。
+M1 和决策行锚定的用例在 f00d858 上本来就是绿的：它们钉的是 2ac57c6 已经做对的性质（评审 §3 原话
+"测试没有钉住实现已经做对的性质"），所以它们的父提交红测对着 c2254e5 存档（前两份）。
+本次提交唯一的行为改动是 check_deal_attribution 改成锚定行首，它的父提交红是这里的
+test_t227_deal_attribution_reads_decision_lines_only（1 failed：ok=True，"当日 3 笔成交全部可归因"）。
+下面是两次 pytest 的输出原样（中间一行分隔），只把本机路径换了写法。
+
+----------------------------------------------------------------------
+.                                                                        [100%]
+1 passed, 79 deselected in 2.89s
+exit=0
+
+----------------------------------------------------------------------
+..F                                                                      [100%]
+================================== FAILURES ===================================
+____________ test_t227_deal_attribution_reads_decision_lines_only _____________
+tests\test_demo_formal_window.py:1814: in test_t227_deal_attribution_reads_decision_lines_only
+    assert check.ok is False and "无对应决策" in check.detail, check.detail
+E   AssertionError: 当日 3 笔成交全部可归因
+E   assert (True is False)
+E    +  where True = Check(name='每笔成交可归因（台账/日志有对应决策）', ok=True, detail='当日 3 笔成交全部可归因').ok
+=========================== short test summary info ===========================
+FAILED tests/test_demo_formal_window.py::test_t227_deal_attribution_reads_decision_lines_only
+1 failed, 2 passed, 202 deselected in 7.41s
+exit=1

@@ -711,9 +711,12 @@ RC78_RESTART_WINDOW_S = 600.0
 
 # 决策行：行首是 _formal_log_time 接受的两种时刻写法之一（[时刻] 或 "· … UTC"），
 # 紧接着就是"决策 <id>："。只有这样的行才是决策行——T227 起执行回报带时刻，它的
-# 原因文本里可能有"未决决策 [...]（"这几个字，不能因此被当成决策行去解析。
+# 原因文本里可能有"未决决策 [...]"或"决策 <id>："这样的字，不能因此被当成决策行去
+# 解析或拿去给成交归因。时刻前缀可以没有（日常档读到的行可能不带时刻）；match 锚定
+# 在行首，所以行中间的"决策 <id>："永远不算。正式读取器和 check_deal_attribution
+# 共用这一条正则。
 _DECISION_LINE_RE = re.compile(
-    r"(?:\[[^\]]*\]|[·\s]*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\b)\s*决策 (\S+?)：")
+    r"(?:(?:\[[^\]]*\]|[·\s]*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\b)\s*)?决策 (\S+?)：")
 
 
 def _normal_log_metadata(line):
@@ -2030,7 +2033,10 @@ def check_deal_attribution(ctx, day: date) -> Check:
                     if r.get("kind") == "open" and r.get("decision_id", "-") != "-"}
     for lf in ctx["logs"]:
         for ln in lf.lines:
-            m = re.search(r"决策 (\S+?)：", ln)
+            # T227（评审 S1）：只从决策行取 id——和正式读取器同一条锚定行首的正则。
+            # 窗内日志行里现在有带时刻的执行回报，原因文本里可能出现"决策 <id>："，
+            # 那不是决策，不能拿它给成交归因。
+            m = _DECISION_LINE_RE.match(ln)
             if m:
                 decision_ids.add((lf.magic if formal else None, m.group(1)))
     decision_keys = {(mg, k) for mg, did in decision_ids

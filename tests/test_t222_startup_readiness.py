@@ -37,6 +37,7 @@ from __future__ import annotations
 import importlib
 import importlib.util
 import json
+import logging
 import os
 import re
 import sys
@@ -1676,3 +1677,72 @@ def test_t227_execution_report_lines_carry_the_round_timestamp(tmp_path, monkeyp
     assert re.search(rf"\[{re.escape(stamp)}\]       open ticket=\d+ vol=0\.02/0\.02 price=\S+", out), out
     assert not any(ln.startswith("    执行") or ln.startswith("      open ticket=")
                    for ln in out.splitlines()), out
+
+
+# ---- 评审 M1（docs/reviews/2026-12-01-t227-review.md §3）：C 的三条负向通道。
+# 裁决 B 节：避免重复传播；ERROR、CRITICAL、回溯保留原通道；mt5gw 的 warning 不随这次豁免。
+# 上面两条用例只钉了"WARNING 到 stdout"这一个正向。
+
+T227_PLAIN_WARNING = "T227-可恢复的 WARNING 探针"
+T227_STDOUT_WARNING_LINE = re.compile(
+    r"\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+00:00\] WARNING (.+)")
+T227_STDERR_ONLY = ("T227-ERROR 探针", "T227-CRITICAL 探针",
+                    "T227-带回溯的 WARNING 探针", "T227-网关 WARNING 探针")
+
+
+def routed_runner(tmp_path, monkeypatch):
+    """经真实 main() 跑一轮就退：冷启动等待的第一轮，不决策、不下单（虚拟单调钟一到就经
+    KeyboardInterrupt 从 main 的正常分支退出，不靠机器快慢）。main() 在入口处配好日志路由
+    （T227），这一轮之后 mt5live 记录器就是生产运行里的样子。"""
+    env = make_env(tmp_path)
+    broker = FakeBroker(SYMBOL)
+    world = World(env=env, broker=broker, start=T(0, 0, 52), stop_after_s=0.0)
+    use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+    assert run_runner(monkeypatch, world, env) == 0
+    assert broker.market_orders == [] and alert_kinds(world.live) == []
+    return world
+
+
+def test_t227_only_plain_mt5live_warnings_go_to_stdout_and_nothing_is_duplicated(
+        tmp_path, monkeypatch, capsys):
+    """【父提交上红】路由配好之后给 root 装一个 stderr 句柄（monitor.py 第一次模块级
+    logging.critical 之后 basicConfig 装上的那一种），再分别发：mt5live 的 ERROR、CRITICAL、
+    带回溯的 WARNING，mt5gw 的 WARNING，mt5live 不带回溯的 WARNING。断言：
+    - 前四种只在 stderr 里各出现一次，stdout 里没有（保留原通道；mt5gw 不豁免）；
+    - 最后一种在 stdout 恰好一次、形如 [<UTC 时刻>] WARNING <正文>，stderr 零次
+      （root 有了 stderr 句柄也不重复传播）。
+    父提交上 mt5live 向上传播：那一条在 stdout 零次、stderr 一次。"""
+    routed_runner(tmp_path, monkeypatch)
+    first_round = capsys.readouterr()           # 运行器自己那一轮的输出不算
+    assert "T227-" not in first_round.out and "T227-" not in first_round.err
+    root = logging.getLogger()
+    saved = list(root.handlers)
+    stderr_handler = logging.StreamHandler(sys.stderr)
+    root.addHandler(stderr_handler)
+    try:
+        live = logging.getLogger("mt5live.executor")
+        live.error(T227_STDERR_ONLY[0])
+        live.critical(T227_STDERR_ONLY[1])
+        try:
+            raise ValueError("T227-回溯")
+        except ValueError:
+            live.warning(T227_STDERR_ONLY[2], exc_info=True)
+        logging.getLogger("mt5gw.trading").warning(T227_STDERR_ONLY[3])
+        live.warning(T227_PLAIN_WARNING)
+    finally:
+        root.removeHandler(stderr_handler)
+    assert root.handlers == saved
+
+    captured = capsys.readouterr()
+    out, err = captured.out.splitlines(), captured.err.splitlines()
+    hits = [ln for ln in out if T227_PLAIN_WARNING in ln]
+    assert len(hits) == 1, captured.out
+    assert T227_STDOUT_WARNING_LINE.fullmatch(hits[0]), hits[0]
+    assert hits[0].endswith("WARNING " + T227_PLAIN_WARNING)
+    assert T227_PLAIN_WARNING not in captured.err, captured.err
+    for message in T227_STDERR_ONLY:
+        assert [ln for ln in err if message in ln] == [message], (message, captured.err)
+        assert message not in captured.out, (message, captured.out)
+    assert "Traceback" in captured.err and "ValueError: T227-回溯" in captured.err
+    # stdout 里带 "] WARNING " 的只有那一条
+    assert [ln for ln in out if "] WARNING " in ln] == hits

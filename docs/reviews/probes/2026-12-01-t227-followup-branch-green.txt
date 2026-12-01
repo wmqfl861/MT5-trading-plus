@@ -1,0 +1,45 @@
+T227 评审后续：本分支绿测存档（D118）——M1、S1 补测之后
+==========================================
+日期：2026-12-01（formal-window 整文件 08:04–08:11 UTC；t222 08:12；t180 08:14）
+被测代码：分支 t227-log-attribution，基于 f00d858609c2ea994516285cf2a0b2498c1d095b 的工作树里未提交的改动
+（提交在同一个分支上；blob 以 git hash-object 计）：
+  scripts/demo_check.py               58930d54d31b…  _DECISION_LINE_RE 的时刻前缀可选；check_deal_attribution 改用它
+  tests/test_demo_formal_window.py    f5340d4b3db6…  sha256 892a5514…f680（与两份父提交检出里换入的是同一份）
+  tests/test_t222_startup_readiness.py f15dc15cea36…  sha256 610dea24…7e72（同上）
+  docs/ops/demo-runbook.md             §4.2 补半句（S6）
+环境同父提交那些：Windows，Python 3.12.10，PYTHONUTF8=1，解释器是主工作区的 .venv；一次只跑一个 pytest 进程。
+
+命令（在分支工作树根目录，三条，一次一个进程）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_demo_formal_window.py -q -p no:cacheprovider -rf --tb=short
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t222_startup_readiness.py -q -p no:cacheprovider -rf --tb=short
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t180_formal_evidence.py -q -p no:cacheprovider -rf --tb=short
+
+结果：
+  tests/test_demo_formal_window.py     205 passed in 437.45s（上一轮 203 + 决策行用例的新参数 + 成交归因用例）
+  tests/test_t222_startup_readiness.py  80 passed in 55.23s（上一轮 79 + M1）
+  tests/test_t180_formal_evidence.py    13 passed in 43.30s
+对着父提交看：
+  - M1（test_t227_only_plain_mt5live_warnings_go_to_stdout_and_nothing_is_duplicated）：c2254e5 上红
+    （2026-12-01-t227-m1-parent-red-t222.txt），这里绿。
+  - 决策行锚定用例的两个参数、成交归因用例：c2254e5 上三条都红
+    （2026-12-01-t227-s1-parent-red-formal-window.txt）；本次提交的实际父提交 f00d858 上前两条绿、
+    成交归因那一条红（2026-12-01-t227-followup-actual-parent-f00d858.txt）；这里三条都绿。
+下面是三次 pytest 的输出原样（通过的运行只有进度行和汇总行；中间用分隔行隔开），只把本机路径换了写法。
+
+----------------------------------------------------------------------
+........................................................................ [ 35%]
+........................................................................ [ 70%]
+.............................................................            [100%]
+205 passed in 437.45s (0:07:17)
+exit=0
+
+----------------------------------------------------------------------
+........................................................................ [ 90%]
+........                                                                 [100%]
+80 passed in 55.23s
+exit=0
+
+----------------------------------------------------------------------
+.............                                                            [100%]
+13 passed in 43.30s
+exit=0
