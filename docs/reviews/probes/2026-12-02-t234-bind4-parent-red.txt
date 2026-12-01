@@ -30,7 +30,7 @@ FAILED tests/test_t234_runner.py::test_shard_inventory_rejects_incomplete_resour
 F                                                                        [100%]
 ================================== FAILURES ===================================
 E   Failed: DID NOT RAISE ValueError
-C:\Users\Administrator\.zcode\workspace\t234-impl\tests\test_t234_runner.py:1810: Failed: DID NOT RAISE ValueError
+<temp> Failed: DID NOT RAISE ValueError
 =========================== short test summary info ===========================
 FAILED tests/test_t234_runner.py::test_fill_missing_stage2_requires_extend_decision
 1 failed in 3.13s

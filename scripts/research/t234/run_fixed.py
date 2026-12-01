@@ -196,7 +196,7 @@ def _run_neg(out_dir: Path, sid: str, spec) -> dict:
     （pass/fail_point 后只有 0–499，不再无条件要 0–999）。"""
     _complete_stage(out_dir, sid, 1)
     stage1_keys = runner.rep_range(sid, 1)
-    merged1, head = _gate_from_merged(out_dir, sid, spec, stage1_keys)
+    _, head = _gate_from_merged(out_dir, sid, spec, stage1_keys)
     entry = {"role": spec.role,
              "stage1": {"stage1_decision": head["stage1_decision"],
                         "verdict": head["verdict"],
