@@ -1,0 +1,146 @@
+T240-B 父提交红测存档：正式 bt 的两处 G0 调用传 card_id（落账种子对上 crc32(card.id)）
+============================================================================
+
+日期：2026-12-01（最终红运行 14:35 UTC）
+被测代码：main d2a00778811bea2c06225ef0cf3bad17991d6c33（分支 t240-bt-g0-seed 的
+父提交，工作树就停在该提交；实现改动此刻不在工作树里，scripts/bt.py 与 HEAD
+逐字节一致）——被测的是父提交的代码（pyproject 的 pythonpath=["src"] 使
+pytest 用本检出自己的 src），唯一的改动是未跟踪的新文件（本存档和测试文件）：
+  ?? tests/test_t240b_g0_card_seed.py
+  ?? docs/reviews/probes/2026-12-01-t240b-parent-red.txt
+测试文件 sha256（按字节计，与分支提交里的文件逐字节相同）：
+  ce6af5ea439c33f537d6680562e77b7fb89d3e513215a1b99bbc8ec996a25bf6  tests/test_t240b_g0_card_seed.py
+环境：Windows，Python 3.12.10，numpy 2.5.4，pandas 3.0.6，pytest 9.1.1，
+环境变量 PYTHONUTF8=1；解释器是主工作区的 .venv（本机路径略去）；
+-B 不写字节码，-p no:cacheprovider 不写缓存；一次只跑一个 pytest 进程，
+只给一个文件名，未跑完整套件。
+数据全部合成（tests.test_validation_gates 的 ramp 数据根、tests.test_t112_
+research_inputs 的事件夹具），台账是临时 sqlite，不读任何真实行情、不连终端。
+机器上同时有生产侧的 Demo 观察运行、PaperSoak 和别的子代理在工作（全程未触碰）。
+
+命令（在父提交检出的根目录）：
+
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t240b_g0_card_seed.py -q -p no:cacheprovider --tb=short -rf
+
+结果：3 failed in 13.87s，退出码 1。三条新测试在父提交上全部失败，红因正对
+裁决（A 节"T238、probes_effective、G0 种子"行：两处正式调用省略 card_id，
+均取 DEFAULT_G0_SEED=0）：
+
+  1. test_gate_g0_records_card_seed_and_probe_coverage——对正式样式卡 H801 跑
+     `bt gate --gates G0` 后，台账 G0 记录 seed=0 ≠ crc32("H801")=3674484015。
+     显式 G0 未传 card_id，正面红。
+  2. test_v3_gate_evaluate_default_g0_uses_card_seed——_v3_gate_evaluate 在
+     g0_result=None 时自己补算的 G0：包裹记录 {"card_id": None, "seed": 0,
+     "passed": False}（card_id 没传、种子取 0）。V3 缺省补算未传 card_id，
+     正面红。
+  3. test_gate_g0_same_card_byte_identical_and_cards_differ——同卡 H801 两次
+     运行的 G0 details 逐字节一致（父提交上就该成立，本条前半通过）；不同卡
+     H801/H802 的种子相同（assert 0 != 0 失败）——每张卡共用 DEFAULT_G0_SEED=0，
+     正面红。
+
+说明（如实记录）：最终红运行之前，这个测试文件共跑过五次 pytest。第一次
+两条红因错位（夹具问题，不是被测行为）：对照条复用同一 tmp 数据根第二次
+mkdir 撞 FileExistsError；V3 条没换出随机化参照，真实 randomization_test 在
+随机方向抽样时抛 SignalUnavailable（T112 的同构夹具正是为这两点才那样搭）。
+第二次红因正对，但假体 event_returns 漏传 contract_size 又添一条 ValueError
+噪声；第三次（及一次只为采集输出的复跑）红因全部正对。第五次是先在分支实现
+上试绿（当时实现改动已进工作树），暴露出两条测试自身的断言写错：显式 G0 条
+把"可用位置 ≥100"当断言（正式策略唐奇安声明的 lookback 是 1704，1800 根
+合成数据只有 97 个可用位置——这恰是要如实落账的形状，改成按声明的 lookback
+现算期望）；V3 条断言补算的 G0 必须 passed（夹具策略 OneTrade 是逐位定参
+信号，本就不是窗口不变的——改成断言判决链与补算的 passed 一致，种子接线
+断言不动）。测试文件定稿后，撤下实现改动（git stash scripts/bt.py，工作树
+回到父提交），在父提交上才有本存档这最后一次；存档引用的文件与分支提交里的
+文件逐字节相同（上面的 sha256）。
+
+下面是 pytest 的输出原样（输出里没有本机绝对路径；venv 与检出的本机路径在
+头部已换占位符）。
+
+FFF                                                                      [100%]
+================================== FAILURES ===================================
+______________ test_gate_g0_records_card_seed_and_probe_coverage ______________
+tests\test_t240b_g0_card_seed.py:114: in test_gate_g0_records_card_seed_and_probe_coverage
+    assert det["seed"] == expect, det["seed"]
+E   AssertionError: 0
+E   assert 0 == 3674484015
+---------------------------- Captured stdout call -----------------------------
+— 策略指纹 9393479731b9…（T37/D23：strategy_sha 随运行落台账）
+— 参数选择（manual）：显式 --params -> {'entry_days': 10, 'exit_days': 2}
+— run#1 XAUUSD H1 {'entry_days': 10, 'exit_days': 2} -> 净利 14031.00 交易 1 笔
+# 关卡报告：H801
+
+- 参数：`{'entry_days': 10, 'exit_days': 2}`
+- 关卡：G0
+
+| 关卡 | 结果 |
+| --- | --- |
+| G0 | ✓ 通过 |
+
+## 参数选择（manual）
+
+- 显式 --params 指定
+
+_______________ test_v3_gate_evaluate_default_g0_uses_card_seed _______________
+tests\test_t240b_g0_card_seed.py:177: in test_v3_gate_evaluate_default_g0_uses_card_seed
+    assert observed["card_id"] == "H900", observed
+E   AssertionError: {'card_id': None, 'seed': 0, 'passed': False}
+E   assert None == 'H900'
+___________ test_gate_g0_same_card_byte_identical_and_cards_differ ____________
+tests\test_t240b_g0_card_seed.py:195: in test_gate_g0_same_card_byte_identical_and_cards_differ
+    assert det_b["seed"] != det_a["seed"]
+E   assert 0 != 0
+---------------------------- Captured stdout call -----------------------------
+— 策略指纹 9393479731b9…（T37/D23：strategy_sha 随运行落台账）
+— 参数选择（manual）：显式 --params -> {'entry_days': 10, 'exit_days': 2}
+— run#1 XAUUSD H1 {'entry_days': 10, 'exit_days': 2} -> 净利 14031.00 交易 1 笔
+# 关卡报告：H801
+
+- 参数：`{'entry_days': 10, 'exit_days': 2}`
+- 关卡：G0
+
+| 关卡 | 结果 |
+| --- | --- |
+| G0 | ✓ 通过 |
+
+## 参数选择（manual）
+
+- 显式 --params 指定
+
+— 策略指纹 9393479731b9…（T37/D23：strategy_sha 随运行落台账）
+— 参数选择（manual）：显式 --params -> {'entry_days': 10, 'exit_days': 2}
+— run#1 XAUUSD H1 {'entry_days': 10, 'exit_days': 2} -> 净利 14031.00 交易 1 笔
+# 关卡报告：H801
+
+- 参数：`{'entry_days': 10, 'exit_days': 2}`
+- 关卡：G0
+
+| 关卡 | 结果 |
+| --- | --- |
+| G0 | ✓ 通过 |
+
+## 参数选择（manual）
+
+- 显式 --params 指定
+
+— 策略指纹 9393479731b9…（T37/D23：strategy_sha 随运行落台账）
+— 参数选择（manual）：显式 --params -> {'entry_days': 10, 'exit_days': 2}
+— run#1 XAUUSD H1 {'entry_days': 10, 'exit_days': 2} -> 净利 14031.00 交易 1 笔
+# 关卡报告：H802
+
+- 参数：`{'entry_days': 10, 'exit_days': 2}`
+- 关卡：G0
+
+| 关卡 | 结果 |
+| --- | --- |
+| G0 | ✓ 通过 |
+
+## 参数选择（manual）
+
+- 显式 --params 指定
+
+=========================== short test summary info ===========================
+FAILED tests/test_t240b_g0_card_seed.py::test_gate_g0_records_card_seed_and_probe_coverage
+FAILED tests/test_t240b_g0_card_seed.py::test_v3_gate_evaluate_default_g0_uses_card_seed
+FAILED tests/test_t240b_g0_card_seed.py::test_gate_g0_same_card_byte_identical_and_cards_differ
+3 failed in 13.87s
+exit=1

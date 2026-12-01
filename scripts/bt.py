@@ -1725,7 +1725,8 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
     comp = _v3_n_composition(ledger, card, cards_dir)
     n_raw = int(comp["n"])
     g0 = g0_result if g0_result is not None else vlook.run_g0(
-        strategy, bars, params)
+        strategy, bars, params,
+        card_id=card.id)   # T240-B：缺省补算也用各自卡的种子（crc32）
     if ctx.get("mode") == "event":
         from mt5quant.validation import events as vevents
         kind = ctx["kind"]
@@ -5425,7 +5426,8 @@ def cmd_gate(args) -> int:
                                           "policies": policy_by_sym})
                 g0_strategy = _strategy_cls().with_model(g0_ctx["model"])
             _run_recorded("G0", lambda: vlook.run_g0(g0_strategy, bars,
-                                                     params))
+                                                     params,
+                                                     card_id=card.id))   # T240-B：种子 = crc32(card.id)
         if "G1" in wanted:
             _run_recorded("G1", lambda: vgate.run_g1(
                 base.trades, timeframe=card.timeframe, cfg=cfg))
