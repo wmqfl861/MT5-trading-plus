@@ -244,74 +244,34 @@ def g0_coverage(bars: pd.DataFrame, slot: Slot, probes: int) -> dict:
             "note": "编排器自己的 G0 只是开发段诊断，不是正式 bt gate 的预演（正式用正式卡号的种子）"}
 
 
-def probe_positions_topped_up(lo: int, hi: int, probes: int, seed: int) -> tuple[list[int], list[int]]:
-    """正式 ``draw_probe_positions`` 的补足规则（第四轮评审 S1；主仓 T238 将采用同一条）：有放回抽
-    probes 个会去重——值域不够密时有效探针可能少于 probes（按固定规则 no_route 的名额号种子在开发
-    段长度下恰好 99 个）。这里沿**同一条随机流**继续抽，直到凑满 probes 个不同位置：原抽到的位置
-    一个不少，只有多补的；补的位置记下来，供调用方对这些位置补做截窗重算比对。值域整个不足 probes
-    个位置时补不满，如实返回（调用方标 shortfall），不静默。"""
-    import numpy as np
-    if probes < 1 or hi < lo:
-        raise ValueError(f"探针值域非法：[{lo}, {hi}]，probes={probes}")
-    rng = np.random.default_rng(seed)
-    positions: list[int] = []
-    seen: set[int] = set()
-    for x in rng.integers(lo, hi + 1, size=int(probes)):
-        p = int(x)
-        if p not in seen:
-            seen.add(p)
-            positions.append(p)
-    topped: list[int] = []
-    reachable = min(int(probes), hi - lo + 1)          # 值域只有 hi−lo+1 个位置：补到它就再也抽不到新的
-    while len(seen) < reachable:
-        p = int(rng.integers(lo, hi + 1, size=1)[0])
-        if p not in seen:
-            seen.add(p)
-            positions.append(p)
-            topped.append(p)
-    return positions, topped
-
-
 def complete_g0_coverage(g0: dict, strategy, bars: pd.DataFrame, slot: Slot, params: dict,
                          *, probes: int) -> None:
-    """把 G0 的窗口不变性补足到 probes 个**不同**位置（第四轮评审 S1）：``run_g0`` 抽 probes 个
-    会去重，有效探针可能只有 99 个（按固定规则 no_route 的名额号种子在开发段长度下正是如此）。
-    预注册写的是"≥ 100 个有效窗口探针"，代码就做到：沿同一条随机流补足，补到的位置逐一做截窗
-    重算比对（与 run_g0 的窗口不变性同一判据），违规记进 window_violations、任何违规即失败；
-    coverage 记 probes_requested / probes_effective / topped_up_positions / topped_up_checked /
-    shortfall，shortfall = 值域整个不足 probes 个位置（如实标出，不静默）。"""
-    from mt5quant.validation.lookahead import check_window_invariance_sweep  # noqa: F401（与 run_g0 同判据的说明）
-    lookback = max(int(getattr(strategy.required_data, "lookback_bars", 0) or 0), 1)
-    n = int(len(bars))
-    lo, hi = lookback - 1, n - 1
-    seed = g0_seed(slot.slot_id)
-    cov = dict(g0.get("coverage") or g0_coverage(bars, slot, probes))
-    if hi - lo + 1 < probes:                       # 值域整个不够：补不满，如实标出
-        cov["probes_requested"], cov["probes_effective"] = int(probes), max(0, hi - lo + 1)
-        cov["shortfall"] = True
-        cov["topped_up_positions"], cov["topped_up_checked"] = [], 0
-        cov["shortfall_note"] = (f"值域只有 {hi - lo + 1} 个位置 < probes={probes}："
-                                 "有效探针不足是数据长度所致，已如实标出")
-        g0["coverage"] = cov
-        return
-    positions, topped = probe_positions_topped_up(lo, hi, probes, seed)
-    checked = 0
-    full = None
-    for t in topped:
-        window = bars.iloc[t - lookback + 1: t + 1]
-        tail = strategy.generate_signals(window, params).to_numpy()
-        if full is None:
-            full = strategy.generate_signals(bars, params).to_numpy()
-        if len(tail) == 0 or not np.isclose(float(tail[-1]), float(full[t]), rtol=1e-8, atol=1e-8):
-            g0.setdefault("window_violations", []).append(t)
-        checked += 1
-    if g0.get("window_violations"):
-        g0["passed"] = False
-    cov["probes_requested"], cov["probes_effective"] = int(probes), len(positions)
-    cov["topped_up_positions"], cov["topped_up_checked"] = topped, checked
-    cov["shortfall"] = False
-    cov["note"] = cov.get("note", "") + ("；有效探针已沿同一条随机流补足到 probes 个（第四轮评审 S1），"
-                                         "补到的位置逐一做了截窗重算比对")
+    """把主仓 ``run_g0`` 的探针覆盖记录转记进 coverage（第五轮评审 5.4 / MR2-b）。
+
+    主仓 T238 之后：``draw_probe_positions`` 沿同一条随机流补足、恰返回
+    ``min(probes, probes_available)`` 个不同位置；``run_g0`` 顶层记
+    ``probes`` / ``probes_available`` / ``probes_run`` 并 fail-closed（实际个数偏离
+    ``min(probes, probes_available)`` 即抛错）。B2 不再有第二份补足实现（原先的
+    ``probe_positions_topped_up`` 已删——两份算法一周内就分叉了，主仓的守卫也比
+    B2 的"静默补掉"更强）；这里只做三件事：
+
+    1. 转记 ``probes_requested`` / ``probes_available`` / ``probes_effective``
+       （= 主仓 ``probes_run``）进 coverage，供汇总与 A1 读；
+    2. ``shortfall = probes_run < probes``——值域整个不足 probes 个位置时主仓如实记录
+       （probes_run = probes_available < probes）但不标，B2 的 shortfall 汇总标记仍有价值；
+    3. 不重算任何截窗：窗口不变性由主仓 ``check_window_invariance``（含 T238 补足与
+       fail-closed 守卫）负责，S9 的 NaN 判据差别随之消失。"""
+    del strategy, bars, params                       # 只转记，不再重算（签名留给调用方兼容）
+    cov = dict(g0.get("coverage") or {})
+    cov["probes_requested"] = int(g0.get("probes", int(probes)))
+    cov["probes_available"] = int(g0.get("probes_available", 0))
+    cov["probes_effective"] = int(g0.get("probes_run", cov["probes_available"]))
+    cov["shortfall"] = bool(cov["probes_effective"] < int(cov["probes_requested"]))
+    cov["note"] = ("有效探针由主仓抽样器补足并 fail-closed（T238），编排器转记 probes / "
+                   "probes_available / probes_run 并标 shortfall（第五轮评审 MR2-b）")
+    if cov["shortfall"]:
+        cov["shortfall_note"] = (f"可用位置只有 {cov['probes_available']} 个 < probes="
+                                 f"{cov['probes_requested']}：有效探针不足是数据长度所致，已如实标出")
     g0["coverage"] = cov
 
 

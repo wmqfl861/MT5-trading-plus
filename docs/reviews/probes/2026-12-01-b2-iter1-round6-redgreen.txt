@@ -1,0 +1,49 @@
+B2 iter1 第五轮评审后的红 / 绿存档（研究子代理，2026-12-01；只跑点名的测试文件，一次一个 pytest 进程；输出已脱敏——用户目录、系统临时目录、工作树根都换成占位符）
+
+## 父提交 63e4fc3（红，MR2-a）：63e4fc3 上的旧 S1 测试对 draw_probe_positions 的原断言，在合并 T238 之后的代码上跑——assert 100 == 99
+- 时刻（UTC）：2026-12-01T13:21:41+00:00；HEAD 63e4fc3；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_round1_s1_t238_red.py -q -p no:cacheprovider --tb=short
+- 退出码：1
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+_____ test_s1_probe_positions_are_topped_up_along_the_same_random_stream ______
+tests\test_iterate_round1_s1_t238_red.py:14: in test_s1_probe_positions_are_topped_up_along_the_same_random_stream
+    assert len(draw_probe_positions(lo, hi, n, seed_no_route)) == 99  # 评审的发现：固定规则下恰好 99
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert 100 == 99
+E    +  where 100 = len([1316, 2168, 2173, 2421, 2429, 2509, ...])
+E    +    where [1316, 2168, 2173, 2421, 2429, 2509, ...] = draw_probe_positions(1223, 40364, 100, 3833805994)
+=========================== short test summary info ===========================
+FAILED tests/test_iterate_round1_s1_t238_red.py::test_s1_probe_positions_are_topped_up_along_the_same_random_stream
+1 failed in 2.28s
+```
+
+## 分支（MR2-b 删除后的红）：旧 S1 测试原样（63e4fc3 原文，含对 probe_positions_topped_up 的导入）在删除后的代码上 ImportError——旧测试已成死代码，正是删除的理由之一
+- 时刻（UTC）：2026-12-01T13:21:45+00:00；HEAD 63e4fc3；已跟踪文件有未提交改动
+- 命令：python -B -m pytest tests/test_iterate_round1_s1_t238_red.py -q -p no:cacheprovider --tb=short
+- 退出码：1
+
+```
+F                                                                        [100%]
+================================== FAILURES ===================================
+_____ test_s1_probe_positions_are_topped_up_along_the_same_random_stream ______
+tests\test_iterate_round1_s1_t238_red.py:14: in test_s1_probe_positions_are_topped_up_along_the_same_random_stream
+    assert len(draw_probe_positions(lo, hi, n, seed_no_route)) == 99  # 评审的发现：固定规则下恰好 99
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert 100 == 99
+E    +  where 100 = len([1316, 2168, 2173, 2421, 2429, 2509, ...])
+E    +    where [1316, 2168, 2173, 2421, 2429, 2509, ...] = draw_probe_positions(1223, 40364, 100, 3833805994)
+=========================== short test summary info ===========================
+FAILED tests/test_iterate_round1_s1_t238_red.py::test_s1_probe_positions_are_topped_up_along_the_same_random_stream
+1 failed in 2.17s
+```
+
+## 分支（绿）：MR2 修完后的验证
+- tests/test_iterate_round1.py 全文件 56 例分两个互斥 -k 段串行跑（一次一个 pytest 进程；全文件一次约 12 分钟超过单次前台 600 秒上限）：
+  - -k "not end_to_end and not reconciles and not in_fold_known_gap and not equals_formal" → 51 passed
+  - -k "end_to_end or reconciles or in_fold_known_gap or equals_formal" → 5 passed
+- MR2-a 的替身 test_s1_probe_sampler_is_t238_topped_up_and_fail_closed、test_s1_run_g0_records_probes_available_and_run、test_s1_g0_coverage_transcribes_run_g0_and_marks_shortfall 三例全过（钉 T238 之后的行为：恰 min(probes, 值域) 个不同位置、run_g0 记 probes/available/run、coverage 只转记并标 shortfall、不再有第二份补足）
+- 临时红测文件 tests/test_iterate_round1_s1_t238_red.py 已删除，不入库
+

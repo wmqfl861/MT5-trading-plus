@@ -59,8 +59,11 @@ def _assert_mechanically_complete(summary: dict, *, used: int = 7) -> None:
     assert summary["g0_note"].startswith("编排器自己的 G0")            # TS3：不是正式 G0 的预演
     for sid, out in summary["slots"].items():
         assert out["g0"]["probes"] == 100 and out["g0"]["passed"] is True, sid
-        assert out["g0"]["coverage"]["probes_effective"] >= 90 and out["g0"]["coverage"]["seed"] == \
-            summary["g0_coverage"][sid]["seed"]
+        # 第五轮评审 MR2-b：coverage 是主仓 run_g0 顶层记录的转记（不再有 B2 侧补足）
+        cov = out["g0"]["coverage"]
+        assert cov["probes_requested"] == 100 and cov["probes_effective"] == 100
+        assert cov["shortfall"] is False and cov["probes_available"] >= 100
+        assert cov["probes_effective"] == out["g0"]["probes_run"] == summary["g0_coverage"][sid]["probes_effective"]
         assert set(out["pressure"]) == {"x1.5", "x2", "slippage", "delay"}
         assert len(out["folds"]) == len(summary["windows"]["list"]) >= 4 and out["n_folds"] == len(out["folds"])
         pay = out["payload"]
@@ -1148,84 +1151,87 @@ def test_s3_forced_all_never_seals_when_the_first_spec_failed_g0(tmp_path, monke
     assert "no sealing once a G0 failure stopped the routing line" in summary["decision"]["sealing_rule"]
 
 
-def test_s1_probe_positions_are_topped_up_along_the_same_random_stream():
-    """第四轮评审 S1：正式 draw_probe_positions 抽 100 个会去重——按固定规则 no_route 的名额号种子在
-    开发段长度下只有 99 个有效探针。B2 侧按主仓将采用的同一条补足规则：抽完 probes 个后不够就沿同一条
-    随机流继续抽，直到凑满 probes 个不同位置（原抽到的位置一个不少，只有多补的）。"""
+def test_s1_probe_sampler_is_t238_topped_up_and_fail_closed():
+    """第五轮评审 MR2-a（钉 T238 之后的主仓行为）：``draw_probe_positions`` 沿同一条随机流补足、
+    恰返回 ``min(probes, 值域)`` 个不同位置——按固定规则 no_route 的名额号种子首抽只有 99 个不同、
+    补到 100；值域只有 60 个位置、请求 100 时返回全部 60 个。``run_g0`` 对实际个数偏离
+    ``min(probes, 可用)`` fail-closed（抛 RuntimeError）——T238 的守卫比任何"静默补掉"都强，
+    B2 不再有第二份补足实现。"""
     from mt5quant.validation.lookahead import draw_probe_positions, g0_seed
-    from mt5quant.research.iterate.round1 import probe_positions_topped_up
+    from mt5quant.research.iterate.round1 import G0_PROBES
+    from mt5quant.research.iterate import strategies
     lo, hi, n = 1224 - 1, 40365 - 1, 100                                # 开发段 40,365 根、回看 1224
     seed_no_route = g0_seed("no_route")
-    assert len(draw_probe_positions(lo, hi, n, seed_no_route)) == 99  # 评审的发现：固定规则下恰好 99
-    drawn = set(draw_probe_positions(lo, hi, n, seed_no_route))
-    positions, topped = probe_positions_topped_up(lo, hi, n, seed_no_route)
-    assert len(positions) == len(set(positions)) == n and drawn <= set(positions)
-    assert len(topped) == 1 and set(topped) == set(positions) - drawn
-    # 补的位置就是同一条随机流接下来抽到的、还不在里面的位置（按主仓的抽样调用逐次复算）
+    drawn = draw_probe_positions(lo, hi, n, seed_no_route)
+    assert len(drawn) == len(set(drawn)) == min(n, hi - lo + 1) == 100   # T238：恰 min(probes, 值域)
+    # T238 的补足是"首抽与补足前的实现逐位一致 → 原位置一个不少"：首抽 100 个的位置全在结果里
     rng = np.random.default_rng(seed_no_route)
-    seen, expect = set(int(x) for x in rng.integers(lo, hi + 1, size=n)), []
-    while len(seen) < n:
-        x = int(rng.integers(lo, hi + 1, size=1)[0])
-        if x not in seen:
-            seen.add(x)
-            expect.append(x)
-    assert expect == topped
-    # 其它 6 个名额本来就是 100：不补；值域小于 probes 时补不满 → 如实返回（由调用方标记）
-    for sid in ("trend_only", "route_er035"):
-        pos, top = probe_positions_topped_up(lo, hi, n, g0_seed(sid))
-        assert len(pos) == 100 and top == []
-    small, top_small = probe_positions_topped_up(0, 59, 100, 7)
-    assert len(small) == 60 and set(small) == set(range(60))          # 值域只有 60 个位置：补满为止、不再多抽
-    rng_s = np.random.default_rng(7)
-    first_s = set(int(x) for x in rng_s.integers(0, 60, size=100))
-    assert set(top_small) == set(range(60)) - first_s                 # 补的恰是前 100 抽没抽到的那些
-    with pytest.raises(ValueError):
-        probe_positions_topped_up(10, 5, 100, 1)
+    first = {int(x) for x in rng.integers(lo, hi + 1, size=n)}
+    assert first <= set(drawn) and len(first) == 99                     # 首抽确实只有 99 个不同
+    assert len(set(drawn) - first) == 1                                 # 沿同一随机流补足 1 个
+    for sid in ("trend_only", "route_er035", "route_er050"):            # 其余名额首抽即 100：不补
+        drawn2 = draw_probe_positions(lo, hi, n, g0_seed(sid))
+        assert len(drawn2) == len(set(drawn2)) == 100
+    # 值域不足：返回区间内全部整数（60 个）
+    small = draw_probe_positions(0, 59, 100, 7)
+    assert len(small) == 60 and set(small) == set(range(60))
+    assert draw_probe_positions(lo, hi, 0, 1) == [] and draw_probe_positions(5, 3, 10, 1) == []
+    assert G0_PROBES == 100
 
 
-def test_s1_g0_coverage_marks_shortfall_and_checks_topped_up_positions():
-    """第四轮评审 S1：编排器的 G0 把有效探针补到 probes 个，补的位置照样做截窗重算比对，并把补的位置与
-    覆盖缺口记进 coverage；值域不够时如实标 shortfall，不静默。"""
-    from mt5quant.research.iterate.round1 import complete_g0_coverage, g0_coverage
-    rng = np.random.default_rng(3)
-    n = 400
+def test_s1_run_g0_records_probes_available_and_run():
+    """T238 的 run_g0 顶层记 probes / probes_available / probes_run（= min(probes, 可用)），并带
+    fail-closed 守卫——B2 的 coverage 转记以它为唯一来源。"""
+    rng = np.random.default_rng(9)
+    n = 3000
     frame = pd.DataFrame({"time": pd.date_range("2020-01-01", periods=n, freq="h"),
                           "open": 100.0, "high": 101.0, "low": 99.0,
                           "close": 100.0 * np.exp(np.cumsum(rng.normal(0, 0.001, n)))})
+    from mt5quant.research.iterate import strategies
+    from mt5quant.validation.lookahead import run_g0
+    strat = strategies.DonchianTrend()
+    g0 = run_g0(strat, frame, {}, probes=100, card_id="trend_only")
+    assert g0["probes"] == 100 and g0["probes_available"] == n - strategies.DONCHIAN_LOOKBACK + 1
+    assert g0["probes_run"] == min(100, g0["probes_available"]) == 100
 
-    class Invariant:
-        required_data = RequiredData(symbols=("XAUUSD",), timeframe="H1", lookback_bars=30)
 
-        def generate_signals(self, bars, params):
-            return pd.Series(np.zeros(len(bars)), dtype="int64")
+def test_s1_g0_coverage_transcribes_run_g0_and_marks_shortfall():
+    """第五轮评审 MR2-b：complete_g0_coverage 是薄壳——把主仓 run_g0 的 probes /
+    probes_available / probes_run 转记进 coverage、shortfall = probes_run < probes；
+    不再自己仿真补足、不再重算截窗（不读 bars / strategy / params）。"""
+    from mt5quant.research.iterate import strategies
+    from mt5quant.research.iterate.round1 import complete_g0_coverage, g0_coverage
 
-    class BrokenOnWindow:                                                # 截窗重算与全历史不一致的替身
-        required_data = RequiredData(symbols=("XAUUSD",), timeframe="H1", lookback_bars=30)
-
-        def generate_signals(self, bars, params):
-            return pd.Series(np.ones(len(bars)), dtype="int64") if len(bars) < n else pd.Series(np.zeros(n), dtype="int64")
-
+    strat = strategies.RangeMeanRevert()
     slot = proto.SLOT_BY_ID["range_only"]
-    g0 = {"passed": True, "window_violations": [], "probes": 100}
-    complete_g0_coverage(g0, Invariant(), frame, slot, {}, probes=100)
+    frame = pd.DataFrame({"time": pd.date_range("2020-01-01", periods=3000, freq="h"),
+                          "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0})
+    g0 = {"passed": True, "window_violations": [], "probes": 100,
+          "probes_available": 3000 - strategies.RANGE_LOOKBACK + 1, "probes_run": 100}
+    complete_g0_coverage(g0, strat, frame, slot, params={}, probes=100)
     cov = g0["coverage"]
-    assert cov["probes_requested"] == 100 and cov["probes_effective"] == 100 and cov["shortfall"] is False
-    assert cov["topped_up_positions"] and len(cov["topped_up_positions"]) == 100 - len(set(
-        np.random.default_rng(cov["seed"]).integers(29, n, size=100)))
+    assert cov["probes_requested"] == 100 and cov["probes_available"] == g0["probes_available"]
+    assert cov["probes_effective"] == 100 and cov["shortfall"] is False
+    assert "topped_up_positions" not in cov and "topped_up_checked" not in cov
+    assert "T238" in cov["note"] and "fail-closed" in cov["note"]
     assert g0["passed"] is True and g0["window_violations"] == []
-    assert "topped_up_checked" in cov and cov["topped_up_checked"] == len(cov["topped_up_positions"])
-    broken = {"passed": True, "window_violations": [], "probes": 100}
-    complete_g0_coverage(broken, BrokenOnWindow(), frame, slot, {}, probes=100)
-    assert broken["passed"] is False and set(broken["window_violations"]) == set(broken["coverage"]["topped_up_positions"])
-    tiny = frame.iloc[:40]
-    short = {"passed": True, "window_violations": [], "probes": 100}
-    complete_g0_coverage(short, Invariant(), tiny, slot, {}, probes=100)
-    assert short["coverage"]["shortfall"] is True and short["coverage"]["probes_effective"] == 11   # 40 − 30 + 1：只有 11 个位置
-    assert short["coverage"]["topped_up_positions"] == []
-    assert g0_coverage(frame, slot, 100)["seed"] == cov["seed"]   # 种子规则不变：名额号的 crc32
-
-
-# ---------------------------------------------------------------- 入口检查（评审 RR2 / TS2）
+    # shortfall：可用位置不足 probes（主仓如实记录 probes_run = probes_available < probes）
+    short = {"passed": True, "window_violations": [], "probes": 100,
+             "probes_available": 11, "probes_run": 11}
+    complete_g0_coverage(short, strat, frame.iloc[:50], slot, params={}, probes=100)
+    sc = short["coverage"]
+    assert sc["shortfall"] is True and sc["probes_effective"] == 11 and sc["probes_requested"] == 100
+    assert "shortfall_note" in sc
+    # 没有顶层记录（旧 run_g0 结果）→ probes_effective 回退为 0 并如实标 shortfall，不猜
+    bare = {"passed": True, "window_violations": []}
+    complete_g0_coverage(bare, strat, frame, slot, params={}, probes=100)
+    assert bare["coverage"]["probes_effective"] == 0 and bare["coverage"]["shortfall"] is True
+    # 转记不碰窗口判定：窗口违规保持原样
+    broken = {"passed": True, "window_violations": [7], "probes": 100, "probes_available": 100, "probes_run": 100}
+    complete_g0_coverage(broken, strat, frame, slot, params={}, probes=100)
+    assert broken["passed"] is True and broken["window_violations"] == [7]     # 判定归主仓，不覆盖
+    from mt5quant.validation.lookahead import g0_seed
+    assert g0_coverage(frame, slot, 100)["seed"] == g0_seed("range_only")  # 种子规则不变
 
 def _cli():
     import importlib.util
