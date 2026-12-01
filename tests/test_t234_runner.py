@@ -235,7 +235,7 @@ def test_merge_detects_duplicate_and_missing(tmp_path):
 
 def test_merge_rejects_extra_reps_beyond_expected(tmp_path):
     """S3（评审）：合并拒绝 expected 之外的越界 rep。"""
-    recs, paths = _write_two_shards(tmp_path)  # rep 0..3
+    _, paths = _write_two_shards(tmp_path)  # rep 0..3
     with pytest.raises(runner.MergeError):
         runner.merge_shards(paths, expected_reps=list(range(2)))  # 多 2、3
 
