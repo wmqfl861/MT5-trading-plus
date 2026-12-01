@@ -172,7 +172,7 @@ def truth_latents(n: int, structure: str, rng: np.random.Generator) -> np.ndarra
         phi = 0.2 if structure == "ar2" else 0.5
         eps = rng.standard_normal(n)
         z = np.empty(n)
-        z[0] = eps[0] / math.sqrt(1.0 - phi * phi)  # 平稳启动
+        z[0] = eps[0]  # 平稳启动：首日取标准正态（平稳边缘 N(0,1)、方差 1；审核①裁决第 5 项——原 1/(1−φ²) 的 25/24、4/3 撤销）
         scale = math.sqrt(1.0 - phi * phi)
         for i in range(1, n):
             z[i] = phi * z[i - 1] + scale * eps[i]

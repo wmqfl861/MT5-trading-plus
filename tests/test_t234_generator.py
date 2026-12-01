@@ -118,6 +118,15 @@ def test_atr_chain_switch_rate_and_marginal():
 # ---------------------------------------------------------- 注入档结局
 
 
+def test_ar_stationary_start_unit_variance():
+    """修5（审核①裁决第 5 项）：AR 首日取标准正态——平稳边缘方差 1
+    （原实现首日方差 25/24、4/3 撤销）。"""
+    z5 = gen.truth_latents(40000, "ar5", gen.rng("N1-1000-ar5", 1, 0, "truth"))
+    assert abs(float(z5[:4000].var()) - 1.0) < 0.08  # 旧值 4/3 ≈ 1.333 会红
+    z2 = gen.truth_latents(40000, "ar2", gen.rng("N1-1000-ar2", 1, 0, "truth"))
+    assert abs(float(z2[:4000].var()) - 1.0) < 0.08  # 旧值 25/24 ≈ 1.042
+
+
 def test_truth_latents_structures_correlations():
     n = 20010
     z_d0 = gen.truth_latents(n, "d0", gen.rng("N0-1000", 1, 0, "truth"))

@@ -232,8 +232,10 @@ def rect_prob(a: float, b: float, r: float, tol: float = 2e-16) -> float:
 
 
 def _latent_corr(structure: str, k: int) -> float:
-    """潜高斯的滞后 k 相关（生成链交易日序号）：d0 恒 0；AR(1) φ^k；
-    D2 块 (1−κ)(1−1/L)^k（κ=.5）。"""
+    """潜过程 ζ 的滞后 k 相关（生成链交易日序号）：d0 恒 0；AR(1) φ^k；
+    D2 块 (1−κ)·q_k（κ=.5、q_k=(1−1/L)^k）。注意：这是潜相关；阈值化后的
+    X 相关（ρ_X）不走 g(潜相关)——D2 按同块概率混合 ρ_X(k)=q_k·g(.5)，
+    见 rho_series（审核①裁决第 5 项）。"""
     if structure == "d0":
         return 0.0
     if structure == "ar2":
@@ -262,54 +264,140 @@ def de_tail_bound(structure: str) -> float:
     raise ValueError(f"未知结构：{structure!r}")
 
 
+def _mu_var(pi_d: float, delta_p: float) -> tuple[float, float]:
+    c_up = (pi_d + delta_p) / 2.0
+    c_dn = (pi_d - delta_p) / 2.0
+    if not (0.0 < c_up < 1.0) or c_dn < 0.0 or c_dn > c_up:
+        raise ValueError(f"阈值越界：c_up={c_up}, c_dn={c_dn}")
+    mu = c_up - c_dn                  # E[g]
+    var = (c_up + c_dn) - mu * mu     # Var(g)
+    return mu, var
+
+
+def thresholded_corr(r: float, pi_d: float, delta_p: float,
+                     tol: float = 2e-16) -> tuple[float, float, int]:
+    """g(r)：潜相关 r 经阈值化后的 X 相关（§2.2；无解析闭式，矩形概率由
+    确定性 Gauss–Legendre 表出）。返回 (ρ_X, 求积误差 |I_2n−I_n|, 实际
+    终止节点数）。r = 0 时经精确分解返回 (E[g]², 0, 首阶)。"""
+    mu, var = _mu_var(pi_d, delta_p)
+    if r == 0.0:
+        c_up = (pi_d + delta_p) / 2.0
+        c_dn = (pi_d - delta_p) / 2.0
+        return (c_up - c_dn) ** 2 / var, 0.0, GL_TRIAL_NODES[0]
+    c_up = (pi_d + delta_p) / 2.0
+    c_dn = (pi_d - delta_p) / 2.0
+    a_up = norm_ppf(c_up)
+    p_pp, e1, n1 = _rect_prob_err(a_up, a_up, r, tol)
+    if c_dn > 0.0:
+        b_dn = norm_ppf(1.0 - c_dn)
+        p_mm, e2, n2 = _rect_prob_err(-b_dn, -b_dn, r, tol)
+        r_ab, e3, n3 = _rect_prob_err(a_up, b_dn, r, tol)  # 对称：R(a,b)=R(b,a)
+        # P(Z1≤a, Z2≥b) = P(Z1≤a) − P(Z1≤a, Z2≤b)；P₋₊ 用同一 R 值
+        p_pm = c_up - r_ab
+        p_mp = c_up - r_ab
+    else:
+        p_mm = p_pm = p_mp = 0.0
+        e2 = e3 = 0.0
+        n2 = n3 = n1
+    quad_err = max(e1, e2, e3)
+    nodes = max(n1, n2, n3)
+    e_up = p_pp + p_mm - p_pm - p_mp  # E[g1 g2]
+    rho = (e_up - mu * mu) / var
+    return rho, quad_err, nodes
+
+
+def rho_series(structure: str, pi_d: float, delta_p: float,
+               max_lag: int = MAX_LAG) -> dict[int, float]:
+    """ρ_X(k) 完整序列（审核①裁决第 5 项）：D0 恒 0；D1 = g(φ^k)；
+    **D2 = q_k·g(.5)**——q_k = (1−1/L)^k 为滞后 k 仍在同块的概率，同块时
+    潜相关为 .5、异块独立（相关 0），故按同块概率混合，不再计算 g(.5q)。"""
+    if structure == "d0":
+        return {k: 0.0 for k in range(1, max_lag + 1)}
+    if structure in ("ar2", "ar5"):
+        phi = 0.2 if structure == "ar2" else 0.5
+        return {k: thresholded_corr(phi ** k, pi_d, delta_p)[0]
+                for k in range(1, max_lag + 1)}
+    if structure in ("b3", "b10"):
+        ell = 3 if structure == "b3" else 10
+        g_half = thresholded_corr(0.5, pi_d, delta_p)[0]
+        return {k: ((1.0 - 1.0 / ell) ** k) * g_half
+                for k in range(1, max_lag + 1)}
+    raise ValueError(f"未知结构：{structure!r}")
+
+
+def retained_inflation(structure: str, retained_indices, pi_d: float,
+                       delta_p: float, max_lag: int = MAX_LAG) -> float:
+    """注入档留存日期膨胀（§2.2）：1 + (2/n)·Σ_{i<j} ρ_X(t_j − t_i)，
+    ρ_X 用生成链交易日序号的完整序列（超出 max_lag 的滞后按 0 计）。"""
+    days = sorted(int(i) for i in retained_indices)
+    n = len(days)
+    if n < 2:
+        return 1.0
+    series = rho_series(structure, pi_d, delta_p, max_lag)
+    acc = 0.0
+    for i in range(n):
+        for j in range(i + 1, n):
+            gap = days[j] - days[i]
+            if gap <= max_lag:
+                acc += series[gap]
+    return 1.0 + 2.0 * acc / n
+
+
 def de_injected(structure: str, pi_d: float, delta_p: float,
                 max_lag: int = MAX_LAG) -> dict:
-    """注入档的实际 DE = 1 + 2Σ_{k=1}^{300} ρ_k（阈值化三项的相关无闭式，
-    由确定性 Gauss–Legendre 求积表出），节点/加阶/尾误差分别记账。"""
+    """注入档的实际 DE = 1 + 2Σ_{k=1}^{300} ρ_X(k)（§2.2；审核①裁决第 5 项
+    修正 D2 口径）：D0 = 1 精确；D1 = g(φ^k)；D2 = q_k·g(.5)（同块概率
+    混合）。节点/加阶/尾误差分别记账，总绝对误差 ≤ 1e−12 超限即抛。"""
     if structure == "d0":
         # 潜相关恒为 0 → ρ_k = 0（r=0 闭式精确分解），DE = 1 精确
         return {"de": 1.0, "quad_max_abs_err": 0.0,
                 "tail_bound": de_tail_bound("d0"),
                 "total_abs_err_bound": 0.0, "quad_nodes": [0], "quad_orders": [0]}
-    c_up = (pi_d + delta_p) / 2.0
-    c_dn = (pi_d - delta_p) / 2.0
-    if not (0.0 < c_up < 1.0) or c_dn < 0.0 or c_dn > c_up:
-        raise ValueError(f"阈值越界：c_up={c_up}, c_dn={c_dn}")
-    a_up = norm_ppf(c_up)
-    tol = 2e-16
-    quad_err = 0.0
-    total_quad_err = 0.0
-    quad_nodes = []
-    quad_orders = []
-    de = 1.0
-    mu = c_up - c_dn                  # E[g]
-    var = (c_up + c_dn) - mu * mu     # Var(g)
-    for k in range(1, max_lag + 1):
-        r = _latent_corr(structure, k)
-        if r == 0.0:
-            continue  # 潜相关精确为 0 → ρ_k = 0
-        b_dn = norm_ppf(1.0 - c_dn) if c_dn > 0.0 else math.inf
-        p_pp, e1, n1 = _rect_prob_err(a_up, a_up, r, tol)
-        if c_dn > 0.0:
-            p_mm, e2, n2 = _rect_prob_err(-b_dn, -b_dn, r, tol)
-            r_ab, e3, n3 = _rect_prob_err(a_up, b_dn, r, tol)  # 对称：R(a,b)=R(b,a)
-            # P(Z1≤a, Z2≥b) = P(Z1≤a) − P(Z1≤a, Z2≤b)；P₋₊ 用同一 R 值
-            p_pm = c_up - r_ab
-            p_mp = c_up - r_ab
-        else:
-            p_mm = p_pm = p_mp = 0.0
-            e2 = e3 = 0.0
-            n2 = n3 = n1
-        quad_err = max(quad_err, e1, e2, e3)
-        # 该滞后的实际终止节点数与加阶次数（评审 S2）
-        quad_nodes.append(max(n1, n2, n3))
-        quad_orders.append(GL_TRIAL_NODES.index(max(n1, n2, n3)) + 1)
-        e_up = p_pp + p_mm - p_pm - p_mp  # E[g1 g2]
-        rho = (e_up - mu * mu) / var
-        de += 2.0 * rho
-        # 误差传播：Δρ ≤ (e1+e2+2e3)/var（P₋₊ 复用同一 R 值，误差计两次）
-        total_quad_err += 2.0 * (e1 + e2 + 2.0 * e3) / var
-    tail = de_tail_bound(structure)
+    mu, var = _mu_var(pi_d, delta_p)
+    if structure in ("b3", "b10"):
+        # D2：整个序列只含一次求积（g(.5)），误差按 Σq_k 传播
+        ell = 3 if structure == "b3" else 10
+        g5, e_g, nodes_g = thresholded_corr(0.5, pi_d, delta_p)
+        q = [(1.0 - 1.0 / ell) ** k for k in range(1, max_lag + 1)]
+        de = 1.0 + 2.0 * sum(q) * g5
+        total_quad_err = 2.0 * sum(q) * e_g / var
+        quad_err = e_g
+        quad_nodes = [nodes_g]
+        quad_orders = [GL_TRIAL_NODES.index(nodes_g) + 1]
+    elif structure in ("ar2", "ar5"):
+        tol = 2e-16
+        phi = 0.2 if structure == "ar2" else 0.5
+        quad_err = 0.0
+        total_quad_err = 0.0
+        quad_nodes = []
+        quad_orders = []
+        de = 1.0
+        c_up = (pi_d + delta_p) / 2.0
+        c_dn = (pi_d - delta_p) / 2.0
+        a_up = norm_ppf(c_up)
+        for k in range(1, max_lag + 1):
+            r = phi ** k
+            b_dn = norm_ppf(1.0 - c_dn) if c_dn > 0.0 else math.inf
+            p_pp, e1, n1 = _rect_prob_err(a_up, a_up, r, tol)
+            if c_dn > 0.0:
+                p_mm, e2, n2 = _rect_prob_err(-b_dn, -b_dn, r, tol)
+                r_ab, e3, n3 = _rect_prob_err(a_up, b_dn, r, tol)
+                p_pm = c_up - r_ab
+                p_mp = c_up - r_ab
+            else:
+                p_mm = p_pm = p_mp = 0.0
+                e2 = e3 = 0.0
+                n2 = n3 = n1
+            quad_err = max(quad_err, e1, e2, e3)
+            quad_nodes.append(max(n1, n2, n3))
+            quad_orders.append(GL_TRIAL_NODES.index(max(n1, n2, n3)) + 1)
+            e_up = p_pp + p_mm - p_pm - p_mp
+            rho = (e_up - mu * mu) / var
+            de += 2.0 * rho
+            total_quad_err += 2.0 * (e1 + e2 + 2.0 * e3) / var
+    else:
+        raise ValueError(f"未知结构：{structure!r}")
+    tail = de_tail_bound(structure)  # 保守上界：ρ_X(k) ≤ q_k·g(.5) ≤ q_k
     total = tail + total_quad_err
     if total > DE_TOTAL_TOL:
         raise RuntimeError(f"DE 总绝对误差预算超限：{total:.3e} > {DE_TOTAL_TOL:.0e}")

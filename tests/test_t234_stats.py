@@ -215,6 +215,28 @@ def test_de_structures_ordering_and_tail_bounds():
     assert abs(accs["ar5"]["tail_bound"] - 2 * 0.5**301 / 0.5) < 1e-30
 
 
+def test_de_d2_mixing_matches_ruling_values():
+    """修5（审核①裁决第 5 项）：D2 按同块概率混合 ρ_X(k)=q_k·g(.5)——
+    π_d=.10、Δp=0 下块 3 ≈ 1.970369440、块 10 ≈ 5.366662479（裁决数）。"""
+    b3 = t234stats.de_injected("b3", pi_d=0.10, delta_p=0.0)
+    b10 = t234stats.de_injected("b10", pi_d=0.10, delta_p=0.0)
+    assert abs(b3["de"] - 1.970369440) < 1e-8
+    assert abs(b10["de"] - 5.366662479) < 1e-8
+    assert b10["tail_bound"] == 20 * 0.9 ** 301  # 保守尾界通过
+    assert b10["total_abs_err_bound"] <= 1e-12
+
+
+def test_retained_inflation_series():
+    """修5：留存日期膨胀 1 + (2/n)Σ ρ_X——D0 = 1 精确；D2 > 1；D1 居中。"""
+    idx = list(range(2, 60, 4))
+    assert t234stats.retained_inflation("d0", idx, 0.10, 0.0) == 1.0
+    infl_b10 = t234stats.retained_inflation("b10", idx, 0.10, 0.0)
+    infl_ar5 = t234stats.retained_inflation("ar5", idx, 0.10, 0.0)
+    assert infl_b10 > 1.0 and infl_ar5 > 1.0
+    # 同块概率 g(.5) 混合的 D2 膨胀高于潜同分布的 AR(.5)
+    assert infl_b10 > infl_ar5
+
+
 def test_de_threshold_width_orders_inflation():
     """同一潜结构下，非零质量越宽（π_d 越大）阈值化相关越接近潜相关 → DE 更大。"""
     a = t234stats.de_injected("b10", pi_d=0.05, delta_p=0.0)
