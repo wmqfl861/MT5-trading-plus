@@ -1,0 +1,88 @@
+T234 审核①绑定二轮：父提交红测存档（A 写片与清单 / B §5.4 停止路径 / C 正端入口 / D A-2 占用断言）
+============================================================
+运行时间：2026-12-01 17:41 UTC
+被测代码：分支 t234-impl 的 4a79b32（仅含六个新测试文件，实现未修正）——新用例应全部红（红因正对各自条款）。
+环境：Windows，Python 3.12.10，numpy 2.5.4，pandas 3.0.6，pytest 9.1.1，PYTHONUTF8=1；解释器为主工作区 .venv（本机路径略去）；-B -p no:cacheprovider；一次一个 pytest 进程，只跑六个 t234 测试文件。
+结果：18 failed / 147 passed——18 条新用例逐条红因：
+  A1 归一碰撞拒绝（test_write_shard_rejects_normalization_collision）：DID NOT RAISE ValueError
+  A3 资源键字符串化（test_write_shard_normalizes_resource_keys_before_selfhash）：load_shard 抛 ShardHashError（即红因）
+  A4 独占创建（test_write_shard_is_exclusive_creation）：DID NOT RAISE FileExistsError
+  A1 fill 判重（test_fill_missing_rejects_duplicate_missing）：DID NOT RAISE ValueError
+  B 缺条件（test_fill_missing_unknown_condition_is_sealed_stop）：KeyError 未封装为 SealedStop
+  B 越界（test_fill_missing_out_of_range_is_sealed_stop）：KeyError/静默运行，未抛 SealedStop
+  B 固定样本（test_fill_missing_stage2_requires_appendable）：DID NOT RAISE ValueError
+  B 两段升级（test_fill_missing_stage2_requires_complete_stage1）：DID NOT RAISE ValueError
+  A2 分片身份（test_stage_inventory_checks_shard_identity）：不一致未拒
+  A2 协议（test_stage_inventory_checks_protocol）：协议漂移未拒
+  A2 跨片重复键（test_stage_inventory_rejects_duplicate_completion_keys）：DID NOT RAISE MergeError
+  A2 尝试键越界（test_stage_inventory_rejects_out_of_range_attempt_keys）：DID NOT RAISE ValueError
+  B 确定性 ValueError 封存（test_deterministic_valueerror_seals_stop）：未抛 SealedStop/无停止凭据
+  B manifest 对账（test_resume_plan_reconciles_manifest）：resume_plan 无 manifest 参数（TypeError）
+  B 指纹重算（test_resume_plan_recomputes_rep_fingerprints）：篡改指纹未被抓
+  B canonical 禁 NaN（test_canonical_bytes_reject_non_finite）：DID NOT RAISE ValueError
+  C 注册表核（test_positive_reps_validates_registry_and_family）：缺损输入静默通过
+  D 占用断言助手（test_occupancy_assertion_helpers_detect_violations）：助手不存在（AttributeError）
+
+完整输出（本机路径已脱敏）：
+------------------------------------------------------------
+.......................................................F..F............. [ 43%]
+...................................................................FFFFF [ 87%]
+FFFFFFFFF.FF.........                                                    [100%]
+================================== FAILURES ===================================
+E   AttributeError: module 't234.matcher' has no attribute 'assert_occupancy_a1'
+<worktree>\tests\test_t234_matcher.py:351: AttributeError: module 't234.matcher' has no attribute 'assert_occupancy_a1'
+E   Failed: DID NOT RAISE ValueError
+<worktree>\tests\test_t234_stats.py:40: Failed: DID NOT RAISE ValueError
+E   Failed: DID NOT RAISE ValueError
+<worktree>\tests\test_t234_runner.py:449: Failed: DID NOT RAISE ValueError
+E   t234.runner.ShardHashError: 分片哈希不符：<temp>n
+<worktree>\scripts\research\t234\runner.py:458: t234.runner.ShardHashError: 分片哈希不符：<temp>n
+E   Failed: DID NOT RAISE FileExistsError
+<worktree>\tests\test_t234_runner.py:472: Failed: DID NOT RAISE FileExistsError
+E   Failed: DID NOT RAISE ValueError
+<worktree>\tests\test_t234_runner.py:479: Failed: DID NOT RAISE ValueError
+E   AttributeError: module 't234.runner' has no attribute 'SealedStop'. Did you mean: 'InvalidStop'?
+<worktree>\tests\test_t234_runner.py:486: AttributeError: module 't234.runner' has no attribute 'SealedStop'. Did you mean: 'InvalidStop'?
+E   AttributeError: module 't234.runner' has no attribute 'SealedStop'. Did you mean: 'InvalidStop'?
+<worktree>\tests\test_t234_runner.py:494: AttributeError: module 't234.runner' has no attribute 'SealedStop'. Did you mean: 'InvalidStop'?
+E   Failed: DID NOT RAISE ValueError
+<worktree>\tests\test_t234_runner.py:502: Failed: DID NOT RAISE ValueError
+E   Failed: DID NOT RAISE ValueError
+<worktree>\tests\test_t234_runner.py:509: Failed: DID NOT RAISE ValueError
+E   t234.runner.ShardHashError: 分片哈希不符：<temp>n
+<worktree>\scripts\research\t234\runner.py:458: t234.runner.ShardHashError: 分片哈希不符：<temp>n
+E   t234.runner.ShardHashError: 分片哈希不符：<temp>n
+<worktree>\scripts\research\t234\runner.py:458: t234.runner.ShardHashError: 分片哈希不符：<temp>n
+E   Failed: DID NOT RAISE MergeError
+<worktree>\tests\test_t234_runner.py:550: Failed: DID NOT RAISE MergeError
+E   Failed: DID NOT RAISE ValueError
+<worktree>\tests\test_t234_runner.py:562: Failed: DID NOT RAISE ValueError
+E   AttributeError: module 't234.runner' has no attribute 'SealedStop'. Did you mean: 'InvalidStop'?
+<worktree>\tests\test_t234_runner.py:580: AttributeError: module 't234.runner' has no attribute 'SealedStop'. Did you mean: 'InvalidStop'?
+E   TypeError: resume_plan() got an unexpected keyword argument 'manifest'
+<worktree>\tests\test_t234_runner.py:605: TypeError: resume_plan() got an unexpected keyword argument 'manifest'
+E   Failed: DID NOT RAISE ValueError
+<worktree>\tests\test_t234_runner.py:631: Failed: DID NOT RAISE ValueError
+E   Failed: DID NOT RAISE ValueError
+<worktree>\tests\test_t234_runner.py:641: Failed: DID NOT RAISE ValueError
+=========================== short test summary info ===========================
+FAILED tests/test_t234_matcher.py::test_occupancy_assertion_helpers_detect_violations
+FAILED tests/test_t234_stats.py::test_sign_flip_test_rejects_non_finite_month_sums
+FAILED tests/test_t234_runner.py::test_write_shard_rejects_normalization_collision
+FAILED tests/test_t234_runner.py::test_write_shard_normalizes_resource_keys_before_selfhash
+FAILED tests/test_t234_runner.py::test_write_shard_is_exclusive_creation - Fa...
+FAILED tests/test_t234_runner.py::test_fill_missing_rejects_duplicate_missing
+FAILED tests/test_t234_runner.py::test_fill_missing_unknown_condition_is_sealed_stop
+FAILED tests/test_t234_runner.py::test_fill_missing_out_of_range_is_sealed_stop
+FAILED tests/test_t234_runner.py::test_fill_missing_stage2_requires_appendable
+FAILED tests/test_t234_runner.py::test_fill_missing_stage2_requires_complete_stage1
+FAILED tests/test_t234_runner.py::test_stage_inventory_checks_shard_identity
+FAILED tests/test_t234_runner.py::test_stage_inventory_checks_protocol - t234...
+FAILED tests/test_t234_runner.py::test_stage_inventory_rejects_duplicate_completion_keys
+FAILED tests/test_t234_runner.py::test_stage_inventory_rejects_out_of_range_attempt_keys
+FAILED tests/test_t234_runner.py::test_deterministic_valueerror_seals_stop - ...
+FAILED tests/test_t234_runner.py::test_resume_plan_reconciles_manifest - Type...
+FAILED tests/test_t234_runner.py::test_canonical_bytes_reject_non_finite - Fa...
+FAILED tests/test_t234_runner.py::test_positive_reps_validates_registry_and_family
+18 failed, 147 passed in 41.68s
+------------------------------------------------------------

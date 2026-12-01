@@ -22,6 +22,7 @@ if str(_T234_PARENT) not in sys.path:
     sys.path.insert(0, str(_T234_PARENT))
 
 from t234 import runner  # noqa: E402
+from t234 import stats as t234stats  # noqa: E402
 
 
 # ---------------------------------------------------------- 单 rep 运行
@@ -249,7 +250,7 @@ def test_runner_wires_c2_invalid_stop_rule(monkeypatch):
         return res
 
     monkeypatch.setattr(t234match, "match_a1", _fake)
-    with pytest.raises(RuntimeError, match="INVALID"):
+    with pytest.raises(runner.InvalidStop, match="INVALID"):
         runner.run_scenario_rep("N0-200", 0)
 
 
@@ -323,14 +324,51 @@ def test_resume_rejects_software_version_change(tmp_path):
     assert plan["missing"] == []
 
 
-def test_manifest_and_family_run_from_non_repo_cwd():
-    """F6(b)（评审）：git 命令钉仓库（cwd=REPO_ROOT，模块路径推导）——从
-    仓库之外的 cwd 构建 manifest、运行 H>1 情景不再崩，哈希与仓库内一致。"""
+
+# ============ 审核①三轮 CI 修正：会话级干净检出夹具（pytest-output.txt 等
+# 环境未跟踪文件不得影响 run_identity/_module_hashes；不削弱 run_identity
+# 语义——默认仍拒绝任何 git status --porcelain 非空） ============
+
+@pytest.fixture(scope="session")
+def clean_checkout():
+    """从当前 HEAD 建一个**真正干净**的临时 detached 工作树（teardown 时
+    force remove + prune）。run_identity()/_module_hashes() 都在调用时读
+    `t234stats.REPO_ROOT`——测试里 monkeypatch 指到本检出即可与仓库内
+    逐位一致，且不受宿主工作树未跟踪文件（如 CI 的 pytest-output.txt）
+    影响。"""
+    import subprocess
+    import tempfile
+
+    repo_root = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory(prefix="t234-clean-") as td:
+        subprocess.run(["git", "worktree", "add", "--detach", td, "HEAD"],
+                       capture_output=True, check=True, cwd=str(repo_root))
+        try:
+            yield Path(td)
+        finally:
+            subprocess.run(["git", "worktree", "remove", "--force", td],
+                           capture_output=True, check=True, cwd=str(repo_root))
+            subprocess.run(["git", "worktree", "prune"],
+                           capture_output=True, check=True, cwd=str(repo_root))
+
+
+@pytest.fixture
+def patch_repo_root(clean_checkout, monkeypatch):
+    """把 t234stats.REPO_ROOT 指到干净检出（run_identity/_module_hashes/
+    git_blob_sha256 都是调用时读取）。"""
+    monkeypatch.setattr(t234stats, "REPO_ROOT", str(clean_checkout))
+    return clean_checkout
+
+
+def test_manifest_and_family_run_from_non_repo_cwd(clean_checkout):
+    """F6(b)（评审）+ CI 修正：git 命令钉仓库（cwd=REPO_ROOT，模块路径推
+    导）——从仓库之外的 cwd 构建 manifest、运行 H>1 情景不再崩，哈希与仓
+    库内一致；research_dir 取**干净检出**的 scripts/research（宿主工作树
+    的未跟踪文件不得影响）。"""
     import os
     import subprocess
 
-    repo_root = Path(__file__).resolve().parents[1]
-    research_dir = repo_root / "scripts" / "research"
+    research_dir = Path(clean_checkout) / "scripts" / "research"
     code = (
         "import sys, json\n"
         f"sys.path.insert(0, r'{research_dir}')\n"
@@ -397,7 +435,7 @@ def test_shard_keys_do_not_contain_shard_number_or_worker(tmp_path):
 # ---------------------------------------------------------- manifest 与输出目录
 
 
-def test_manifest_requires_identity_params():
+def test_manifest_requires_identity_params(patch_repo_root):
     """第6项（审核①四轮·固定运行指令 4）：manifest 的完整提交、run ID 与
     签件 v2 SHA-256 三项须显式提供，缺失即拒绝（不由 build_manifest 自动
     生成）。"""
@@ -416,19 +454,43 @@ def test_manifest_requires_identity_params():
         assert man["run_id"] == "x"
 
 
-def test_run_identity_clean_tree():
-    """第6项：run_identity 返回 HEAD 完整提交号并核工作树干净。"""
+def test_run_identity_clean_tree(clean_checkout, patch_repo_root):
+    """第6项 + CI 修正：run_identity 返回 HEAD 完整提交号并核工作树干净；
+    反例在临时检出里做（未跟踪文件 / 改已跟踪文件 → 拒绝；还原 → 放行），
+    绝不碰真实工作树，也不削弱 run_identity 语义。"""
     import subprocess
+
+    def rev_parse():
+        return subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
+                              check=True, cwd=str(clean_checkout)
+                              ).stdout.decode().strip()
+
     h = runner.run_identity()
     assert len(h) == 40 and all(c in "0123456789abcdef" for c in h)
-    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
-                          check=True,
-                          cwd=str(Path(__file__).resolve().parents[1])
-                          ).stdout.decode().strip()
-    assert h == head
+    assert h == rev_parse()
+    # 反例 1：未跟踪文件（CI 的 pytest-output.txt 场景）
+    (Path(clean_checkout) / "pytest-output.txt").write_text("ci tee",
+                                                            encoding="utf-8")
+    try:
+        with pytest.raises(RuntimeError):
+            runner.run_identity()
+    finally:
+        (Path(clean_checkout) / "pytest-output.txt").unlink()
+    assert runner.run_identity() == rev_parse()
+    # 反例 2：改已跟踪文件
+    tracked = (Path(clean_checkout) / "scripts" / "research" / "t234"
+               / "calendar.py")
+    orig = tracked.read_bytes()
+    tracked.write_bytes(orig + b"\n# dirty\n")
+    try:
+        with pytest.raises(RuntimeError):
+            runner.run_identity()
+    finally:
+        tracked.write_bytes(orig)
+    assert runner.run_identity() == rev_parse()
 
 
-def test_manifest_roundtrip():
+def test_manifest_roundtrip(patch_repo_root):
     with tempfile.TemporaryDirectory() as td:
         out = Path(td)
         man = runner.build_manifest(out, commit=runner.run_identity(),
@@ -505,9 +567,10 @@ def test_fill_missing_stage2_requires_appendable():
 
 
 def test_fill_missing_stage2_requires_complete_stage1(tmp_path):
-    """B（两段升级）：stage2 须首段完整——阶段一缺 rep 时拒绝。"""
+    """B（两段升级）：stage2 须首段完整——阶段一缺 rep 时拒绝（键取
+    stage2 合法范围 500–999 内）。"""
     with pytest.raises(ValueError):
-        runner.fill_missing(tmp_path, "S-6", stage=2, missing=[200])
+        runner.fill_missing(tmp_path, "S-6", stage=2, missing=[500])
 
 
 def test_stage_inventory_checks_shard_identity(tmp_path):
@@ -517,6 +580,7 @@ def test_stage_inventory_checks_shard_identity(tmp_path):
                            records={0: out})
     payload = json.loads(p.read_text(encoding="utf-8"))
     payload["meta"]["scenario"] = "S-4"
+    payload.pop("sha256", None)  # 先弹旧自哈希再重算（load 才能过、到达目标断言）
     payload["sha256"] = hashlib.sha256(
         runner._canonical_bytes(payload)).hexdigest()
     p.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -533,6 +597,7 @@ def test_stage_inventory_checks_protocol(tmp_path):
                            records={0: out})
     payload = json.loads(p.read_text(encoding="utf-8"))
     payload["meta"]["protocol"]["version"] = "t234-a4-synth-99"
+    payload.pop("sha256", None)  # 先弹旧自哈希再重算（load 才能过、到达目标断言）
     payload["sha256"] = hashlib.sha256(
         runner._canonical_bytes(payload)).hexdigest()
     p.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -546,7 +611,7 @@ def test_stage_inventory_rejects_duplicate_completion_keys(tmp_path):
     runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
                        records={0: out})
     runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=1, rep_hi=2,
-                       records={1: out})
+                       records={0: out})
     with pytest.raises(runner.MergeError):
         runner.stage_inventory(tmp_path, "S-3", 1)
 
@@ -600,7 +665,8 @@ def test_resume_plan_reconciles_manifest(tmp_path):
     _write_two_shards(tmp_path)
     good = {"plan_sha256": runner.t234stats.git_blob_sha256(
         runner.PLAN_REL_PATH.as_posix()),
-        "holm_source_sha256": runner.t234stats.holm_source_sha256()}
+        "holm_source_sha256": runner.t234stats.holm_source_sha256(),
+        "protocol": runner.default_protocol()}
     with pytest.raises(runner.ProtocolMismatchError):
         runner.resume_plan(tmp_path, "S-3", stage=1,
                            expected_reps=list(range(4)),
@@ -617,6 +683,7 @@ def test_resume_plan_recomputes_rep_fingerprints(tmp_path):
     shards = runner.list_shards(tmp_path, "S-3", stage=1)
     payload = json.loads(shards[0].read_text(encoding="utf-8"))
     payload["meta"]["rep_fingerprints"]["0"] = "f" * 64  # 篡改指纹
+    payload.pop("sha256", None)  # 先弹旧自哈希再重算（目标断言在 load 之后）
     payload["sha256"] = hashlib.sha256(
         runner._canonical_bytes(payload)).hexdigest()      # 重封自哈希
     shards[0].write_text(json.dumps(payload, ensure_ascii=False),
@@ -705,7 +772,7 @@ def test_write_shard_normalizes_int_keys_and_rejects_bad(tmp_path):
                            records={"abc": out})
 
 
-def test_shard_resources_and_failure_convention(tmp_path):
+def test_shard_resources_and_failure_convention(tmp_path, patch_repo_root):
     """审核①三轮：每片资源记录（墙钟/峰值内存/输出字节/状态）入分片与
     清单；失败约定写明并在清单可验证——failed = expected − completed。"""
     out, res = runner.run_rep_with_resources("S-3", 0)
@@ -796,12 +863,11 @@ def test_invalid_stop_seals_and_aborts_fill(tmp_path, monkeypatch):
     """第4项(b)（审核①四轮）：INVALID（§5.4 封存类停止）不被通用 except
     吞掉——run_rep_with_resources 上抛、fill_missing 封存已完成与资源后
     立即停止（failed_reps 不含 INVALID rep）。"""
-    from t234 import matcher as t234match
     real = runner.run_scenario_rep
 
     def flaky(sid, rep):
         if rep == 2:
-            raise runner.InvalidStop("INVALID：跨档对数 1 > 0")
+            raise runner.InvalidStop(rep=2, detail="INVALID：跨档对数 1 > 0")
         return real(sid, rep)
 
     monkeypatch.setattr(runner, "run_scenario_rep", flaky)
@@ -815,7 +881,7 @@ def test_invalid_stop_seals_and_aborts_fill(tmp_path, monkeypatch):
     assert shard["meta"]["resources"]["1"]["status"] == "ok"
 
 
-def test_manifest_f5_fields(tmp_path):
+def test_manifest_f5_fields(tmp_path, patch_repo_root):
     """F5（评审）：manifest 补齐 §5.3 的每条件重复数与阶段、各分片与已完成
     rep 的哈希、§2.4 全部冻结常量。"""
     _write_two_shards(tmp_path)

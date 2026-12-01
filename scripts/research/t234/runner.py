@@ -53,9 +53,27 @@ class ProtocolMismatchError(RuntimeError):
     """协议、版本或代码哈希与既有分片不一致——另立运行身份，不得续算。"""
 
 
-class InvalidStop(RuntimeError):
-    """方案 §5.4 的封存类停止（如跨档配对 INVALID）——立即停止、封存已
-    完成的 rep 与资源后上抛，不得按"失败 rep"续跑（审核①四轮第 4 项）。"""
+class SealedStop(RuntimeError):
+    """方案 §5.4 的封存类停止——携带触发 rep、机器可读原因与资源，封存后
+    终止、不得按"失败 rep"续跑（审核①四轮第 4 项；绑定二轮 B 系统化）。"""
+
+    def __init__(self, reason: str, rep: int | None = None,
+                 detail: str = "", resources: dict | None = None):
+        self.reason = str(reason)
+        self.rep = None if rep is None else int(rep)
+        self.detail = str(detail)
+        self.resources = dict(resources or {})
+        super().__init__(f"SealedStop[{self.reason}] rep={self.rep}: "
+                         f"{self.detail}")
+
+
+class InvalidStop(SealedStop):
+    """跨档配对等匹配器缺陷触发的 §5.4 立即停止（SealedStop 子类）。"""
+
+    def __init__(self, rep: int | None = None, detail: str = "",
+                 resources: dict | None = None):
+        super().__init__("cross_band_invalid", rep=rep, detail=detail,
+                         resources=resources)
 
 
 # ---------------------------------------------------------------- 种子键与协议
@@ -218,8 +236,10 @@ def _run_a1_scenario(spec, cal, rep) -> dict:
         # enforce_band=True 下结构性为 0，出现即匹配器缺陷）
         if res.cross_band_pairs > 0:
             raise InvalidStop(
-                f"INVALID：跨档对数 {res.cross_band_pairs} > 0（scenario="
-                f"{spec.scenario}, rep={rep}）——匹配器缺陷，按 §5.4 立即停止")
+                rep=rep,
+                detail=f"INVALID：跨档对数 {res.cross_band_pairs} > 0"
+                       f"（scenario={spec.scenario}）——匹配器缺陷，"
+                       "按 §5.4 立即停止")
         retained = res.retained
         if spec.outcome_mode == "injected":
             xs = [int(day_outcome[p["t_idx"]]) for p in retained]
@@ -337,6 +357,15 @@ def positive_reps_from_run(out: dict) -> list[dict]:
     取植入条目（h1 = hypothesis_id == 1，检出状态取族级完整 Holm 的
     `family.rejected_ids`，不用逐条未校正的 `rejected`），并核字段存在；
     直接把原始 runner 记录传 `gates.positive_report` 会静默取默认值。"""
+    sid = out.get("scenario")
+    spec = gen.SCENARIOS.get(sid)
+    if spec is None:
+        raise ValueError(f"positive_reps_from_run：未知条件 {sid!r}")
+    ids = sorted(int(r["hypothesis_id"]) for r in out["records"])
+    if len(ids) != spec.h or sorted(set(ids)) != list(range(1, spec.h + 1)):
+        # C（绑定二轮）：原始记录数与唯一 ID 全集按注册表核对
+        raise ValueError(f"{sid}：记录数/唯一假设 ID 全集与注册表不符"
+                         f"（{ids} vs H={spec.h}）")
     recs = {int(r["hypothesis_id"]): r for r in out["records"]}
     if 1 not in recs:
         raise ValueError("缺假设 1（植入条目）的记录")
@@ -344,15 +373,19 @@ def positive_reps_from_run(out: dict) -> list[dict]:
     for field in ("pairs_retained", "m_nz", "not_testable_struct"):
         if field not in rec:
             raise ValueError(f"h1 记录缺字段：{field}")
-    if out.get("family") is None:
-        # 第5项(a)（审核①四轮·固定运行指令 2）：13 个 H=1 条件（P1、P3、
-        # P28 等）没有族——按唯一 h1 的检验结果转换（单假设的 rejected 即
-        # 最终检验结论；无 Holm 可言）
-        if len(recs) != 1:
-            raise ValueError("family 缺失但记录含多假设——输入不一致")
-        h1_rejected = bool(rec["rejected"])
+    if spec.h > 1:
+        # C（绑定二轮）：H>1 须有完整族结果——rejected_ids 缺失即拒绝，
+        # 不静默计作未拒绝
+        fam = out.get("family")
+        if fam is None or "rejected_ids" not in fam:
+            raise ValueError(f"{sid}：H>1 须有完整族结果（family.rejected_ids"
+                             " 缺失）")
+        h1_rejected = "h1" in fam["rejected_ids"]
     else:
-        h1_rejected = "h1" in out["family"].get("rejected_ids", [])
+        # 第5项(a)（审核①四轮·固定运行指令 2）：13 个 H=1 条件（P1、P28
+        # 等）没有族——按唯一 h1 的检验结果转换（单假设的 rejected 即最终
+        # 检验结论；无 Holm 可言）
+        h1_rejected = bool(rec["rejected"])
     return [{"h1_rejected": h1_rejected,
              "h1_retained": int(rec["pairs_retained"]),
              "m_nz": int(rec["m_nz"]),
@@ -373,8 +406,9 @@ def run_scenario_rep(scenario_id: str, rep: int) -> dict:
 
 
 def _canonical_bytes(obj) -> bytes:
+    # B（绑定二轮）：allow_nan=False——JSON 不得写出非有限值
     return json.dumps(obj, ensure_ascii=True, sort_keys=True,
-                      separators=(",", ":")).encode("utf-8")
+                      separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
 def _shard_name(scenario_id: str, stage: int, rep_lo: int, rep_hi: int) -> str:
@@ -382,9 +416,10 @@ def _shard_name(scenario_id: str, stage: int, rep_lo: int, rep_hi: int) -> str:
 
 
 FAILURE_CONVENTION = ("失败的 rep 永不写入分片的 records；失败集合 = "
-                      "expected_reps − completed，由 shard_inventory 的 "
-                      "failed/n_failed 字段与 merge_shards 的无漏检查验证"
-                      "（审核①三轮）")
+                      "expected_reps − completed，由 stage_inventory 的 "
+                      "missing/n_missing（及各片 failed_reps_sealed）与 "
+                      "merge_shards 的无漏检查验证（审核①三轮；四轮第 3 项"
+                      "改用实际字段）")
 
 
 def _build_shard_payload(scenario_id: str, stage: int, rep_lo: int,
@@ -400,11 +435,17 @@ def _build_shard_payload(scenario_id: str, stage: int, rep_lo: int,
     norm: dict = {}
     for k, v in records.items():
         try:
-            norm[int(k)] = v
+            ik = int(k)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"write_shard：rep 键 {k!r} 不可转为整数——"
                              "分片记录键须为整数 rep 编号") from exc
+        if ik in norm:
+            # A1（绑定二轮）：归一碰撞在赋值前拒绝——[0, "0", …] 不得静默合并
+            raise ValueError(f"write_shard：rep 键归一碰撞（{k!r} 与既有整数键 "
+                             f"{ik} 重复）")
+        norm[ik] = v
     records = norm
+    resources = {str(rk): rv for rk, rv in (resources or {}).items()}
     rep_keys = {str(r): [rep_key(scenario_id, hyp, r) for hyp in range(1, spec.h + 1)]
                 for r in sorted(records)}
     payload = {"meta": {"scenario": scenario_id, "stage": stage,
@@ -418,9 +459,11 @@ def _build_shard_payload(scenario_id: str, stage: int, rep_lo: int,
                             for rep, rec in sorted(records.items())},
                         # 审核①三轮：真实失败索引（有则封存；失败的 rep 永不
                         # 写入 records）+ 每片资源记录（墙钟/峰值内存/输出
-                        # 字节/状态）+ 失败约定
+                        # 字节/状态）+ 失败约定；A3（绑定二轮）：资源键统一
+                        # 字符串化后再算自哈希 + schema 标记区分新旧分片
                         "failed_reps": sorted(int(r) for r in (failed_reps or [])),
-                        "resources": dict(resources or {}),
+                        "resources": dict(resources),
+                        "resources_schema": 1,
                         "failure_convention": FAILURE_CONVENTION,
                         "sha256_object": "canonical JSON（键排序、紧凑分隔、"
                                          "ASCII）去掉自哈希字段 sha256 后字节"
@@ -432,7 +475,11 @@ def _build_shard_payload(scenario_id: str, stage: int, rep_lo: int,
 
 
 def _write_payload(path: Path, payload: dict) -> Path:
-    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    # A4（绑定二轮）：写片只追加——独占创建（O_CREAT|O_EXCL 语义，"x" 模式），
+    # 同名已存在即拒绝；B（绑定二轮）：allow_nan=False 禁止写出非有限值
+    text = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+    with open(path, "x", encoding="utf-8") as fh:
+        fh.write(text)
     return path
 
 
@@ -486,27 +533,58 @@ def merge_shards(paths: list, expected_reps: list) -> dict:
 
 def resume_plan(out_dir: Path, scenario_id: str, stage: int,
                 expected_reps: list, protocol: dict | None = None,
-                shard_paths: list | None = None) -> dict:
-    """续算前核对：协议（种子基/版本/RNG/代码哈希）逐分片一致，否则
-    ProtocolMismatchError；返回已完成与缺失（只补原键缺项）。"""
+                shard_paths: list | None = None,
+                manifest: dict | None = None) -> dict:
+    """续算前核对（审核①绑定二轮 B）：与原 manifest 对账（方案/Holm 哈希
+    经协议参数核对、软件版本在协议内）、逐 rep 重算已完成 rep 的
+    `rep_fingerprints`、识别此前封存的终止原因（**续算不能越过它**——存在
+    即 RuntimeError，另立运行身份）；返回已完成与缺失（只补原键缺项）。"""
     protocol = protocol or default_protocol()
+    if manifest is not None:
+        # B（绑定二轮）：续算前与原 manifest 对账（方案/Holm 哈希）
+        for field, current in (
+                ("plan_sha256",
+                 t234stats.git_blob_sha256(PLAN_REL_PATH.as_posix())),
+                ("holm_source_sha256", t234stats.holm_source_sha256())):
+            if manifest.get(field) != current:
+                raise ProtocolMismatchError(
+                    f"manifest 的 {field} 与当前不一致（另立运行身份）")
+        if manifest.get("protocol") != protocol:
+            raise ProtocolMismatchError("manifest 的续算协议与当前不一致")
     paths = shard_paths if shard_paths is not None else list_shards(out_dir, scenario_id, stage)
     completed: set[int] = set()
+    sealed_stops: list = []
     for path in paths:
         payload = load_shard(path)
         got = payload["meta"].get("protocol")
         if got != protocol:
             raise ProtocolMismatchError(
                 f"分片协议与当前不一致（另立运行身份）：{path}")
+        # B（绑定二轮）：逐 rep 重算已完成 rep 的指纹（有 rep_fingerprints 的分片）
+        fps = payload["meta"].get("rep_fingerprints") or {}
+        for rep_str, rec in payload["records"].items():
+            if rep_str in fps and hashlib.sha256(
+                    _canonical_bytes(rec)).hexdigest() != fps[rep_str]:
+                raise ShardHashError(f"rep {rep_str} 指纹不符：{path}")
+        stops = payload["meta"].get("stop_records") or []
+        if stops:
+            sealed_stops.extend(stops)
         completed.update(int(r) for r in payload["records"])
+    if sealed_stops:
+        # B（绑定二轮）：续算不能越过封存的终止原因（另立运行身份）
+        raise RuntimeError(
+            f"存在封存的终止原因 {sealed_stops[:3]}…（共 {len(sealed_stops)} 条）"
+            "——续算不能越过它，须另立运行身份")
     return {"completed": sorted(completed),
+            "sealed_stops": [],
             "missing": sorted(set(expected_reps) - completed)}
 
 
 def run_rep_with_resources(scenario_id: str, rep: int) -> tuple[dict | None, dict]:
-    """单 rep 运行 + 资源记录（审核①三轮）：墙钟、峰值内存（tracemalloc）、
-    输出字节与运行状态。失败时返回 (None, {status: "failed", error: …})，
-    失败的 rep 永不进入分片 records。"""
+    """单 rep 运行 + 资源记录（审核①三轮；绑定二轮 B 扩展）：墙钟、峰值内存
+    （tracemalloc）、输出字节与运行状态。普通失败返回 (None, {status:
+    "failed", …})；SealedStop 类停止（INVALID/未知条件/越界/确定性核算
+    异常）向上抛（携带 rep/原因/资源），失败的 rep 永不进入分片 records。"""
     tracemalloc.start()
     t0 = time.perf_counter()
     try:
@@ -517,6 +595,19 @@ def run_rep_with_resources(scenario_id: str, rep: int) -> tuple[dict | None, dic
         _cur, peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
         raise
+    except KeyError as exc:
+        # B（绑定二轮）：未知条件的查表失败 → 封存类停止（不落入普通 failed）
+        _cur, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        raise SealedStop("unknown_condition", rep=rep,
+                         detail=repr(exc)[:300]) from exc
+    except ValueError as exc:
+        # B（绑定二轮）：确定性核算异常（Holm 非有限 p、容斥失衡、非有限
+        # 月和、阈值越界等）→ 封存类停止，不记成普通 failed 继续
+        _cur, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        raise SealedStop("deterministic_error", rep=rep,
+                         detail=repr(exc)[:300]) from exc
     except Exception as exc:  # noqa: BLE001 —— 失败照录（审核①三轮）
         wall = time.perf_counter() - t0
         _cur, peak = tracemalloc.get_traced_memory()
@@ -537,20 +628,66 @@ def fill_missing(out_dir: Path, scenario_id: str, stage: int,
                  missing: list) -> dict:
     """只补原键缺项：跑缺失的 rep 并**追加**为新的补片（审核①四轮第 4 项
     ——若目标名与既有分片撞名则改用 `…-fill-<起>-<止>-<序>.json`，原片与
-    它的指纹永不覆盖）。失败的 rep 照录进 `failed_reps` 与失败资源（永不
-    写入 records）；遇 `InvalidStop`（§5.4 封存类停止）封存已完成与资源后
-    **立即上抛**，返回成功 records。"""
+    它的指纹永不覆盖；写片一律独占创建）。失败的 rep 照录进 `failed_reps`
+    与失败资源（永不写入 records）；遇 `SealedStop`（§5.4 封存类停止：
+    INVALID、未知条件、越界、确定性核算异常等）封存触发 rep 的索引、原因
+    与资源后**立即上抛**——下一个 rep 不执行、不记成普通 failed；返回成功
+    records。
+
+    开跑前自检（审核①绑定二轮 B）：未知条件、stage 合法性、输入判重、
+    越界键、stage2 的注册表允许追加 + 首段完整 + stage1_decision == "extend"。"""
+    spec = gen.SCENARIOS.get(scenario_id)
+    if spec is None:
+        raise SealedStop("unknown_condition",
+                         detail=f"未知条件：{scenario_id!r}")
+    if stage not in (1, 2):
+        raise SealedStop("unknown_stage", detail=f"stage={stage!r}")
+    seen: set = set()
+    for r in missing:
+        rk = int(r)
+        if rk in seen:
+            raise ValueError(f"fill_missing：重复的 rep 键 {rk}（先判重）")
+        seen.add(rk)
+    missing = sorted(seen)
+    expected_keys = set(rep_range(scenario_id, stage))
+    out_of_range = [r for r in missing if r not in expected_keys]
+    if out_of_range:
+        raise SealedStop("rep_out_of_range", rep=out_of_range[0],
+                         detail=f"越界键 {out_of_range[:10]}…（阶段范围 "
+                                f"{min(expected_keys)}–{max(expected_keys)}）")
+    if stage == 2:
+        if not spec.appendable:
+            raise ValueError(f"{scenario_id} 无追加路径（注册表 appendable="
+                             f"False，S-3/S-4 无第二段）")
+        st1 = stage_inventory(out_dir, scenario_id, 1)
+        if st1["missing"]:
+            raise ValueError(f"阶段一未完成（缺 {st1['n_missing']} 个 rep）——"
+                             "不得进入 stage2")
+        merged = merge_shards(list_shards(out_dir, scenario_id, 1),
+                              expected_reps=list(range(spec.n_stage1)))
+        ordered = [merged[k] for k in sorted(merged)]
+        report = t234gates.false_positive_report(
+            ordered, m_min=spec.m_min, rep_keys=sorted(merged))
+        if report.get("stage") != 2:
+            raise ValueError(f"阶段一首段判定为 {report.get('verdict')}"
+                             f"（stage={report.get('stage')}）——未触发追加，"
+                             "无 stage2 可补")
     records: dict = {}
     failed: list = []
     resources: dict = {}
+    stop_records: list = []
 
-    def seal() -> Path | None:
+    def seal(stop_records: list | None = None) -> Path | None:
         keys_all = [*records, *failed, *[int(k) for k in resources]]
-        if not keys_all:
+        if not keys_all and not stop_records:
             return None
         lo, hi = min(keys_all), max(keys_all) + 1
         payload = _build_shard_payload(scenario_id, stage, lo, hi, records,
                                        resources, failed)
+        payload["meta"]["stop_records"] = list(stop_records or [])
+        payload.pop("sha256", None)  # 先弹旧自哈希，重算不含 sha256 的规范字节
+        payload["sha256"] = hashlib.sha256(
+            _canonical_bytes(payload)).hexdigest()
         target = Path(out_dir) / _shard_name(scenario_id, stage, lo, hi)
         if target.exists():
             seq = 1
@@ -565,7 +702,20 @@ def fill_missing(out_dir: Path, scenario_id: str, stage: int,
 
     try:
         for rep in missing:
-            out, res = run_rep_with_resources(scenario_id, rep)
+            try:
+                out, res = run_rep_with_resources(scenario_id, rep)
+            except SealedStop as exc:
+                # B（绑定二轮）：§5.4 封存类停止——封存触发 rep 的索引、
+                # 原因与资源后**终止**（下一个 rep 不执行、不记成普通 failed）
+                rep_key = str(exc.rep) if exc.rep is not None else str(rep)
+                exc.resources.setdefault("status", "sealed_stop")
+                exc.resources.setdefault("reason", exc.reason)
+                resources[rep_key] = exc.resources
+                stop_records.append({"rep": exc.rep if exc.rep is not None
+                                     else rep, "reason": exc.reason,
+                                     "detail": exc.detail})
+                seal(stop_records=stop_records)
+                raise
             resources[str(rep)] = res
             if out is None:
                 failed.append(rep)
@@ -637,11 +787,21 @@ def shard_inventory(out_dir: Path | None) -> dict:
     if out_dir is None or not Path(out_dir).is_dir():
         return {}
     inv = {}
+    current_protocol = default_protocol()
     for scenario_id in gen.SCENARIOS:
         for stage in (1, 2):
             for path in list_shards(out_dir, scenario_id, stage):
                 payload = load_shard(path)
                 meta = payload["meta"]
+                # A2（绑定二轮）：参与并集的分片先核片内条件、阶段、协议
+                if meta.get("scenario") != scenario_id or                         meta.get("stage") != stage:
+                    raise ValueError(
+                        f"分片 {path.name}：内容为 {meta.get('scenario')!r} "
+                        f"stage{meta.get('stage')!r}，与清单请求不一致")
+                if meta.get("protocol") != current_protocol:
+                    raise ProtocolMismatchError(
+                        f"分片 {path.name}：协议与当前运行身份不一致"
+                        "（另立运行身份）")
                 resources = meta.get("resources", {})
                 keys = sorted(int(r) for r in payload["records"])
                 sealed_failed = sorted(int(r) for r in meta.get("failed_reps", []))
@@ -684,18 +844,38 @@ def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
                 "n_missing": len(rep_range(scenario_id, stage)),
                 "failed_attempts": [], "shards": {}}
     expected = rep_range(scenario_id, stage)
+    expected_set = set(expected)
+    current_protocol = default_protocol()
     completed_union: set = set()
     failed_attempts: set = set()
     shards = {}
     for path in list_shards(out_dir, scenario_id, stage):
         payload = load_shard(path)
+        meta = payload["meta"]
+        # A2（绑定二轮）：参与并集的分片核片内条件、阶段、协议
+        if meta.get("scenario") != scenario_id or                 meta.get("stage") != stage:
+            raise ValueError(
+                f"分片 {path.name}：内容为 {meta.get('scenario')!r} "
+                f"stage{meta.get('stage')!r}，与清单请求不一致")
+        if meta.get("protocol") != current_protocol:
+            raise ProtocolMismatchError(
+                f"分片 {path.name}：协议与当前运行身份不一致")
         keys = sorted(int(r) for r in payload["records"])
+        dup = completed_union & set(keys)
+        if dup:
+            raise MergeError(f"跨分片重复完成键：{sorted(dup)[:10]}…")
+        # 全部尝试键（完成键 + 封存失败索引）核越界
+        attempt = set(keys) | set(int(r) for r in meta.get("failed_reps", []))
+        out_of_range = sorted(attempt - expected_set)
+        if out_of_range:
+            raise ValueError(f"分片 {path.name}：尝试键越界 "
+                             f"{out_of_range[:10]}…")
         completed_union.update(keys)
-        failed_attempts.update(int(r) for r in payload["meta"].get("failed_reps", []))
+        failed_attempts.update(int(r) for r in meta.get("failed_reps", []))
         shards[path.name] = {"keys": keys,
                              "failed_reps_sealed": sorted(
                                  int(r) for r in
-                                 payload["meta"].get("failed_reps", []))}
+                                 meta.get("failed_reps", []))}
     missing = sorted(set(expected) - completed_union)
     extra = sorted(completed_union - set(expected))
     if extra:
