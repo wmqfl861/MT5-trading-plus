@@ -92,8 +92,10 @@ def mk_quote(**over) -> ActionQuote:
         estimator_version="wald-v1",
         n_obs=400,
     )
-    key_over = {k: v for k, v in over.items() if k in TradeKey._fields}
-    rest = {k: v for k, v in over.items() if k not in TradeKey._fields}
+    key_over = {k: v for k, v in over.items()
+                if k in TradeKey._fields and k != "side"}
+    rest = {k: v for k, v in over.items()
+            if k not in TradeKey._fields or k == "side"}
     base.update(rest)
     if base["trade_key"] is None:
         base["trade_key"] = mk_key(**key_over)
@@ -335,7 +337,7 @@ def test_priority_holding_beats_everything():
 def test_priority_priced_judgement_beats_unpriced_annotation():
     failing_long = mk_quote(trade_key=mk_key(entry_policy_hash="p1"),
                             action="A1", side=1, lower_net=0.05)
-    failing_short = mk_quote(trade_key=mk_key(entry_policy_hash="p2"),
+    failing_short = mk_quote(trade_key=mk_key(entry_policy_hash="p2", side=-1),
                              action="A3", side=-1, lower_net=0.05)
     unpriced = mk_unpriced("A0_no_model_row")
     # 已定价、无冲突、全部过门失败 → A0_ev_below（即使同时有未定价候选）
@@ -347,7 +349,7 @@ def test_priority_priced_judgement_beats_unpriced_annotation():
     assert tbl2.final_reason == "A0_ev_below"   # 两键都没过门：冲突无从谈起
     open_long = mk_quote(trade_key=mk_key(entry_policy_hash="p1"),
                          action="A1", side=1, lower_net=0.20)
-    open_short = mk_quote(trade_key=mk_key(entry_policy_hash="p2"),
+    open_short = mk_quote(trade_key=mk_key(entry_policy_hash="p2", side=-1),
                           action="A3", side=-1, lower_net=0.20)
     tbl3 = decide_timepoint([open_long, open_short, unpriced], tie_order=TIE)
     assert tbl3.final_reason == "A0_opposite_conflict"
@@ -355,9 +357,11 @@ def test_priority_priced_judgement_beats_unpriced_annotation():
 
 def test_unpriced_summary_sub_order_frozen():
     """第 4 档内部按提案子序汇总：pending_unpriced > no_model_row > no_cost。"""
+    kp = mk_key(entry_kind="pending", entry_rule_hash="limit-L")
     t = decide_timepoint([mk_unpriced("A0_no_cost"),
                           mk_unpriced("A0_no_model_row"),
-                          mk_unpriced("A0_pending_unpriced")], tie_order=TIE)
+                          mk_unpriced("A0_pending_unpriced", trade_key=kp)],
+                         tie_order=TIE)
     assert t.final_reason == "A0_pending_unpriced"
     t2 = decide_timepoint([mk_unpriced("A0_no_cost"),
                            mk_unpriced("A0_no_model_row")], tie_order=TIE)
@@ -474,7 +478,7 @@ def test_counts_holding_no_trigger_warmup_separate():
     assert agg["n_in_denominator"] == 3
     assert sum(agg["reason_counts"].values()) == agg["n_in_denominator"]
     assert agg["warmup_timepoints"] == 1
-    assert agg["a0_timepoints"] == 1
+    assert agg["a0_timepoints"] == 2      # no_trigger + already_holding（分计）
     assert agg["enter_timepoints"] == 1
     assert aggregate_counts([]) == {
         "n_timepoints": 0, "n_in_denominator": 0, "reason_counts": {},
@@ -624,7 +628,7 @@ def test_decide_timepoint_fail_closed():
     with pytest.raises(ValueError):          # 跨时点的候选
         decide_timepoint([q1, q2], tie_order=TIE)
     with pytest.raises(ValueError):          # 动作不在冻结序
-        decide_timepoint([q1], tie_order=("A1", "A2", "A3"))
+        decide_timepoint([q1], tie_order=("A1", "A2"))
     with pytest.raises(ValueError):          # 冻结序有重复
         decide_timepoint([q1], tie_order=("A1", "A1", "A2", "A3", "A4"))
     with pytest.raises(ValueError):          # 空冻结序
