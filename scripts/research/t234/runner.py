@@ -475,8 +475,6 @@ def fill_missing(out_dir: Path, scenario_id: str, stage: int,
         else:
             records[rep] = out
     if records or failed:
-        lo = min([*records, *failed]) if records or failed else 0
-        hi = max([*records, *failed]) + 1 if (records or failed) else 1
         lo, hi = min([*records, *failed]), max([*records, *failed]) + 1
         write_shard(out_dir, scenario_id, stage, lo, hi, records,
                     resources=resources, failed_reps=failed)

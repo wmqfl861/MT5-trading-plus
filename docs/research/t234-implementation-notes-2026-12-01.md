@@ -15,7 +15,7 @@
 | `scripts/research/t234/matcher.py` | `9e00c986c008fa62bc1cf1de74206642d247f7e38615243ba0162dcc5164f299` | §2.3 R0 与跨月主口径、§4.3 错档断言 |
 | `scripts/research/t234/stats.py` | `315919743b9a6e80954721a8bc0e5735bea1aa7eb414be41c58e5b25de35eac3` | §3.2 翻号、§3.4 Holm、§2.2 DE |
 | `scripts/research/t234/gates.py` | `bc931ed4033450a8d0b37851fa6d16c02c0274b7a743837930209bc88b536380` | §4.1 两段门、§4.2 检出门、§4.7 记账 |
-| `scripts/research/t234/runner.py` | `96f82f9c54630beeb41ccbb98975ff8ce7a67a52b2e302f6f4b6b835ce8d6eeb` | §5.2–5.4 分片/续算/合并/manifest/计时 |
+| `scripts/research/t234/runner.py` | `095b5fe84ec44da90d55874173802c4d88fa18afb2ad4a41f8a5bfa94e814206` | §5.2–5.4 分片/续算/合并/manifest/计时 |
 
 - **哈希表维护规则（评审 F1 后补）**：本表哈希由一次性脚本从当前 HEAD 字节重算写回（六模块逐个 `sha256`）；**每次改码提交后必须重跑这一步再更新本文档**，防止表过期（d6f3de9 改 generator.py 未刷新本表的教训）；评审修正全部落完后的最终值见本文末"F1 收尾刷新"节。
 - 依赖：标准库 + numpy（PCG64/leggauss）+ pandas（prob_mode 宿主与 manifest 软件版本）；`stats.py` 以文件路径只读装载 `src/mt5quant/validation/prob_mode.py` 复用 `holm()`（该模块只 import numpy/pandas——读码核实），源码 SHA-256 = **`30da71bda3281fad0aa281a16c826cca0964e52dd69d4d301a6e28b1bd0e7719`（Git blob 原始字节；评审 F6——旧工作树 CRLF 值 `6080b2…` 撤销）**。
@@ -404,6 +404,24 @@
 - 分片乱序写（先 [2,4) 后 [0,2)）合并无重无漏、与顺序执行逐位一致（`test_shard_roundtrip_and_merge_no_dup_no_missing`）；篡改分片字节即 `ShardHashError`（`test_shard_hash_sealed_tamper_detected`）；协议/版本/代码哈希不一致即 `ProtocolMismatchError`（`test_resume_rejects_protocol_or_version_change`）。
 - P28 rep 0 全记录两次运行 `==`（本文 §3 的 SHA 即其中一次）。
 
+## 5b. 失败约定、每片资源记录与 rep 键规范化（审核①三轮；评审 F8 补写）
+
+- **失败 rep 的约定**：失败的 rep **永不写入分片的 records**；失败集合 =
+  `expected_reps − completed`，由 `shard_inventory` 的 `failed`/`n_failed`
+  字段与 `merge_shards` 的无漏检查验证（常量 `FAILURE_CONVENTION` 入
+  manifest 与每片 `meta.failure_convention`）。真实发生过的失败索引（有则）
+  封存于分片 `meta.failed_reps`，其资源记录以 `status="failed"` 与错误摘录
+  留在 `meta.resources`；`run_rep_with_resources` 采集，`fill_missing` 照录。
+- **每片的资源记录字段**：`meta.resources[rep]` 封存 `wall_seconds`（墙钟）、
+  `peak_tracemalloc_bytes`（tracemalloc 峰值内存）、`output_bytes`（输出
+  JSON 字节数）与 `status`（ok/failed）——与 `time_rep0` 同源字段，
+  `shard_inventory` 逐片转写。
+- **rep 键的 int 归一**：键集核验一律用**规范化后的整数键**——
+  `gates.false_positive_report` 的 `sorted(int(k) for k in rep_keys)`、
+  `runner.resume_plan` 的 `int(r)`、`write_shard` 的 `sorted(records)`
+  （int 键）；重复、越界与合法完整集（恰 500 或恰 1,000；正端恰 200）的
+  检查均在 int 归一后比较（审核①三项核对项，实现原已满足，此处明示）。
+
 ## 6. 确定性用例覆盖清单（裁决审核点②逐项）
 
 | 裁决要求的核对项 | 用例（`tests/test_t234_*.py`） |
@@ -449,4 +467,4 @@
 | `scripts/research/t234/gates.py` | `d257bf23064e0576f1e0de3367b53c0fcd592706dad4e8c9560f5f11c94063b2` |
 | `scripts/research/t234/runner.py` | `b856dcf236994b12b711dbce7288673f4411739f231bbd7c95b231ecc0fdafb6` |
 
-holm 宿主 blob = `30da71bda3281fad0aa281a16c826cca0964e52dd69d4d301a6e28b1bd0e7719`；方案 v4 blob = `5fce6fad39b06f037a8703f0c6c6f14851b1103c01fc30f72d222073cc319f44`。审核①修正提交链：修1 `9f314b5` → 修2 `f0e9b23` → 修3 `57966df` → 修4 `d0d9580` → 修5 `42bbe14` → 修7 `53ad7f5` → 修8 `6abafb3` → 裁决一 C1 `a6bd6d2` → 裁决二 C2 `d28af76` → 签件 v2 `0e62d5f` → F6 `e382a6c` → 审核①二轮第1–8项与签件更正（`656930f`…`3f7ae31`）→ 评审 F7+S8 本提交 → 审核①三轮（资源记录/失败约定/键规范化）本提交。
+holm 宿主 blob = `30da71bda3281fad0aa281a16c826cca0964e52dd69d4d301a6e28b1bd0e7719`；方案 v4 blob = `5fce6fad39b06f037a8703f0c6c6f14851b1103c01fc30f72d222073cc319f44`。审核①修正提交链：修1 `9f314b5` → 修2 `f0e9b23` → 修3 `57966df` → 修4 `d0d9580` → 修5 `42bbe14` → 修7 `53ad7f5` → 修8 `6abafb3` → 裁决一 C1 `a6bd6d2` → 裁决二 C2 `d28af76` → 签件 v2 `0e62d5f` → F6 `e382a6c` → 审核①二轮第1–8项与签件更正（`656930f`…`3f7ae31`）→ 评审 F7+S8 本提交 → 审核①三轮（资源记录/失败约定/键规范化 + F8 补写 §5b 与 runner 死代码清理）本提交。
