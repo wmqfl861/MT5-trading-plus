@@ -1096,7 +1096,13 @@ class TestResearchSideLoadingReplay:
                          "cost_source":
                              "synthetic-flat-costs (T237-4 fit test)",
                          "strategy_sha": V2_STRATEGY_SHA}},
-            train_end=bar_time(sample, 2099), purge_bars=26)
+            # T237-7（裁决第 11 项）：fit 现按原始触发 bar 下标筛 bar >=
+            # W=2100 后才进标签；train_end 原在下标 2099（预热段末根）会把
+            # 预热后触发全部挡在 purge 外（t+K+1 的时刻须早于 train_end），
+            # 标签集变空。挪到 2200，给预热后触发（2113/2162）留出满足
+            # purge 的训练位——bar 2050（预热段内、特征提前就绪）由 fit 的
+            # 预热下界筛掉，不再进标签与成本。
+            train_end=bar_time(sample, 2200), purge_bars=26)
         assert model["schema_version"] == 2
         for cell in model["prob_table"]["cells"]:
             assert all(v != "na" for v in cell["features"].values()), \
@@ -1151,3 +1157,88 @@ class TestResearchSideLoadingReplay:
         assert strategy._table is not None
         assert strategy._tie_order == V1_TIE_ORDER
         assert strategy._allowed_pairs == frozenset({("S1", "A3")})
+
+
+# --------------------------------------------- T237-7（12-01 裁决落实）
+
+
+class _FitCosts:
+    """fit 用的平价成本（与上方 roundtrip 测试的 FlatCosts 同一口径）。"""
+
+    def spread_p90(self, symbol, hour_ny, *, price=None):
+        return 0.02
+
+    def slippage(self, symbol, hour_ny, *, price=None):
+        return 0.01
+
+    def commission_per_lot(self, symbol):
+        return 0.0
+
+    def overnight_fee(self, symbol, side, from_ts, to_ts, *, price=None):
+        return 0.0
+
+
+def _fit_with_warmup(warmup_bars: int, train_end_bar: int,
+                     bars: pd.DataFrame) -> dict:
+    """以覆写 FEATURE_WARMUP_BARS 的子类在合成样本（前 2,600 根）上 fit，
+    train_end 给定根下标——裁决第 11 项的 fit 预热边界探针。合成卡基准样例
+    在样本内的 S1:A3 触发 bar = 2050/2113/2162/2200/2296/2300；bar 2050 的
+    特征已提前就绪（below/high，排名自第 2,013 根可用）。"""
+    from mt5data.sessions import SessionPolicy
+
+    cls = type(f"Warmup{warmup_bars}Strategy", (LevelDecisionV2P2V2,),
+               {"FEATURE_WARMUP_BARS": warmup_bars})
+    sample = bars.iloc[:2600].reset_index(drop=True)
+    return cls().fit(
+        {"XAUUSD": sample}, {"XAUUSD": _FitCosts()},
+        {"__fit__": {"sizes": {"XAUUSD": 100.0},
+                     "policies": {"XAUUSD": SessionPolicy(
+                         exempt_symbols=frozenset({"XAUUSD"}))},
+                     "cost_source": "synthetic-flat-costs (T237-7 fit probe)",
+                     "strategy_sha": V2_STRATEGY_SHA}},
+        train_end=bar_time(sample, train_end_bar), purge_bars=26)
+
+
+class TestT2377WarmupBoundary:
+    """裁决第 11 项：fit 按原始触发 bar 下标先筛 bar >= W 再核特征就绪（标签
+    与成本共用）；with_model_v2 装载核 features.warmup_bars == 卡常量。三例：
+    特征提前就绪但触发在 W-1（不进标签/成本）、W 边界（进）、模型与卡常量
+    不符（装载拒绝）。"""
+
+    def test_feature_ready_trigger_below_warmup_excluded_from_fit(self, bars):
+        """特征提前就绪但触发在 W-1：不进标签、不进成本。"""
+        from tests.p2v2_synthetic import features_at
+        assert features_at(bars, 2050) == {"trend_sma200": "below",
+                                           "atr_pct_2000": "high"}, \
+            "前提：bar 2050 特征提前就绪（排除只能来自预热下界 bar >= W，" \
+            "不是特征缺失）"
+        model = _fit_with_warmup(2051, 2200, bars)   # 2050 = W-1
+        assert model["cost"]["per_pair"]["S1|A3"]["n"] == 5, \
+            "预热段内的提前就绪触发（2050）不得进成本（只剩 2113/2162/" \
+            "2200/2296/2300）"
+        feats = [(c["features"]["trend_sma200"], c["n"])
+                 for c in model["prob_table"]["cells"]]
+        assert ("below", 1) not in feats, "bar 2050 的标签不得进概率表"
+        parents = [p["n"] for p in model["prob_table"]["parents"]]
+        assert parents == [2], "标签只含 2113/2162 两个 bar >= W 的触发"
+
+    def test_trigger_at_warmup_boundary_bar_included(self, bars):
+        """W 边界：触发 bar == W（2050）进标签与成本（bar >= W 含边界）。"""
+        model = _fit_with_warmup(2050, 2200, bars)
+        assert model["cost"]["per_pair"]["S1|A3"]["n"] == 6, \
+            "bar == W 的触发进成本（2050..2300 全部六个）"
+        feats = [(c["features"]["trend_sma200"], c["n"])
+                 for c in model["prob_table"]["cells"]]
+        assert ("below", 1) in feats, "bar 2050（恰为 W）的标签进概率表"
+        parents = [p["n"] for p in model["prob_table"]["parents"]]
+        assert parents == [3], "标签含 2050/2113/2162 三个触发"
+
+    def test_with_model_v2_rejects_warmup_mismatch(self, v1_models):
+        """模型 features.warmup_bars 与卡常量 FEATURE_WARMUP_BARS 不符 →
+        装载拒绝（裁决第 11 项：同一卡版本要求 W == 常量）。"""
+        model = build_v2_model(v1_models["jia"],
+                               warmup_bars=WARMUP_END_BAR - 1)
+        with pytest.raises(ValueError) as ei:
+            LevelDecisionV2P2V2().with_model_v2(model)
+        assert "warmup_bars" in str(ei.value), \
+            "拒绝文案须点名预热根数（fail-closed 三角核对）"

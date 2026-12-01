@@ -362,6 +362,15 @@ class LevelDecisionV2(BaseStrategy):
             raise ValueError(
                 f"模型 features.names={model['features']['names']!r} 与 "
                 f"{cls.__name__}.FEATURES={list(self.FEATURES)!r} 不一致")
+        if int(model["features"]["warmup_bars"]) \
+                != int(self.FEATURE_WARMUP_BARS):
+            raise ValueError(
+                f"模型 features.warmup_bars="
+                f"{model['features']['warmup_bars']!r} 与 {cls.__name__}."
+                f"FEATURE_WARMUP_BARS={self.FEATURE_WARMUP_BARS!r} 不一致"
+                "——预热边界三角核对：决策端按模型声明的 W 执行 i<W 预热、"
+                "fit 按同一 W 筛训练触发，同一卡版本装载须核 W == 卡常量，"
+                "不符即拒（裁决第 11 项）")
         if model["features"]["unavailable"] != "A0":
             raise ValueError(
                 "模型 features.unavailable 必须是 'A0'（裁决⑤的 v2 产品行为"
@@ -434,7 +443,9 @@ class LevelDecisionV2(BaseStrategy):
 
     def fit(self, bars_by_symbol: dict, costs_by_symbol: dict, params: dict,
             *, train_end, purge_bars: int) -> dict:
-        """v2 拟合：触发→标签→概率表，**排除预热不足行**（任一分组特征
+        """v2 拟合：触发→标签→概率表，**先按原始触发 bar 下标排除预热段**
+        （bar < FEATURE_WARMUP_BARS 不进标签与成本——裁决第 11 项；决策端
+        与装载按同一 W 三角核对），**再排除特征不可得行**（任一分组特征
         不可得的触发不进标签与成本——v2 概率表无 na 格，规格 §7 T237-4 行、
         用例 5(iv)），再经 `build_model_v2` 产出 schema v2 模型 dict（构造
         即全量校验）。返回的 dict 可直接 `save_model_v2`/`with_model_v2`。
@@ -541,9 +552,20 @@ class LevelDecisionV2(BaseStrategy):
     def _labels_for_symbol(self, sym, bars, costs, *, contract_size,
                            session_policy, train_end, purge_bars,
                            cost_acc: dict) -> pd.DataFrame:
-        """触发（排除预热不足行）→ 标签 + 成本累计（与 V1 同一标签引擎口径）。"""
+        """触发（先按原始触发 bar 下标排除预热段，再排除特征不可得行）→
+        标签 + 成本累计（与 V1 同一标签引擎口径）。"""
         atr = atr_series(bars)
         triggers = self._collect_triggers(sym, bars, atr)
+        if not len(triggers):
+            return pd.DataFrame(columns=["situation", "action", "outcome",
+                                         "net_r", *self.FEATURES])
+        # 预热边界（裁决第 11 项）：按**原始触发 bar 下标**先筛 bar >= W
+        # （W = FEATURE_WARMUP_BARS），再核特征就绪——特征在声明预热期内
+        # 提前就绪的触发不得进标签与成本；决策端按同一 W 执行 i < W 预热
+        # （装载核 W == 卡常量，三角一致）。
+        warmup_bars = int(self.FEATURE_WARMUP_BARS)
+        triggers = triggers[
+            triggers["bar"].astype(int) >= warmup_bars].reset_index(drop=True)
         if not len(triggers):
             return pd.DataFrame(columns=["situation", "action", "outcome",
                                          "net_r", *self.FEATURES])
