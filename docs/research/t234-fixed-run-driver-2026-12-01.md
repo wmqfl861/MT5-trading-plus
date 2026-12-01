@@ -22,7 +22,7 @@
 
 - 命令：`python -B scripts/research/t234/run_fixed.py --rehearsal`
 - 驱动提交：`c1c02c6a`（树干净，`run_identity` 通过）
-- 输出目录：`C:\Users\Administrator\AppData\Local\T234\runs\c1c02c6ab6ce63b7fbf24d09611b753fd3dea95b-20261201T190034Z-rehearsal`
+- 输出目录：`%LOCALAPPDATA%\T234\runs\c1c02c6a…b6ce63b7fbf24d09611b753fd3dea95b-20261201T190034Z-rehearsal`
 - 退出码 0；总墙钟 ≈ 7 s（每条件 3 rep）
 - 环境说明：非正式矩阵，`signature_sha256` 用全零占位（彩排 manifest 不是
   签件工件）；正式运行由主会话给真实签件哈希。
