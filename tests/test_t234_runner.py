@@ -1842,3 +1842,294 @@ def test_fixed_batches_composition_and_order():
             assert b[1][-1] == "P1" and sid not in b[2] and sid not in b[3]
         else:  # 其余正端（must/report_only）在批 2
             assert sid in b[2] and sid not in b[1] and sid not in b[3]
+
+
+# ===========================================================================
+# codex 审核①第五次绑定（对 32a5aab）——反例先红（运行层 + 驱动）
+# ===========================================================================
+
+
+def test_gate_inputs_rejects_conflicting_can_start_flag():
+    """bind5（链1 反例）：H=4、adjusted.h1=1/64、其余 1、rejected_ids=
+    ["h1"]、can_start=False——rejected 必须由**已核实的拒绝集**生成
+    （=True），与拒绝集冲突的 can_start 标志一律拒绝（原实现取
+    can_start 把这条观察拒绝记成未拒绝，30/500 可把 FAIL_point 报成
+    PASS）。无 can_start 键时直接用拒绝集。"""
+    env = _h4_env("H-200-b10", 0)
+    env["family"] = {"can_start": False,
+                     "adjusted": {**{f"h{i}": 1.0 for i in range(1, 5)},
+                                  "h1": 1 / 64},
+                     "rejected_ids": ["h1"]}
+    with pytest.raises(ValueError, match="can_start|冲突"):
+        runner.gate_inputs_from_records([env])
+    env_ok = dict(env)
+    env_ok["family"] = {"adjusted": env["family"]["adjusted"],
+                        "rejected_ids": ["h1"]}  # 无 can_start 键
+    flat = runner.gate_inputs_from_records([env_ok])
+    assert flat[0]["rejected"] is True  # 由已核实拒绝集生成
+
+
+def test_gate_inputs_rejects_can_start_true_with_empty_derived():
+    """bind5（链1 反向冲突）：can_start=True 而调整值拒绝集为空——同样
+    冲突，拒绝。"""
+    env = _h4_env("H-200-b10", 0, can_start=False)
+    env["family"] = {"can_start": True,
+                     "adjusted": {f"h{i}": 0.9 for i in range(1, 5)},
+                     "rejected_ids": []}
+    with pytest.raises(ValueError, match="can_start|冲突"):
+        runner.gate_inputs_from_records([env])
+
+
+def test_stage_inventory_rejects_inner_missing_identity(tmp_path):
+    """bind5（阶段清单）：内层 scenario/rep **缺失**不得跳过比较——
+    缺身份字段的内层记录即拒。"""
+    env = runner.run_scenario_rep("S-3", 0)
+    broken = dict(env)
+    broken["records"] = [dict(env["records"][0])]
+    for f in ("scenario", "rep"):
+        broken["records"][0].pop(f, None)  # 内层身份缺失
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: broken},
+                       resources={0: _four_field_ok()})
+    with pytest.raises(ValueError, match="内层|身份"):
+        runner.stage_inventory(tmp_path, "S-3", 1)
+
+
+def test_stage_inventory_rejects_empty_inner_records(tmp_path):
+    """bind5：内层 records=[] 不得跳过全集检查——H=1 的包内层为空即拒。"""
+    env = runner.run_scenario_rep("S-3", 0)
+    broken = dict(env, records=[])
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: broken},
+                       resources={0: _four_field_ok()})
+    with pytest.raises(ValueError, match="内层|假设|记录数"):
+        runner.stage_inventory(tmp_path, "S-3", 1)
+
+
+def test_stage_inventory_rejects_inner_without_hypothesis_ids(tmp_path):
+    """bind5：内层无任何假设 ID 不得跳过全集检查。"""
+    env = runner.run_scenario_rep("S-3", 0)
+    broken = dict(env)
+    broken["records"] = [dict(env["records"][0])]
+    broken["records"][0].pop("hypothesis_id", None)
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: broken},
+                       resources={0: _four_field_ok()})
+    with pytest.raises(ValueError, match="假设 ID|hypothesis"):
+        runner.stage_inventory(tmp_path, "S-3", 1)
+
+
+def test_stage_inventory_rejects_duplicate_hypothesis_ids(tmp_path):
+    """bind5：重复假设 ID 不得被 set 抹掉——长度与集合双重核。"""
+    env = runner.run_scenario_rep("P5", 0)  # H=4
+    broken = dict(env)
+    broken["records"] = [dict(r) for r in env["records"]]
+    broken["records"][3]["hypothesis_id"] = 1  # [1,1,2,3]：set 后仍 {1,2,3}
+    runner.write_shard(tmp_path, "P5", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: broken},
+                       resources={0: _four_field_ok()})
+    with pytest.raises(ValueError, match="假设 ID|hypothesis"):
+        runner.stage_inventory(tmp_path, "P5", 1)
+
+
+def test_stage_inventory_rejects_ok_resource_marked_failed(tmp_path):
+    """bind5（schema 核索引一致性入共享助手）：成功键 0 的资源写成
+    status="failed"、failed_reps=[]——stage_inventory 单独使用也不得把
+    0 列为完成（此前只有 shard_inventory 拒）。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: out},
+                       resources={0: {"status": "failed",
+                                      "wall_seconds": 0.1,
+                                      "peak_tracemalloc_bytes": 1,
+                                      "output_bytes": 0}})
+    with pytest.raises(ValueError, match="失败索引|failed|不一致"):
+        si = runner.stage_inventory(tmp_path, "S-3", 1)
+        assert 0 not in si["completed_keys"]
+
+
+def test_run_rep_backfills_incomplete_sealed_resources(monkeypatch):
+    """bind5（停止路径）：基类异常已带非空但**不完整**的
+    {"status":"sealed_stop"} 时仍回填三项实测资源——不得因非空而跳过。"""
+    def flaky(sid, rep):
+        raise runner.SealedStop("external_seal", rep=rep, detail="x",
+                                resources={"status": "sealed_stop"})
+
+    monkeypatch.setattr(runner, "run_scenario_rep", flaky)
+    with pytest.raises(runner.SealedStop) as ei:
+        runner.run_rep_with_resources("S-3", 1)
+    for f in ("wall_seconds", "peak_tracemalloc_bytes", "output_bytes",
+              "status"):
+        assert f in ei.value.resources, f
+
+
+def test_write_shard_rejects_fraction_and_decimal_keys(tmp_path):
+    """bind5：截断检查不限于内置 float——Fraction(-1,2)、Decimal("-0.5")
+    一类非内置浮点键同样拒绝（int 归一曾把它们截成 0）。"""
+    from decimal import Decimal
+    from fractions import Fraction
+    out = runner.run_scenario_rep("S-3", 0)
+    for bad in (Fraction(-1, 2), Decimal("-0.5")):
+        with pytest.raises(ValueError, match="非整数|截断"):
+            runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0,
+                               rep_hi=1, records={bad: out})
+
+
+def test_fill_missing_persists_precheck_credentials(tmp_path):
+    """bind5：未知条件/未知阶段/非整数/重复键的预检也写**持久凭据**
+    （precheck-credentials.jsonl 追加留痕），异常类型保持不变。"""
+    with pytest.raises(runner.SealedStop):
+        runner.fill_missing(tmp_path, "S-3", stage=3, missing=[0])
+    with pytest.raises(runner.SealedStop):
+        runner.fill_missing(tmp_path, "NOPE-9", stage=1, missing=[0])
+    with pytest.raises(ValueError):
+        runner.fill_missing(tmp_path, "S-3", stage=1, missing=[-0.5])
+    with pytest.raises(ValueError):
+        runner.fill_missing(tmp_path, "S-3", stage=1, missing=[7, 7])
+    creds = runner.precheck_credentials(tmp_path)
+    assert [c["reason"] for c in creds] == [
+        "unknown_stage", "unknown_condition", "non_integer_key",
+        "duplicate_key"]
+    assert creds[1]["scenario"] == "NOPE-9"
+
+
+def test_delivered_conditions_excludes_empty_and_stop_only_shards(tmp_path):
+    """bind5：check_delivery 不把空片、纯停止片算条件出现。"""
+    runner._write_stop_credential(
+        tmp_path, "S-3", 1,
+        [{"rep": 500, "reason": "rep_out_of_range", "detail": "x"}],
+        {"500": {"status": "sealed_stop", "reason": "rep_out_of_range",
+                 "wall_seconds": 0.0, "peak_tracemalloc_bytes": 0,
+                 "output_bytes": 0}})
+    assert runner.delivered_conditions(tmp_path) == {}  # 纯停止片不算交付
+    out = runner.run_scenario_rep("S-6", 500)
+    runner.write_shard(tmp_path, "S-6", stage=2, rep_lo=500, rep_hi=501,
+                       records={500: out},
+                       resources={"500": _four_field_ok()})
+    assert runner.delivered_conditions(tmp_path) == {"S-6": [2]}
+
+
+def test_write_manifest_atomic_replace(tmp_path, monkeypatch):
+    """bind5：write_manifest 原子写（临时文件 + 替换）——写入中断不得
+    损失原检查点；成功路径无临时残留。"""
+    mp = tmp_path / "manifest.json"
+    mp.write_text('{"old": true}', encoding="utf-8")
+
+    def boom(src, dst, *a, **k):
+        raise OSError("disk full（模拟写入中断）")
+
+    monkeypatch.setattr(runner.os, "replace", boom)
+    with pytest.raises(OSError):
+        runner.write_manifest(tmp_path, {"new": 1})
+    assert mp.read_text(encoding="utf-8") == '{"old": true}'  # 原检查点完好
+    monkeypatch.undo()
+    runner.write_manifest(tmp_path, {"new": 1})
+    assert json.loads(mp.read_text(encoding="utf-8")) == {"new": 1}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["manifest.json"]
+
+
+def test_run_id_must_be_single_directory_name():
+    """bind5（驱动）：--run-id 验证为单个目录名——字符集、长度、无路径
+    分隔符、不得为 . 或 ..。"""
+    from t234 import run_fixed
+    for bad in ("a/b", "a\\b", "..", ".", "a b", "a:b", "x" * 200, ""):
+        with pytest.raises(ValueError):
+            run_fixed.validate_run_id(bad)
+    assert run_fixed.validate_run_id("BIND4EVID-001") == "BIND4EVID-001"
+
+
+def test_negative_final_routes_unapproved_stage2_keys_to_gate(tmp_path):
+    """bind5（驱动）：首段 pass 而磁盘另有完整第二段时，额外键必须送门
+    （stage1_pass_with_full_stage2_keys → INCOMPLETE、complete=False），
+    不得忽略后报 500/PASS/complete。"""
+    from t234 import run_fixed
+    envs1 = [_fake_env("S-6", k, rejected=False) for k in range(500)]
+    runner.write_shard(tmp_path, "S-6", stage=1, rep_lo=0, rep_hi=500,
+                       records={k: envs1[k] for k in range(500)},
+                       resources={k: _four_field_ok() for k in range(500)})
+    envs2 = [_fake_env("S-6", 500 + k, rejected=False) for k in range(500)]
+    runner.write_shard(tmp_path, "S-6", stage=2, rep_lo=500, rep_hi=1000,
+                       records={500 + k: envs2[k] for k in range(500)},
+                       resources={500 + k: _four_field_ok()
+                                  for k in range(500)})
+    res = run_fixed._run_neg(tmp_path, "S-6", runner.gen.SCENARIOS["S-6"])
+    fin = res["entry"]["final"]
+    assert fin["completion_reason"] == "stage1_pass_with_full_stage2_keys"
+    assert fin["verdict"] == "INCOMPLETE"
+    assert fin["complete"] is False
+
+
+def test_diagnostic_detail_sealed_checks_every_rep(tmp_path):
+    """bind5（驱动）：A-2 的 detail_sealed **逐 rep** 核字段与配对数、
+    日级计数一致性——rep 199 缺明细时全条件不得报 detail_sealed=true。"""
+    from t234 import run_fixed
+    keys = runner.rep_range("A2-1000", 1)
+    envs = {}
+    for k in keys:
+        env = runner.run_scenario_rep("A2-1000", k) if k < 4 else None
+        if env is None:
+            base = runner.run_scenario_rep("A2-1000", 0)
+            env = dict(base, rep=k)
+            env["records"] = [dict(base["records"][0])]
+            env["records"][0]["rep"] = k
+            if k == keys[-1]:  # 最后一个 rep 缺逐对/日级明细
+                env["records"][0]["a2_pairs"] = []
+                env["records"][0]["a2_day_agg"] = []
+        envs[k] = env
+    runner.write_shard(tmp_path, "A2-1000", stage=1, rep_lo=0,
+                       rep_hi=len(keys),
+                       records={k: envs[k] for k in keys},
+                       resources={str(k): _four_field_ok() for k in keys})
+    res = run_fixed._run_diagnostic(tmp_path, "A2-1000",
+                                    runner.gen.SCENARIOS["A2-1000"])
+    diag = res["entry"]["diagnostic"]
+    assert diag["detail_sealed"] is False
+    assert diag["incomplete_detail_reps"] == [keys[-1]]
+
+
+def test_checkpoint_chain_detects_tampering(tmp_path):
+    """bind5（后续批中断）：批中已封片以**前驱哈希链**的检查点留登记依据
+    ——重启按原键续算；链被篡改/断裂即拒。"""
+    from t234 import run_fixed
+    out = runner.run_scenario_rep("S-3", 0)
+    p1 = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                            records={0: out},
+                            resources={"0": _four_field_ok()})
+    run_fixed._append_checkpoint(tmp_path, [
+        {"shard": p1.name,
+         "sha256": runner.load_shard(p1)["sha256"]}])
+    out2 = runner.run_scenario_rep("S-3", 1)
+    p2 = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=1, rep_hi=2,
+                            records={1: out2},
+                            resources={"1": _four_field_ok()})
+    run_fixed._append_checkpoint(tmp_path, [
+        {"shard": p2.name,
+         "sha256": runner.load_shard(p2)["sha256"]}])
+    lines = run_fixed._verify_checkpoint_chain(tmp_path)  # 完整链放行
+    assert [ln["shard"] for ln in lines] == [p1.name, p2.name]
+    # 篡改中间行（改 sha）→ 链断裂即拒
+    cp = tmp_path / "checkpoint.jsonl"
+    text = cp.read_text(encoding="utf-8").splitlines()
+    obj = json.loads(text[0])
+    obj["sha256"] = "f" * 64
+    text[0] = json.dumps(obj, ensure_ascii=False)
+    cp.write_text("\n".join(text) + "\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="检查点|链"):
+        run_fixed._verify_checkpoint_chain(tmp_path)
+
+
+def test_d2_rows_persist_and_merge_across_batches(tmp_path):
+    """bind5：D2 行持久化到运行目录并跨批合并——批 1 十一行 + 批 2 五行
+    合并恰为十六键；全部 PASS/allowed 时 claim=True。"""
+    from t234 import gates as t234gates
+    from t234 import run_fixed
+    d2 = sorted(t234gates.D2_MUST_SET)
+    rows1 = {sid: {"complete": True, "verdict": "PASS",
+                   "signout": "allowed"} for sid in d2[:11]}
+    rows2 = {sid: {"complete": True, "verdict": "PASS",
+                   "signout": "allowed"} for sid in d2[11:]}
+    run_fixed._append_d2_rows(tmp_path, 1, rows1)
+    run_fixed._append_d2_rows(tmp_path, 2, rows2)
+    merged = run_fixed._load_d2_rows(tmp_path)
+    assert set(merged) == set(t234gates.D2_MUST_SET)
+    assert t234gates.d2_claim_ok(merged) is True
