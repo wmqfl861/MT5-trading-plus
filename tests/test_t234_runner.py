@@ -560,10 +560,13 @@ def test_fill_missing_out_of_range_is_sealed_stop():
 
 
 def test_fill_missing_stage2_requires_appendable():
-    """B（固定样本）：S-3、S-4 无追加路径——stage2 直接拒绝。"""
-    with pytest.raises(ValueError):
+    """B（固定样本）：S-3、S-4 无追加路径——stage2 的键全部越界（阶段范围
+    为空），封存为 SealedStop（F9 后 detail 写明"没有第二段"，不再裸
+    ValueError 崩溃）。"""
+    with pytest.raises(runner.SealedStop) as ei:
         runner.fill_missing(Path(tempfile.gettempdir()), "S-3", stage=2,
                             missing=[500])
+    assert ei.value.reason == "rep_out_of_range"
 
 
 def test_fill_missing_stage2_requires_complete_stage1(tmp_path):
@@ -633,7 +636,6 @@ def test_deterministic_valueerror_seals_stop(tmp_path, monkeypatch):
     容斥失衡的 ValueError 等确定性错误——封存原因后终止，不记成普通
     failed 继续；下一个 rep 不执行；停止原因可从封存物恢复；续算不能
     越过封存的终止原因。"""
-    from t234 import stats as t234stats
     real = runner.run_scenario_rep
 
     def flaky(sid, rep):
@@ -657,23 +659,6 @@ def test_deterministic_valueerror_seals_stop(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         runner.resume_plan(tmp_path, "S-3", stage=1,
                            expected_reps=list(range(500)))
-
-
-def test_resume_plan_reconciles_manifest(tmp_path):
-    """B（受控版本变化）：续算前与原 manifest 对账——方案/Holm 哈希不符
-    即 ProtocolMismatchError；一致则放行。"""
-    _write_two_shards(tmp_path)
-    good = {"plan_sha256": runner.t234stats.git_blob_sha256(
-        runner.PLAN_REL_PATH.as_posix()),
-        "holm_source_sha256": runner.t234stats.holm_source_sha256(),
-        "protocol": runner.default_protocol()}
-    with pytest.raises(runner.ProtocolMismatchError):
-        runner.resume_plan(tmp_path, "S-3", stage=1,
-                           expected_reps=list(range(4)),
-                           manifest={**good, "plan_sha256": "0" * 64})
-    plan = runner.resume_plan(tmp_path, "S-3", stage=1,
-                              expected_reps=list(range(4)), manifest=good)
-    assert plan["missing"] == []
 
 
 def test_resume_plan_recomputes_rep_fingerprints(tmp_path):
@@ -944,3 +929,570 @@ def test_stage_and_rep_ranges_frozen_constants():
     assert runner.rep_range("P28", stage=1) == list(range(200))
     assert runner.rep_range("A2-1000", stage=1) == list(range(200))
     assert runner.FIXED_GEOMETRY_REP == -1
+
+
+# ===========================================================================
+# codex 审核①第三次绑定（对 24a8635）——三链 + 逐行判别用例（父提交应红）
+# ===========================================================================
+
+
+def _fake_env(sid, rep, *, rejected=False, m_nz=6, struct=False):
+    """真实 runner 外层包形态的缩小版（嵌套结构：records 在内层）。"""
+    return {"scenario": sid, "rep": int(rep),
+            "records": [{"rejected": bool(rejected), "m_nz": int(m_nz),
+                         "capacity_insufficient": False,
+                         "not_testable_struct": bool(struct)}],
+            "family": None, "pair_table_sha": "0" * 64}
+
+
+def _h4_env(sid, rep, *, can_start=True):
+    inner = [{"rejected": False, "m_nz": 8, "capacity_insufficient": False,
+              "not_testable_struct": False, "hypothesis_id": i + 1}
+             for i in range(4)]
+    return {"scenario": sid, "rep": int(rep), "records": inner,
+            "family": {"can_start": bool(can_start), "adjusted": {},
+                       "rejected_ids": ["h1"]} if can_start else
+                      {"can_start": False, "adjusted": {},
+                       "rejected_ids": []},
+            "pair_table_sha": "0" * 64}
+
+
+def _rewrite_meta(path, mutate):
+    """改分片 meta 并重封自哈希（load_shard 能过、到达目标断言）。"""
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    mutate(payload)
+    payload.pop("sha256", None)
+    payload["sha256"] = hashlib.sha256(
+        runner._canonical_bytes(payload)).hexdigest()
+    Path(path).write_text(json.dumps(payload, ensure_ascii=False),
+                          encoding="utf-8")
+    return path
+
+
+_OK_RES = {"status": "ok", "wall_seconds": 0.1,
+           "peak_tracemalloc_bytes": 1024, "output_bytes": 64}
+
+
+# ---------------------------------------------------------------- 链 1：受控接口
+
+
+def test_gate_inputs_convert_nested_envelopes():
+    """链1（受控接口）：merge_shards 的每 rep 外层包（嵌套）→ 门输入的
+    每 rep 一条扁平 dict；H=1 取唯一内层记录，H>1 的 rejected 取族级
+    can_start。扁平 dict 直接传入须拒绝（防绕过接口），H>1 缺族结果须拒绝。"""
+    flat = runner.gate_inputs_from_records([_fake_env("N0-200", 0)])
+    assert flat == [{"rejected": False, "m_nz": 6,
+                     "capacity_insufficient": False,
+                     "not_testable_struct": False}]
+    flat2 = runner.gate_inputs_from_records([_h4_env("H-200-b10", 3)])
+    assert flat2[0]["rejected"] is True          # 族级：can_start
+    assert flat2[0]["not_testable_struct"] is False
+    flat3 = runner.gate_inputs_from_records(
+        [_h4_env("H-200-b10", 4, can_start=False)])
+    assert flat3[0]["rejected"] is False
+    # 扁平输入（绕过接口）拒绝——正是裁决点名的错误接线形态
+    with pytest.raises(ValueError):
+        runner.gate_inputs_from_records(
+            [{"rejected": False, "m_nz": 6, "not_testable_struct": False}])
+    # H>1 缺完整族结果拒绝
+    bad = _h4_env("H-200-b10", 5)
+    bad["family"] = None
+    with pytest.raises(ValueError):
+        runner.gate_inputs_from_records([bad])
+
+
+def test_stage1_decisions_via_controlled_interface():
+    """链1（首段三判定共用一接口）：20 拒/500 可检 → extend（裁决例：
+    点估计 4%、单侧 CP95 上界 5.759556%）；0/500 → pass；30/500 →
+    fail_point——各自正确停在首段，不再是 n_testable=0 的 NA_struct。"""
+    from t234 import gates as t234gates
+    envs = [_fake_env("S-6", k, rejected=(k < 20)) for k in range(500)]
+    rep = t234gates.false_positive_report(
+        runner.gate_inputs_from_records(envs, keys=list(range(500))),
+        m_min=5, rep_keys=list(range(500)))
+    assert rep["stage1_decision"] == "extend"
+    assert rep["n_testable"] == 500
+    assert abs(rep["rate_all"]["hi"] * 100 - 5.759556) < 0.001
+    envs0 = [_fake_env("S-6", k) for k in range(500)]
+    rep0 = t234gates.false_positive_report(
+        runner.gate_inputs_from_records(envs0, keys=list(range(500))),
+        m_min=5, rep_keys=list(range(500)))
+    assert rep0["stage1_decision"] == "pass" and rep0["verdict"] == "PASS"
+    envs30 = [_fake_env("S-6", k, rejected=(k < 30)) for k in range(500)]
+    rep30 = t234gates.false_positive_report(
+        runner.gate_inputs_from_records(envs30, keys=list(range(500))),
+        m_min=5, rep_keys=list(range(500)))
+    assert rep30["stage1_decision"] == "fail_point"
+    assert rep30["verdict"] == "FAIL_point"
+
+
+def test_fill_missing_stage2_upgrade_via_controlled_interface(tmp_path):
+    """链1（升级走通）：应追加的负端首段（20 拒/500，CP95 上界 5.76% >
+    5%）经受控接口判 extend 后放行第二段——缺陷接线把嵌套包读成全结构
+    不可检（n_testable=0、stage1_decision="na"）而拒绝追加。"""
+    from t234 import gates as t234gates
+    envs = [_fake_env("S-6", k, rejected=(k < 20)) for k in range(500)]
+    runner.write_shard(tmp_path, "S-6", stage=1, rep_lo=0, rep_hi=500,
+                       records={k: envs[k] for k in range(500)},
+                       resources={k: dict(_OK_RES) for k in range(500)})
+    records = runner.fill_missing(tmp_path, "S-6", stage=2,
+                                  missing=[500, 501])
+    assert sorted(records) == [500, 501]  # 不再被 NA_struct 拒绝
+    si2 = runner.stage_inventory(tmp_path, "S-6", 2)
+    assert si2["completed_keys"] == [500, 501]
+    # 终局用同一接口：首段 500 + 追加 2 → 追加段未跑完 → INCOMPLETE
+    st1 = runner.merge_shards(runner.list_shards(tmp_path, "S-6", 1),
+                              expected_reps=list(range(500)))
+    st2 = runner.merge_shards(runner.list_shards(tmp_path, "S-6", 2),
+                              expected_reps=[500, 501])
+    keys = sorted(st1) + sorted(st2)
+    flat = runner.gate_inputs_from_records(
+        [st1[k] for k in sorted(st1)] + [st2[k] for k in sorted(st2)],
+        keys=keys)
+    rep = t234gates.false_positive_report(flat, m_min=5, rep_keys=keys)
+    assert rep["verdict"] == "INCOMPLETE"
+    assert rep["completion_reason"] == "stage2_reps_missing"
+
+
+# ---------------------------------------------------------------- 链 2：manifest 往返
+
+
+def _native_manifest(tmp_path, commit="c0ffee00"):
+    man = runner.build_manifest(tmp_path, commit=commit, run_id="run-1",
+                                signature_sha256="s" * 64)
+    return runner.write_manifest(tmp_path, man)
+
+
+def test_resume_plan_roundtrips_native_manifest(tmp_path, monkeypatch):
+    """链2：build_manifest 原样落盘读回值直接可续——同身份放行，
+    completed/missing 正确（缺陷：原生 manifest 缺顶层 protocol 键即拒）。"""
+    _write_two_shards(tmp_path)
+    mp = _native_manifest(tmp_path)
+    monkeypatch.setattr(runner, "run_identity", lambda: "c0ffee00")
+    plan = runner.resume_plan(tmp_path, "S-3", stage=1,
+                              expected_reps=list(range(6)),
+                              manifest=runner.read_manifest(mp))
+    assert plan["completed"] == [0, 1, 2, 3]
+    assert plan["missing"] == [4, 5]
+
+
+def test_resume_plan_detects_missing_registered_shard(tmp_path, monkeypatch):
+    """链2 判别一：原 manifest 已登记的分片丢失须被识别（不得变成"待补项"
+    静默续算）。"""
+    _write_two_shards(tmp_path)
+    mp = _native_manifest(tmp_path)
+    runner.list_shards(tmp_path, "S-3", 1)[1].unlink()
+    monkeypatch.setattr(runner, "run_identity", lambda: "c0ffee00")
+    with pytest.raises(runner.ProtocolMismatchError, match="已登记|丢失"):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)),
+                           manifest=runner.read_manifest(mp))
+
+
+def test_resume_plan_detects_digest_drift_vs_manifest(tmp_path, monkeypatch):
+    """链2 判别二：已登记片的记录被改、指纹重封、自哈希重算（load 可过）
+    后，与原 manifest 登记的摘要不一致须被识别。"""
+    _write_two_shards(tmp_path)
+    mp = _native_manifest(tmp_path)
+    target = runner.list_shards(tmp_path, "S-3", 1)[0]
+
+    def mutate(payload):
+        rec = dict(payload["records"]["0"], pair_table_sha="f" * 64)
+        payload["records"]["0"] = rec
+        payload["meta"]["rep_fingerprints"]["0"] = hashlib.sha256(
+            runner._canonical_bytes(rec)).hexdigest()
+
+    _rewrite_meta(target, mutate)  # 片内自洽，但与原 manifest 摘要不同
+    monkeypatch.setattr(runner, "run_identity", lambda: "c0ffee00")
+    with pytest.raises(runner.ProtocolMismatchError, match="摘要"):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)),
+                           manifest=runner.read_manifest(mp))
+
+
+def test_resume_plan_detects_missing_fingerprint_entry(tmp_path, monkeypatch):
+    """链2 判别三：删除一个指纹（if rep_str in fps 跳过的原缺陷）须被识别
+    为指纹缺项，不得静默放行。"""
+    _write_two_shards(tmp_path)
+    target = runner.list_shards(tmp_path, "S-3", 1)[0]
+
+    def mutate(payload):
+        payload["meta"]["rep_fingerprints"].pop("1")
+
+    _rewrite_meta(target, mutate)
+    mp = _native_manifest(tmp_path)  # 先改再登记（判别点在指纹缺项本身）
+    monkeypatch.setattr(runner, "run_identity", lambda: "c0ffee00")
+    with pytest.raises(runner.ShardHashError, match="指纹缺项"):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)),
+                           manifest=runner.read_manifest(mp))
+
+
+def test_resume_plan_blocks_stop_credentials_beyond_selected_paths(
+        tmp_path, monkeypatch):
+    """链2 判别四：停止凭据的核查不限于本次选中的片——显式 shard_paths 只
+    给好片、目录里有封存停止的片时仍须阻断（另立运行身份）。"""
+    _write_two_shards(tmp_path)
+    target = runner.list_shards(tmp_path, "S-3", 1)[1]
+
+    def mutate(payload):
+        payload["meta"]["stop_records"] = [
+            {"rep": 3, "reason": "deterministic_error", "detail": "x"}]
+        payload["meta"]["resources"]["3"] = {
+            "status": "sealed_stop", "reason": "deterministic_error"}
+
+    _rewrite_meta(target, mutate)
+    mp = _native_manifest(tmp_path)
+    monkeypatch.setattr(runner, "run_identity", lambda: "c0ffee00")
+    with pytest.raises(RuntimeError, match="封存|停止凭据"):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)),
+                           shard_paths=[runner.list_shards(tmp_path, "S-3", 1)[0]],
+                           manifest=runner.read_manifest(mp))
+
+
+def test_resume_plan_rejects_run_identity_mismatch(tmp_path, monkeypatch):
+    """链2（运行身份）：manifest 的 commit 与当前运行身份不一致即拒绝。"""
+    _write_two_shards(tmp_path)
+    mp = _native_manifest(tmp_path, commit="c0ffee00")
+    monkeypatch.setattr(runner, "run_identity", lambda: "deadbeef")
+    with pytest.raises(runner.ProtocolMismatchError, match="运行身份"):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)),
+                           manifest=runner.read_manifest(mp))
+
+
+def test_resume_plan_rejects_duplicate_completed_keys_across_shards(tmp_path):
+    """链2（completed.update 吞重复键）：跨片重复完成键在续算预检即拒
+    （MergeError），不得并集后静默丢失。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: out}, resources={0: dict(_OK_RES)})
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=2,
+                       records={0: out, 1: out},
+                       resources={0: dict(_OK_RES), 1: dict(_OK_RES)})
+    with pytest.raises(runner.MergeError):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(2)))
+
+
+def test_resume_plan_reconciles_manifest(tmp_path, monkeypatch):
+    """B（受控版本变化）：续算前与**原 manifest 落盘读回值**对账——原生
+    build_manifest 产物直接可用（不再手拼 protocol 键）；方案哈希被篡改
+    即 ProtocolMismatchError。"""
+    _write_two_shards(tmp_path)
+    mp = _native_manifest(tmp_path)
+    monkeypatch.setattr(runner, "run_identity", lambda: "c0ffee00")
+    bad = runner.read_manifest(mp)
+    bad["plan_sha256"] = "0" * 64
+    with pytest.raises(runner.ProtocolMismatchError):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=list(range(4)), manifest=bad)
+    plan = runner.resume_plan(tmp_path, "S-3", stage=1,
+                              expected_reps=list(range(4)),
+                              manifest=runner.read_manifest(mp))
+    assert plan["missing"] == []
+
+
+# ---------------------------------------------------------------- 链 3：单停止片
+
+
+def test_cross_band_stop_writes_exactly_one_stop_shard_with_full_resources(
+        tmp_path, monkeypatch):
+    """链3：rep 1 成功、rep 2 跨档 → **恰一份**含完整实测资源（墙钟/峰值/
+    输出字节）的停止片；此前成功键各一份；rep 3 无尝试——缺陷控制流：内层
+    seal 后外层再 seal 出第二片（两片都有键 1、第二片无停止记录）。"""
+    from t234 import matcher as t234match
+    real_match = t234match.match_a1
+    calls = {"n": 0}
+
+    def flaky_match(view, cal, hour=13, enforce_band=True):
+        calls["n"] += 1
+        if calls["n"] == 2:  # 第二个尝试的 rep（即 rep 2）触发跨档
+            r = t234match.MatchResult()
+            r.cross_band_pairs = 1
+            return r
+        return real_match(view, cal, hour=hour, enforce_band=enforce_band)
+
+    monkeypatch.setattr(t234match, "match_a1", flaky_match)
+    with pytest.raises(runner.InvalidStop):
+        runner.fill_missing(tmp_path, "N0-200", stage=1, missing=[1, 2, 3])
+    assert calls["n"] == 2  # rep 3 无尝试
+    shards = runner.list_shards(tmp_path, "N0-200", 1)
+    assert len(shards) == 1  # 恰一份（缺陷：两片）
+    payload = runner.load_shard(shards[0])
+    assert sorted(int(k) for k in payload["records"]) == [1]
+    stops = payload["meta"]["stop_records"]
+    assert len(stops) == 1 and stops[0]["rep"] == 2
+    assert stops[0]["reason"] == "cross_band_invalid"
+    r2 = payload["meta"]["resources"]["2"]
+    assert r2["status"] == "sealed_stop"
+    assert "wall_seconds" in r2 and "peak_tracemalloc_bytes" in r2 \
+        and "output_bytes" in r2  # 停止 rep 的实测资源不再被丢弃
+    si = runner.stage_inventory(tmp_path, "N0-200", 1)  # 缺陷下：重复键 MergeError
+    assert si["completed_keys"] == [1]
+
+
+# ---------------------------------------------------------------- 逐行判别
+
+
+def test_fill_missing_refuses_already_completed_key_on_disk(tmp_path,
+                                                            monkeypatch):
+    """逐行（跨调用重跑）：同一阶段第二次 fill_missing([7]) 须先查磁盘——
+    键 7 已完成即拒绝，不得重算再追加另一片（到阶段核账才发现重复）。"""
+    out = runner.run_scenario_rep("S-3", 7)
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=7, rep_hi=8,
+                       records={7: out}, resources={7: dict(_OK_RES)})
+
+    def boom(sid, rep):
+        raise AssertionError("rep 7 已在磁盘完成——不得重跑")
+
+    monkeypatch.setattr(runner, "run_rep_with_resources", boom)
+    with pytest.raises(ValueError, match="已在磁盘完成|不得重跑"):
+        runner.fill_missing(tmp_path, "S-3", stage=1, missing=[7])
+
+
+def test_fill_missing_refuses_already_sealed_stop_key(tmp_path, monkeypatch):
+    """逐行（停止凭据）：请求键 7 已有封存停止凭据 → 拒绝并要求另立运行
+    身份（续算不能越过封存的终止原因）。"""
+    def flaky(sid, rep):
+        raise runner.SealedStop("deterministic_error", rep=rep, detail="模拟")
+
+    monkeypatch.setattr(runner, "run_rep_with_resources", flaky)
+    with pytest.raises(runner.SealedStop):
+        runner.fill_missing(tmp_path, "S-3", stage=1, missing=[7])
+    with pytest.raises(RuntimeError, match="另立运行身份"):
+        runner.fill_missing(tmp_path, "S-3", stage=1, missing=[7])
+
+
+def test_stage_inventory_reports_stop_keys(tmp_path):
+    """逐行（清单漏停止键）：stop_records 与资源里的停止键计入尝试键并
+    单列 stopped_keys——首段完成 0–4、另有停止键 9 时 missing 须含 9。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=5,
+                           records={i: dict(out, rep=i) for i in range(5)},
+                           resources={i: dict(_OK_RES) for i in range(5)})
+
+    def mutate(payload):
+        payload["meta"]["stop_records"] = [
+            {"rep": 9, "reason": "deterministic_error", "detail": "x"}]
+        payload["meta"]["resources"]["9"] = {
+            "status": "sealed_stop", "reason": "deterministic_error"}
+
+    _rewrite_meta(p, mutate)
+    si = runner.stage_inventory(tmp_path, "S-3", 1)
+    assert si["stopped_keys"] == [9]
+    assert 9 in si["missing"]
+
+
+def test_stage_inventory_rejects_out_of_range_stop_keys(tmp_path):
+    """逐行（越界停止键）：停止键也属尝试键——首段的停止键 500 越界即拒，
+    不得报 missing=[] 假装完整。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=5,
+                           records={i: dict(out, rep=i) for i in range(5)},
+                           resources={i: dict(_OK_RES) for i in range(5)})
+
+    def mutate(payload):
+        payload["meta"]["stop_records"] = [
+            {"rep": 500, "reason": "deterministic_error", "detail": "x"}]
+
+    _rewrite_meta(p, mutate)
+    with pytest.raises(ValueError, match="越界"):
+        runner.stage_inventory(tmp_path, "S-3", 1)
+
+
+def test_stage_inventory_verifies_record_rep_identity(tmp_path):
+    """逐行（记录身份）：记录内 rep=0 写在键 2 下须被拒——键、记录内
+    rep 与片头三方一致才可入并集。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=3,
+                           records={2: out},  # out 内部 rep=0
+                           resources={2: dict(_OK_RES)})
+    with pytest.raises(ValueError, match="记录|rep"):
+        runner.stage_inventory(tmp_path, "S-3", 1)
+
+
+def test_stage_inventory_verifies_shard_header_range(tmp_path):
+    """逐行（片头区间）：键 10 落在片头声明区间 [0,3) 之外须被拒。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=3,
+                           records={2: dict(out, rep=2), 10: dict(out, rep=10)},
+                           resources={2: dict(_OK_RES), 10: dict(_OK_RES)})
+    with pytest.raises(ValueError, match="区间|越界|片头"):
+        runner.stage_inventory(tmp_path, "S-3", 1)
+
+
+def test_write_shard_rejects_resource_key_collision(tmp_path):
+    """逐行（资源键碰撞）：{2, "2"} 两条资源在字符串化前查碰撞——不得在
+    字典推导中静默覆盖。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    with pytest.raises(ValueError, match="碰撞"):
+        runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                           records={0: out},
+                           resources={2: dict(_OK_RES), "2": dict(_OK_RES)})
+
+
+def test_shard_inventory_enforces_schema_resource_coverage(tmp_path):
+    """逐行（读端 schema）：resources_schema=1 的分片即使 resources={}
+    也须核齐成功/失败/停止三类尝试的资源记录——有成功记录而无资源记录
+    即拒（缺陷：if resources: 跳过）。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: out})  # 未给 resources
+    with pytest.raises(ValueError, match="资源"):
+        runner.shard_inventory(tmp_path)
+
+
+def test_shard_inventory_rejects_stop_resource_without_stop_record(tmp_path):
+    """逐行（读端 schema·停止类）：资源里的 sealed_stop 键没有对应
+    stop_records 须被拒（三类尝试互相核齐）。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                           records={0: out},
+                           resources={"9": {"status": "sealed_stop",
+                                            "reason": "deterministic_error"}})
+    with pytest.raises(ValueError, match="停止|stop"):
+        runner.shard_inventory(tmp_path)
+
+
+def test_positive_reps_rejects_incomplete_family_holm():
+    """逐行（完整 Holm 伪造）：H=4 仅给 rejected_ids 即计检出、字符串
+    "h10" 的子串误判、调整值不覆盖原 H / 非有限 / 越界 / 与拒绝集不一致
+    ——一律拒绝；完整一致的族结果正例照常放行。"""
+    out = runner.run_scenario_rep("P5", 0)  # H=4 真实运行
+    base = out["family"]
+    only_ids = dict(out, family={"rejected_ids": ["h1"]})
+    with pytest.raises(ValueError, match="调整值|adjusted"):
+        runner.positive_reps_from_run(only_ids)
+    str_rid = dict(out, family=dict(base, rejected_ids="h10"))
+    with pytest.raises(ValueError, match="rejected_ids"):
+        runner.positive_reps_from_run(str_rid)
+    short_cov = dict(out, family=dict(base, adjusted={"h1": 0.001}))
+    with pytest.raises(ValueError, match="覆盖|H=4"):
+        runner.positive_reps_from_run(short_cov)
+    out_rng = dict(out, family=dict(
+        base, adjusted={f"h{i}": (1.5 if i == 2 else 0.9)
+                        for i in range(1, 5)}, rejected_ids=[]))
+    with pytest.raises(ValueError, match="\\[0,1\\]|有限"):
+        runner.positive_reps_from_run(out_rng)
+    nan_fam = dict(out, family=dict(
+        base, adjusted={f"h{i}": (float("nan") if i == 3 else 0.9)
+                        for i in range(1, 5)}, rejected_ids=[]))
+    with pytest.raises(ValueError, match="\\[0,1\\]|有限"):
+        runner.positive_reps_from_run(nan_fam)
+    incons = dict(out, family=dict(
+        base, adjusted={f"h{i}": 0.9 for i in range(1, 5)},
+        rejected_ids=["h1"]))
+    with pytest.raises(ValueError, match="不一致"):
+        runner.positive_reps_from_run(incons)
+    good = dict(out, family=dict(
+        base, adjusted={**{f"h{i}": 0.9 for i in range(1, 5)},
+                         "h1": 0.001}, rejected_ids=["h1"]))
+    rows = runner.positive_reps_from_run(good)
+    assert rows[0]["h1_rejected"] is True
+
+
+def test_delivered_conditions_reports_actual_delivery(tmp_path):
+    """逐行（全批缺条件）：全批交付核查**实际交付**的条件集合（磁盘真实
+    分片），计划清单（73 个）不能冒充交付。"""
+    out = runner.run_scenario_rep("S-3", 0)
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: out}, resources={0: dict(_OK_RES)})
+    assert runner.delivered_conditions(tmp_path) == {"S-3": [1]}
+    rep = runner.check_delivery(tmp_path,
+                                expected_conditions=["S-3", "N0-200"])
+    assert rep["missing_conditions"] == ["N0-200"]
+    assert rep["complete"] is False
+    assert runner.check_delivery(
+        tmp_path, expected_conditions=["S-3"])["complete"] is True
+    full = runner.check_delivery(tmp_path)  # 缺省期望 = 全注册表 73 条
+    assert len(full["missing_conditions"]) == 72
+    assert full["complete"] is False
+
+
+def test_base_sealed_stop_not_swallowed_as_failed(monkeypatch):
+    """逐行（异常层次）：下层直接抛出的基类 SealedStop 不得落入通用
+    except 记成普通 failed 继续。"""
+    def flaky(sid, rep):
+        raise runner.SealedStop("external_seal", rep=rep, detail="下层直接抛")
+
+    monkeypatch.setattr(runner, "run_scenario_rep", flaky)
+    with pytest.raises(runner.SealedStop) as ei:
+        runner.run_rep_with_resources("S-3", 1)
+    assert ei.value.reason == "external_seal"
+
+
+def test_holm_source_error_seals_stop(monkeypatch):
+    """逐行（异常层次）：Holm 路径读受控 Git blob 失败的专用异常不得落入
+    通用 except 记普通 failed——转封存类停止。"""
+    import t234.stats as t234stats_mod
+
+    def boom(path_rel):
+        raise t234stats_mod.HolmSourceError(
+            f"无法取 Git blob（模拟）：{path_rel}")
+
+    monkeypatch.setattr(t234stats_mod, "git_blob_sha256", boom)
+    with pytest.raises(runner.SealedStop) as ei:
+        runner.run_rep_with_resources("H-200-b10", 0)  # h=4 → 族 Holm → blob
+    assert ei.value.reason == "holm_source_unreadable"
+
+
+def test_run_rep_rejects_non_finite_output_early(monkeypatch):
+    """逐行（早拒 NaN）：单 rep 输出序列化用 allow_nan=False——含 NaN 的
+    输出在 run_rep 内立即转封存类停止，不得写出或记 ok。"""
+    def bad(sid, rep):
+        return {"scenario": sid, "rep": rep, "p": float("nan")}
+
+    monkeypatch.setattr(runner, "run_scenario_rep", bad)
+    with pytest.raises(runner.SealedStop) as ei:
+        runner.run_rep_with_resources("S-3", 0)
+    assert ei.value.reason == "deterministic_error"
+
+
+def test_fill_missing_stage2_empty_range_is_sealed_stop():
+    """F9（评审②八轮）：stage-2 范围为空（S-3 无第二段）时，越界键的
+    detail 不得在空集上 min()/max() 崩成裸 ValueError——仍封存为
+    SealedStop，detail 写明该条件没有第二段。"""
+    with pytest.raises(runner.SealedStop) as ei:
+        runner.fill_missing(Path(tempfile.gettempdir()), "S-3", stage=2,
+                            missing=[500])
+    assert ei.value.reason == "rep_out_of_range"
+    assert "没有第二段" in ei.value.detail
+
+
+# ---------------------------------------------------------------- F10 到运行层
+
+
+def test_run_scenario_rep_wires_occupancy_final_check_a1(monkeypatch):
+    """F10（运行层）：run_scenario_rep 经真实 match_a1 → 占用终检以整张
+    res.pairs 被调恰一次——删接线则本用例红。"""
+    from t234 import matcher as t234match
+    calls = []
+    real = t234match.assert_occupancy_a1
+
+    def spy(pairs):
+        calls.append(pairs)
+        return real(pairs)
+
+    monkeypatch.setattr(t234match, "assert_occupancy_a1", spy)
+    out = runner.run_scenario_rep("N0-200", 0)
+    assert out["records"]
+    assert len(calls) == 1 and len(calls[0]) >= 1
+
+
+def test_run_scenario_rep_wires_occupancy_final_check_a2(monkeypatch):
+    """F10（运行层·A-2）：run_scenario_rep 经真实 match_a2 → 槽占用终检
+    以整张 res.pairs 被调恰一次。"""
+    from t234 import matcher as t234match
+    calls = []
+    real = t234match.assert_occupancy_a2
+
+    def spy(pairs):
+        calls.append(pairs)
+        return real(pairs)
+
+    monkeypatch.setattr(t234match, "assert_occupancy_a2", spy)
+    out = runner.run_scenario_rep("A2-1000", 0)
+    assert out["records"]
+    assert len(calls) == 1 and len(calls[0]) >= 1

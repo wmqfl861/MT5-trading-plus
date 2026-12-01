@@ -284,3 +284,20 @@ def test_de_threshold_width_orders_inflation():
     assert a["de"] > 1.0 and b["de"] > 1.0
     assert b["de"] > a["de"]
     assert a["total_abs_err_bound"] <= 1e-12 and b["total_abs_err_bound"] <= 1e-12
+
+
+def test_sign_flip_test_rejects_all_nan_perm_vectors():
+    """绑定三轮（非有限核算）：抽样分支只验形状不验值——14 个正月和配上
+    形状正确、元素全为 NaN 的向量时比较全假、仍给 p=1/10001。须在比较前
+    验向量有限性。"""
+    import pytest
+
+    sums = {(2021, m): float(m) for m in range(1, 15)}  # 14 个非零月和
+    assert sum(1 for v in sums.values() if v != 0) >= 14
+    vecs = np.full((10000, 14), np.nan)
+    with pytest.raises(ValueError, match="非有限|NaN"):
+        t234stats.sign_flip_test(sums, m_min=5, perm_vectors=vecs)
+    # 有限向量不受影响（形状核仍先行）
+    fine = t234stats.sign_flip_test(sums, m_min=5,
+                                    perm_vectors=np.ones((10000, 14), dtype=np.int64))
+    assert fine["branch"] == "sampled" and 0.0 < fine["p"] <= 1.0

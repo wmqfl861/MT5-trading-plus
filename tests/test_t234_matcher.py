@@ -242,7 +242,13 @@ def test_three_attribution_sensitivities_reported():
 # ---------------------------------------------------------- 真值隔离（盲配一次）
 
 
-def test_matcher_blind_to_outcomes():
+def test_matcher_rejects_views_smuggling_truth():
+    """绑定三轮（真值泄漏）：匹配器入口接到夹带额外字段的视图必须停止
+    ——A-1 只收 {flags, band}、A-2 只收 {flags}；多一个字段（如 wins、
+    truth_latents）即 ValueError（经 run_rep 上抛为封存类停止）。原用例
+    传 truth_latents 期待成功返回，正是裁决点名的缺陷形态。"""
+    import pytest
+
     cal = _jan_feb_cal()
     i = cal.index_of_date(date(2017, 1, 11))
     view = _view(cal.n_days, {i: 1})
@@ -252,12 +258,18 @@ def test_matcher_blind_to_outcomes():
     poison_b = dict(view)
     poison_b["wins"] = np.zeros(cal.n_days, dtype=np.int8)
     poison_b["truth_latents"] = -poison_a["truth_latents"]
-    ra = t234match.match_a1(poison_a, cal)
-    rb = t234match.match_a1(poison_b, cal)
-    assert [(p["t_idx"], p["c_idx"]) for p in ra.pairs] == [
-        (p["t_idx"], p["c_idx"]) for p in rb.pairs
-    ]
-    assert t234match.pair_table_sha(ra.pairs) == t234match.pair_table_sha(rb.pairs)
+    with pytest.raises(ValueError, match="真值泄漏|夹带|额外"):
+        t234match.match_a1(poison_a, cal)
+    with pytest.raises(ValueError, match="真值泄漏|夹带|额外"):
+        t234match.match_a1(poison_b, cal)
+    # A-2 同理：flags 之外多带任何字段即停
+    f13 = np.zeros(cal.n_days, dtype=np.int8)
+    f13[i] = 1
+    with pytest.raises(ValueError, match="真值泄漏|夹带|额外"):
+        t234match.match_a2(
+            {"flags": {13: f13, 17: f13},
+             "band": np.zeros(cal.n_days, dtype=np.int8)}, cal)
+    # 盲配确定性仍由合法 flags/band 重放覆盖（固定几何 SHA 复现用例）
 
 
 # ---------------------------------------------------------- A-1/A-2 占用差异
@@ -382,3 +394,98 @@ def test_pair_table_sha_stable_under_row_order():
     state = gen.fixed_geometry_state(cal, gen.rng("P28", 1, -1, "atr"))
     res = t234match.match_a1(gen.matcher_view(state), cal)
     assert t234match.pair_table_sha(list(reversed(res.pairs))) == t234match.pair_table_sha(res.pairs)
+
+
+# ------------------------------------------------- 占用断言接线（F10，评审②八轮）
+
+
+def test_match_a1_wires_occupancy_final_check_on_full_pairs(monkeypatch):
+    """F10：公共入口 match_a1 必须以**整张 res.pairs**（同一对象）调
+    assert_occupancy_a1 恰一次——接线被删则 spy 不被调、本用例红。"""
+    calls = []
+    real = t234match.assert_occupancy_a1
+
+    def spy(pairs):
+        calls.append(pairs)
+        return real(pairs)  # 真断言照跑：合法正例仍绿
+
+    monkeypatch.setattr(t234match, "assert_occupancy_a1", spy)
+    cal = t234cal.calendar_from_months(1)
+    i = cal.index_of_date(date(2017, 1, 11))
+    res = t234match.match_a1(_view(cal.n_days, {i: 1}), cal)
+    assert len(res.pairs) >= 1
+    assert len(calls) == 1
+    assert calls[0] is res.pairs  # 终检入参 = 全表（非子集、非副本）
+
+
+def test_match_a2_wires_occupancy_final_check_on_full_pairs(monkeypatch):
+    """F10：公共入口 match_a2 必须以整张 res.pairs 调 assert_occupancy_a2
+    恰一次；同日不同小时分任角色的合法正例保持绿。"""
+    calls = []
+    real = t234match.assert_occupancy_a2
+
+    def spy(pairs):
+        calls.append(pairs)
+        return real(pairs)
+
+    monkeypatch.setattr(t234match, "assert_occupancy_a2", spy)
+    cal = _jan_feb_cal("A2")
+    i = cal.index_of_date(date(2017, 1, 11))
+    f13 = np.zeros(cal.n_days, dtype=np.int8)
+    f17 = np.zeros(cal.n_days, dtype=np.int8)
+    f13[i] = 1
+    f17[i - 2] = 1  # 两个（日期,小时）各配一对；同日不同小时合法
+    res = t234match.match_a2({"flags": {13: f13, 17: f17}}, cal)
+    assert len(res.pairs) >= 2
+    assert len(calls) == 1
+    assert calls[0] is res.pairs
+
+
+def test_match_a1_propagates_occupancy_violation_as_valueerror(monkeypatch):
+    """F10（注入双重占用）：接线在 → ValueError 传出 match_a1；接线被删
+    则注入不发生、无异常 → 本用例红（评审②八轮变异 (c) 的判别用例）。"""
+    import pytest
+
+    real = t234match.assert_occupancy_a1
+
+    def inject_duplicate(pairs):
+        pairs.append(dict(pairs[0]))  # 双重占用：重复对
+        return real(pairs)
+
+    monkeypatch.setattr(t234match, "assert_occupancy_a1", inject_duplicate)
+    cal = t234cal.calendar_from_months(1)
+    i = cal.index_of_date(date(2017, 1, 11))
+    with pytest.raises(ValueError, match="占用"):
+        t234match.match_a1(_view(cal.n_days, {i: 1}), cal)
+
+
+def test_match_a2_propagates_occupancy_violation_as_valueerror(monkeypatch):
+    """F10（注入同槽复用）：接线在 → ValueError（槽复用）传出 match_a2。"""
+    import pytest
+
+    real = t234match.assert_occupancy_a2
+
+    def inject_duplicate(pairs):
+        pairs.append(dict(pairs[0]))  # 同一（日期,小时）槽复用
+        return real(pairs)
+
+    monkeypatch.setattr(t234match, "assert_occupancy_a2", inject_duplicate)
+    cal = _jan_feb_cal("A2")
+    i = cal.index_of_date(date(2017, 1, 11))
+    f13 = np.zeros(cal.n_days, dtype=np.int8)
+    f13[i] = 1
+    with pytest.raises(ValueError, match="槽复用"):
+        t234match.match_a2(
+            {"flags": {13: f13, 17: np.zeros(cal.n_days, dtype=np.int8)}},
+            cal)
+
+
+def test_occupancy_a1_rejects_same_date_within_pair():
+    """绑定三轮（占用逐行）：A-1 助手须拒绝单对内 t_idx == c_idx——原实现
+    两端先查集合后加入，同日期的自配对漏网。"""
+    import pytest
+
+    with pytest.raises(ValueError, match="占用|同.*日期|角色"):
+        t234match.assert_occupancy_a1([{"t_idx": 5, "c_idx": 5, "hour": 13}])
+    # A-2 槽层天然覆盖（同槽两端同键），保持原语义
+    t234match.assert_occupancy_a1([{"t_idx": 5, "c_idx": 7, "hour": 13}])

@@ -194,3 +194,17 @@ def test_distance_in_trading_days_2_to_5():
     dists = sorted(abs(j - idx) for j in cand)
     assert dists[0] >= 2 and dists[-1] <= 5
     assert 2 in dists and 5 in dists and 1 not in dists
+
+
+def test_calendar_rejects_duplicate_dates():
+    """绑定三轮（日 ID 冲突）：Calendar 构造须验证日期唯一——两个索引对应
+    同一 UTC 日期即冲突，按索引占用发现不了，必须在构造处停止。"""
+    import pytest
+
+    d = date(2017, 1, 3)
+    with pytest.raises(ValueError, match="唯一|冲突"):
+        t234cal.Calendar(dates=(d, d, d))
+    # 正常工作日序列不受影响
+    cal = t234cal.Calendar(dates=(date(2017, 1, 2), date(2017, 1, 3),
+                                  date(2017, 1, 4)))
+    assert cal.n_days == 3
