@@ -17,6 +17,15 @@ kept in supervisor-state.json, under the supervisor lock, and written before the
 process is touched; each stretch of withheld restarts is named in one
 SUPERVISOR_RESTART_CAP alert. The first restart after an instance left by itself
 with exit code 78 is never withheld.
+
+The risk config a role is restarted with (T226): every deployment verification,
+and so every round before anything is restarted, requires that ``--risk-config``
+is the deployment's own ``config/risk.toml`` and that the file is the blob HEAD
+tracks -- the two checks ``demo_run.ps1`` makes before it starts anything (T224;
+a checkout that turned every LF into CRLF is the same file). A registry written
+before T224, running ``risk_process.py`` with ``risk-demo.toml``, is refused
+instead of being restarted as registered. ``--stop`` does not make the check:
+stopping is the safe action and must stay possible whatever the config is.
 """
 from __future__ import annotations
 
@@ -202,7 +211,80 @@ def _verdict_age(remembered) -> float | None:
         return None
 
 
-def verify_deployment(cfg, state=None, *, full=False):
+# ---- T226: the risk config is the deployment's own config/risk.toml ----
+#
+# The same two checks demo_run.ps1 makes before it starts anything (Assert-RiskConfigIdentity, T224):
+#   the path is <deployment>/config/risk.toml;
+#   the file is the blob HEAD tracks -- its bytes are the blob's, or it is a checkout that turned every
+#   LF into CRLF (valid UTF-8, no NUL, no bare CR and no bare LF) of it.
+# The supervisor used to restart whatever the registry said; a registry written before T224 has
+# risk-demo.toml in it (daily loss cap 0.5 USD).
+
+RISK_CONFIG_REL = "config/risk.toml"
+
+
+def _blob_id(data: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _lf_if_uniform_crlf(raw: bytes) -> bytes | None:
+    """LF bytes when every line of ``raw`` ends in CRLF (no bare CR, no bare LF) and the text is valid
+    UTF-8 without NUL; None otherwise. demo_run.ps1's ConvertTo-LfIfUniformCrlf."""
+    if b"\x00" in raw or b"\r\n" not in raw:
+        return None
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    out, i, n = bytearray(), 0, len(raw)
+    while i < n:
+        byte = raw[i]
+        if byte == 13:
+            if i + 1 >= n or raw[i + 1] != 10:
+                return None                      # a bare CR
+            i += 1                               # the LF below is written for this pair
+        elif byte == 10:
+            if i == 0 or raw[i - 1] != 13:
+                return None                      # a bare LF
+            out.append(10)
+            i += 1
+        else:
+            out.append(byte)
+            i += 1
+    return bytes(out)
+
+
+def _risk_config_identity(cfg) -> None:
+    """Raise ValueError when ``cfg.risk_config`` is not the deployment's config/risk.toml as HEAD tracks
+    it; DeploymentUndeterminable when git could not say (not a verdict about the deployment)."""
+    published = Path(cfg.directory) / "config" / "risk.toml"
+    if canonical(cfg.risk_config) != canonical(published):
+        raise ValueError(f"risk config is not the deployment's {RISK_CONFIG_REL}: {cfg.risk_config}")
+    listing = _git(cfg.directory, "ls-tree", "HEAD", "--", RISK_CONFIG_REL)
+    if listing.returncode:
+        raise ValueError(f"deployment {RISK_CONFIG_REL}: git ls-tree HEAD failed")
+    head = ""
+    for line in listing.stdout.splitlines():
+        columns = line.split("\t")
+        meta = columns[0].split(" ") if columns else []
+        if len(columns) == 2 and len(meta) == 3 and meta[1] == "blob" and meta[0] in ("100644", "100755") \
+                and columns[1] == RISK_CONFIG_REL:
+            head = meta[2]
+    if not head:
+        raise ValueError(f"deployment {RISK_CONFIG_REL} is not tracked at HEAD")
+    try:
+        raw = published.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"deployment {RISK_CONFIG_REL} unreadable: {type(exc).__name__}") from exc
+    candidates = {_blob_id(raw)}
+    lf = _lf_if_uniform_crlf(raw)
+    if lf is not None:
+        candidates.add(_blob_id(lf))
+    if head not in candidates:
+        raise ValueError(f"deployment {RISK_CONFIG_REL} differs from the blob at HEAD ({head})")
+
+
+def verify_deployment(cfg, state=None, *, full=False, risk_identity=True):
     """Only an explicitly pinned, detached and clean deployment may be touched.
 
     The SHA and the detached state are checked on every call. The expensive
@@ -213,6 +295,11 @@ def verify_deployment(cfg, state=None, *, full=False):
     DeploymentUndeterminable, which is not a verdict about the deployment.
     Whatever cannot be read out of the remembered verdict (its timestamp, the
     fingerprint on either side) only means verifying in full, never refusing.
+
+    With `risk_identity` (the default) the risk config must also be the
+    deployment's own config/risk.toml as HEAD tracks it (_risk_config_identity,
+    T226). Only the maintenance stop passes False: it must stay possible to
+    stop whatever the config is.
     """
     if not re.fullmatch(r"[0-9a-f]{40}", cfg.sha):
         raise ValueError("deployment_sha requires full lowercase SHA")
@@ -241,6 +328,8 @@ def verify_deployment(cfg, state=None, *, full=False):
         dirty = _git(cfg.directory, "status", "--porcelain", "--untracked-files=all")
         if dirty.returncode or dirty.stdout.strip():
             raise ValueError("deployment is not clean/isolated")
+    if risk_identity:
+        _risk_config_identity(cfg)
     if load_gateway(cfg.gateway_config).allow_live_trading is not False:
         raise ValueError("nonDemo configuration: allow_live_trading")
     load_risk_config(cfg.risk_config)
@@ -595,7 +684,11 @@ def stop_deployment(cfg, processes, *, verify_deployment=verify_deployment):
     try:
         live = Path(cfg.data_dir) / "live"
         with registry_lock(str(live / "instances.lock")):
-            verify_deployment(cfg)
+            if verify_deployment is globals()["verify_deployment"]:
+                # T226: stopping is the safe action -- the risk config's identity is not required here
+                globals()["verify_deployment"](cfg, risk_identity=False)
+            else:
+                verify_deployment(cfg)      # test doubles take only cfg
             if not (live / "killSwitch").is_file():
                 raise ValueError("stop requires killSwitch; disable supervisor before maintenance")
             roles, mapped, trees = _registered_trees(cfg, processes)

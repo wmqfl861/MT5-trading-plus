@@ -1,0 +1,211 @@
+T226 评审：探针与卫生检索。已验证
+====================================
+环境：Windows 11（10.0.22624），Python 3.12.10，Windows PowerShell 5.1.22621.1037，git 2.56.0.windows.2；解释器是主工作区的 .venv（<venv>，只执行）；环境变量 PYTHONUTF8=1、PYTHONDONTWRITEBYTECODE=1；在工作树根目录跑 <venv>\Scripts\python.exe -B -m pytest <文件> -q -p no:cacheprovider；一次只有一个 pytest 进程，每次只给一个明确的文件名；没有传空参数。本机路径换成占位符：<工作树> 是被评审的工作树，<父提交工作树>、<变异工作树> 是我在系统临时目录建的临时工作树，<临时目录> 是 pytest 的 tmp_path 根，<venv> 是解释器所在目录，<基础解释器> 是 venv 启动器实际拉起的那个 python.exe。假网关的账号是 1、服务器是 fake。
+
+P1–P3、P6 见 branch-green 存档；P2 在 M07 下见 mutants 存档；这里是对实现者七点的两段探针（P4、P5）和卫生检索。
+
+
+===== 第 1 节 探针 P4：第一次启动成功后 live\ 里放上 killSwitch 和 halt.json（失败启动留下的就是这两样），再启动一次（重启路径，四个角色都跳过）——rc=0、打印 deploy_completed_utc=、运行窗多一条 restart、没有任何一行 [!] 提到 killSwitch 或 halt =====
+
+===== probe p4 on mutant-a26a29b: python -B -m pytest <probe> -k p4 -q -p no:cacheprovider --tb=short -c pyproject.toml --rootdir . -p tests.conftest -s =====
+HEAD a26a29b99559e0e99431f7816ac2371a02d1c8f7  status before: []
+start 2026-12-01T00:11:20Z
+
+PROBE P4 rc=0 completion=2026-12-01T00:11:47.2872381Z runs=2
+PROBE P4 [!] lines mentioning killSwitch/halt: []
+.
+1 passed, 6 deselected in 27.61s
+rc=0 end 2026-12-01T00:11:49Z status after: []
+
+
+===== 第 2 节 探针 P5：Demo 固定部署，第二次写登记失败（读句柄占着 instances.json），第二个运行器活着但没有登记；随后带同一组固定参数 -Stop——被拒（unregistered live worker），登记里那一个也还活着 =====
+
+===== probe p5 on mutant-a26a29b: python -B -m pytest <probe> -k p5 -q -p no:cacheprovider --tb=short -c pyproject.toml --rootdir . -p tests.conftest -s =====
+HEAD a26a29b99559e0e99431f7816ac2371a02d1c8f7  status before: []
+start 2026-12-01T00:11:49Z
+
+PROBE P5 registry after failed launch: [('runner', 902601)] ; -Stop rc=1 ; alive={21100: True}
+PROBE P5 -Stop output tail: 'verified-tree-required: {"refused": true, "stopped": [], "reason": "ValueError: unregistered live worker"}'
+.
+1 passed, 6 deselected in 19.72s
+rc=0 end 2026-12-01T00:12:10Z status after: []
+
+
+===== 第 3 节 导入 scripts/live_supervisor.py 之后 sys.modules 里有没有 MetaTrader5；_argv_matches 对大小写的三种写法 =====
+
+MetaTrader5 in sys.modules: False
+_argv_matches  nonpath+case     : False
+_argv_matches  abspath+case     : True
+_argv_matches  relpath+case     : False
+
+
+===== 第 4 节 被评审提交 diff 的新增行（3045 行）的卫生检索：盘符路径、用户目录、用户名、工作区编号、生产根目录、临时目录、IPv4、账号@服务器、8 位以上长数字、邮箱 =====
+
+added lines: 3045
+drive-letter absolute path              : 0 distinct
+user profile directory                  : 0 distinct
+the local user name                     : 0 distinct
+agent-dir id                            : 0 distinct
+agent-dir path fragment                 : 0 distinct
+production root directory name          : 0 distinct
+system temp directory or pytest tmp root: 1 distinct -> 'pytest-of-'
+IPv4 literal                            : 0 distinct
+login@server                            : 0 distinct
+digit run of 9 or more                  : 9 distinct -> '011583892019', '0295038971707', '167750991', '2639489969', '432156645', '5541059582', '647957421', '911738049268', '986433850'
+e-mail address                          : 1 distinct -> 't110@example.invalid'
+account keyword followed by a long number: 2 distinct -> 'account-20261130', 'account-20261201'
+server= followed by a name              : 0 distinct
+password/secret/token assignment        : 0 distinct
+--- where the hits are ---
+'pytest-of-': added line 210: ..."tmp_path = WindowsPath('<临时目录>/pytest-of-<用户名>/pytest-3361/test_t226_launcher_fails_when_0'"...
+'example.invalid': added line 2805: ...'e=T110 fixture", "-c", "user.email=t110@example.invalid", "commit", "-qm", "fixture")'...
+'account-2026': added line 310: ...'E         启动 risk account -> risk-account-20261201-064948.log'...
+--- the 9-or-more-digit runs are pieces of sha256 / blob ids (each shown with 14 characters of context) ---
+    'pervisor.py\n  986433850e158ac02b46d72'
+    'pervisor.py\n  986433850e158ac02b46d72'
+    '77f4695bce888e011583892019a622011bb754a4'
+    'f69780ddd335cf432156645fd053aaba4de37'
+
+
+===== 第 5 节 实现者的两份存档和全部改动文件里有没有残留的本机路径片段（基础解释器目录名、用户目录、系统临时目录、agent 目录路径、生产根目录名；.venv 的命中另逐条看过） =====
+
+Residual-fragment grep (read-only) over the two committed archives and every changed file at a26a29b. Patterns searched for:
+  the base interpreter directory name; 'tools' + 'python' as a path; the system temp dir; the agent-dir path fragment; the production root name; a user-profile path.
+--- hits (file:line:text; the environment-variable name in the two runbook lines is masked here) ---
+docs/ops/demo-runbook.md:116:   `%<环境变量>%\mt5-trading-plus\locks\runner-<hash>.lock`，不随
+docs/ops/demo-runbook.md:499:  `%<环境变量>%\mt5-trading-plus\locks\`——**换数据目录（LogDir/
+(end of hits. The two hits are runbook lines 116 and 499: a lock path written as an environment-variable placeholder, pre-existing, not among this commit's added lines; the two committed archives have none)
+--- placeholders the implementer's two archives use ---
+    115 <临时目录>
+     98 <用户名>
+     34 <venv>
+      4 <工作区>
+      2 <原串>
+      2 <magic>
+      1 <文件>
+      1 <_pytest.monkeypatch.MonkeyPatch object at 0x000002ACBB456D80>
+      1 <_pytest.monkeypatch.MonkeyPatch object at 0x000001BF44503BF0>
+      1 <_pytest.monkeypatch.MonkeyPatch object at 0x000001BF44502B10>
+
+
+===== 第 6 节 既有测试有没有被改：逐个比较父提交和本提交五个测试文件的顶层定义（AST，只读） =====
+
+== tests/test_demo_run_ps1.py: parent 108 defs, commit 131; same 104, changed 4, removed 0, added 23
+   changed: run_ps1  (+6 -2 lines)
+      @@ -2 +2 @@
+      -            script: Path | None = None) -> subprocess.CompletedProcess:
+      +            script: Path | None = None, prelude: Path | None = None) -> subprocess.CompletedProcess:
+      @@ -16,0 +17,3 @@
+      +    prelude（T226）：一个 .ps1 文件，在调脚本之前先点源进同一个会话——里面定义的
+      +    global 函数会盖住同名 cmdlet（Get-Date、Add-Content），脚本在子作用域里看到的
+      +    就是它们。只用来给"实际生产路径"注入可控时钟或故障，被测的脚本本身一字不改。
+      @@ -21,0 +25 @@
+      +    before = (". " + _q(str(prelude)) + "; ") if prelude is not None else ""
+      @@ -23 +27 @@
+      -             "catch { }; & " + _q(str(script or SCRIPT)) + " "
+      +             "catch { }; " + before + "& " + _q(str(script or SCRIPT)) + " "
+   changed: fake_roles  (+11 -2 lines)
+      @@ -3 +3,2 @@
+      -               gateway="", account=""):
+      +               gateway="", account="", exit_now="", reconcile_dirty=False, no_intent="",
+      +               wrong_sha=False):
+      @@ -17,0 +19,3 @@
+      +    T226 的四项（最终核对的反例）：exit_now 是一起来就退出的角色键；reconcile_dirty 让对账的
+      +    心跳一直不带 reconcile_clean；no_intent 是不写 expected-<magic>.json 的运行器键；wrong_sha
+      +    让所有心跳里的 deployment_sha 是一个假的 SHA（和本次部署的不一致）。
+      @@ -26 +30,6 @@
+      -               T222_FAKE_FOREIGN_PID=foreign_pid, T222_FAKE_WAITING_TERMINAL=waiting_terminal)
+      +               T222_FAKE_FOREIGN_PID=foreign_pid, T222_FAKE_WAITING_TERMINAL=waiting_terminal,
+      +               T222_FAKE_EXIT=exit_now, T222_FAKE_NO_INTENT=no_intent)
+      +    if reconcile_dirty:
+      +        env["T222_FAKE_RECONCILE_DIRTY"] = "1"
+      +    if wrong_sha:
+      +        env["T222_FAKE_WRONG_SHA"] = "1"
+   changed: launch  (+2 -2 lines)
+      @@ -1 +1 @@
+      -def launch(tmp_path, roles, *extra, cfg_dir=None) -> subprocess.CompletedProcess:
+      +def launch(tmp_path, roles, *extra, cfg_dir=None, prelude=None) -> subprocess.CompletedProcess:
+      @@ -6 +6 @@
+      -                   timeout=180, env=roles.env)
+      +                   timeout=180, env=roles.env, prelude=prelude)
+   changed: fixed_demo_launch  (+5 -3 lines)
+      @@ -1 +1 @@
+      -def fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir) -> subprocess.CompletedProcess:
+      +def fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir, *extra, prelude=None) -> subprocess.CompletedProcess:
+      @@ -4 +4,2 @@
+      -    目录下，部署树自己一直是干净的。同一个用例要启动两次，策略配置目录由调用方建好传进来。"""
+      +    目录下，部署树自己一直是干净的。同一个用例要启动两次，策略配置目录由调用方建好传进来。
+      +    prelude（T226）：调脚本之前先点源的 .ps1（run_ps1）。"""
+      @@ -12 +13,2 @@
+      -                   timeout=300, env=roles.env, script=dep / "scripts" / "demo_run.ps1")
+      +                   timeout=300, env=roles.env, script=dep / "scripts" / "demo_run.ps1",
+      +                   prelude=prelude)
+   added: utc, completion_line, deploy_not_ready, assert_preserved_and_blocked, assert_no_completion_anchor, test_t226_launcher_fails_when_the_reconcile_leaves_right_after_registration, test_t226_launcher_fails_while_the_reconcile_never_reports_clean, test_t226_launcher_fails_when_the_reconcile_has_not_seen_every_configured_intent, test_t226_a_runner_that_never_completes_a_round_also_blocks_new_positions, add_content_hold_prelude, transient_hold_prelude, test_t226_a_reader_that_lets_go_of_the_registry_within_the_budget_does_not_fail_the_launch, test_t226_a_failed_second_registry_write_leaves_the_whole_old_registry_and_blocks_new_positions, test_t226_a_failed_evidence_copy_fails_the_start_and_blocks_new_positions, test_t226_a_failed_evidence_copy_on_a_restart_restores_the_run_manifest, clock_prelude, formal_descriptor_module, test_t226_the_completion_time_is_taken_once_printed_and_written_verbatim, test_t226_final_check_refuses_a_heartbeat_whose_deployment_sha_is_not_this_deployment_s, launcher_functions_probe, test_t226_final_check_names_a_registered_pid_that_now_belongs_to_another_process, test_t226_risk_config_path_spelling_is_normalised_before_the_comparison, test_t226_static_pins_for_the_launch_tail
+   existing test functions changed: none
+== tests/test_t110_supervisor.py: parent 51 defs, commit 55; same 51, changed 0, removed 0, added 4
+   added: published, registered_with, test_t226_a_registered_risk_config_that_is_not_the_published_one_is_never_restarted_from, test_t226_risk_config_identity_follows_the_t224_rules
+   existing test functions changed: none
+== tests/test_t212_supervisor_deferred.py: parent 29 defs, commit 29; same 27, changed 2, removed 0, added 0
+   changed: configured  (+14 -3 lines)
+      @@ -3 +3,6 @@
+      -    clean one-commit git repository holding the three role scripts."""
+      +    clean one-commit git repository holding the three role scripts and config/risk.toml.
+      +
+      +    T226: the real verifier also requires that the risk config the roles are registered
+      +    with is the deployment's own config/risk.toml, tracked at HEAD. So the fixture's risk
+      +    config is published in the tree, committed, and registered for every role."""
+      +    import shutil
+      @@ -8,0 +14,3 @@
+      +    risk = repo / "config" / "risk.toml"
+      +    risk.parent.mkdir()
+      +    shutil.copyfile(cfg.risk_config, risk)
+      @@ -14 +22 @@
+      -    git("add", "scripts")
+      +    git("add", "scripts", "config")
+      @@ -18 +26,2 @@
+      -    cfg = replace(cfg, sha=sha)
+      +    old = cfg.risk_config
+      +    cfg = replace(cfg, sha=sha, risk_config=str(risk))
+      @@ -20,0 +30,2 @@
+      +        entry["argv"] = [str(risk) if arg == old else arg for arg in entry["argv"]]
+      +        p.items[entry["pid"]]["argv"] = entry["argv"]        # the fake processes run the registered command lines
+   changed: test_rounds_whose_check_before_the_restart_cannot_finish_count_toward_the_limit  (+2 -2 lines)
+      @@ -14 +14 @@
+      -        assert calls.calls[seen:] == REUSED_THEN_FULL
+      +        assert calls.calls[seen:] == REUSED_THEN_UNANSWERED
+      @@ -22 +22 @@
+      -    assert calls.calls[seen:] == REUSED_THEN_FULL
+      +    assert calls.calls[seen:] == REUSED_THEN_UNANSWERED
+   existing test functions changed: ['test_rounds_whose_check_before_the_restart_cannot_finish_count_toward_the_limit']
+== tests/test_t180_formal_evidence.py: parent 17 defs, commit 23; same 17, changed 0, removed 0, added 6
+   added: stamps, put, anchor_as_launched, test_one_completion_time_in_all_three_places_forms_one_anchor_and_the_check_returns_3, test_the_whole_second_transcription_leaves_no_anchor, test_tampering_with_the_completion_record_or_its_hash_is_still_refused
+   existing test functions changed: none
+== tests/fake_roles/_t222_fake_role.py: parent 4 defs, commit 4; same 2, changed 2, removed 0, added 0
+   changed: _beat  (+2 -0 lines)
+      @@ -4,0 +5,2 @@
+      +    if "T222_FAKE_WRONG_SHA" in os.environ:
+      +        doc["deployment_sha"] = WRONG_SHA
+   changed: run  (+14 -2 lines)
+      @@ -11,0 +12,3 @@
+      +    if key in _flag("T222_FAKE_EXIT"):
+      +        # 一起来就退出：不留任何输出（sitecustomize 里抛 SystemExit 会被当成 site 模块导入失败）
+      +        os._exit(0)
+      @@ -12,0 +16 @@
+      +    intent_path = os.path.join(live, "expected-%d.json" % magic) if role == "runner" else None
+      @@ -15,0 +20,2 @@
+      +    dirty = role == "reconcile" and "T222_FAKE_RECONCILE_DIRTY" in os.environ
+      +    no_intent = role == "runner" and key in _flag("T222_FAKE_NO_INTENT")
+      @@ -25,0 +32,3 @@
+      +            if role == "reconcile" and not dirty:
+      +                # 成功轮（scripts/live_reconcile.py::run_once）：没有差分、意图都是 confirmed
+      +                doc["reconcile_clean"] = True
+      @@ -28,0 +38,5 @@
+      +            if intent_path and not no_intent:
+      +                # 目标意图（真运行器每轮经执行器写；这里是一张 confirmed 的空仓意图）
+      +                _write_atomic(intent_path, {
+      +                    "symbol": "XAUUSD", "magic": magic, "side": "buy", "volume": 0.0,
+      +                    "status": "confirmed", "cause": "fake role (T226)", "ts": doc["ts"]})
+      @@ -33,2 +46,0 @@
+      -    # sitecustomize 里抛 SystemExit 会被当成"site 模块导入失败"（Fatal Python error），
+      -    # 所以直接退出，不留任何输出。
+   existing test functions changed: none
