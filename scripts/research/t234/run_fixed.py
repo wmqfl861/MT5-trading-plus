@@ -293,7 +293,8 @@ def _append_checkpoint(out_dir: Path, entries: list[dict]) -> None:
             if lines else "genesis")
     with open(Path(out_dir) / CHECKPOINT_FILE, "a", encoding="utf-8") as fh:
         for e in entries:
-            line = {"shard": e["shard"], "sha256": e["sha256"], "prev": prev}
+            line = {"kind": "release", "shard": e["shard"],
+                    "sha256": e["sha256"], "prev": prev}
             prev = hashlib.sha256(_canonical_line(line)).hexdigest()
             fh.write(json.dumps(line, ensure_ascii=False, sort_keys=True)
                      + "\n")

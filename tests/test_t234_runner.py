@@ -12,6 +12,7 @@
 import hashlib
 import json
 import sys
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -2331,6 +2332,7 @@ def test_main_gates_completion_for_na_unapproved_and_only(tmp_path,
     monkeypatch.setattr(runner, "run_identity", lambda: commit)
     rid = "BIND6MAIN-01"
     d = run_fixed.fixed_out_root() / f"{commit}-{rid}"
+    shutil.rmtree(d, ignore_errors=True)  # 清持久输出根中的同名目录
     d.mkdir(parents=True, exist_ok=True)
     envs1 = [_fake_env("S-6", k, rejected=False, struct=True)
              for k in range(500)]
@@ -2346,8 +2348,10 @@ def test_main_gates_completion_for_na_unapproved_and_only(tmp_path,
         run_fixed.SIGNATURE_DOC_POSIX)
     monkeypatch.setattr(sys, "argv",
                         ["run_fixed.py", "--batch", "1",
-                         "--run-id", rid, "--signature-sha256", sig])
-    assert run_fixed.main() == 2  # na+未批准第二段 → 非零退出
+                         "--run-id", rid, "--signature-sha256", sig,
+                         "--only", "S-6"])
+    assert run_fixed.main() == 2  # na+未批准第二段 → 非零退出（--only 限
+    # 本用例规模；完成门仍核 completion_reason=unapproved_stage2_keys）
     monkeypatch.setattr(sys, "argv",
                         ["run_fixed.py", "--batch", "1",
                          "--run-id", rid, "--signature-sha256", sig,
@@ -2406,17 +2410,25 @@ def test_d2_ledger_binds_manifest_and_missing_line(tmp_path):
     """bind6 阻断（矩阵 57）：D2 账本与登记摘要绑定、区分"十六行齐其中
     有失败"与"账本缺行"；重复批拒绝、来源被篡改即拒。"""
     from t234 import run_fixed
-    (tmp_path / "manifest.json").write_text('{"v": 1}', encoding="utf-8")
+    out = runner.run_scenario_rep("S-3", 0)
+    p1 = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                            records={0: out},
+                            resources={"0": _four_field_ok()})
     rows = {"N2-200-b3": {"complete": True, "verdict": "PASS",
                           "signout": "allowed"}}
-    run_fixed._append_d2_rows(tmp_path, 1, rows)
-    (tmp_path / "manifest.json").write_text('{"v": 2}', encoding="utf-8")
-    with pytest.raises(RuntimeError, match="账本|来源"):
+    original_bytes = p1.read_bytes()
+    run_fixed._append_d2_rows(tmp_path, 1, rows)  # basis 绑定在盘片摘要
+    # 来源核：片被改写（重封自哈希）→ 来源不符即拒
+    _rewrite_meta(p1, lambda payload: payload["meta"].update(
+        {"failure_convention": "tampered"}))
+    with pytest.raises(RuntimeError, match="来源"):
         run_fixed._load_d2_rows(tmp_path)
-    (tmp_path / "manifest.json").write_text('{"v": 1}', encoding="utf-8")
+    # 恢复一致来源（原字节）后可读；重复批拒绝
+    p1.write_bytes(original_bytes)
     assert run_fixed._load_d2_rows(tmp_path) == rows
     with pytest.raises(RuntimeError, match="重复|batch"):
         run_fixed._append_d2_rows(tmp_path, 1, rows)
+    # 缺行区分：要求批 {1,2} 而账本只有批 1 → RuntimeError（非静默）
     with pytest.raises(RuntimeError, match="缺行|2"):
         run_fixed._require_d2_lines(tmp_path, required_batches={1, 2})
     run_fixed._require_d2_lines(tmp_path, required_batches={1})
