@@ -216,24 +216,30 @@ class OfficialTrialLedger:
         import json
         return json.loads(row[0]).get("metrics")
 
-    def primary_n(self, continues_family: str = "") -> int:
+    def primary_n(self, continues_family="") -> int:
         return int(self._ledger.primary_test_n(continues_family)["n"])
 
-    def primary_n_outside_round(self, continues_family: str = "") -> dict:
-        """正式主检验 N 的起点，**不含本轮自己的 run**（评审 TR2）：按正式身份取一次去重并集——
-        全项目已开轮次内的去重研究试次（round_id ≠ 本轮）+ 延续谱系的轮次外历史。这样同一条
-        命令干净跑、续跑、重放读到的起点相同；本轮的非 voided 占位由调用方另加。
-        键口径与 Ledger._dedup_keys / primary_test_n 完全一致（只读，不改正式台账）。"""
+    def primary_n_outside_round(self, continues_family="") -> dict:
+        """正式主检验 N 的起点，**不含本轮自己的 run**（评审 TR2）：按正式身份取一次
+        去重**并集**——"除本轮外的跨轮成功研究身份" ∪ "延续谱系的轮外成功研究身份"
+        （T242/裁决点 5：continues_family 接受旧单串或谱系列表，如组合候选的
+        ["H002","H005"]；两族/轮内轮外的跨族与跨集重复身份都只计一次）。同一条命令
+        干净跑、续跑、重放读到的起点相同；本轮的非 voided 占位由调用方另加。
+        键口径与 Ledger._dedup_keys / primary_test_n 完全一致（只读，不改正式台账）；
+        lineage ∩ rounds 的身份数随返回值列出（lineage_rounds_intersection），
+        集合为空时与旧"两成分相加"逐位相同。"""
         led = self._ledger
-        rows = led.conn.execute(
-            f"SELECT {led._RUN_COLS_FOR_STATS} FROM runs "
-            "WHERE round_id IS NULL OR round_id<>?", (self.round_id,)).fetchall()
-        rounds_n = int(led._dedup_n(rows, only_research=True, rounds="in"))
-        lineage_n = int(led.lineage_n_dedup(str(continues_family or "").strip()))
+        keys = led.lineage_rounds_key_sets(
+            continues_family, exclude_round=self.round_id)
         own = int(led.round_n_dedup(self.round_id))
-        return {"n": rounds_n + lineage_n, "project_n_dedup_rounds": rounds_n,
-                "lineage_n_dedup": lineage_n, "this_round_dedup_runs": own,
-                "note": "起点不含本轮自己的 run（去重并集只取一次）；本轮非 voided 占位由编排器另加"}
+        return {"n": len(keys["union"]),
+                "project_n_dedup_rounds": len(keys["rounds"]),
+                "lineage_n_dedup": len(keys["lineage"]),
+                "lineage_rounds_intersection": len(keys["intersection"]),
+                "continues_families": list(keys["continues_families"]),
+                "this_round_dedup_runs": own,
+                "note": "起点 = 跨轮（不含本轮）∪ 延续谱系轮外的八元键并集"
+                        "（跨族/跨集重复只计一次，T242）；本轮非 voided 占位由编排器另加"}
 
     # ---- 关卡与诊断（续跑补齐，评审 / 裁决六 A 节） ----
     def run_id_of(self, card_id: str) -> int | None:

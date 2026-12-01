@@ -84,6 +84,78 @@ def open_ledger(args):
                              actor=ACTOR)
 
 
+def declared_families_from_card_map(card_map: dict, cards_dir, candidates_dir) -> tuple:
+    """真实入口从卡表读组合候选的谱系声明（T242：候选装载器、正式台账、
+    B2 编排器和 bt **共读同一份声明**——编排器不在命令行复写，而是按
+    card_map 的卡号读卡文件 → candidate 字段 → 候选 TOML 原文的
+    continues_families/continues_family，经 cards.continues_families_from_toml
+    归一；CI #581 后**不经钉死的 candidates.py 装载器**——它不认识新顶层键）。
+    全部被引用候选的声明必须一致且非空，否则在打开台账之前 SystemExit
+    （本轮是组合候选 ["H002","H005"]——空声明或漏一族不允许进占位）。
+    独立评审对 4ed9e3d 的必改：**按候选 id 记录、比较声明集合**——不同
+    候选声明不同谱系必须拒绝（此前按声明元组作键，恰好把两种情形判反）。"""
+    import tomllib
+
+    from mt5quant.research.cards import (
+        CardError, continues_families_from_toml, load_card)
+
+    def _read_candidate(cand_id: str) -> tuple:
+        p = os.path.join(str(candidates_dir), f"{cand_id}.toml")
+        if not os.path.isfile(p):
+            raise SystemExit(f"✗ 候选登记不存在：{cand_id}.toml"
+                             f"（--candidates-dir {candidates_dir}）——"
+                             "谱系声明无从读取，拒绝")
+        try:
+            with open(p, "rb") as f:
+                data = tomllib.load(f)
+        except tomllib.TOMLDecodeError as e:
+            raise SystemExit(f"✗ 候选登记 {cand_id}.toml 解析失败：{e}——拒绝") from e
+        cid = data.get("id")
+        if not isinstance(cid, str) or not cid.strip():
+            raise SystemExit(f"✗ 候选登记 {cand_id}.toml 缺非空 id——拒绝")
+        try:
+            return cid.strip(), tuple(continues_families_from_toml(data))
+        except ValueError as e:
+            raise SystemExit(f"✗ 候选登记 {cand_id}.toml 谱系声明非法：{e}——拒绝") from e
+
+    seen: dict = {}                     # 候选 id -> 声明元组
+    for slot_id, entry in sorted((card_map or {}).items()):
+        card_id = str(entry[0])
+        cpath = os.path.join(str(cards_dir), f"{card_id}.toml")
+        if not os.path.isfile(cpath):
+            raise SystemExit(f"✗ card_map[{slot_id}] 的卡文件不存在：{card_id}.toml"
+                             f"（--cards-dir {cards_dir}）——谱系声明无从读取，拒绝")
+        try:
+            card = load_card(cpath)
+        except CardError as e:
+            raise SystemExit(f"✗ card_map[{slot_id}] 的卡装载失败：{e}——拒绝") from e
+        if not card.candidate:
+            raise SystemExit(f"✗ 卡 {card_id} 不带 candidate 字段——本轮七卡"
+                             "都映射到组合候选，声明无从读取（T242），拒绝")
+        cid, fams = _read_candidate(card.candidate)
+        if not fams:
+            raise SystemExit(f"✗ 候选 {cid}（卡 {card_id}）未声明 continues_families"
+                             "/continues_family——本轮组合候选必须显式声明"
+                             "谱系列表（裁决点 5），拒绝")
+        prev = seen.get(cid)
+        if prev is not None and prev != fams:
+            raise SystemExit(f"✗ 候选 {cid} 装载两次得到不同声明："
+                             f"{'+'.join(prev)} vs {'+'.join(fams)}——登记不稳定，拒绝")
+        seen[cid] = fams
+    if not seen:
+        raise SystemExit("✗ card_map 为空——谱系声明无从读取（T242），拒绝")
+    by_decl: dict = {}
+    for cid, fams in seen.items():
+        by_decl.setdefault(fams, []).append(cid)
+    if len(by_decl) > 1:
+        detail = "；".join(f"{'+'.join(f)} ← {', '.join(sorted(ids))}"
+                           for f, ids in sorted(by_decl.items()))
+        raise SystemExit(f"✗ 被引用候选的谱系声明冲突（{len(by_decl)} 份不同声明）"
+                         f"——{detail}——全部被引用候选的声明必须一致，"
+                         "须人工裁决，拒绝")
+    return next(iter(by_decl))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="B2 迭代线：首轮协议（只读开发视图）")
     ap.add_argument("--mode", choices=("real", "rehearsal"), default="real",
@@ -94,6 +166,10 @@ def main(argv=None) -> int:
     ap.add_argument("--shadow-ledger", default=None, help="影子 JSONL 台账（只用于彩排/测试）")
     ap.add_argument("--card-map", default=None,
                     help="正式台账必填：{名额 slot_id: [卡号, 版本]} 的 JSON 文件")
+    ap.add_argument("--cards-dir", default=os.path.join(REPO_ROOT, "research", "cards"),
+                    help="卡登记目录（真实入口按 card_map 的卡号读谱系声明，T242）")
+    ap.add_argument("--candidates-dir", default=os.path.join(REPO_ROOT, "research", "candidates"),
+                    help="候选登记目录（continues_family 声明的唯一来源，T242）")
     ap.add_argument("--out", default=None, help="汇总 JSON")
     ap.add_argument("--probes", type=int, default=100, help="G0 窗口探针数（裁决：至少 100）")
     ap.add_argument("--rehearse-all-slots", action="store_true",
@@ -111,13 +187,18 @@ def main(argv=None) -> int:
     if args.card_map:
         with open(args.card_map, encoding="utf-8") as f:
             card_map = {k: tuple(v) for k, v in json.load(f).items()}
+    # T242：真实入口先从卡表读组合候选的谱系声明（打开台账之前；空声明或
+    # 漏一族在这里就拒绝），再交给 run_round1 的冻结双谱系检查同位点复核
+    fams = (declared_families_from_card_map(card_map, args.cards_dir, args.candidates_dir)
+            if args.mode == "real" else None)
     ledger = open_ledger(args)
     try:
         run_round1(data_root=args.data_root, ledger=ledger, sessions_path=str(SESSIONS_PATH),
                    out_path=args.out, git=git_version(REPO_ROOT), symbol=args.symbol,
                    timeframe=args.timeframe, probes=args.probes,
                    rehearse_all=args.rehearse_all_slots, card_map=card_map, mode=args.mode,
-                   allow_official_in_rehearsal=args.allow_official_in_rehearsal)
+                   allow_official_in_rehearsal=args.allow_official_in_rehearsal,
+                   continues_families=fams)
     finally:
         if hasattr(ledger, "close"):
             ledger.close()

@@ -253,6 +253,9 @@ def load_known_gaps(data_root: str, symbol: str, timeframe: str, times: pd.Serie
 
 FROZEN_SYMBOL = "XAUUSD"                 # 预注册的交易范围（裁决 A1 预审表：冻结交易范围与试次身份）
 FROZEN_TIMEFRAME = "H1"
+# 本轮组合候选延续的双谱系（裁决 A1 预审表：评审员点 5，空谱系的验收；
+# 与组合候选登记 research/candidates/C910.toml 的 continues_family 同一声明）
+FROZEN_CONTINUES_FAMILIES = ("H002", "H005")
 FROZEN_SPEC_NOTE = ("trial_identity 固定登记 0.01 手、10000 初资、XAUUSD/H1；真实路径的实跑规格必须与"
                     "登记身份相同，偏离在产生任何足迹（留痕、占位、run）之前拒绝（T240 项 3）")
 
@@ -271,17 +274,47 @@ def check_frozen_spec(symbol: str, timeframe: str, volume_lots: float,
         raise ProtocolError(f"本金 {initial_capital!r} ≠ 试次身份登记的 {proto.INITIAL_CAPITAL!r}——真实入口拒绝")
 
 
+def check_frozen_lineage(continues_families) -> tuple:
+    """真实入口的冻结双谱系检查（T242/裁决点 5）：本轮组合候选延续 H002、H005
+    两个谱系——空声明、漏一族、多一族或元素非法都在读数与占位之前拒绝（与
+    check_frozen_spec 同一位点）。返回归一化后的谱系元组。"""
+    from mt5quant.research.cards import normalize_continues_families
+    try:
+        fams = normalize_continues_families(continues_families)
+    except ValueError as e:
+        raise ProtocolError(f"延续谱系声明非法：{e}——真实入口拒绝（读数、占位之前）") from e
+    frozen = set(FROZEN_CONTINUES_FAMILIES)
+    if set(fams) != frozen:
+        missing = sorted(frozen - set(fams))
+        extra = sorted(set(fams) - frozen)
+        raise ProtocolError(
+            f"延续谱系声明 {list(fams) or '（空）'} ≠ 本轮组合候选冻结的双谱系 "
+            f"{list(FROZEN_CONTINUES_FAMILIES)}"
+            + (f"——漏 {missing}" if missing else "")
+            + (f"——多 {extra}" if extra else "")
+            + "——空声明或漏一族在读数与占位之前拒绝（裁决点 5，fail-closed）")
+    return fams
+
+
 def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | None = None,
                log=print, git: dict, symbol: str = "XAUUSD", timeframe: str = "H1",
                volume_lots: float = proto.VOLUME_LOTS,
                initial_capital: float = proto.INITIAL_CAPITAL,
                probes: int = proto.G0_PROBES, rehearse_all: bool = False,
                card_map: dict | None = None, mode: str = "real",
-               allow_official_in_rehearsal: bool = False) -> dict:
-    """跑首轮协议。ledger 是 TrialGate（影子或正式适配层），已由调用方打开。"""
+               allow_official_in_rehearsal: bool = False,
+               continues_families=None) -> dict:
+    """跑首轮协议。ledger 是 TrialGate（影子或正式适配层），已由调用方打开。
+    continues_families：组合候选延续的谱系声明（与候选登记同一声明；真实入口
+    在冻结规格检查同一处核它，并把双谱系传进正式 N 的起点）。"""
     t_start = time.perf_counter()
     if mode == "real":                     # T240 项 3：在读行情、占位之前核冻结规格
         check_frozen_spec(symbol, timeframe, volume_lots, initial_capital)
+        fams = check_frozen_lineage(continues_families)   # T242/裁决点 5：空声明或漏一族在这里拒绝
+    else:
+        # 彩排/沙盒：不核冻结值（可用别的谱系做沙盒），但声明原样进 N 起点
+        from mt5quant.research.cards import normalize_continues_families
+        fams = normalize_continues_families(continues_families)
     check_mode(mode, ledger, rehearse_all, synthetic=is_synthetic(data_root),
                allow_official_in_rehearsal=allow_official_in_rehearsal)
     if ledger.budget() != proto.TRIAL_BUDGET:
@@ -334,9 +367,12 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
                 "note": PRIOR_EXPOSURE_NOTE}
     if hasattr(ledger, "append_observed_in_sample"):
         ledger.append_observed_in_sample(**observed)
-    # 正式主检验 N 的起点：按正式身份只取一次去重并集，不含本轮自己的 run（评审 TR2）
-    n_outside = (ledger.primary_n_outside_round() if hasattr(ledger, "primary_n_outside_round")
+    # 正式主检验 N 的起点：按正式身份只取一次去重并集，不含本轮自己的 run（评审 TR2）；
+    # T242：编排器把候选声明的双谱系传进去（修复此前漏传导致 lineage_n_dedup=0 的调用）
+    n_outside = (ledger.primary_n_outside_round(fams) if hasattr(ledger, "primary_n_outside_round")
                  else {"n": 0, "project_n_dedup_rounds": 0, "lineage_n_dedup": 0,
+                       "lineage_rounds_intersection": 0,
+                       "continues_families": list(fams or ()),
                        "this_round_dedup_runs": 0})
     n0 = int(n_outside["n"])
 
@@ -556,6 +592,9 @@ def run_round1(*, data_root: str, ledger, sessions_path: str, out_path: str | No
                            "n_increment_conservative": proto.PRIOR_EXPOSURE_CONSERVATIVE_N,
                            "formal_primary_n_outside_round": {
                                k: n_outside[k] for k in ("n", "project_n_dedup_rounds", "lineage_n_dedup")},
+                           "continues_families": list(n_outside.get("continues_families") or []),
+                           "lineage_rounds_intersection": int(
+                               n_outside.get("lineage_rounds_intersection", 0)),
                            "this_round_dedup_runs_at_start": int(n_outside.get("this_round_dedup_runs", 0)),
                            "this_round_non_voided": used, "not_stacked": True,
                            "n_trials_for_dsr": n_main, "n_trials_for_dsr_conservative": n_conservative,
