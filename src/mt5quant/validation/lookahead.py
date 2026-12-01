@@ -10,7 +10,10 @@
    T25（M3）：默认 100 个**随机**探针（5 个均匀探针对路径依赖状态机——
    B1/B4 的持有计数、B2/B3 的粘性——证明力不足）；种子由卡 id 派生
    （zlib.crc32，g0_seed），同卡同种子可复现，probes 可覆盖
-   （bt CLI 的 --probes 透传）。另加 check_window_invariance_sweep：对最近
+   （bt CLI 的 --probes 透传）。T238：抽样器沿同一随机流补足到 probes 个
+   不同位置（首抽碰撞不再让约 12% 的种子少 1 个探针），实际探针数随
+   run_g0 的 probes_available/probes_run 记录并 fail-closed。
+   另加 check_window_invariance_sweep：对最近
    一段连续 500 根逐根比对窗口信号与全史信号——连续段上任何路径依赖
    漏检都被逐根暴露，run_g0 默认一并执行。
 3. 静态扫描（scan_forbidden_patterns）：策略源码文本里的高危写法——
@@ -51,13 +54,26 @@ def g0_seed(card_id: str | None) -> int:
 def draw_probe_positions(lo: int, hi: int, probes: int, seed: int) -> list[int]:
     """在闭区间 [lo, hi] 内按种子可复现地随机抽 probes 个位置（去重升序）。
 
+    T238（B2 第四轮独立评审）：首抽 probes 个再去重可能因碰撞少于 probes
+    （约 3.9 万个位置的区间上约 12% 的种子只抽到 99 个）——去重后不足
+    ``min(probes, hi−lo+1)`` 时，对尚未抽到的位置从**同一条**
+    ``numpy.default_rng(seed)`` 随机流无放回补抽差额（首抽与补足前的实现
+    逐位一致 → 原位置一个不少），返回恰 ``min(probes, hi−lo+1)`` 个不同
+    位置；区间整数个数少于 probes 时即区间内全部整数。
+
     空区间或 probes < 1 返回空列表。numpy default_rng 种子确定 → 结果确定。
     """
     if probes < 1 or hi < lo:
         return []
     rng = np.random.default_rng(seed)
-    drawn = rng.integers(lo, hi + 1, size=int(probes))
-    return sorted({int(t) for t in drawn})
+    seen = {int(t) for t in rng.integers(lo, hi + 1, size=int(probes))}
+    want = min(int(probes), hi - lo + 1)
+    if len(seen) < want:                      # T238：沿同一随机流补足
+        remaining = np.array([t for t in range(lo, hi + 1) if t not in seen],
+                             dtype=np.int64)
+        extra = rng.choice(remaining, size=want - len(seen), replace=False)
+        seen.update(int(t) for t in extra)
+    return sorted(seen)
 
 
 def check_window_invariance(strategy, bars: pd.DataFrame, params: dict, *,
@@ -70,7 +86,9 @@ def check_window_invariance(strategy, bars: pd.DataFrame, params: dict, *,
     t 用 bars.iloc[t−L+1 : t+1] 重算信号，末位值必须与全量信号第 t 位一致
     （NaN 与 NaN 相等；数值比较带容差）。L 缺省取
     strategy.required_data.lookback_bars（0 视为 1：至少要有一根 bar）；
-    L ≥ n 时无有效探针，返回空列表（调用方按 probes_run=0 如实记录）。
+    随机探针恰为 min(probes, n−L+1) 个不同位置（抽样器沿同一随机流补足，
+    T238）——实际个数偏离即抛错（fail-closed，不静默少跑）。L ≥ n 时无
+    有效探针，返回空列表（run_g0 按 probes_run=0 如实记录）。
     种子缺省 DEFAULT_G0_SEED；run_g0 侧用 g0_seed(card_id) 派生。
     """
     strategy.validate_params(dict(params))
@@ -84,6 +102,15 @@ def check_window_invariance(strategy, bars: pd.DataFrame, params: dict, *,
     full = pd.Series(signal_window(strategy, bars).generate_signals(bars, params))
     full_vals = full.astype("float64").to_numpy()
     cuts = draw_probe_positions(lo, n - 1, probes, seed)
+    # T238（fail-closed）：随机探针的实际个数必须等于 min(probes, 可用位置数)
+    # ——补足后这是抽样器的不变式；被破坏说明抽样器回归，拒绝静默少跑。
+    available = n - lo                        # 此处必有 n > lo、probes ≥ 1
+    expected = min(int(probes), available)
+    if len(cuts) != expected:
+        raise RuntimeError(
+            f"G0 探针抽样器回归：请求 {int(probes)} 个、可用 {available} 个"
+            f"位置，实际只抽到 {len(cuts)} 个不同位置（应恰为 {expected}）"
+            "——拒绝静默少跑（T238 fail-closed）")
     event_probes = getattr(strategy, "signal_probe_positions", lambda _: [])(bars)
     cuts = sorted(set(cuts) | {int(t) for t in event_probes if lo <= t < n})
     violations: list[int] = []
@@ -182,7 +209,12 @@ def run_g0(strategy, bars: pd.DataFrame, params: dict, *,
 
     card_id（研究卡 id）：探针种子来源，同卡可复现（T25/M3）；缺省
     DEFAULT_G0_SEED。probes 覆盖默认探针数（bt 的 --probes 透传）。
-    签名向后兼容：run_g0(strategy, bars, params) 照常工作。
+    记录请求/可用/实际（T238）：probes（请求）、probes_available（可用
+    位置数 [L−1, n−1] 的宽度）、probes_run（实际跑的不同随机探针数）=
+    min(probes, probes_available)；实际数偏离即抛错（fail-closed，
+    不静默少跑）。bt gate 把整份结果字典随 G0 关卡 details 入台账，
+    记录里因此能看出请求多少、实际多少。签名向后兼容：
+    run_g0(strategy, bars, params) 照常工作。
     """
     seed = g0_seed(card_id)
     truncation = check_no_lookahead(strategy, bars, params=params,
@@ -192,6 +224,19 @@ def run_g0(strategy, bars: pd.DataFrame, params: dict, *,
     sweep = check_window_invariance_sweep(strategy, bars, params,
                                           span=sweep_span)
     static = static_scan(strategy, source=source)
+    # T238：显式记录实际探针数并 fail-closed（与窗口不变性内的守卫互为
+    # 两道——记录本身也不允许偏离 min(probes, 可用位置数)）。
+    lookback = max(int(getattr(strategy.required_data,
+                               "lookback_bars", 0) or 0), 1)
+    available = max(len(bars) - (lookback - 1), 0)
+    probes_run = len(draw_probe_positions(lookback - 1, len(bars) - 1,
+                                          probes, seed))
+    probes_expected = min(max(int(probes), 0), available)
+    if probes_run != probes_expected:
+        raise RuntimeError(
+            f"G0 探针抽样器回归：请求 {int(probes)} 个、可用 {available} 个"
+            f"位置，实际只抽到 {probes_run} 个不同位置（应恰为 "
+            f"{probes_expected}）——拒绝静默少跑（T238 fail-closed）")
     passed = not (truncation or window or sweep or static)
     return {
         "passed": passed,
@@ -202,6 +247,8 @@ def run_g0(strategy, bars: pd.DataFrame, params: dict, *,
         "lookback_bars": int(getattr(strategy.required_data,
                                      "lookback_bars", 0) or 0),
         "probes": int(probes),
+        "probes_available": int(available),
+        "probes_run": int(probes_run),
         "seed": int(seed),
         "sweep_span": int(sweep_span),
     }
