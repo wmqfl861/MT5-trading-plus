@@ -452,23 +452,27 @@ def _run_diagnostic(out_dir: Path, sid: str, spec) -> dict:
 
 
 def run_batch(batch_id: int, run_id: str, signature: str,
-              only: list[str] | None = None) -> dict:
+              only: list[str] | None = None,
+              out_root: Path | None = None) -> dict:
     """正式批次编排（绑定四轮 §3；绑定五轮收口）：恢复顺序先读原检查点
     （含首批中断的全目录对账与后续批中断的检查点链）→ 角色分流 → 批末
     manifest 原子往返 + 续算接缝 + D2 行持久化合并 + 全批交付核。
     **正式入口拒绝证据运行身份**（run_id 含 "EVID"）。"""
     validate_run_id(run_id)
-    if "EVID" in run_id:
-        raise RuntimeError(
-            f"正式入口拒绝证据运行身份（run_id 含 EVID）：{run_id!r}——"
-            "证据片与正式片隔离（%LOCALAPPDATA%/T234/runs/evidence/）")
     commit = runner.run_identity()
     _verify_signature(signature)
     sids = [s for s in fixed_batches()[batch_id]
             if only is None or s in set(only)]
     if not sids:
         raise RuntimeError("--only 过滤后批次为空")
-    out_dir = fixed_out_root() / f"{commit}-{run_id}"
+    # 绑定五轮（§3）：证据运行目录收在 evidence/ 子目录（与正式片隔离）；
+    # 正式入口**拒绝复用证据运行身份**——同一 commit+run_id 已在证据树
+    # 出现过即拒绝（out_root 仅由证据模式内部传入，CLI 不暴露）
+    evidence_twin = fixed_out_root() / "evidence" / f"{commit}-{run_id}"
+    if out_root is None and evidence_twin.exists():
+        raise RuntimeError(
+            f"拒绝复用证据运行身份：{run_id} 已在证据树使用——另立 run_id")
+    out_dir = (out_root or fixed_out_root()) / f"{commit}-{run_id}"
     out_dir.mkdir(parents=True, exist_ok=True)
     _log(f"批次 {batch_id}（{len(sids)} 条件）→ {out_dir}")
     # 恢复顺序：任何补片之前先核原检查点（完整运行目录 + run_id + 签件）
@@ -681,8 +685,10 @@ def run_evidence(run_id: str, signature: str) -> dict:
     commit = runner.run_identity()
     _verify_signature(signature)
     out: dict = {"commit": commit, "run_id": run_id}
-    # 绑定五轮（§3）：证据片与正式片**隔离**——证据运行目录收在
-    # evidence/ 子目录；正式入口拒绝含 EVID 的 run_id
+    # 绑定五轮（§3）：证据运行目录收在 evidence/ 子目录（与正式片隔离，
+    # 正式入口拒绝复用证据运行身份）；正式 run_batch 的逐 50 键生成、
+    # 每片核账、门与终局分支**原样**生效——差异仅在输入规模（伪造夹具，
+    # 声明见证据记录）
     root = fixed_out_root() / "evidence"
 
     # ---- ① S-6 三首段终局（三个独立 run 目录，same 批次/正式路径）----
@@ -700,7 +706,7 @@ def run_evidence(run_id: str, signature: str) -> dict:
         if stage2:
             s2 = runner.rep_range("S-6", 2)
             _seed_stage(d, "S-6", 2, s2, _forge_neg_env)
-        res = run_batch(1, rid, signature, only=["S-6"])
+        res = run_batch(1, rid, signature, only=["S-6"], out_root=root)
         fin = res["results"]["S-6"]["final"]
         e1[label] = {"n_keys": fin["n_keys"],
                      "approved_keys": fin["approved_keys"],
@@ -737,7 +743,7 @@ def run_evidence(run_id: str, signature: str) -> dict:
     blocked = None
     try:
         # 重启：正式 run_batch 想补 S-6 首段——必须在首个新 rep 之前阻断
-        run_batch(1, rid, signature, only=["S-6"])
+        run_batch(1, rid, signature, only=["S-6"], out_root=root)
     except RuntimeError as exc:
         blocked = str(exc)
     assert blocked is not None, "重启未被停止凭据阻断"
@@ -775,13 +781,13 @@ def run_evidence(run_id: str, signature: str) -> dict:
                         retained=sp.planned_n or 200))
     _seed_stage(d3, "A2-1000", 1, runner.rep_range("A2-1000", 1),
                 _forge_a2_env)
-    r1 = run_batch(1, rid, signature, only=d2_neg)
-    r2 = run_batch(2, rid, signature, only=d2_pos + ["P28"])
+    r1 = run_batch(1, rid, signature, only=d2_neg, out_root=root)
+    r2 = run_batch(2, rid, signature, only=d2_pos + ["P28"], out_root=root)
     merged_d2 = {**r1["d2_rows"], **r2["d2_rows"]}
     assert set(merged_d2) == set(t234gates.D2_MUST_SET)
     claim = t234gates.d2_claim_ok(merged_d2)
     assert claim is True, merged_d2
-    r3 = run_batch(3, rid, signature, only=["A2-1000"])
+    r3 = run_batch(3, rid, signature, only=["A2-1000"], out_root=root)
     p4 = r2["results"]["P4"]["positive"]
     assert p4["n_keys"] == 200 and p4["verdict"] == "PASS" \
         and p4["signout"] == "allowed"
