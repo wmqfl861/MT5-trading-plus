@@ -202,6 +202,12 @@ def positive_report(reps: list, planned_n: int | None = None,
       （verdict "not_gated"，评审 S5）。
     """
     n_total = len(reps)
+    # 越界先拦截（审核①二轮第 6 项）：rep 数超出主分母即非法输入，
+    # 不得以 max(n_total, expected) 把主分母写成 201
+    if n_total > expected_reps:
+        raise ValueError(
+            f"rep 数 {n_total} 超出主分母 {expected_reps}（越界）——先核"
+            "阶段键集与分片合并，再送正端记账")
     struct = [bool(r["not_testable_struct"]) if "not_testable_struct" in r
               else max(0, int(r.get("m_nz", 0))) < m_min for r in reps]
     capacity = [planned_n is not None
@@ -214,26 +220,33 @@ def positive_report(reps: list, planned_n: int | None = None,
     det_all = sum(rejected)
     det_test = sum(1 for r, t in zip(rejected, testable) if r and t)
 
+    complete = n_total == expected_reps
+    completion_rate = n_total / expected_reps  # 完成率单列（第 6 项）
     # 主分母固定 expected_reps（200）——缺 rep 不缩减分母（审核①裁决第 4 项）
-    main_den = max(n_total, expected_reps)
-    availability_rate = 1.0 - (n_union / main_den if main_den else 0.0)
-    unavailability = 1.0 - availability_rate
+    if complete:
+        availability_rate = 1.0 - (n_union / expected_reps)
+        unavailability = 1.0 - availability_rate
+    else:
+        # 未齐时不报可用率（NA）——避免把"100 个全不可用的已完成 rep"
+        # 报成可用率 50% 一类的误导（审核①二轮第 6 项）；完成率单列
+        availability_rate = None
+        unavailability = None
     if n_total != expected_reps:
         verdict = "INCOMPLETE"  # 主分母不齐：缺 rep 不缩减分母、不得提前判
     elif role != "must":
         verdict = "not_gated"  # 只报行不作门（§4.7 role 契约）
     else:
-        verdict = ("PASS" if detect_must_pass(det_all, main_den)
+        verdict = ("PASS" if detect_must_pass(det_all, expected_reps)
                    else "FAIL_power")
     warns: list[str] = []
-    if role == "power_insufficient" and n_total == expected_reps:
+    signout = "allowed"
+    if role == "power_insufficient" and complete:
         # 行 1 的过检 WARN（审核①二轮第 2 项接线）：针对已知上界
         # .2247903453，200 次实测检出 ≥ 56 记 WARN（55 次尾概率 .05545）；
         # 该行不要求证明 50%，verdict 恒为 not_gated
         if overdetect_warn(det_all):
             warns.append("overdetect")
-    signout = "allowed"
-    if must_like(role) and unavailability > AVAILABILITY_LIMIT:
+    if complete and must_like(role) and unavailability > AVAILABILITY_LIMIT:
         warns.append("untestable_over_20pct")
         warns.append("availability")
         signout = "blocked_availability"
@@ -244,13 +257,14 @@ def positive_report(reps: list, planned_n: int | None = None,
                          f"{sorted(set(warns) - WARN_VOCABULARY)}")
     return {
         "n_total": n_total, "expected_reps": expected_reps,
+        "complete": complete, "completion_rate": completion_rate,
         "n_testable": n_testable,
         "n_untestable_struct": n_struct,
         "n_untestable_capacity": n_capacity,
         "n_untestable_union": n_union,
-        "availability_rate": availability_rate,  # 可用率（1 − 不可用比例）
+        "availability_rate": availability_rate,  # 可用率（未齐时 NA、完成率单列）
         "h1_retained": [int(r.get("h1_retained", 0)) for r in reps],  # 照录
-        "detect_all": _rate(det_all, main_den),  # 主分母固定 200
+        "detect_all": _rate(det_all, expected_reps),  # 主分母固定 200
         "detect_testable": _rate(det_test, n_testable),
         "detected_all": det_all, "detected_testable": det_test,
         "role": role,

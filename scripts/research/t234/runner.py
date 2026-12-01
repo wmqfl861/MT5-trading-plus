@@ -267,6 +267,29 @@ def _run_a2_scenario(spec, cal, rep) -> dict:
             "pair_table_sha": t234match.pair_table_sha(res.pairs)}
 
 
+def positive_reps_from_run(out: dict) -> list[dict]:
+    """第6项（审核①二轮第 6 项）：正端汇总入口的**显式转换**——按假设 ID
+    取植入条目（h1 = hypothesis_id == 1，检出状态取族级完整 Holm 的
+    `family.rejected_ids`，不用逐条未校正的 `rejected`），并核字段存在；
+    直接把原始 runner 记录传 `gates.positive_report` 会静默取默认值。"""
+    if out.get("family") is None:
+        raise ValueError("positive_reps_from_run 须给正对照/正族的运行输出"
+                         "（含 family 的完整 Holm 结果）")
+    recs = {int(r["hypothesis_id"]): r for r in out["records"]}
+    if 1 not in recs:
+        raise ValueError("缺假设 1（植入条目）的记录")
+    rec = recs[1]
+    for field in ("pairs_retained", "m_nz", "not_testable_struct"):
+        if field not in rec:
+            raise ValueError(f"h1 记录缺字段：{field}")
+    fam = out["family"]
+    h1_rejected = "h1" in fam.get("rejected_ids", [])
+    return [{"h1_rejected": h1_rejected,
+             "h1_retained": int(rec["pairs_retained"]),
+             "m_nz": int(rec["m_nz"]),
+             "not_testable_struct": bool(rec["not_testable_struct"])}]
+
+
 def run_scenario_rep(scenario_id: str, rep: int) -> dict:
     """跑一个 (条件, rep)：状态生成（真值隔离）→ R0 盲配 → 结局 → 月级
     符号翻转 → 明细记录。确定性：同键逐位相同、乱序重放不变。"""

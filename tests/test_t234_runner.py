@@ -103,6 +103,43 @@ def test_run_a2_diagnostic_smoke():
     assert out["family"] is None
 
 
+def test_positive_reps_entry_conversion_and_validation():
+    """第6项（审核①二轮第 6 项）：正端汇总入口显式转换并核字段——按假设
+    ID 取 h1、检出取族级 rejected_ids（非逐条未校正 rejected）；缺字段/
+    缺 h1 即报错。"""
+    from t234 import gates as t234gates
+    out = runner.run_scenario_rep("P5", 0)  # H=4、Δp=.05
+    reps = runner.positive_reps_from_run(out)
+    assert len(reps) == 1
+    fam = out["family"]
+    assert reps[0]["h1_rejected"] == ("h1" in fam["rejected_ids"])
+    assert reps[0]["h1_retained"] == out["records"][0]["pairs_retained"]
+    # 转换后可直接送 gates.positive_report（单 rep → INCOMPLETE、完成率 1/200）
+    rep = t234gates.positive_report(reps, planned_n=101, role="must")
+    assert rep["verdict"] == "INCOMPLETE"
+    assert abs(rep["completion_rate"] - 1 / 200) < 1e-15
+
+
+def test_positive_reps_entry_rejects_bad_input():
+    """第6项：缺 family / 缺 h1 记录 → 显式报错（不静默取默认）。"""
+    out = runner.run_scenario_rep("P5", 0)
+    bad = dict(out)
+    bad["family"] = None
+    try:
+        runner.positive_reps_from_run(bad)
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised
+    bad2 = {"family": out["family"], "records": out["records"][1:]}
+    try:
+        runner.positive_reps_from_run(bad2)
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised  # 缺 h1
+
+
 def test_c2_claim_report_per_condition():
     """裁决二：C2 逐条件报认领数／触发数及合法候选数（claim-once 记账）。"""
     out = runner.run_scenario_rep("C2-200", 0)

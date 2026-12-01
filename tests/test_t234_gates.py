@@ -15,6 +15,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 _T234_PARENT = Path(__file__).resolve().parents[1] / "scripts" / "research"
 if str(_T234_PARENT) not in sys.path:
     sys.path.insert(0, str(_T234_PARENT))
@@ -147,6 +149,24 @@ def test_p1_overdetect_warn_from_actual_summary():
                                      role="power_insufficient")
     assert rep2["verdict"] == "not_gated"  # 仍不作门
     assert "overdetect" in rep2["warns"]   # 56 次：尾概率 .03956 → WARN
+
+
+def test_positive_report_out_of_range_and_completion_rate():
+    """第6项（审核①二轮第 6 项）：201 rep 越界先拦截（不得把主分母写成
+    201）；未齐时完成率单列、可用率 NA（不把 100 个全不可用的已完成 rep
+    报成可用率 50%）。"""
+    reps200 = [_pos_rep(h1_rejected=False) for _ in range(200)]
+    rep = t234gates.positive_report(reps200, planned_n=101, role="must")
+    assert rep["complete"] is True and rep["completion_rate"] == 1.0
+    assert rep["availability_rate"] == 1.0
+    with pytest.raises(ValueError):
+        t234gates.positive_report(reps200 + [_pos_rep(h1_rejected=False)],
+                                  planned_n=101, role="must")  # 201 越界
+    reps100 = [_pos_rep(h1_rejected=False, m_nz=4) for _ in range(100)]
+    rep2 = t234gates.positive_report(reps100, planned_n=101, role="must")
+    assert rep2["verdict"] == "INCOMPLETE"
+    assert rep2["completion_rate"] == 0.5
+    assert rep2["availability_rate"] is None  # 未齐不报可用率（NA）
 
 
 def test_positive_report_capacity_rejection_two_denominators():
