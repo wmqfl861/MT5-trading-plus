@@ -397,3 +397,11 @@
 - 探针：`probe_t7.py` 5 次（前 4 次是评审方自己的探针 bug：pandas 布尔索引取标量的写法、选折条件两次选错——选中的折切片不含缺口就不会切段；以及漏定义 `finding`；最后一次全绿）。探针要点：评审方自己的两份合成输入（缺口 2021-02→03、种子 777、余弦 + 偶发 +11 扰动段前）。
 - 只在合成数据上验证；没有读任何真实 bar、tick、parquet、sqlite（正式台账没有连过）；工作树只读（实现者已停），本轮零写入工作树，提交的只有 `docs/reviews/` 下我自己的文件；没有 `pip install`、下载、连终端、`import MetaTrader5`、计划任务操作；没有碰 `mt5-prod`；pytest 一次一个进程（机器上有 Demo 观察运行与 PaperSoak）。
 - 提交与推送：本节追加进 `docs/reviews/2026-12-01-b2-iter1-round4-review.md`、存档新增 `docs/reviews/probes/2026-12-01-b2-iter1-round7-review-*`，提交在 `b2-iteration` 上，推 `origin/b2-iteration`；没有推 main，没有合入。
+
+### 7.11 增量确认（对 `41968ca`，CI #558 的补救提交）。已验证（读码 + 全文件跑 + 一次变异复做）
+
+- **6 处 ruff 全清**（已验证，读码 + AST 扫描）：`round1.py` 删掉失去调用方的 `from mt5quant.research.iterate import evaluator` 与 `from mt5quant.validation.lookahead import draw_probe_positions, g0_seed`（S12 删 `g0_coverage`、MR2-b 删补足后的残留；文件里只剩 `complete_g0_coverage` docstring 的一处说明性提及）；`b2_rehearse.py` 删掉未用的 `donchian_signal` 导入；`test_iterate_data.py` 删掉未用局部变量 `order = []`；`test_iterate_round1.py` 的重写顺带清了 `daily_returns` / `daily_returns_compounded` / `sharpe_difference` 的旧导入。
+- **DSR 接线测试按第五轮 S14 的方向重写**（已验证，读码 + 变异复做）：不再比较 DSR 结果字典（CI 数值环境下两套序列的 DSR 都饱和到 0、字典相等会淹没接线差异），改为 **spy 捕获传给 `v3_primary_dsr_null_variance` 的序列**，断言逐名额等于该名额的 G3 口径序列、**不等于** B2 口径序列；夹具逐名额种子改开（同一进程内 `default_rng(abs(hash(slot_id)))` 互不相同）。评审方在 `git init` 化的临时副本（`git archive HEAD` 导出）里复做了关键变异——`series_g3` 改吃 `oos_series`：该测试变红（`AssertionError: ['<unknown>']`，捕获的数组匹配不到任何名额的 G3 序列）。**有牙。**
+- 顺带说明（记一笔，S 级）：旧测试里还有三行断言"runner 的 G3 口径开发段标准按日复合"（`dev_standard_g3` / `sharpe_diff_vs_no_route_g3` 用 `daily_returns_compounded`、且与按日求和不同），这次重写没有保留——`tests/` 里已没有任何测试再走到 `_dev_standard(series_key="oos_series_g3")` 的日复合接线。覆盖减少是真实的：stats 层的日复合函数仍有测试（`test_iterate_stats.py:165`），runner 传参的三处源码本提交未动（grep 核过），但"编排器诊断层把日复合接进 G3 开发段标准"现在只靠读码。**建议（S15，不拦合入）**：补一条 `_dev_standard(..., series_key="oos_series_g3")` 的单测，用手搭的、按日求和与按日复合同值不可分的帧反例钉住 `daily=daily_returns_compounded` 那一行。
+- **测试面**（本轮实测，HEAD = `41968ca`）：`tests/test_iterate_round1.py` 65 例全过（60 + 5，两个互斥 `-k` 段，一次一个 pytest 进程）；`tests/test_iterate_data.py` 24 过。
+- **结论：`41968ca` 闭合 CI #558 的全部红点，DSR 接线测试的夹具升级有效、有牙；`41968ca` 可以合入 main**（连同 `efe55be` 的 T240 四项——第七轮 7.1–7.6 已全部闭合）。
