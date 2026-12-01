@@ -155,6 +155,40 @@ def test_positive_reps_uses_family_rejection_not_raw():
     assert reps[0]["h1_rejected"] is False             # 取族级，不取逐条
 
 
+def test_positive_reps_single_hypothesis_conditions():
+    """第5项(a)（审核①四轮·固定运行指令 2）：P1、P28 等 13 个 H=1 条件
+    （family=None）按唯一 h1 的检验结果转换——不再抛错。"""
+    for sid in ("P1", "P28"):
+        out = runner.run_scenario_rep(sid, 0)
+        assert out["family"] is None
+        reps = runner.positive_reps_from_run(out)
+        assert len(reps) == 1
+        assert reps[0]["h1_rejected"] == bool(out["records"][0]["rejected"])
+        assert reps[0]["h1_retained"] == out["records"][0]["pairs_retained"]
+
+
+def test_a2_pair_details_and_day_aggregation_sealed():
+    """第5项(b)（审核①四轮·固定运行指令 3）：A-2 的日期/小时配对明细与
+    按触发日的日级聚合显式封存——独立结果审可逐对与逐日核账。"""
+    out = runner.run_scenario_rep("A2-1000", 0)
+    rec = out["records"][0]
+    pairs, agg = rec["a2_pairs"], rec["a2_day_agg"]
+    assert len(pairs) == rec["pairs_retained"]
+    for p in pairs:
+        assert set(p) == {"t", "c", "hour", "distance", "x"}
+        assert p["hour"] in (13, 17) and 2 <= p["distance"] <= 5
+        assert p["x"] in (-1, 0, 1)
+    days = sorted(a["day"] for a in agg)
+    assert days == rec["retained_trigger_days"]
+    assert sum(a["n_pairs"] for a in agg) == rec["pairs_retained"]
+    by_day = {a["day"]: a for a in agg}
+    xs_by_day = {}
+    for p in pairs:
+        xs_by_day.setdefault(p["t"], []).append(p["x"])
+    for day, xs in xs_by_day.items():
+        assert abs(by_day[day]["d"] - sum(xs) / len(xs)) < 1e-12  # 等权平均
+
+
 def test_c2_claim_report_per_condition():
     """裁决二：C2 逐条件报认领数／触发数及合法候选数（claim-once 记账）。"""
     out = runner.run_scenario_rep("C2-200", 0)

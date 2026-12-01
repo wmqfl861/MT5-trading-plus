@@ -293,6 +293,17 @@ def _run_a2_scenario(spec, cal, rep) -> dict:
                    - wins[p["c_idx"], col[p["hour"]]])
                for p in res.retained]
     rec.update(_audit_fields(res, res.retained, x_pairs))
+    # 第5项(b)（审核①四轮·固定运行指令 3）：日期/小时配对明细与按触发日的
+    # 日级聚合**显式封存**——独立结果审可逐对与逐日核账
+    rec["a2_pairs"] = [{"t": int(p["t_idx"]), "c": int(p["c_idx"]),
+                        "hour": int(p["hour"]), "distance": int(p["distance"]),
+                        "x": int(x)} for p, x in zip(res.retained, x_pairs)]
+    day_counts: dict = {}
+    for pp in res.retained:
+        day_counts[pp["t_idx"]] = day_counts.get(pp["t_idx"], 0) + 1
+    rec["a2_day_agg"] = [{"day": int(t), "d": float(daily[t]),
+                          "n_pairs": int(day_counts.get(t, 0))}
+                         for t in trig_days]
     return {"scenario": spec.scenario, "rep": rep, "records": [rec],
             "family": None,
             "pair_table_sha": t234match.pair_table_sha(res.pairs)}
@@ -303,9 +314,6 @@ def positive_reps_from_run(out: dict) -> list[dict]:
     取植入条目（h1 = hypothesis_id == 1，检出状态取族级完整 Holm 的
     `family.rejected_ids`，不用逐条未校正的 `rejected`），并核字段存在；
     直接把原始 runner 记录传 `gates.positive_report` 会静默取默认值。"""
-    if out.get("family") is None:
-        raise ValueError("positive_reps_from_run 须给正对照/正族的运行输出"
-                         "（含 family 的完整 Holm 结果）")
     recs = {int(r["hypothesis_id"]): r for r in out["records"]}
     if 1 not in recs:
         raise ValueError("缺假设 1（植入条目）的记录")
@@ -313,8 +321,15 @@ def positive_reps_from_run(out: dict) -> list[dict]:
     for field in ("pairs_retained", "m_nz", "not_testable_struct"):
         if field not in rec:
             raise ValueError(f"h1 记录缺字段：{field}")
-    fam = out["family"]
-    h1_rejected = "h1" in fam.get("rejected_ids", [])
+    if out.get("family") is None:
+        # 第5项(a)（审核①四轮·固定运行指令 2）：13 个 H=1 条件（P1、P3、
+        # P28 等）没有族——按唯一 h1 的检验结果转换（单假设的 rejected 即
+        # 最终检验结论；无 Holm 可言）
+        if len(recs) != 1:
+            raise ValueError("family 缺失但记录含多假设——输入不一致")
+        h1_rejected = bool(rec["rejected"])
+    else:
+        h1_rejected = "h1" in out["family"].get("rejected_ids", [])
     return [{"h1_rejected": h1_rejected,
              "h1_retained": int(rec["pairs_retained"]),
              "m_nz": int(rec["m_nz"]),
