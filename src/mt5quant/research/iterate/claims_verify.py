@@ -3,7 +3,8 @@
 
 - **核现状**：单个 ``mode=ro``、显式 ``BEGIN`` 的快照里读表、schema、三链头与事件高
   水位；当前领取表须逐字段等于最新状态锚；新增行、合法但尚未锚定的状态转换都返回
-  非零；表不存在单独报错（``ClaimsTableAbsent``）。
+  非零；表不存在单独报错（"表不存在"问题项，不与空表混淆；缺表异常类型见
+  ``claims_schema.ClaimsTableAbsent`` 与 ``official.ClaimsTableMissingError``）。
 - **核三链**：按各表最近一条锚的 ``events_le`` 重放前缀（复用 scripts/ledger_anchor.py
   的 ``_replay_head_at``，不复制算法）；当前行数与高水位不倒退；只读校验当前链与新增
   后缀的完整性（按当前内容整链重算 == 存量链头）。仅凭三条链的行数和链头不能识别所有
@@ -38,7 +39,6 @@ from mt5quant.research.iterate.claims_history import (
 )
 from mt5quant.research.iterate.claims_schema import (
     DDL_COLUMNS,
-    ClaimsTableAbsent,
     check_schema_matches_reference,
     read_schema_credential,
 )
