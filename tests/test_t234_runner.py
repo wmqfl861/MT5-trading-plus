@@ -2242,9 +2242,9 @@ def test_stage_inventory_rejects_lossy_int_identity(tmp_path):
     with pytest.raises(ValueError, match="整数|有损"):
         runner.stage_inventory(tmp_path, "S-3", 1)
     outer_bad = dict(env, rep=0.5)
-    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
-                       records={0: outer_bad},
-                       resources={0: _four_field_ok()})
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=5, rep_hi=6,
+                       records={5: outer_bad},
+                       resources={5: _four_field_ok()})
     with pytest.raises(ValueError, match="整数|有损"):
         runner.stage_inventory(tmp_path, "S-3", 1)
 
