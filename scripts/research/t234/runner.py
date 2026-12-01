@@ -193,6 +193,23 @@ def _run_a1_scenario(spec, cal, rep) -> dict:
                          "can_start": any(v <= ALPHA for v in filled.values()),
                          "planted_detected": ("h1" in rejected_ids
                                               if spec.role != "neg" else None)}
+        # 族可检性（审核①裁决第 2 项）：逐 rep 用各条**实际 m_nz** 构成几何
+        # 最小 p 向量，走完整 Holm——负族看能否启动、正族看 h1 能否到达；
+        # 观察 p 的拒绝另计（"实际拒绝"≠"可检"）
+        min_p_vec = [2.0 ** (-int(r["m_nz"])) for r in records]
+        rehearsal = t234stats.family_rehearsal(min_p_vec)
+        family_testable = (rehearsal["can_start"] if spec.role == "neg"
+                           else "h1" in rehearsal["rejected"])
+        for r in records:
+            # 族级口径覆盖单条 m_nz 判据：族的拒绝能力不能由单个 m_nz 判定
+            r["not_testable_struct"] = not family_testable
+        out["family"]["rehearsal"] = {
+            "min_p_vector": min_p_vec,
+            "adjusted": rehearsal["adjusted"],
+            "can_start": rehearsal["can_start"],
+            "rejected_ids": rehearsal["rejected"],
+        }
+        out["family"]["family_testable"] = family_testable
     return out
 
 

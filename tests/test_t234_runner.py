@@ -73,6 +73,26 @@ def test_positive_family_truth_planted_only_h1():
     assert neg["planted_detected"] is None
 
 
+def test_family_detectability_rehearsal_vs_actual():
+    """修2（审核①裁决第 2 项）：族可检性 = 逐 rep 按各条实际 m_nz 的几何
+    最小 p 向量走完整 Holm——负族看能否启动、正族看 h1 能否到达；观察拒绝
+    另计，族级口径覆盖单条 m_nz 判据。"""
+    out = runner.run_scenario_rep("H-200-d0", 0)
+    fam = out["family"]
+    assert fam["rehearsal"]["min_p_vector"] == [
+        2.0 ** (-r["m_nz"]) for r in out["records"]]
+    # 负族：可检 = 预演能否启动（与本 rep 是否实际拒绝解耦）
+    assert fam["rehearsal"]["can_start"] is True
+    assert fam["family_testable"] is True
+    for r in out["records"]:
+        assert r["not_testable_struct"] is False
+    # 正族：可检 = h1 到达其 Holm 步
+    pos = runner.run_scenario_rep("P5", 0)["family"]
+    assert pos["rehearsal"]["min_p_vector"] == [
+        2.0 ** (-r["m_nz"]) for r in runner.run_scenario_rep("P5", 0)["records"]]
+    assert pos["family_testable"] == ("h1" in pos["rehearsal"]["rejected_ids"])
+
+
 def test_run_a2_diagnostic_smoke():
     out = runner.run_scenario_rep("A2-1000", 0)
     rec = out["records"][0]

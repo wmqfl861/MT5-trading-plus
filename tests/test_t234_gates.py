@@ -126,9 +126,26 @@ def _neg_rep(rejected, m_nz, untestable_struct=False, capacity=False):
     return {
         "rejected": rejected,
         "m_nz": m_nz,
-        "untestable_struct": untestable_struct,
+        "not_testable_struct": untestable_struct,
         "capacity_insufficient": capacity,
     }
+
+
+def test_family_level_struct_flag_takes_priority():
+    """修2（审核①裁决第 2 项）：显式族级 not_testable_struct 优先于单条
+    m_nz 现算——族的拒绝能力不能由单个 m_nz 判定。"""
+    # 高 m_nz（单条口径可检）但族级预演判不可检 → 结构不可检
+    reps = [{"rejected": False, "m_nz": 12, "not_testable_struct": True}
+            for _ in range(10)]
+    reps += [{"rejected": False, "m_nz": 12} for _ in range(490)]
+    rep = t234gates.false_positive_report(reps, m_min=5, must_verify=True)
+    assert rep["n_untestable_struct"] == 10
+    # 反向：低 m_nz 且族级显式可检 → 不计结构不可检
+    reps2 = [{"rejected": False, "m_nz": 4, "not_testable_struct": False}
+             for _ in range(500)]
+    rep2 = t234gates.false_positive_report(reps2, m_min=5)
+    assert rep2["n_untestable_struct"] == 0
+    assert rep2["rate_testable"] is None or rep2["rate_testable"]["den"] == 500
 
 
 def test_two_denominators_with_integer_counts():

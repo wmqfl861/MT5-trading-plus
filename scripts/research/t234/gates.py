@@ -212,8 +212,10 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
     CP 端点；结构（m_nz < m_min）与容量原因分列、可同时留痕、算不可用率取
     并集；两段升级按预写规则（首段 → 追加一次 → 终局）。
 
-    reps 元素：{"rejected": bool, "m_nz": int, "capacity_insufficient": bool}
-    （untestable_struct 由 m_nz 现算，不信任外部标记）。
+    reps 元素：{"rejected": bool, "m_nz": int, "capacity_insufficient": bool}；
+    可带显式 "not_testable_struct"——**族级可检性**由 runner 按审核①裁决第 2 项
+    （各条实际 m_nz 的几何最小 p 向量预演）判定，显式字段优先；单条情景无
+    显式字段时按 m_nz < m_min 现算（族的拒绝能力不能由单个 m_nz 判定）。
 
     **rep 序契约（评审 S4）**：`reps` 必须按 rep 编号**升序**排列——首段判定
     取前 `stage1_n` 个（= rep 0…499），其余为追加段；调用方（runner 的分片
@@ -221,7 +223,8 @@ def false_positive_report(reps: list, m_min: int, must_verify: bool = False,
     warns_vocabulary = {"untestable_over_20pct", "capacity", "availability",
                         "overdetect"}
     n_total = len(reps)
-    struct = [max(0, int(r.get("m_nz", 0))) < m_min for r in reps]
+    struct = [bool(r["not_testable_struct"]) if "not_testable_struct" in r
+              else max(0, int(r.get("m_nz", 0))) < m_min for r in reps]
     capacity = [bool(r.get("capacity_insufficient", False)) for r in reps]
     rejected = [bool(r.get("rejected", False)) for r in reps]
     n_struct = sum(struct)
