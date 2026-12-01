@@ -46,7 +46,7 @@ from pathlib import Path
 
 import pytest
 
-from mt5gw.errors import DataUnavailableError, TerminalNotConnectedError
+from mt5gw.errors import RETCode, DataUnavailableError, TerminalNotConnectedError, TradeRejectedError
 from mt5live.commands import ack_path, flatten_path, write_flatten
 from mt5live.executor import ExecutionAdapter, LiveExecutor, decision_comment
 from mt5live.fileio import write_json_atomic
@@ -1605,3 +1605,74 @@ def test_wait_lines_are_timestamped_runner_lines(tmp_path, monkeypatch, capsys, 
         assert alert_kinds(world.live) == ["RISK_HEALTH", "RISK_REJECT"]
         if run == "released-after-expiry":
             assert WAIT_RELEASED in lines[2] and lines[2].startswith("[2026-11-30T00:02:00] ")
+
+
+# ================================================================ T227：重新报价的 WARNING 接到运行器 stdout；执行回报带时刻
+#
+# docs/reviews/2026-11-30-t224-t228-codex-ruling.md A 节第 (5) 行、B 节（问题 B）。
+# _requote_retry_once 在决定额外重试时发一条 logger.warning；logging 缺省的 lastResort 句柄把它
+# 写到 stderr，角色的 .err 不空，正式检查判成窗口内异常。现在运行器入口只给 mt5live 的 WARNING
+# 配一个写到 stdout 的句柄（[<UTC 时刻>] WARNING <正文>），ERROR 及以上保留原通道（stderr）；
+# 日志等级不变。执行回报和订单子行带可解析的事件时刻。两条都驱动真实 main() → _run 主循环，
+# 时钟是 World 的虚拟钟，不靠机器快慢。
+
+REQUOTE_WARNING_LINE = re.compile(
+    r"\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+00:00\] WARNING "
+    r"市价单 Requote\(10004\) 网关重试耗尽仍被拒，执行器重试一次（确定态未成交，重发安全）："
+    r"交易被拒 \[10004\] 重新报价：Requote")
+
+
+class RequoteOnceBroker(FakeBroker):
+    """第一笔市价单被服务器重新报价（10004，确定态未成交）；之后再发就成交。"""
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self.requotes = 0
+
+    def market_order(self, symbol, side, volume, **kw):
+        if self.requotes == 0:
+            self.requotes += 1
+            rec = dict(symbol=symbol, side=side, volume=volume, **kw)
+            self.market_orders.append(rec)
+            self.actions.append(("market", rec))
+            raise TradeRejectedError(RETCode.REQUOTE, "Requote")
+        return super().market_order(symbol, side, volume, **kw)
+
+
+def requote_world(tmp_path, monkeypatch):
+    """00:00:52 冷启动等待，00:01:00 风控完成一轮；那一轮决策开仓，第一发被重新报价、
+    执行器重试一次后成交，00:02:00 退出。"""
+    env = make_env(tmp_path)
+    broker = RequoteOnceBroker(SYMBOL)
+    world = World(env=env, broker=broker, start=T(0, 0, 52), stop_at=T(0, 2, 0))
+    use_startup_seams(monkeypatch, table=tree(), mono=world.mono_fn)
+    world.at(T(0, 1, 0), World.risk_cycle)
+    assert run_runner(monkeypatch, world, env) == 0
+    assert broker.requotes == 1 and len(broker.market_orders) == 2 and len(broker.positions()) == 1
+    assert alert_kinds(world.live) == []
+    return world
+
+
+def test_t227_requote_warning_is_written_to_stdout_not_stderr(tmp_path, monkeypatch, capsys):
+    """【父提交上红】那条 WARNING 出现在运行器的 stdout 里：行首 [UTC 时刻]，接着
+    " WARNING "，正文是 _requote_retry_once 原来那一句；stderr 里没有它。父提交上它经
+    logging 的 lastResort 句柄落在 stderr（"WARNING:市价单 Requote(10004) …"），stdout 里没有。"""
+    requote_world(tmp_path, monkeypatch)
+    captured = capsys.readouterr()
+    hits = [ln for ln in captured.out.splitlines() if "Requote(10004)" in ln]
+    assert len(hits) == 1, captured.out
+    assert REQUOTE_WARNING_LINE.fullmatch(hits[0]), hits[0]
+    assert "Requote(10004)" not in captured.err and "执行器重试一次" not in captured.err, captured.err
+
+
+def test_t227_execution_report_lines_carry_the_round_timestamp(tmp_path, monkeypatch, capsys):
+    """【父提交上红】同一轮的执行回报和订单子行带可解析的事件时刻：行首 [ISO 时刻]
+    （运行器自己的写法），其后保留原来的缩进、笔数和成交明细。父提交上这两行没有时刻。
+    这里也钉住检查器夹具（test_demo_formal_window 的 timed_execution_lines）照抄的字形。"""
+    requote_world(tmp_path, monkeypatch)
+    out = capsys.readouterr().out
+    stamp = T(0, 1, 0).isoformat()
+    assert f"[{stamp}]     执行 open：net 0.0 → 0.02，1 笔请求" in out, out
+    assert re.search(rf"\[{re.escape(stamp)}\]       open ticket=\d+ vol=0\.02/0\.02 price=\S+", out), out
+    assert not any(ln.startswith("    执行") or ln.startswith("      open ticket=")
+                   for ln in out.splitlines()), out

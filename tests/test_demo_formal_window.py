@@ -94,8 +94,13 @@ def assert_result(result, code, detail=""):
     return out
 
 
-def build_evidence(root, trading_count=12):
-    """A complete production-shaped retained history, never a real deployment."""
+def build_evidence(root, trading_count=12, magics=None):
+    """A complete production-shaped retained history, never a real deployment.
+
+    magics 缺省是双策略；给一个 magic 就是单策略（一个运行器、风控、对账）的入口材料
+    （T227，U16 联验建议）。登记里每个角色的 log 就是下面实际写出的那个文件——正式
+    读取器按已验哈希的登记链绑定角色日志（T227），路径对不上就读不到证据。"""
+    magics = MAGICS if magics is None else list(magics)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     day = now.date() - timedelta(days=1)
     trading = []
@@ -111,10 +116,9 @@ def build_evidence(root, trading_count=12):
     (root / "sessions.toml").write_text(SESSIONS_TEXT, encoding="utf-8")
     deploy, data, logdir = "C:/synthetic/deployment", "C:/synthetic/data", "C:/synthetic/logs"
     entries, processes = [], []
-    for i, (kind, magic, script) in enumerate([
-        ("runner", MAGICS[0], "live_runner.py"),
-        ("runner", MAGICS[1], "live_runner.py"),
-        ("risk", None, "risk_process.py"), ("reconcile", None, "live_reconcile.py")]):
+    for i, (kind, magic, script) in enumerate(
+            [("runner", m, "live_runner.py") for m in magics]
+            + [("risk", None, "risk_process.py"), ("reconcile", None, "live_reconcile.py")]):
         argv = [deploy + "/.venv/Scripts/python.exe", "-u", deploy + "/scripts/" + script,
                 "--data-dir", data, "--loop"]
         if kind == "runner":
@@ -128,14 +132,14 @@ def build_evidence(root, trading_count=12):
             if kind == "risk":
                 argv += ["--config", deploy + "/risk.toml", "--sessions-config", deploy + "/sessions.toml"]
         name = str(magic) if magic else ("account" if kind == "risk" else "all")
-        log = logdir + f"/{kind}-{name}-initial.log"
+        log = logdir + "/" + (f"runner-{magic}" if kind == "runner" else kind) + ".log"
         entries.append(dict(pid=100 + i, kind=kind, magic=magic, mode="Demo",
                             started_utc=iso(start - timedelta(seconds=5)), log=log, argv=argv,
                             deployment_sha=SHA, deployment_dir=deploy, data_dir=data,
                             gateway_config=deploy + "/gateway.json", account_hint="demo"))
         processes.append(dict(kind=kind, name=name, pid=100 + i, log=log, err_log=log + ".err",
                               started_utc=iso(start - timedelta(seconds=4)), command=" ".join(argv)))
-    manifest = dict(schema_version=1, mode="Demo", magics=MAGICS, account_hint="demo",
+    manifest = dict(schema_version=1, mode="Demo", magics=magics, account_hint="demo",
                     runs=[dict(started_utc=iso(start - timedelta(seconds=3)), log_dir=logdir,
                                kind="start", mode="Demo")])
     launcher = dict(started_utc=iso(start - timedelta(seconds=2)), mode="Demo", repo_root=deploy,
@@ -154,7 +158,8 @@ def build_evidence(root, trading_count=12):
                    launcher_snapshot=ref(root, root / "retained/launcher-0.json"),
                    instances_snapshot=ref(root, root / "retained/instances-0.json"))
     binding["deployment_claim"] = dict(source=ref(root, root / "retained/deployment.txt"),
-        source_lines=[1, 5], excerpt_sha256=hashlib.sha256(source.encode()).hexdigest(),
+        source_lines=[1, 1 + len(entries)],   # 标题行 + 每个角色一行
+        excerpt_sha256=hashlib.sha256(source.encode()).hexdigest(),
         completed_utc=iso(start), processes=claim_processes)
     dates = [start.date() + timedelta(days=i) for i in range((now.date() - start.date()).days + 1)]
     calendar_source = "".join(f"{d} {'weekday' if d.weekday() < 5 else 'weekend'}\n" for d in dates)
@@ -165,11 +170,11 @@ def build_evidence(root, trading_count=12):
                                reason="weekday" if d.weekday() < 5 else "weekend",
                                source_lines=[i + 1, i + 1]) for i, d in enumerate(dates)])
     put(root / "calendar.json", calendar)
-    descriptor = dict(schema_version=1, mode="Demo", deployment_sha=SHA, magics=MAGICS,
+    descriptor = dict(schema_version=1, mode="Demo", deployment_sha=SHA, magics=magics,
                       anchor=binding, run_bindings=[], restart_bindings=[],
                       calendar=ref(root, root / "calendar.json"))
     put(root / "formal.json", descriptor)
-    for magic in MAGICS:
+    for magic in magics:
         put(live / f"state-{magic}.json", dict(magic=magic, known_positions={},
             pending_external_exits={}, updated_at_utc=iso(start)))
         put(live / f"expected-{magic}.json", dict(magic=magic, symbol="XAUUSD", side="buy",
@@ -177,26 +182,26 @@ def build_evidence(root, trading_count=12):
         put(live / f"pause-{magic}.json", dict(magic=magic, paused=False, reason=None,
             ts=iso(start + timedelta(hours=6)), diffs=[]))
     bar = iso(start + timedelta(hours=10))
-    deal = dict(ts=iso(start + timedelta(hours=10, seconds=6)), magic=MAGICS[0], ticket=1,
+    deal = dict(ts=iso(start + timedelta(hours=10, seconds=6)), magic=magics[0], ticket=1,
                 event="fill_open", price=4000.4, side="buy", volume=.01, reason=None, decision_bar=bar)
-    deals = [deal] + [dict(ts=iso(start + timedelta(hours=11 + i)), magic=MAGICS[0],
+    deals = [deal] + [dict(ts=iso(start + timedelta(hours=11 + i)), magic=magics[0],
         ticket=i + 1, event="external_exit", price=4001., side="sell", volume=.01,
         reason=reason, decision_bar=None) for i, reason in enumerate(["SL", "TP"])]
-    lines(live / f"deals-{MAGICS[0]}.jsonl", deals)
-    lines(live / f"orders-{MAGICS[0]}.jsonl", [dict(ts=deal["ts"], magic=MAGICS[0], kind="open",
+    lines(live / f"deals-{magics[0]}.jsonl", deals)
+    lines(live / f"orders-{magics[0]}.jsonl", [dict(ts=deal["ts"], magic=magics[0], kind="open",
         symbol="XAUUSD", side="buy", lots=.01, decision_id="XAUUSD|M15|" + bar)])
     (live / "alerts.log").write_text("\n".join([
         f"{iso(start + timedelta(hours=1))}\tRISK_HALT\tkill_switch",
-        f"{iso(start + timedelta(hours=2))}\tHEARTBEAT_TIMEOUT\theartbeat-{MAGICS[0]}.json",
-        f"{iso(start + timedelta(hours=3))}\tRECONCILE_MISMATCH\t已暂停 magic [{MAGICS[0]}]",
-        f"{iso(start + timedelta(hours=4))}\tRISK_REJECT\tmagic {MAGICS[0]} forbidden_session",
+        f"{iso(start + timedelta(hours=2))}\tHEARTBEAT_TIMEOUT\theartbeat-{magics[0]}.json",
+        f"{iso(start + timedelta(hours=3))}\tRECONCILE_MISMATCH\t已暂停 magic [{magics[0]}]",
+        f"{iso(start + timedelta(hours=4))}\tRISK_REJECT\tmagic {magics[0]} forbidden_session",
     ]) + "\n", encoding="utf-8")
-    for magic in MAGICS:
+    for magic in magics:
         text = f"mt5live 启动：XAUUSD M15 magic={magic} strategy=synthetic [LIVE]\n"
         text += f"[{start + timedelta(hours=2, seconds=30):%Y-%m-%dT%H:%M:%S}] 收到中断，退出\n"
         text += f"[{start + timedelta(hours=2, minutes=1):%Y-%m-%dT%H:%M:%S}] mt5live 启动：XAUUSD M15 magic={magic}\n"
         text += f"[{start + timedelta(hours=5):%Y-%m-%dT%H:%M:%S}] gateway_reconnected\n"
-        if magic == MAGICS[0]:
+        if magic == magics[0]:
             text += f"[{start + timedelta(hours=10, seconds=5):%Y-%m-%dT%H:%M:%S}] 决策 XAUUSD|M15|{bar}：signal=1 bid=4000.1 ask=4000.3\n"
         text += "".join(f"[{d}T00:00:00] 运行器存活\n" for d in dates)
         (logs / f"runner-{magic}.log").write_text(text, encoding="utf-8")
@@ -215,10 +220,10 @@ def build_evidence(root, trading_count=12):
         t = start + timedelta(hours=14 + i)
         cid = f"synthetic-{i}"
         put(live / f"drill-archive/{cid}/flatten.json", dict(command="flatten_all", id=cid, reason="test", ts=iso(t)))
-        for magic in MAGICS:
+        for magic in magics:
             put(live / f"drill-archive/{cid}/flatten.ack-{magic}", dict(id=cid, magic=magic, closed=0, ts=iso(t + timedelta(seconds=1))))
     return SimpleNamespace(root=root, live=live, logs=logs, reports=reports, now=now, start=start,
-                           trading=trading, descriptor=descriptor)
+                           trading=trading, descriptor=descriptor, magics=magics)
 
 
 def save_descriptor(f):
@@ -878,7 +883,13 @@ def test_fix1_risk_heartbeats_cannot_replace_all_runner_events(tmp_path, remaini
         path.write_text(text, encoding="utf-8")
     if remaining == "retained_restart":
         append_restart(f, component=str(magic))
-    assert_result(formal(tmp_path), 1, str(magic))
+    if remaining in ("none", "retained_restart"):
+        # T227：登记链里这个角色的日志文件整个不在目录里——证据不全（2，
+        # logs.registered_missing）；父版本只扫目录，报的是"没有运行器日志证据"（1）。
+        # 风控的心跳=ok 照样补不了它。
+        assert_result(formal(tmp_path), 2, "logs.registered_missing")
+    else:
+        assert_result(formal(tmp_path), 1, str(magic))
 
 
 def test_fix1_one_own_runner_event_preserves_daily_heartbeat_fallback(tmp_path):
@@ -1646,3 +1657,244 @@ def test_t223_real_gate_risk_health_rejection_is_recognized_by_its_reason_code(t
     # 同一条消息，原因码换成 risk_gate_error、risk_health 只留在异常文本里 → 不算
     elsewhere = alerts[1].message.replace(verdict.reason, "risk_gate_error: KeyError: 'risk_health'")
     assert mod._startup_anomaly(Alert(now, "RISK_REJECT", elsewhere)) is False
+
+
+# ================================================================ T227：角色日志与载体输出的归属
+#
+# docs/reviews/2026-11-30-t224-t228-codex-ruling.md A 节第 (5) 行、B 节；
+# docs/reviews/2026-12-01-buyhold-removal-codex-ruling.md B 节末尾（单策略联验建议）。
+#
+# 正式读取器按已验哈希的登记链（初始登记、后续 launcher、supervisor 重启前后副本）里
+# 各代角色的日志路径绑定 stdout 和 .err，不再扫目录、从正文猜角色；日志目录里不认识
+# 的 .log（载体输出、未经部署入口起的手工运行器留下的日志）只记录（名字和 sha256）、
+# 不当成角色证据、也不因此判无效。运行器的执行回报和订单子行带 [ISO] 时刻；部署树升级
+# 前没有时刻的那些行仍是已知的无时刻元数据行。每条用例第一行标明它在父提交（c2254e5）
+# 上应当是红还是绿（D118）：【父提交上红】或【改前改后都绿】。
+
+CARRIER_NAME = "demo-carrier-20261130-060000.out.log"
+REQUOTE_WARNING = ("市价单 Requote(10004) 网关重试耗尽仍被拒，执行器重试一次"
+                   "（确定态未成交，重发安全）：交易被拒 [10004] 重新报价：Requote")
+REJECTED_REASON = "order_rejected: retcode=10004: 交易被拒 [10004] 重新报价：Requote"
+
+
+def carrier_text(magics):
+    """demo_run.ps1 经载体任务启动时打印的那一类行：标题、[OK]/[i]、各角色的启动行、
+    证据留存一段和 deploy_completed_utc——都没有时间戳，锚点证据的 sha256 只印在这里
+    （部署记录要用）。照 scripts/demo_run.ps1 里 Write-Host 的字形写，内容是合成的。"""
+    rows = ["== 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==",
+            "  [OK] DEMO 保险丝源码语法检查通过",
+            "  [OK] DEMO 保险丝/网关连通检查通过（demo，trade_mode=0）",
+            "  [i] 不是全新启动（T225：恢复/重启路径）：<生产根>\\data\\live 里已有登记",
+            *(f"启动 runner {m} -> runner-{m}-20261130-060000.log" for m in magics),
+            "启动 risk account -> risk-account-20261130-060000.log",
+            "启动 reconcile all -> reconcile-all-20261130-060000.log",
+            *(f"  [OK] role-ready runner-{m}" for m in magics),
+            "  [OK] role-ready risk（risk_cycle_ok）",
+            "  [OK] role-ready reconcile（reconcile_clean=True）",
+            "== 证据留存（T180：formal_descriptor.py 的锚点输入） ==",
+            "  run-1/manifest.json    sha256=" + "0" * 64,
+            "deploy_completed_utc=2026-11-30T06:00:00.1234567Z"]
+    return "\n".join(rows) + "\n"
+
+
+def runner_stamp(t):
+    """运行器自己的时间戳写法（scripts/live_runner.py 的 now_utc().isoformat()，naive）。"""
+    return t.replace(tzinfo=None).isoformat()
+
+
+def timed_execution_lines(stamp, action, net_before, net_after, orders, error=None):
+    """被测版本 scripts/live_runner.py 打印的执行回报和订单子行：行首 [ISO] 时刻，其后
+    保持原来的缩进、原因、部分成交标注。生产端由 tests/test_t222_startup_readiness.py 里
+    驱动真实主循环的用例钉住；这里照同一字形写进检查器的夹具。"""
+    rows = [f"[{stamp}]     执行 {action}：net {net_before} → {net_after}，{len(orders)} 笔请求"
+            + (f"（{error}）" if error else "")]
+    rows += [f"[{stamp}]       {kind} ticket={ticket} vol={filled}/{requested} price={price}"
+             + (" [部分成交]" if partial else "")
+             for kind, ticket, filled, requested, price, partial in orders]
+    return rows
+
+
+def append_runner_lines(f, magic, rows):
+    with (f.logs / f"runner-{magic}.log").open("a", encoding="utf-8") as out:
+        out.write("".join(row + "\n" for row in rows))
+
+
+def test_t227_carrier_output_timed_reports_and_stdout_warning_keep_three(tmp_path):
+    """【父提交上红】日志目录里同时有：载体输出（demo_run.ps1 经载体任务启动时打印的、
+    没有时间戳的那些行）、被测版本运行器的执行回报和订单子行（带时刻、带原因、带
+    部分成交）、问题 B 的那条 WARNING（经运行器入口的 handler 写到 stdout）。完整健康的
+    证据仍是 3；载体文件被记成未绑定日志（名字和 sha256）。父提交扫目录读到载体标题，
+    判 logs.missing_event_time 退出 2。"""
+    f = build_evidence(tmp_path)
+    (f.logs / CARRIER_NAME).write_text(carrier_text(MAGICS), encoding="utf-8")
+    at = f.start + timedelta(hours=10, seconds=6)
+    append_runner_lines(f, MAGICS[0], [
+        *timed_execution_lines(runner_stamp(at), "open", 0.0, 0.01,
+                               [("open", 5001, 0.01, 0.01, 4000.4, False)]),
+        *timed_execution_lines(runner_stamp(at + timedelta(minutes=15)), "open", 0.01, 0.02,
+                               [("open", 5002, 0.01, 0.02, 4001.1, True)],
+                               error="broker_order_pending: request accepted but fill not confirmed"),
+        f"[{runner_stamp(at + timedelta(minutes=30))}] WARNING {REQUOTE_WARNING}"])
+    out = assert_result(formal(tmp_path), 3, "mechanical_checks_passed=true")
+    digest = hashlib.sha256((f.logs / CARRIER_NAME).read_bytes()).hexdigest()   # 文件的实际字节
+    assert f"unbound_logs={CARRIER_NAME} sha256={digest}" in out, out
+    assert "logs.missing_event_time" not in out and "窗口内异常" not in out
+
+
+def test_t227_untimed_rejection_line_with_its_alert_is_one_not_invalid(tmp_path):
+    """【父提交上红】部署树升级前的运行器打印的 `    执行 rejected：…（原因）` 没有
+    时间戳。它是已知的无时刻元数据行，不是证据无效；真实窗口里的拒单由它的
+    ORDER_REJECTED 告警判成窗口内异常（退出 1）。父提交把这行判成 logs.missing_event_time
+    退出 2。"""
+    f = build_evidence(tmp_path)
+    when = f.start + timedelta(hours=10, seconds=8)
+    append_runner_lines(f, MAGICS[0], [f"    执行 rejected：net 0.0 → 0.0，0 笔请求（{REJECTED_REASON}）"])
+    add_alerts(f, [(when, "ORDER_REJECTED",
+                    f"magic {MAGICS[0]} XAUUSD|M15|{iso(f.start + timedelta(hours=9, minutes=45))} "
+                    "订单被服务器确定拒绝：retcode=10004 重新报价（Requote）——订单确定未成交，"
+                    "本轮作罢不重试，下一 bar 重新决策")])
+    out = assert_result(formal(tmp_path), 1, "ORDER_REJECTED")
+    assert "logs.missing_event_time" not in out and "invalid_evidence" not in out
+
+
+def test_t227_timed_rejection_line_with_its_alert_is_one(tmp_path):
+    """【父提交上红——红在同一个目录里的载体输出】被测版本的拒单行带时刻：它和它的
+    ORDER_REJECTED 告警一起仍是 1，不是 2；原因里的方括号、全角冒号都不影响解析。"""
+    f = build_evidence(tmp_path)
+    (f.logs / CARRIER_NAME).write_text(carrier_text(MAGICS), encoding="utf-8")
+    when = f.start + timedelta(hours=10, seconds=8)
+    append_runner_lines(f, MAGICS[0], timed_execution_lines(
+        runner_stamp(when), "rejected", 0.0, 0.0, [], error=REJECTED_REASON))
+    add_alerts(f, [(when, "ORDER_REJECTED",
+                    f"magic {MAGICS[0]} XAUUSD|M15|{iso(f.start + timedelta(hours=9, minutes=45))} "
+                    "订单被服务器确定拒绝：retcode=10004 重新报价（Requote）——订单确定未成交，"
+                    "本轮作罢不重试，下一 bar 重新决策")])
+    out = assert_result(formal(tmp_path), 1, "ORDER_REJECTED")
+    assert "invalid_evidence" not in out
+
+
+def test_t227_execution_report_naming_a_decision_is_not_a_decision_line(tmp_path):
+    """【父提交上红】blocked_execution_unknown 的原因文本里有"未决决策 [...]（"这几个字。
+    带上时刻之后，父版本的检查器因为行里有"决策 "就把执行回报当成决策行去解析，
+    解析不出 decision_id，报 logs.decision 退出 2。检查器只把正文以"决策 "开头的行为
+    决策行；回报本身不是异常，这条是 3。"""
+    f = build_evidence(tmp_path)
+    at = f.start + timedelta(hours=12)
+    append_runner_lines(f, MAGICS[0], timed_execution_lines(
+        runner_stamp(at), "blocked_execution_unknown", 0.01, 0.01, [],
+        error="execution_unknown_pending: execution journal 存在未决决策 "
+              f"['XAUUSD|M15|{iso(f.start + timedelta(hours=11))}']（发送后崩溃/回报未知，"
+              "重启核对尚未裁决）——暂停开新仓（平仓不受影响），直到核对裁决或仲裁"))
+    assert_result(formal(tmp_path), 3, "mechanical_checks_passed=true")
+
+
+def test_t227_registered_role_stderr_with_content_is_one(tmp_path):
+    """【改前改后都绿】登记里风控那份日志的 .err 有内容：角色 stderr 输出仍是窗口内
+    异常（1），文件名照登记的日志路径加 .err。"""
+    f = build_evidence(tmp_path)
+    name = "risk.log.err"
+    (f.logs / name).write_text("CRITICAL:root:MT5 deadline call=terminal_info duration=31.002s rc=75\n",
+                               encoding="utf-8")
+    out = assert_result(formal(tmp_path), 1, "窗口内异常")
+    assert f"stderr 输出 {name}" in out
+
+
+def test_t227_missing_registered_role_log_is_invalid_evidence(tmp_path):
+    """【父提交上红】登记链里风控的日志文件不在日志目录里：证据不全，退出 2
+    （logs.registered_missing）。父提交只扫目录，找不到它只会让存活判据不满足（1）。"""
+    f = build_evidence(tmp_path)
+    (f.logs / "risk.log").unlink()
+    assert_result(formal(tmp_path), 2, "logs.registered_missing")
+
+
+def test_t227_registered_log_claiming_another_role_is_invalid_evidence(tmp_path):
+    """【父提交上红】登记把 runner-902601.log 绑给 902601，文件里的启动行却写
+    magic=902602：归属冲突，退出 2（logs.attribution）。父提交按正文猜角色、不比对登记，
+    只是把它算到 902602 名下（902601 没有运行器日志证据，退出 1），不报冲突。"""
+    f = build_evidence(tmp_path)
+    p = f.logs / f"runner-{MAGICS[0]}.log"
+    p.write_text(p.read_text(encoding="utf-8").replace(f"magic={MAGICS[0]}", f"magic={MAGICS[1]}"),
+                 encoding="utf-8")
+    assert_result(formal(tmp_path), 2, "logs.attribution")
+
+
+def test_t227_two_roles_bound_to_one_log_in_a_restart_copy_is_invalid_evidence(tmp_path):
+    """【父提交上红】supervisor 重启后的登记副本把运行器和风控绑到同一份 stdout：归属
+    冲突，退出 2。父提交不按登记绑定，看不到这一层（3）。"""
+    f = build_evidence(tmp_path)
+    append_restart(f, component=str(MAGICS[0]))
+    after = get(f.root / "retained/restart-1-after.json")
+    runner = next(e for e in after["instances"] if e["kind"] == "runner" and e["magic"] == MAGICS[0])
+    risk = next(e for e in after["instances"] if e["kind"] == "risk")
+    runner["log"] = risk["log"]
+    put(f.root / "retained/restart-1-after.json", after)
+    put(f.live / "instances.json", after)          # 当前登记与链末一致
+    refresh(f, f.descriptor["restart_bindings"][-1]["after_instances"])
+    save_descriptor(f)
+    assert_result(formal(tmp_path), 2, "logs.attribution")
+
+
+def test_t227_unknown_untimed_line_in_a_role_log_is_still_invalid(tmp_path):
+    """【改前改后都绿】角色日志里未知的无时间戳行仍退出 2（logs.missing_event_time）：
+    允许的无时刻行只有启动头、身份锁和执行回报那几种。"""
+    f = build_evidence(tmp_path)
+    append_runner_lines(f, MAGICS[0], ["    某个新格式 xyz"])
+    assert_result(formal(tmp_path), 2, "logs.missing_event_time")
+
+
+def test_t227_unregistered_log_cannot_supply_runner_evidence(tmp_path):
+    """【父提交上红】目录里一份不在登记链上的 .log，正文和运行器日志一模一样（启动行、
+    带时刻的存活行）——比如未经部署入口手工起的运行器留下的；真正的 runner-902602.log
+    只剩启动头。父版本按正文把它当成 902602 的运行器日志（3）；按登记绑定之后它补不了
+    角色证据，退出 1。"""
+    f = build_evidence(tmp_path)
+    magic = MAGICS[1]
+    (f.logs / f"runner-{magic}.log").write_text(
+        f"mt5live 启动：XAUUSD M15 magic={magic} strategy=synthetic [LIVE]\n", encoding="utf-8")
+    dates = sorted(f.trading)
+    (f.logs / CARRIER_NAME).write_text(
+        f"mt5live 启动：XAUUSD M15 magic={magic} strategy=synthetic [LIVE]\n"
+        + "".join(f"[{d}T00:00:00] 运行器存活\n" for d in dates), encoding="utf-8")
+    out = assert_result(formal(tmp_path), 1, str(magic))
+    assert f"unbound_logs={CARRIER_NAME}" in out
+
+
+# ---- 单策略入口（U16 之后现行部署：一个运行器 902610、风控、对账）。
+# 裁决说"当前实现已支持的单策略正例不能充作 D118 的父提交红测"：这四条在父提交上
+# 本来就可能已经是这样，如实记录，不算红测。
+
+SINGLE = [902610]
+
+
+def test_t227_single_strategy_complete_material_returns_three(tmp_path):
+    """【改前改后都绿（父提交上如实记录）】单策略三角色的完整材料退出 3。"""
+    build_evidence(tmp_path, magics=SINGLE)
+    assert_result(formal(tmp_path), 3, "mechanical_checks_passed=true")
+
+
+def test_t227_single_strategy_with_old_magic_deals_is_invalid(tmp_path):
+    """【改前改后都绿（父提交上如实记录）】证据根里混进旧 magic 902501 的成交流水
+    deals-902501.jsonl：按文件名里的 magic 就拒绝，退出 2（deals.magic）。"""
+    f = build_evidence(tmp_path, magics=SINGLE)
+    lines(f.live / "deals-902501.jsonl", [dict(
+        ts=iso(f.start + timedelta(hours=10)), magic=902501, ticket=99, event="fill_open",
+        price=4000.4, side="buy", volume=.01, reason=None, decision_bar=iso(f.start + timedelta(hours=9, minutes=45)))])
+    assert_result(formal(tmp_path), 2, "deals.magic")
+
+
+def test_t227_single_strategy_missing_one_ack_is_one(tmp_path):
+    """【改前改后都绿（父提交上如实记录）】两轮全平里少一轮 902610 的 ack：退出 1
+    （完整轮 1，<2）。"""
+    f = build_evidence(tmp_path, magics=SINGLE)
+    (f.live / "drill-archive/synthetic-1" / f"flatten.ack-{SINGLE[0]}").unlink()
+    out = assert_result(formal(tmp_path), 1, "完整轮 1")
+    assert f"缺 magic [{SINGLE[0]}]" in out
+
+
+def test_t227_single_strategy_missing_tp_sample_is_one(tmp_path):
+    """【改前改后都绿（父提交上如实记录）】SL 和 TP 两种样本缺 TP：退出 1（TP 样本 0 笔）。"""
+    f = build_evidence(tmp_path, magics=SINGLE)
+    path = f.live / f"deals-{SINGLE[0]}.jsonl"
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+    lines(path, [r for r in rows if r.get("reason") != "TP"])
+    assert_result(formal(tmp_path), 1, "TP 样本 0 笔")

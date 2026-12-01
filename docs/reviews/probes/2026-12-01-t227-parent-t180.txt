@@ -1,0 +1,18 @@
+T227：tests/test_t180_formal_evidence.py 在父提交上的结果（夹具改动不改变父提交的行为）
+====================================================================
+日期：2026-12-01（运行 04:06 UTC；同一个游离检出，被测代码 main c2254e5a94df09ad1d697478e5a89243bc0ef707，
+只换入本分支最终版的四个测试文件，见 2026-12-01-t227-parent-red-formal-window.txt 的头部；环境同）
+测试文件：tests/test_t180_formal_evidence.py sha256 a97ad994…dcdf
+
+命令（在检出根目录）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t180_formal_evidence.py -q -p no:cacheprovider -rf --tb=short
+
+结果：13 passed in 38.10s。这份文件里只改了夹具一处：假的 Processes.launch 像真的
+WindowsProcesses.launch 那样在被登记的日志路径上建出文件（真实现以追加方式打开它，文件在登记的那一刻就存在）。
+父提交的检查器扫目录、不按登记路径找文件，所以这一处对它是中性的；实现之后登记链里的日志缺一份就是
+logs.registered_missing，没有这一处，两次重启之后新拉起的那个运行器的日志在夹具里并不存在，端到端用例会红。
+
+----------------------------------------------------------------------
+.............                                                            [100%]
+13 passed in 38.10s
+exit=0

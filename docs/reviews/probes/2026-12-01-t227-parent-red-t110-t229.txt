@@ -1,0 +1,45 @@
+T229（并入 T227）父提交红测存档（D118）：supervisor 拒绝登记时点名角色和 magic
+==========================================================================
+日期：2026-12-01（运行 04:05 UTC；同一个游离检出，被测代码 main c2254e5a94df09ad1d697478e5a89243bc0ef707，
+只换入本分支最终版的四个测试文件，见 2026-12-01-t227-parent-red-formal-window.txt 的头部；环境同）
+测试文件：tests/test_t110_supervisor.py sha256 e3ab22d9…f704
+
+命令（在检出根目录）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t110_supervisor.py -q -p no:cacheprovider -rf --tb=short -k t229
+
+结果：2 failed, 1 passed in 3.34s。
+  - 登记多出已退出的 902501：父提交的原因文字是 "unexpected/duplicate registry role"，用例要的是
+    "unexpected registry role kind=runner magic=902501"。
+  - 登记有两个 902610：同上，要的是 "duplicate registry role kind=runner magic=902610"。
+  - 正对照（合法的单策略三角色：一个运行器 902610、风控、对账）父提交上本来就绿。
+拒绝时不启动、不终止、不改写登记这几条断言排在原因文字之后，父提交上没走到；实现之后三条都绿。
+下面是 pytest 的输出原样（这份输出里没有本机路径）。
+
+----------------------------------------------------------------------
+FF.                                                                      [100%]
+================================== FAILURES ===================================
+_________ test_t229_registry_with_retired_runner_names_role_and_magic _________
+tests\test_t110_supervisor.py:1225: in test_t229_registry_with_retired_runner_names_role_and_magic
+    t229_refusal_is_quiet(mod, cfg, p, live,
+tests\test_t110_supervisor.py:1211: in t229_refusal_is_quiet
+    assert result["reason"] == reason, result["reason"]
+E   AssertionError: ValueError: unexpected/duplicate registry role
+E   assert 'ValueError: ...registry role' == 'ValueError: ... magic=902501'
+E     
+E     - ValueError: unexpected registry role kind=runner magic=902501
+E     + ValueError: unexpected/duplicate registry role
+________ test_t229_registry_with_duplicate_runner_names_role_and_magic ________
+tests\test_t110_supervisor.py:1233: in test_t229_registry_with_duplicate_runner_names_role_and_magic
+    t229_refusal_is_quiet(mod, cfg, p, live,
+tests\test_t110_supervisor.py:1211: in t229_refusal_is_quiet
+    assert result["reason"] == reason, result["reason"]
+E   AssertionError: ValueError: unexpected/duplicate registry role
+E   assert 'ValueError: ...registry role' == 'ValueError: ... magic=902610'
+E     
+E     - ValueError: duplicate registry role kind=runner magic=902610
+E     + ValueError: unexpected/duplicate registry role
+=========================== short test summary info ===========================
+FAILED tests/test_t110_supervisor.py::test_t229_registry_with_retired_runner_names_role_and_magic
+FAILED tests/test_t110_supervisor.py::test_t229_registry_with_duplicate_runner_names_role_and_magic
+2 failed, 1 passed, 47 deselected in 3.34s
+exit=1

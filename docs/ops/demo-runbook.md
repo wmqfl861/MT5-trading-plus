@@ -414,6 +414,17 @@ S 为首个交易日 00:00 且 S≥C；日中部署跳过当天余段，恰 00:0
 归因/滑点引用均先校验自身事件时刻，再按 `[S,T]` 筛选，再派生日/小时/
 magic。禁止用 mtime、decision bar、下一条日志时间替代事件时间；正常无
 时间的启动头/执行明细仅作元数据，不支持事件或存活证据，无时间异常拒绝。
+角色日志按已验哈希的登记链绑定（T227）：各代角色的 stdout 和 `.err` 以登记里
+的日志路径为准（锚点登记、后续 launcher 的登记、supervisor 重启前后的副本），
+按文件名在 `--log-dir` 和 `data\live` 下找；登记链里的日志缺一份退出 2
+（`logs.registered_missing`），启动行的 magic 与登记不符、或两个角色共用一份
+stdout 退出 2（`logs.attribution`）。日志目录里不在登记链上的 `.log`（载体输出、
+未经部署入口起的手工运行器留下的）只按名字和 sha256 记在输出里 `unbound_logs=`
+的一行，不当角色证据、不判无效，也补不了心跳、决策或演练证据。运行器的执行
+回报和订单子行带行首 `[ISO 时刻]`；部署树升级前没有时刻的那些行仍是元数据。
+有内容的 `.log.err`（登记里的、不认识的一样）仍判窗口内异常（退出 1），解码后
+只有空白的跳过；mt5live 的 WARNING 经运行器入口写到 stdout（`[<UTC 时刻>] WARNING …`），
+ERROR、CRITICAL、回溯照旧进 `.err`。
 暂停解除须同 magic；未来恢复不计。两轮全平必须不同 id，各轮全部 magic
 关联 ack 满足 `S≤command_ts≤ack_ts≤min(T,command_ts+1小时)`，`closed`
 为非负整数且拒 bool；0 仅按既有协议作为该关联 ack 的空仓证明。
@@ -678,7 +689,22 @@ instances.json 登记的全部启动器 PID（解释器 PID 另列并注明口�
 
 supervisor 拒绝非 Demo/实盘解锁配置、缺失或损坏登记、不符 SHA/路径/参数、
 PID 创建时间不符、未知子进程或缺 launcher 但 worker 仍活着的情况：写 halt
-与 SUPERVISOR_REFUSED，留给人工核验，不猜测身份。PID、创建时间、脚本及
+与 SUPERVISOR_REFUSED，留给人工核验，不猜测身份。登记里有清单之外的角色、
+或同一个角色出现两次时，原因点名角色和 magic（T229）：配置里已去掉的 magic
+还留在 `--stop` 保留的登记里，是 `unexpected registry role kind=runner
+magic=902501`；登记里同一个角色两项，是 `duplicate registry role kind=runner
+magic=902610`（风控、对账是 `kind=risk`、`kind=reconcile`，没有 magic）。这一段
+原因出现在 `alerts.log` 的 `SUPERVISOR_REFUSED`、`supervisor-state.json` 的
+`last_refusal`；启动器带 `-DeploymentSha` 时，`--inspect` 打印的那一行
+`{"refused": true, "reason": "ValueError: <这一段>"}` 原样跟在输出里
+`verified-tree-required:` 的后面，载体退出码非零、零角色启动。拒绝时不启动、
+不终止任何角色、不改写登记。前一种的
+处置（计划内移除策略）：先停用 supervisor，保留旧配置设 `killSwitch` 并发有编号的
+全平，收到旧清单每个 magic 的同编号确认、核实全账户零持仓零挂单之后，用旧参数
+完成 `--inspect`、`--stop` 和停后复核，把 `--stop` 保留的整份 `instances.json` 连同
+退役的配置和状态归档，再按新清单预检、启动、核对新登记后恢复 supervisor——
+不要删登记里的单项。
+PID、创建时间、脚本及
 全部参数匹配后才核验 venv 父子树；停止按子进程到 launcher 顺序执行，
 使用绑定创建时间的 Windows 进程句柄防 PID 复用竞态。启动器与 supervisor
 共用 `instances.lock`（Windows FileShare.None），核验/停止/启动/登记互斥。
@@ -1671,8 +1697,11 @@ phase-f-log。
      `[i] 不是全新启动`；执行日志整个读不出来的判不了，拒绝启动并点名那个文件。
    - **经计划任务载体启动**。一次性任务运行 `<生产根>\start-demo.ps1`；包装脚本调
      `<生产根>\deploy\scripts\demo_run.ps1 -Mode Demo`，参数同第 2 步、去掉 `-PrecheckOnly -SkipGatewayCheck`，输出重定向
-     到 `<生产根>\data\demo\` 下的一个日志文件——锚点证据的 sha256 只打印在这份输出里，部署记录要用。这次带 DEMO 保险丝
-     和网关预检：连终端，读账户状态、逐品种读一笔报价，不下单。触发方式和主体同第 6 步。
+     到**角色日志目录之外**的 `<生产根>\data\carrier\demo-carrier-<UTC 时刻>.out.log`（T227：载体输出不是任何角色的
+     日志，不能放进 `data\demo\`——正式检查按登记链绑定各代角色的 stdout 和 `.err`，放在日志目录里的其他 `.log` 不会被
+     当成角色证据，只按名字和 sha256 记在输出里 `unbound_logs=` 的一行）。锚点证据的 sha256 只打印在这份输出里，部署
+     记录要用：文件连同它的 sha256 单独保全。这次带 DEMO 保险丝和网关预检：连终端，读账户状态、逐品种读一笔报价，
+     不下单。触发方式和主体同第 6 步。
    - 启动后核对：
      - 四个启动器的父进程链是计划任务的宿主，不是 agent 会话（D98）。是 agent 会话的话停掉，改正后重新部署。
      - 风控进程命令行里的 `--config` 是 `risk.toml`，不是 `risk-demo.toml`。不对就停掉，改正后重新部署。

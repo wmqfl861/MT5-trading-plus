@@ -61,6 +61,10 @@ class Processes:
         now = self.launch_now
         pid = 900 + len(self.started)
         self.started.append(argv)
+        # Like the real WindowsProcesses.launch, which opens the log for append: the
+        # registered stdout exists from the moment the role is registered (T227).
+        Path(log).parent.mkdir(parents=True, exist_ok=True)
+        Path(log).touch()
         self.items[pid] = dict(pid=pid, parent_pid=0, started_utc=iso(now + timedelta(seconds=1)),
                                argv=argv, executable=argv[0])
         return self.items[pid]
