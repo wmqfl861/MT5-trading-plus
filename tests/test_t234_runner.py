@@ -2134,3 +2134,17 @@ def test_d2_rows_persist_and_merge_across_batches(tmp_path):
     merged = run_fixed._load_d2_rows(tmp_path)
     assert set(merged) == set(t234gates.D2_MUST_SET)
     assert t234gates.d2_claim_ok(merged) is True
+
+
+def test_run_batch_refuses_reused_evidence_identity(tmp_path, monkeypatch):
+    """bind5（§3）：正式入口**拒绝复用证据运行身份**——同一 commit+run_id
+    已在证据树（runs/evidence/）出现即拒，防止证据片混入正式交付。"""
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: "f" * 40)
+    twin = run_fixed.fixed_out_root() / "evidence" / (
+        f"{'f' * 40}-BIND5EV-REUSE")
+    twin.mkdir(parents=True, exist_ok=True)
+    sig = runner.t234stats.git_blob_sha256(
+        run_fixed.SIGNATURE_DOC_POSIX)
+    with pytest.raises(RuntimeError, match="复用证据运行身份"):
+        run_fixed.run_batch(1, "BIND5EV-REUSE", sig)
