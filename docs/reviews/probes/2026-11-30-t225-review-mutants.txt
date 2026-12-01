@@ -1,0 +1,236 @@
+T225 独立评审：变异的结果
+==========================
+日期：2026-11-30
+审计者：独立评审子代理（模型 GLM-5.4，ZCode），没有参与实现
+做法：在系统临时目录里单独建的一个游离工作树（<变异工作树>，HEAD = 5e0431c580693d55a354c63831b3b63ceec06094）里，
+每处变异只放宽 scripts/demo_run.ps1 的一处实现（按字节读、替换、写回，保留 BOM 和 CRLF；每个被替换的片段
+必须恰好出现预期次数，否则不写文件），跑选中的测试，再 git checkout -- scripts/demo_run.ps1 还原，
+核对 git status --short 是空的。被评审的工作树（<工作树>）里没有改过任何文件。
+每个变异只跑和它相关的用例（-k 的选择写在各段里），所以"变红的用例"只是能杀死这个变异的那一部分，
+不是全部能杀死的用例。
+环境：Windows，环境变量 PYTHONUTF8=1、PYTHONDONTWRITEBYTECODE=1；解释器是主工作区的 .venv（只执行，路径略）；
+一次一个 pytest 进程，只给 tests/test_demo_run_ps1.py 一个文件名。
+共 21 处：18 处被杀，3 处存活（M01b、M03b、M23，见评审记录 §6）。
+命令的形式（在 <变异工作树> 根目录）：
+  <venv>\Scripts\python.exe -B -m pytest tests/test_demo_run_ps1.py -k <选择> --tb=line -rf -q -p no:cacheprovider
+每段先写变异内容和被替换的片段（Python repr，长片段截断），再写时间、选择、进度点（. 通过 F 失败）、
+--tb=line 给出的断言行、变红的用例、结果、还原后的 git status。
+
+=== M01 验空只查本配置的品种——positions() / pending_orders() 改成逐个品种带参数查（positions(s)、pending_orders(s)） ===
+  改动：'gw.account.positions()        # 不带品种 = 全品种'  →  '[p for s in symbols for p in gw.account.positions(s)]        # MUTANT M01'
+  改动：'gw.account.pending_orders()      # 不带品种 = 全部活动挂单'  →  '[o for s in symbols for o in gw.account.pending_orders(s)]      # MUTANT M01'
+  时间：2026-11-30T15:44:10Z – 2026-11-30T15:44:22Z    选择：-k "?"
+  进度：F
+  断言行：tests/test_demo_run_ps1.py:1386: AssertionError: [{'event': 'state'}, {'event': 'quote', 'symbol': 'XAUUSD'}, {'event': 'positions', 'symbol': 'XAUUSD', 'n': 2}, {'event': 'pending_orders', 'symbol':
+  变红的用例：test_t225_fresh_demo_start_refuses_a_hedged_pair_of_the_configured_magic
+  结果：1 failed, 79 deselected in 10.17s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M01b 查的还是全品种，但只保留本次配置品种的持仓和挂单（非配置品种上的遗留被滤掉） ===
+  改动：'gw.account.positions()        # 不带品种 = 全品种'  →  '[p for p in gw.account.positions() if p.symbol in symbols]        # MUTANT M01b'
+  改动：'gw.account.pending_orders()      # 不带品种 = 全部活动挂单'  →  '[o for o in gw.account.pending_orders() if o.symbol in symbols]      # MUTANT M01b'
+  时间：2026-11-30T15:45:26Z – 2026-11-30T15:45:47Z    选择：-k "?"
+  进度：...
+  结果：3 passed, 77 deselected in 19.25s    退出码 0    => 存活
+  还原后 git status --short：[]
+
+=== M02 多空相抵当成空——按净手数判断，净持仓为零、没有挂单就通过 ===
+  改动：'            if positions or orders:'  →  '            if sum((p.volume if p.side == "buy" else -p.volume) for p in positions) or orders:  # MUTANT M02'
+  时间：2026-11-30T15:44:22Z – 2026-11-30T15:44:34Z    选择：-k "?"
+  进度：F
+  断言行：tests/test_demo_run_ps1.py:1379: AssertionError: 账户里有多空相抵的两张仓，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-234430.log', 'reconcile-all-20261130-234430.log.err
+  变红的用例：test_t225_fresh_demo_start_refuses_a_hedged_pair_of_the_configured_magic
+  结果：1 failed, 79 deselected in 10.29s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M03 查询失败时放行——持仓 / 挂单查询抛错或返回 None 都按空账户处理 ===
+  改动：'                positions = gw.account.positions()        # 不带品种 = 全品种'  →  '                try:\r\n                    positions = gw.account.positions()\r\n                except Exception'
+  改动：'                orders = gw.account.pending_orders()      # 不带品种 = 全部活动挂单'  →  '                try:\r\n                    orders = gw.account.pending_orders()\r\n                except Excepti'
+  改动：'            if positions is None or orders is None:'  →  '            if False:  # MUTANT M03'
+  时间：2026-11-30T15:45:47Z – 2026-11-30T15:46:09Z    选择：-k "?"
+  进度：FF
+  断言行：tests/test_demo_run_ps1.py:1482: AssertionError: positions 查不出来，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-234555.log', 'reconcile-all-20261130-234555.log.e
+  断言行：tests/test_demo_run_ps1.py:1482: AssertionError: pending_orders 查不出来，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-234605.log', 'reconcile-all-20261130-234605.
+  变红的用例：test_t225_fresh_demo_start_refuses_when_the_account_cannot_be_read[positions]
+  变红的用例：test_t225_fresh_demo_start_refuses_when_the_account_cannot_be_read[pending_orders]
+  结果：2 failed, 78 deselected in 20.13s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M03b 网关返回 None 时放行（只去掉 None 那一道，抛错照旧拒绝） ===
+  改动：'            if positions is None or orders is None:'  →  '            if False:  # MUTANT M03b'
+  时间：2026-11-30T15:46:10Z – 2026-11-30T15:46:25Z    选择：-k "?"
+  进度：..
+  结果：2 passed, 78 deselected in 13.75s    退出码 0    => 存活
+  还原后 git status --short：[]
+
+=== M04 -SkipGatewayCheck 分支打印一行 [OK] 账户验空，不再报告"账户未查" ===
+  改动：'Write-Host "  [!]  账户未查（T225）：-SkipGatewayCheck 不连终端，持仓和挂单明细没有核对——这一项不算通过，实际启动必须完整预检。" -Foregrou'  →  'Write-Host "  [OK] 账户验空（T225）：全账户零持仓、零活动挂单（MUTANT M04）"'
+  时间：2026-11-30T15:46:45Z – 2026-11-30T15:46:53Z    选择：-k "?"
+  进度：F
+  断言行：tests/test_demo_run_ps1.py:1534: AssertionError: == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+  变红的用例：test_t225_offline_precheck_reports_the_account_as_unchecked_and_still_scans_the_live_dir
+  结果：1 failed, 79 deselected in 6.82s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M05a 未决项只看 pending——sent / unknown 不算未决 ===
+  改动：'                $undecided[$did] = $status'  →  '                $undecided.Remove($did)  # MUTANT M05a'
+  时间：2026-11-30T15:46:54Z – 2026-11-30T15:47:37Z    选择：-k "?"
+  进度：.FF...
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 sent：恢复路径的预检没过
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 unknown：恢复路径的预检没过
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[sent-sent
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[unknown-unknown
+  结果：2 failed, 4 passed, 74 deselected in 41.27s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M05b 撕裂 / 损坏行不算未决 ===
+  改动：'            if ($did -eq "" -or $status -eq "") { $torn++; continue }'  →  '            if ($did -eq "" -or $status -eq "") { continue }  # MUTANT M05b'
+  时间：2026-11-30T15:47:38Z – 2026-11-30T15:48:19Z    选择：-k "?"
+  进度：...F..
+  断言行：tests/test_demo_run_ps1.py:1586: AssertionError: == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[torn-\u6495\u88c2/\u635f\u574f\u884c
+  结果：1 failed, 5 passed, 74 deselected in 39.94s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M05c 执行日志整个读不出来不算未决 ===
+  改动：'    } catch { $unreadable = $true }'  →  '    } catch { }  # MUTANT M05c'
+  时间：2026-11-30T15:48:20Z – 2026-11-30T15:49:02Z    选择：-k "?"
+  进度：....F.
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 unreadable：恢复路径的预检没过
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[unreadable-\u8bfb\u4e0d\u51fa\u6765]
+  结果：1 failed, 5 passed, 74 deselected in 40.22s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M06 残留清单少三项——halt-risk-veto.json、分 magic 的 pause-<magic>.json、flatten.ack-* ===
+  改动：'    foreach ($name in @("halt.json", "halt-risk-veto.json", "killSwitch")) {'  →  '    foreach ($name in @("halt.json", "killSwitch")) {  # MUTANT M06'
+  改动：'$_ -eq "pause.json" -or $_ -like "pause-*.json" }'  →  '$_ -eq "pause.json" }'
+  改动：'        foreach ($ack in @($cmdNames | Where-Object { $_ -like "flatten.ack-*" } | Sort-Object))'  →  '        foreach ($ack in @($cmdNames | Where-Object { $false } | Sort-Object)) {  # MUTANT M06'
+  时间：2026-11-30T15:51:00Z – 2026-11-30T15:51:59Z    选择：-k "?"
+  进度：.F.F..F.
+  断言行：tests/test_demo_run_ps1.py:1447: AssertionError: live 里有 halt-risk-veto.json，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-235114.log', 'reconcile-all-20261130
+  断言行：tests/test_demo_run_ps1.py:1447: AssertionError: live 里有 pause-902601.json，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-235129.log', 'reconcile-all-20261130-2
+  断言行：tests/test_demo_run_ps1.py:1447: AssertionError: live 里有 commands/flatten.ack-902601，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-235150.log', 'reconcile-all-
+  变红的用例：test_t225_fresh_demo_start_refuses_residual_control_files[halt-risk-veto.json]
+  变红的用例：test_t225_fresh_demo_start_refuses_residual_control_files[pause-902601.json]
+  变红的用例：test_t225_fresh_demo_start_refuses_residual_control_files[commands/flatten.ack-902601]
+  结果：3 failed, 5 passed, 72 deselected in 57.47s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M07 坏的全平指令报成"活动全平指令"（不说读不出） ===
+  改动：'            $state = "读不出/不是合法的全平指令——执行器会按""要全平""处理"'  →  '            $state = "活动全平指令（id MUTANT，原因：M07）"  # MUTANT M07'
+  时间：2026-11-30T15:52:00Z – 2026-11-30T15:52:09Z    选择：-k "?"
+  进度：F
+  断言行：tests/test_demo_run_ps1.py:1468: AssertionError: == 演练启动前检查（阶段 F，蓝图 §7；模式 = Demo） ==
+  变红的用例：test_t225_fresh_demo_start_refuses_a_corrupt_flatten_command
+  结果：1 failed, 79 deselected in 7.06s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M07b 读不出的全平指令不当残留（只有合法指令才算） ===
+  改动：'            [void]$found.Add(("commands\\flatten.json——{0}" -f $state))'  →  '            if ($state -like "活动全平指令*") { [void]$found.Add(("commands\\flatten.json——{0}" -f $state)) }  # MUTA'
+  时间：2026-11-30T15:52:09Z – 2026-11-30T15:52:21Z    选择：-k "?"
+  进度：F
+  断言行：tests/test_demo_run_ps1.py:1465: AssertionError: 坏的全平指令在，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-235217.log', 'reconcile-all-20261130-235217.log.err', 'r
+  变红的用例：test_t225_fresh_demo_start_refuses_a_corrupt_flatten_command
+  结果：1 failed, 79 deselected in 10.22s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M08 恢复 / 重启路径也做账户验空（--account-empty 总是带） ===
+  改动：'        if ($freshStart) {\r\n            $fuseArgs += "--account-empty"'  →  '        if ($true) {  # MUTANT M08\r\n            $fuseArgs += "--account-empty"'
+  时间：2026-11-30T15:49:42Z – 2026-11-30T15:50:18Z    选择：-k "?"
+  进度：FFFFFF
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 pending：恢复路径的预检没过
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 sent：恢复路径的预检没过
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 unknown：恢复路径的预检没过
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 torn：恢复路径的预检没过
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 unreadable：恢复路径的预检没过
+  断言行：tests/test_demo_run_ps1.py:1600: AssertionError: 执行日志有未决项、账户有仓（恢复路径），启动却被拦住了
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[pending-pending
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[sent-sent
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[unknown-unknown
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[torn-\u6495\u88c2/\u635f\u574f\u884c
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[unreadable-\u8bfb\u4e0d\u51fa\u6765]
+  变红的用例：test_t225_unsettled_execution_journal_with_a_position_still_starts
+  结果：6 failed, 74 deselected in 35.18s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M09 全新判定只看登记，不看执行日志 ===
+  改动：'            if ($null -ne $unsettled) {'  →  '            if ($false) {  # MUTANT M09'
+  时间：2026-11-30T15:49:03Z – 2026-11-30T15:49:41Z    选择：-k "?"
+  进度：FFFFFF
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 pending：恢复路径的预检没过
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 sent：恢复路径的预检没过
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 unknown：恢复路径的预检没过
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 torn：恢复路径的预检没过
+  断言行：tests/test_demo_run_ps1.py:1584: AssertionError: 执行日志里有 unreadable：恢复路径的预检没过
+  断言行：tests/test_demo_run_ps1.py:1600: AssertionError: 执行日志有未决项、账户有仓（恢复路径），启动却被拦住了
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[pending-pending
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[sent-sent
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[unknown-unknown
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[torn-\u6495\u88c2/\u635f\u574f\u884c
+  变红的用例：test_t225_an_unsettled_execution_journal_is_the_recovery_path_not_a_fresh_start[unreadable-\u8bfb\u4e0d\u51fa\u6765]
+  变红的用例：test_t225_unsettled_execution_journal_with_a_position_still_starts
+  结果：6 failed, 74 deselected in 36.55s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M11 残留控制文件只在 Demo 模式核对，PaperSoak 不做 ===
+  改动：'    if ($freshStart) {\r\n        Write-Host ("  [i] 全新启动（T225）：'  →  '    if ($freshStart -and $Mode -eq "Demo") {  # MUTANT M11\r\n        Write-Host ("  [i] 全新启动（T225）：'
+  时间：2026-11-30T15:52:22Z – 2026-11-30T15:52:44Z    选择：-k "?"
+  进度：F.
+  断言行：tests/test_demo_run_ps1.py:1501: AssertionError: live 里有 killSwitch，PaperSoak 的全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-235229.log', 'reconcile-all-202611
+  变红的用例：test_t225_fresh_paper_soak_start_refuses_residual_control_files
+  结果：1 failed, 1 passed, 78 deselected in 20.56s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M12 只看持仓，不看挂单 ===
+  改动：'            if positions or orders:'  →  '            if positions:  # MUTANT M12'
+  时间：2026-11-30T15:44:35Z – 2026-11-30T15:45:00Z    选择：-k "?"
+  进度：F..
+  断言行：tests/test_demo_run_ps1.py:1405: AssertionError: 账户不空，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-234443.log', 'reconcile-all-20261130-234443.log.err', 'risk
+  变红的用例：test_t225_fresh_demo_start_refuses_a_pending_order_or_another_magics_position[pending-order]
+  结果：1 failed, 2 passed, 77 deselected in 22.80s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M13 -PrecheckOnly 时残留不拒绝（退出码 0） ===
+  改动：'    if ($freshResidue.Count -gt 0) {'  →  '    if ($freshResidue.Count -gt 0 -and -not $PrecheckOnly) {  # MUTANT M13'
+  时间：2026-11-30T15:52:45Z – 2026-11-30T15:52:58Z    选择：-k "?"
+  进度：F
+  断言行：tests/test_demo_run_ps1.py:1540: AssertionError: 预检的目录里有 halt.json，离线预检却通过了
+  变红的用例：test_t225_offline_precheck_reports_the_account_as_unchecked_and_still_scans_the_live_dir
+  结果：1 failed, 79 deselected in 11.68s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M14 别的 magic 的持仓 / 挂单不拒绝（只看本配置的 magic） ===
+  改动：'            if positions or orders:'  →  '            if any(magic_of(p) in magics for p in positions) or any(magic_of(o) in magics for o in orders):  #'
+  时间：2026-11-30T15:45:00Z – 2026-11-30T15:45:25Z    选择：-k "?"
+  进度：.F.
+  断言行：tests/test_demo_run_ps1.py:1405: AssertionError: 账户不空，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-234515.log', 'reconcile-all-20261130-234515.log.err', 'risk
+  变红的用例：test_t225_fresh_demo_start_refuses_a_pending_order_or_another_magics_position[other-magic]
+  结果：1 failed, 2 passed, 77 deselected in 22.94s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M15 有残留也不拒绝 ===
+  改动：'    if ($freshResidue.Count -gt 0) {'  →  '    if ($false) {  # MUTANT M15'
+  时间：2026-11-30T15:52:58Z – 2026-11-30T15:53:11Z    选择：-k "?"
+  进度：F
+  断言行：tests/test_demo_run_ps1.py:1447: AssertionError: live 里有 halt.json，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-235307.log', 'reconcile-all-20261130-235307.lo
+  变红的用例：test_t225_fresh_demo_start_refuses_residual_control_files[halt.json]
+  结果：1 failed, 79 deselected in 10.38s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M15b 保险丝里的账户验空那一段整段不执行 ===
+  改动：'        if magics is not None:\r\n'  →  '        if False:  # MUTANT M15b\r\n'
+  时间：2026-11-30T15:46:26Z – 2026-11-30T15:46:44Z    选择：-k "?"
+  进度：FF
+  断言行：tests/test_demo_run_ps1.py:1379: AssertionError: 账户里有多空相抵的两张仓，全新启动却起了角色：['instances.json', 'run-manifest.json', 'pids.txt', 'reconcile-all-20261130-234634.log', 'reconcile-all-20261130-234634.log.err
+  断言行：tests/test_demo_run_ps1.py:1516: AssertionError: 账户里有持仓，预检却通过了
+  变红的用例：test_t225_fresh_demo_start_refuses_a_hedged_pair_of_the_configured_magic
+  变红的用例：test_t225_precheck_with_the_gateway_refuses_a_dirty_account
+  结果：2 failed, 78 deselected in 16.33s    退出码 1    => 被杀
+  还原后 git status --short：[]
+
+=== M23 执行日志只看排序后第一个 magic 的（第二个 magic 的不看） ===
+  改动：'        foreach ($magic in @($magics.Keys | Sort-Object)) {'  →  '        foreach ($magic in @($magics.Keys | Sort-Object | Select-Object -First 1)) {  # MUTANT M23'
+  时间：2026-11-30T15:50:19Z – 2026-11-30T15:50:59Z    选择：-k "?"
+  进度：......
+  结果：6 passed, 74 deselected in 38.43s    退出码 0    => 存活
+  还原后 git status --short：[]

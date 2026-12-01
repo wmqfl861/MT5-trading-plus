@@ -3,6 +3,17 @@
 # 信号品种 USTEC（只出信号不下单），交易品种 EURUSD（symbols 为成交品种）。
 # D58/T113 更正：R1 检验无效，待 R2 新版本重检；原 screened_pass 仅记录历史预筛，
 # 不是研究结论。run 449/450 保留并照常计入 N，R1 保持关闭；新轮次仍须独立批准。
+# 2026-11-30 前向勘误（裁决一 §2：docs/reviews/2026-11-30-research-line-codex-ruling-1.md；
+# 文献核查：docs/research/f2-literature-check-2026-11-23.md §8 第 11 项）：下面 search_log 里的
+# "Evans-Marsh-Payne-Saar (2018, JFQA) 'Fixing the Fix?'（价格冲击 1-1.2bp）"一处，作者、载体和
+# 数字都未经核实。按 Crossref 题名检索核到的记录是 Evans, O'Neill, Rime & Saakvitne (2018)，
+# "Fixing the Fix? Assessing the Effectiveness of the 4pm Fix Benchmark"，SSRN 工作论文
+# （DOI 10.2139/ssrn.3270844）；没有查到 JFQA 的记录；"1-1.2bp" 未能核实，不作量级参照。
+# 原登记文字一字不改（旧登记留存）；引用这一条时以本勘误为准。
+# 另记（同上裁决 §2，只作指引，不改登记栏）：[literature] 对 Krohn 等（2024）的转述偏强——
+# 原文是"客户端成本大幅侵蚀该策略的交易利润"（逐日、无条件的定盘双腿策略），不是"逐年存在"，
+# 也不是价格效应消失；更正见 F3 预注册草案 §5.1、F2 §2.4。D58/T113 那句"待 R2 重检"亦已被
+# 裁决一第 4 项取代：C002 不单开 R2，EURUSD 腿并入 F3（延续 H101）。
 id = "C002"
 title = "月末对冲调仓（USTEC 当月涨跌 → EURUSD，伦敦定盘前）"
 mechanism_class = "cross_asset"
