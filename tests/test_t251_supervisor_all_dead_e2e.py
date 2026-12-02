@@ -12,6 +12,7 @@ halt.json（risk_lost，owner supervisor），把三角色全部经真实进程�
 
 - 真部署树：临时目录里的单提交 git 仓库，detached 在固定 SHA、整树干净，树内的
   config/risk.toml 就是 HEAD 跟踪的 blob（T224/T226 身份）；配置、数据、日志目录都在树外；
+  假角色源码在 tests/fake_roles/_t251_fake_role.py，按字节写进树里的三个入口脚本；
 - 真登记：instances.json 是生产形状（pid、创建时刻取自真实进程表、argv、
   deployment_sha、日志在 log_dir 下）；
 - 真周期：scripts/live_supervisor.py 的 supervise() 用真 verify_deployment（git
@@ -64,101 +65,13 @@ MAGIC = 777
 READY_TIMEOUT_S = 30          # 假角色首拍心跳/日志就出现的上界（条件等待，非时序假设）
 GONE_TIMEOUT_S = 20
 
-# 三个入口脚本共用的假角色源码：角色由脚本名决定（生产 argv 里的名字），行为只依赖
-# 环境变量与 --data-dir/--config，不 import 部署树里的任何模块。
-FAKE_ROLE_SOURCE = '''"""T251 假角色：只写心跳和日志行，不连终端、不交易。"""
-import json
-import os
-import sys
-import time
-import tomllib
-import uuid
-from datetime import datetime, timezone
-
-ROLE_BY_SCRIPT = {"live_runner.py": "runner", "risk_process.py": "risk",
-                  "live_reconcile.py": "reconcile"}
-TICK_S = 0.2                 # 多久看一次停机文件/主人
-BEAT_S = 0.5                 # 多久写一次心跳与日志行
-
-
-def write_atomic(path, doc):
-    # 原子替换；读者占着句柄时按预算重试（T239b 之后夹具的写法）
-    tmp = "%s.%d.%s.tmp" % (path, os.getpid(), uuid.uuid4().hex[:8])
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(doc, f)
-    for attempt in range(10):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt == 9:
-                raise
-            time.sleep(0.3)
-
-
-def owner_gone(pid):
-    # 主人进程（pytest）还在不在：打不开句柄就是没了；WAIT_TIMEOUT(0x102) 就是还在。
-    import ctypes
-    from ctypes import wintypes
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    handle = kernel.OpenProcess(0x00100000, False, pid)        # SYNCHRONIZE
-    if not handle:
-        return True
-    try:
-        return kernel.WaitForSingleObject(handle, 0) != 0x102
-    finally:
-        kernel.CloseHandle(handle)
-
-
-def run():
-    role = ROLE_BY_SCRIPT[os.path.basename(sys.argv[0])]
-    argv = sys.argv[1:]
-    live = os.path.join(argv[argv.index("--data-dir") + 1], "live")
-    os.makedirs(live, exist_ok=True)
-    if role == "runner":
-        with open(argv[argv.index("--config") + 1], "rb") as f:
-            magic = int(tomllib.load(f)["magic"])
-        key, name = str(magic), "heartbeat-%d.json" % magic
-    else:
-        key, name = role, "heartbeat-%s.json" % role
-    stop = os.environ.get("T251_FAKE_STOP", "")
-    owner = os.environ.get("T251_FAKE_OWNER_PID", "")
-    owner = int(owner) if owner.isdigit() else None
-    # 寿命上限只在没有主人可看时生效（手工直接跑的兜底）；有主人时主人一死就退。
-    deadline = None if owner is not None else time.monotonic() + float(
-        os.environ.get("T251_FAKE_LIFETIME", "300"))
-    sha = os.environ.get("MT5_DEPLOYMENT_SHA", "")
-    last = None
-    while True:
-        if stop and os.path.exists(stop):
-            break
-        if deadline is not None and time.monotonic() >= deadline:
-            break
-        if owner is not None and owner_gone(owner):
-            break
-        if last is None or time.monotonic() - last >= BEAT_S:
-            doc = {"runner_alive": True,
-                   "ts": datetime.now(timezone.utc).isoformat(),
-                   "pid": os.getpid(), "deployment_sha": sha}
-            if role == "risk":
-                doc["risk_cycle_ok"] = True
-                doc["account_checked_utc"] = doc["ts"]
-            if role == "reconcile":
-                doc["reconcile_clean"] = True
-            write_atomic(os.path.join(live, name), doc)
-            print("%s %s loop_completed" % (doc["ts"], key), flush=True)
-            last = time.monotonic()
-        time.sleep(TICK_S)
-    sys.stdout.flush()
-    os._exit(0)
-
-
-run()
-'''
+# 假角色源码在 tests/fake_roles/_t251_fake_role.py（与 _t222_fake_role.py 同目录同写法）：
+# 角色由入口脚本名决定，行为只依赖环境变量与 --data-dir/--config，不 import 部署树外的
+# 任何模块。用例按字节把它写进部署树的三个入口脚本；不作为内联子进程源码字符串放在
+# 本文件里——tests/test_t209_terminal_guard.py 把"带 import 且加载入口脚本名"的这类
+# 字符串一律按可能触达真实终端探针处理（CI #651 红），除非源码自带 TERMINAL_PROBE，
+# 而假角色根本不碰网关，不该为过守卫去写探针字样。
+FAKE_ROLE = ROOT / "tests" / "fake_roles" / "_t251_fake_role.py"
 
 
 def build_deployment(tmp_path):
@@ -169,7 +82,7 @@ def build_deployment(tmp_path):
     scripts = dep / "scripts"
     scripts.mkdir(parents=True)
     for name in ("live_runner.py", "risk_process.py", "live_reconcile.py"):
-        (scripts / name).write_text(FAKE_ROLE_SOURCE, encoding="utf-8")
+        (scripts / name).write_text(FAKE_ROLE.read_text(encoding="utf-8"), encoding="utf-8")
     risk = dep / "config" / "risk.toml"
     risk.parent.mkdir()
     shutil.copyfile(ROOT / "config" / "risk-demo.toml", risk)

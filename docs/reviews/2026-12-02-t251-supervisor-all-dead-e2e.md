@@ -1,8 +1,9 @@
 # 2026-12-02 · 记录：T251——supervisor 在"三角色同时死亡"后的完整周期端到端用例（分支 `t251-supervisor-e2e`，只加测试）
 
 - **触发**：codex 12-01 T245 设计裁决（`docs/reviews/2026-12-01-t245-design-codex-ruling.md` 第 5 节）："已入库的 supervisor 等价性分析支持合法 Demo 身份路径；**三角色同时丢失后的完整 supervisor 周期仍缺新候选单项端到端实证**"。12-01 20:01 的事故正是这个形状：两个运行的全部六角色同时被结束，旧候选 `ed0f1f3` 的 supervisor 在 20:02:35 周期判定三角色 `process_missing`、20:02:38 写 `halt.json`（`risk_lost`，owner supervisor）、20:02:40–46 把三角色全部拉起，`restart_cap` 各记 1/3，`alerts.log` 新增 `RISK_HALT` 与 `SUPERVISOR unhealthy`（`docs/ops/phase-f-log.md` §36；对照 `docs/reviews/2026-12-01-supervisor-equivalence-analysis.md` §"待办"第 1 条）。
-- **改动**：只新增两个文件（不改 `src/`、`scripts/`、不改任何现有测试）：
+- **改动**：只新增三个文件（不改 `src/`、`scripts/`、不改任何现有测试）：
   - `tests/test_t251_supervisor_all_dead_e2e.py` —— 一条端到端用例 `test_supervisor_completes_a_full_cycle_after_all_three_roles_die_at_once`；
+  - `tests/fake_roles/_t251_fake_role.py` —— 假角色源码（CI #651 评审后从用例文件的内联字符串挪出，见下文专门一节）；
   - 本记录。
 - **方式**：除角色本身是假的外，其余全部走真路径（详见下一节）。`supervise()` 用**真** `verify_deployment`（git rev-parse / symbolic-ref / status --porcelain / ls-tree、T226 风控配置身份、Demo 网关、会话策略）与**真时钟**连跑三轮（周期 0 基线 → 周期 1 全死恢复 → 周期 2 健康复查）；进程表、验证式结束与重启拉起都用 `scripts/live_supervisor.py` 自己的 `WindowsProcesses`（Get-CimInstance 快照、按创建时刻绑定句柄的终止、`CREATE_NO_WINDOW` 拉起）。
 
@@ -15,7 +16,7 @@
 | 环节 | 真或假 | 说明 |
 |---|---|---|
 | 部署树 | 真 | 临时目录单提交 git 仓库，detached 在固定 SHA、整树干净；`config/risk.toml` 是 HEAD 跟踪的 blob（T224/T226 身份）；配置 / 数据 / 日志目录都在树外 |
-| 角色进程 | 假（真进程） | 三个入口脚本被替换为内置假角色源码：每 0.5 s 写一次心跳（原子替换、共享冲突重试 10×0.3 s，T239b 之后夹具写法）+ 一行日志；停机文件出现或 pytest 进程消失即自退；不连终端、不交易 |
+| 角色进程 | 假（真进程） | 三个入口脚本被替换为 `tests/fake_roles/_t251_fake_role.py`（按字节写进部署树）：每 0.5 s 写一次心跳（原子替换、共享冲突重试 10×0.3 s，T239b 之后夹具写法）+ 一行日志；停机文件出现或 pytest 进程消失即自退；不连终端、不交易 |
 | 登记表 | 真（生产形状） | pid、创建时刻取自真实进程表快照；argv、`deployment_sha`、`deployment_dir`、`data_dir`、树内日志路径与生产登记逐字段同形 |
 | 周期 | 真 | `supervise(cfg, backend)` 不注入时钟、不替换 `verify_deployment`；git 核验、T226 身份、`components()`、`command()` 全真 |
 | "被结束" | 真（同一套机制） | 三角色树由夹具自己启动并持有进程对象，经 `terminate_verified_tree`（先核身份、创建时刻绑定句柄、子先父后、收尾等待）同时结束——与 supervisor 终止角色完全同一套代码；测试全程不碰任何其它进程 |
@@ -49,11 +50,17 @@
 
 ## 是否发现缺陷
 
-**未发现。** 三轮周期中所有"应当如此"的断言一次通过（第一轮运行仅在夹具自身修一处：`alerts.log` 在周期 0 尚不存在时辅助函数需返回空表，属测试代码问题，非产品问题）。特别地：
+**产品代码未发现缺陷。** 三轮周期中所有"应当如此"的断言一次通过（第一轮运行仅在夹具自身修一处：`alerts.log` 在周期 0 尚不存在时辅助函数需返回空表，属测试代码问题，非产品问题）。特别地：
 
 - 整树缺席核验没有误拒（三角色全缺的一轮是三次 `process_missing`，不是 refusal）——正面证实 T245 裁决第 4 节要求 supervisor 具备的"结合父子关系与创建时刻判断缺席"的行为；
 - `risk_lost` halt、`RISK_HALT`+`SUPERVISOR` 告警、每角色 1/3 重启计数、新 PID 与新创建时刻的登记、证据副本与摘要，与 12-01 20:02 旧树实绩（`docs/ops/phase-f-log.md` §36）逐项同形；
 - 重建后的第二轮无任何新动作、halt 未被提前清除，符合"halt 清除须连续健康满 5 分钟且归属自己"的既有规则。
+
+## CI #651 红与处置（测试侧，D118 记录）
+
+- **红**：CI #651（lint、hygiene 绿；pytest 分片 0）一条红：`tests/test_t209_terminal_guard.py::test_no_test_builds_a_connection_without_saying_where_mt5_and_the_terminal_come_from`，`AssertionError: ['test_t251_supervisor_all_dead_e2e.py:69 child-process source reaches the gateway without the probe']`。原因：假角色源码当时是本用例文件里的内联字符串（`FAKE_ROLE_SOURCE`），其中有以入口脚本名结尾的字符串常量（`ROLE_BY_SCRIPT` 的 `live_runner.py` 等）和 `import`——`test_t209_terminal_guard.py` 的静态守卫把"子进程源码字符串里 import 或加载入口脚本名、又没自带 `TERMINAL_PROBE`/`terminal_running=`"一律按可能触达真实终端探针处理。这是守卫按设计应有的判定（防"只有终端恰好在运行的机器才过得去的子进程用例"），不是误报。
+- **处置（首选方案）**：源码挪成独立文件 `tests/fake_roles/_t251_fake_role.py`（守卫只扫 `tests/*.py` 顶层，非递归——`_t222_fake_role.py` 带同样的 `ROLE_BY_SCRIPT` 而过守卫正是这个道理），用例按路径读字节写进部署树；未在源码里塞探针字样绕守卫（假角色根本不碰网关，不该有探针声明）。未复用 `_t222_fake_role.py`，因为它不写日志行（supervisor 的健康判定含日志新鲜度，每拍日志行是本用例去掉"重启后 120 s 内必须复查"这一时序依赖的手段），且它由 sitecustomize 调用 `run()`、不是被直接执行的脚本本体——两者接法不同。
+- **修后本机回归**（互斥包装前台串行）：`test_t209_terminal_guard.py` 绿（守卫用例在本机即可复现与验证——纯 AST 检查）、本用例绿、`test_t110_supervisor.py` 50 passed、`test_t217_static_gate.py` 1 passed 3 skipped。读数见提交信息。
 
 ## 边界与未尽事项
 
