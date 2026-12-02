@@ -608,8 +608,9 @@ matcher `b699d01d…`、stats `afb8481d…`）；T217 钉死五文件、签件 v
   `test_bind8_rehearsal…` 断言修正后单测复跑 1 passed（1.71s；附注四）；
   E3 1 passed **574.86s**（收官总核收紧后较父版 +75s）；夹具判别 + T217
   3 passed/3 skipped 4.49s。runner 文件合计 **153 条全过**；T234 六文件
-  合计 271 条全过（calendar 13、gates 32、generator 25、matcher 26、runner
-  153、stats 25——上轮 265 + 新增 9 − 改名 1 ×2 + … 按静态计数）。
+  合计 **274 条全过**（calendar 13、gates 32、generator 25、matcher 26、
+  runner 153、stats 25；上轮 265 − 被替换 1 + 新增 9 + 改名后判别 1 =
+  274，与收集数逐一核对）。
 - ruff：本机无 ruff 且本轮禁 `pip install`——按 `cab4c04` "严格 AST" 先例
   用 AST 保守近似检查 **E9/F401/F821/F841**（作用域链两遍法、函数级
   import/global/ comprehensions 纳入、noqa 行豁免、宁漏报不误报）三个改动
