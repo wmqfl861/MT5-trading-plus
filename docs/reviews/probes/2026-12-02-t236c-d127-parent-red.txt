@@ -66,3 +66,32 @@ FAILED tests/test_t236_sparse.py::test_legacy_template_bridge_reconstruction_joi
 FAILED tests/test_t236_sparse.py::test_synthetic_legacy_report_bridge_and_join_acceptance
 FAILED tests/test_t236_sparse.py::test_legacy_without_full_key_displayable_but_not_joinable
 4 failed, 34 deselected in 1.13s
+
+============================================================
+S2 `mean_w` 的口径订正 —— 父版红（测试提交 afd3485）
+============================================================
+背景：裁决三-1(b) 签准稿订正 `mean_w` 统计口径为「目标格全部计划日的等权毛
+均值」（每计划日内可见行取毛 R、缺失行取全局支持下端 a、按该日全部计划行求
+均值、再对全部目标格计划日等权平均；回退层也取目标格 mean_w），接口文档的
+「可见日毛均值」须改正；父版参考实现没有四键签准含义表（`D61_FROZEN_MEANINGS`
+不存在），白名单常量注释仍写旧口径「mean_w（可见日毛均值）」。
+
+命令（互斥包装，前台串行；本次取得锁前无等待行）：
+  <venv> <pytest_one> tests/test_t236_sparse.py -p no:cacheprovider -q --tb=short -k "mean_w_definition"
+（运行目录 <工作树>；父提交 `afd3485` = S1 实现提交 + 仅测试先行提交，
+此时 `scripts/research/t236/sparse.py` 未改；用例在父版停在没有含义表的
+断言失败——行为红，非收集/导入错误。）
+
+下面的运行输出原样（无等待行；pytest 输出内不含本机绝对路径）：
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+______ test_frozen_mean_w_definition_is_planned_days_equal_weight_gross _______
+tests\test_t236_sparse.py:734: in test_frozen_mean_w_definition_is_planned_days_equal_weight_gross
+    assert meanings is not None                # 父版没有四键签准含义表
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert None is not None
+=========================== short test summary info ===========================
+FAILED tests/test_t236_sparse.py::test_frozen_mean_w_definition_is_planned_days_equal_weight_gross
+1 failed, 38 deselected in 0.93s
+

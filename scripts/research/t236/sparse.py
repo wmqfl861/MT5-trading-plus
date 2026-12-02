@@ -816,14 +816,33 @@ def join_by_full_key(bridge: Mapping[str, str], key_fields: Mapping) -> str:
 # ================================================================ d61.frozen 白名单
 
 #: v2a-k1（现核：`ln 900` 版本，Spec/Quality PASS 绑定固定提交）允许进入
-#: 冻结的键：四个有限数——center（中心）、mean_w（可见日毛均值）、guard
-#: （保护下界）、radius（半径，向上封装的 binary64 值）。核返回的这些
+#: 冻结的键：四个有限数——center（中心）、mean_w（目标格全部计划日的等权
+#: 毛均值，口径订正见 D61_FROZEN_MEANINGS）、guard（保护下界）、radius
+#: （半径，向上封装的 binary64 值）。核返回的这些
 #: float 按 12-01 裁决第 2 项标为诊断值；白名单把它们钉成冻结量的**唯一**
 #: 合法键集，改核（如 `ln(100·n_cell)`）须另立版本（K16）并扩表。
 D61_FROZEN_REQUIRED: tuple[str, str, str, str] = ("center", "mean_w",
                                                   "guard", "radius")
 D61_FROZEN_VERSIONS: dict[str, tuple[str, ...]] = {"v2a-k1":
                                                    D61_FROZEN_REQUIRED}
+
+#: 四键的签准含义（D127 三-1(b) 表，逐键照录；单位一律 R）。mean_w 是
+#: **目标格全部计划日的等权毛均值**（口径订正——不是「可见日毛均值」）：
+#: 每个计划日内，可见行取毛 R，缺失行取全局支持下端 `a`，按该日全部计划
+#: 行求均值，再对全部目标格计划日等权平均；回退到父层或动作层也取目标格
+#: 的 `mean_w`。对读核实际算法一致：`d61_v2a._aggregate` 逐日把缺失行计
+#: 为 `a`、按该日全部计划行求均值（d61_v2a.py:187-188），对全部计划日
+#: 等权平均（:199），结果恒取目标格（cell）的 mean_w（:251）；radius 在
+#: 有目标计划日且支持区间严格递增时须大于零（d61_v2a.py:242-247、:138）。
+D61_FROZEN_MEANINGS: dict[str, str] = {
+    "center": "核在实际选中层得到的毛收益中心，以导出的 binary64 值记录（R）。",
+    "mean_w": "目标格全部计划日的等权毛均值（R）：每个计划日内，可见行取毛 R，"
+              "缺失行取全局支持下端 a，按该日全部计划行求均值，再对全部目标格"
+              "计划日等权平均；回退到父层或动作层也取目标格的 mean_w。",
+    "guard": "核实际导出的、已向下定向舍入的保护下界（R）。",
+    "radius": "核对内部高精度半径向上封装所得的 binary64 值（R）；有目标计划日"
+              "且支持区间严格递增时须大于零。",
+}
 
 
 def frozen_whitelist_check(version, frozen) -> dict:
@@ -862,7 +881,9 @@ def recompute_lower_guard_from_frozen(frozen: Mapping,
     """冻结量路径复算（核口径：内部精确有理数算术、出口一次定向舍入）——
     lower = max(a, center − |center − mean_w| − radius)、
     guard = max(a, mean_w − radius)，其中 a 是支持契约的全局下端（来自
-    支持块，不在 frozen 里）。复算公式是 v2a-k1 的冻结公式；换核须另立
+    支持块，不在 frozen 里）；mean_w 是目标格全部计划日的等权毛均值
+    （D127 口径订正，签准含义见 D61_FROZEN_MEANINGS；回退到父层或动作层
+    也取目标格的 mean_w）。复算公式是 v2a-k1 的冻结公式；换核须另立
     版本与白名单条目（K16）。"""
     return _recompute_v2a_k1(frozen_whitelist_check("v2a-k1", frozen),
                              support_a)

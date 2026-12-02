@@ -119,21 +119,22 @@ SHA-256 = 118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
 - **跨版联结凭完整键**：`bridge_legacy_to_v1([(旧可读串, 完整 15 字段)])` 从携带完整键的旧记录建桥（单凭旧字符串无法可靠转换——裁决第 9 项原文）；`join_by_full_key(bridge, fields)` 只接受完整 15 字段键，字段子集/超集一律拒绝（不凭前缀或可读片段联结）；同一旧 ID 绑两个不同完整键 → 桥拒绝。桥的旧 ID 侧另有最低格式闸（审后修正 N2）：空串/纯空白旧 ID 一律拒绝（同型 ValueError）；非空白的带空白旧串原样保留、不规范化（裁决第 9 项）。完整键元组 `full_key_tuple(fields)` = 规范化后 15 值按字段序。
 - **真实旧写端模板的识别与重建核对（D127 定向补件 S1）**【规则（D127 三-1/四）+ 已验证】：主线策略实际写出的旧 ID 也以 `opp:` 开头——读码钉死（main 只读，全仓 `git grep "opp:" -- src/ scripts/` 唯一写端）：`level_decision_v2.py:852-853` 的 `opportunity_id=f"opp:{tk.card_version}:{tk.timepoint_utc}:{quote.action}"`，其中 `tk.timepoint_utc` 经 `decision_v2._normalize_timepoint`（`decision_v2.py:163-192`，`trade_key()` 构造时调用）规范化为 `'YYYY-MM-DDTHH:MM:SS[.ffffff]Z'`（亚秒恰 6 位、零微秒不带小数节），`quote.action` ∈ 生产动作目录 `V2_ALL_ACTIONS=("A1","A2","A3","A4")`（`level_decision_v2.py:90`），`card_version` 是卡级常量（`_require_card_version`，`level_decision_v2.py:995-1000`，只要求非空 str）。据此参考实现钉死识别正则 `LEGACY_OPP_ID_RE = opp:(卡版本段):(时点段):(动作段)`（整段 `fullmatch`）：卡版本段不含 `:`（含冒号四段即歧义）且不进 `tk-` 版本命名空间（可含非 ASCII，Unicode 原形——裁决六.1）；时点段须能经 `normalize_z_time` 往返一致（真实旧写端的时点来自规范化 Z 串）；动作段恰为 `A[1-4]`。`classify_opportunity_id`：严格 v1 判 v1；真实旧模板判 `("legacy", 原串)`（已知旧记录格式，原样保留）；其余一切 `opp:` 前缀（含任何大小写变体）串——坏哈希、尾随换行/空白、大小写变体、未知 `tk` 版本、`opp:tk-v1:` 后多字段、错分隔符、目录外动作、亚秒非 6 位、非法时月、空段——一律拒绝，**不得解析失败就降级为 legacy**；非 `opp:` 开头的串沿用现行 legacy 处置（测试 `test_real_legacy_template_recognized_and_bad_variants_rejected`，22 条拒绝面样例）。`parse_legacy_opportunity_id(s)` 给读端可重建核对：识别成功返回 (卡版本, 时点串, 动作名) 三元组。建桥升级：`bridge_legacy_to_v1` 每项可为 `(旧串, 完整键)`（现行规则）或 `(旧串, 完整键, 动作名)`——动作名不在 15 字段键内，由调用方显式传入；给全三元的项做**原样重建核对**：键规范化后的 `card_version`/`timepoint_utc` 与三元组一致（时点按规范化 Z 串比较，异写法折同一 Z 串）、动作名与旧串解析动作一致、由三元组重建的 `opp:{卡}:{时点}:{动作}` 与旧串逐字符相同——任一不符即拒；给不出对应字段按现行规则建桥（旧串只用于查找映射）。同一旧串绑两个不同完整键仍拒；旧记录缺完整键仍可分类展示，但联结必须有完整 15 字段（测试 `test_legacy_template_bridge_reconstruction_join_and_ambiguity`、`test_synthetic_legacy_report_bridge_and_join_acceptance`——裁决四首批验收：主线旧写法合成报告 → 历史读入口逐行分类全判 legacy 原串保留 → 带键建桥 → 与新策略输出 v1 ID 联结同一笔交易对上；`test_legacy_without_full_key_displayable_but_not_joinable`）。
 
-## 4. `d61.frozen` 按版本白名单【提案，待 codex 签（裁决第 2 项落点）】
+## 4. `d61.frozen` 按版本白名单【规则（D127 三-1 签准，2026-12-02 codex 裁决）+ 已验证】
 
-裁决第 2 项：「具体键集由 T236-c 提案、Codex 签。T236-c 首版字段清单须按 `d61.version` 列出必填键、条件键、类型、单位、空值条件，并说明仅凭这些量怎样复得核实际采用的毛下界。最迟在 T236-c/K16 独立签出前冻结，并由主会话写入 `_validate_d61`。额外键和缺失的必填键均拒绝，`created_utc` 只进旁置 manifest。直接保存 `lower_gross` 仍合法。若同时提供冻结量，两条路径须复得同一个按核规则定向舍入的下界。现有合成例里的 `center/guard` 不能自行升格为正式键集。」据此提案：
+12-01 裁决第 2 项：「具体键集由 T236-c 提案、Codex 签。……直接保存 `lower_gross` 仍合法。若同时提供冻结量，两条路径须复得同一个按核规则定向舍入的下界。现有合成例里的 `center/guard` 不能自行升格为正式键集。」D127 已签准四键白名单（签准稿订正 `mean_w` 统计口径、要求真正的 binary64 位等比较、接受生产者经常走的 `lower_gross` 直存）。签准要点：
 
-| 项 | 提案值 |
+| 项 | 签准值 |
 | --- | --- |
-| 版本键 | `d61.version = "v2a-k1"`——现核（`ln 900` 版本；公式与数值链的 Spec/Quality PASS 绑定固定提交 `0626dd7`，方案 §1 不变的冻结量）。**白名单外版本一律拒绝**（fail-closed，签出前不开放）；改核（如 `ln(100·n_cell)`）按 K16 另立版本（`v2a-k2`…）并另立白名单条目、另审 |
-| 必填键（恰四个，无条件键） | `center`（中心，R）、`mean_w`（可见日毛均值，R）、`guard`（保护下界，R）、`radius`（半径，R——核的向上封装 binary64 值）。单位一律 R；无空值条件（四键全必填） |
-| 类型 | 每个值须为**有限 binary64 数**；bool、字符串、嵌套 dict、NaN/Inf 拒（现 `_validate_d61` 允许字符串值——白名单将其收紧为数值键，这是对裁决第 2 项「按类型列」的落实） |
-| 复算 | `lower = max(a, center − |center − mean_w| − radius)`、`guard = max(a, mean_w − radius)`；`a` 是支持契约的全局下端（来自支持块，不在 frozen 里）。核口径 = 内部精确有理数算术、出口一次 binary64 **向下**定向舍入（`recompute_lower_guard_from_frozen`） |
-| 双路径一致性 | 同时供 `lower_gross` 与 `frozen` 时，两条路径必须复得**逐位相等**的定向下界（差一 ulp 即拒）；frozen 内存着的 `guard` 也必须与复算值位等（内部自洽锚）。给不出位等保证的生产者**只存 `lower_gross`**（裁决明示合法） |
-| 拒绝面 | 额外键、缺失键、非法类型、非有限数、空 dict、白名单外版本全部拒绝；`created_utc` 不在键集（它只进旁置 manifest——裁决第 2/4 项与规格 §2.3） |
-| 与「center/guard 不自行升格」的关系 | 现合成例的 `{"center":…, "guard":…}`（`tests/test_prob_model_v2.py:161`）**不**因本提案自动合法：键集从两键变四键、加位等一致性核，且整体是待签提案；核返回的 float 标为诊断值的现状由白名单+位等核收紧 |
+| 版本先核 | `v2a` 分支**先核 `d61.version` 精确等于 `"v2a-k1"`，再分派数值路径**；只存 `lower_gross` 也须核版本（`v2a-k1` 之外的版本拒，即使 `frozen` 为 `null`）。`k1` 绑定现核的 `ln 900`（公式与数值链的 Spec/Quality PASS 绑定固定提交 `0626dd7`）；改核按 K16 另立版本、种子基和独审，`"v2a-k2"` 等名称在另签前一律拒绝；`wald-v1` 走既有显式空块规则，七个 D61 专属字段均为 `null`，照核 `cost_unit`/`cost_source` |
+| 必填键（恰四个，无条件键） | `frozen` 非 `null` 时必须是键集**精确等于** `{"center","mean_w","guard","radius"}` 的 JSON 对象；四项均以 R 为单位，全必填，无条件键。签准含义：`center`=核在实际选中层得到的毛收益中心（以导出的 binary64 值记录）；`mean_w`=**目标格全部计划日的等权毛均值**（每个计划日内可见行取毛 R、缺失行取全局支持下端 `a`、按该日全部计划行求均值，再对全部目标格计划日等权平均；回退到父层或动作层也取目标格的 `mean_w`——对读核实际算法一致：`d61_v2a._aggregate` 逐日缺失行计 `a`、按该日全部计划行求均值（`d61_v2a.py:187-188`）、对全部计划日等权平均（`:199`），结果恒取目标格 cell 的 mean_w（`:251`)）；`guard`=核实际导出的、已向下定向舍入的保护下界；`radius`=核对内部高精度半径向上封装所得的 binary64 值，**有目标计划日且支持区间严格递增时须大于零**（核 `d61_v2a.py:242-247`、支持严格递增 `:138`） |
+| 类型 | 值只收**有限 binary64 数**。JSON 整数若能**无损**转为有限 binary64（绝对值 ≤ 2**53）可按该数接收；布尔、字符串、`null`、容器、NaN、正负无穷、转换溢出或有损的整数均拒绝。空对象、缺键、多键均拒绝；`created_utc` 只进旁置 manifest（裁决第 2/4 项与规格 §2.3） |
+| 复算 | `validate_model_v2` 把已经核过、且与 `estimator.support` 一致的支持契约传给 `_validate_d61`；取 `a = min(bounds[o][0])`——**`a` 取自支持契约，不得在校验器里写死 `−2`**，并按核要求核其可精确表示为有限 binary64（核 `d61_v2a.py:141-144`）。把 `a` 和四键中的 binary64 数按其**精确二进制值**转为有理数，计算 `L = down64(max(a, center − abs(center − mean_w) − radius))`、`G = down64(max(a, mean_w − radius))`；`down64` 只在**各表达式出口执行一次**，取不大于精确结果的最大 binary64（精确有理数 → 一次向下舍入，精确零得 `+0.0`）（参考实现 `recompute_lower_guard_from_frozen`/`_directed_down`） |
+| 位等 | `frozen.guard` 必须与 `G` 的 **8 字节**相同；`lower_gross` 也在场时必须与 `L` 的 8 字节相同；可用 `struct.pack(">d", x)` 比较——`+0.0` 与 `−0.0` 数值相等但 8 字节不同，判等必须是位等（差一 ulp、零的符号位不同均拒绝）；已有一条路径合格时也不得忽略随附的坏 `frozen`（参考实现 `check_frozen_consistency`；核位 `d61_v2a.py:187`、`:243`） |
+| 三种合法写法 | 外层 `lower_gross`、`frozen` 两个键都保留，以 `null` 表示该路径缺省：**（有，`null`）** 接受核实际返回的有限 `lower`——核版本、层、日数、成本来源及支持范围仍须合法，且 `a ≤ lower_gross ≤ max(b_o)`，**不要求**装载端持有原始计划行、补四键或再跑估计器；**（`null`，有）** 读端核四键及 `guard`、以复得的 `L` 还原毛下界——写端在丢弃实际 `lower` 前，须已把复算的 `L/G` 与本次核返回的 `lower/guard` 逐位核对（只靠包内 `guard` 自洽无法证明省去的 `lower` 就是核采用的值）；**（有，有）** 两条路径全部核对，任一处不符整条记录拒绝。`v2a` 两者皆 `null` 即拒；核没有中心时用 `frozen=null`、`lower_gross=a`；目标格零计划日时核也返回 `a`（`d61_v2a.py:240-247`），但当前模型行要求 `planned_days≥1`，**本次不放宽**该行约束，也不填造中心或半径 |
+| 拒绝面 | 额外键、缺失键、非法类型、非有限数、空 dict、白名单外版本全部拒绝（fail-closed） |
+| 与「center/guard 不自行升格」的关系 | 现合成例的 `{"center":…, "guard":…}`（`tests/test_prob_model_v2.py:161`）**不**因白名单自动合法：键集从两键变四键、加位等一致性核；核返回的 float 标为诊断值的现状由白名单+位等核收紧 |
 
-测试读数：精确手例 center=mean_w=.75、radius=.25、a=−2.0 → lower=guard=**.5**（binary64 精确可表）位等通过，`nextafter(.5)` 的 `lower_gross` 拒；U2-fix D=400 的九位显示值（meanW=center=.51125、radius=.553270065）复算量级 ≈ −.042020065（|差| ≤ 1e-9），但拿显示值当冻结 `guard` 过不了位等核——印证方案 §3.2「九位值是显示值，不能拿显示小数直接判逐位相等」的警告（测试 `test_frozen_recompute_d400_display_sanity_and_display_rejection`）。
+测试读数：精确手例 center=mean_w=.75、radius=.25、a=−2.0 → lower=guard=**.5**（binary64 精确可表）位等通过，`nextafter(.5)` 的 `lower_gross` 拒；U2-fix D=400 的九位显示值（meanW=center=.51125、radius=.553270065）复算量级 ≈ −.042020065（|差| ≤ 1e-9），但拿显示值当冻结 `guard` 过不了位等核——印证方案 §3.2「九位值是显示值，不能拿显示小数直接判逐位相等」的警告（测试 `test_frozen_recompute_d400_display_sanity_and_display_rejection`）。带实际核值的直存/双路径读数随 §11 定向补件（D127）S5 补录。
 
 ## 5. 四层字段与 T237 对齐
 
@@ -188,7 +189,7 @@ SHA-256 = 118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
 | 字段组 | 内容 | 与 T236-c 的接口 |
 | --- | --- | --- |
 | D40 | `version, target_cell, selected_layer, planned_days/visible_days（v2a）或 n_rows（wald）, p_win/p_loss/p_time, se_win/se_loss, r_win/r_loss/r_time, cost_unit, cost_source` | `selected_layer` 照核 lookup 语义（§2.4 阈值）；wald 八浮点容差核（裁决第 5 项）；v2a 按计划/可见日数 |
-| D61 | `version, selected_layer, n_rows, planned_days, visible_days, lower_gross, frozen, cost_unit, cost_source` | `frozen` 按版本白名单（§4 提案）；wald 路径全空显式 null |
+| D61 | `version, selected_layer, n_rows, planned_days, visible_days, lower_gross, frozen, cost_unit, cost_source` | `frozen` 按版本白名单（§4 签准稿）；wald 路径全空显式 null |
 | cost | `unit="R", weighting ∈ {row,day}, per_pair{"局面|动作": {c, n, source}}` | `weighting=="day"` 时 per_pair 必填 `numerator/denominator`（§2.5 口径）；`source` 追到点差/滑点/佣金桶的分子分母（K11） |
 | support | `estimator.support`（三结局 `[a_o,b_o]` 与来源哈希） | §2.4 的支持契约进模型哈希（S2）；越界即停 |
 
@@ -206,7 +207,7 @@ SHA-256 = 118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
 ## 6. 生产端落点：待主会话落实清单（D45——本任务未改 `src/`）
 
 1. **机会 ID 生产端与读端统一**（裁决：T237-5 正式接入 `live_runner.py` 前必须完成）：把 §3 的规范化/生产/核验落进 `src/mt5quant/prob/`（新函数或 `decision_v2`/`model_v2` 内；建议直接采纳 `sparse.py` 的 `canonical_trade_key_fields/opportunity_id_v1/verify_opportunity_id/classify_opportunity_id/bridge_legacy_to_v1/join_by_full_key`，或在 `model_v2` 里用 `trade_key_to_dict()` + `artifact._canonical_bytes` 复算同一字节）；`Opportunity.__post_init__` 加「ID 格式 + 与完整键相符」核验（现只核非空）；标签/计价引用同一 ID 的 `link_records` 已在，无需改。
-2. **`_validate_d61` 白名单收紧**（裁决第 2 项「由主会话写入 `_validate_d61`」）：按 §4 提案（codex 签后）把 `frozen` 从「任意字符串键、有限数或字符串值」收紧为按版本键集 + 全数值 + 双路径位等一致性；注意与 wald 全空路径不冲突。
+2. **`_validate_d61` 白名单收紧**（裁决第 2 项「由主会话写入 `_validate_d61`」）：按 §4 签准稿（D127）把 `frozen` 从「任意字符串键、有限数或字符串值」收紧为按版本键集 + 全数值 + 双路径位等一致性；注意与 wald 全空路径不冲突。
 3. **日权成本分子分母**（裁决第 4 项）：`_validate_cost`/`cost_pair` 在 `weighting=="day"` 时对每个 `cost.per_pair` 必填 `numerator/denominator`（正整数），`c=numerator/denominator` 可复算，禁 `c*n` 补造；`PricingRecord.denominator_id` 按 §2.5 的 `d61c-days-v1:<16hex>` 命名核对（现为自由 str）。
 4. **行生产适配器**（T236-a §8.1 步骤 c 的产品接口）：`day_id`（YYYY-MM-DD）→ `d61_v2a.PlanRow.day_id`（ordinal）的唯一转换 + 跨 UTC 日探测（§2.2 语义）；缺失原因词表按 D-1 的裁定（扩 `end_of_data` 或映射）；把 `PlanBook` 的核形行（§2.3）接到 `estimate_v2a` 的入参。
 5. **旧报告读端**：按原格式读（legacy 串原样保留）；跨版联结走完整键桥（§3.3）；T237-5 接线前生产端与读端统一（裁决原文）。
@@ -241,6 +242,8 @@ SHA-256 = 118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
 | 并入 main | `[MERGE] main（D127 裁决记录与蓝图 §8 D127 行）并入 t236c-sparse`——供定向补件引用裁决原文（含裁决文档与蓝图 D127 行，共 5 文件） |
 | `77d06b9` | S1 测试先行：test_t236_sparse.py 追加四例 D127 红测（真实旧模板识别与拒绝面、建桥原样重建核对与联结歧义、裁决四首批验收合成报告、缺完整键可展示不可联结）；sparse.py 未动 |
 | S1 实现（本提交） | scripts/research/t236/sparse.py：新增 `LEGACY_OPP_ID_RE`/`parse_legacy_opportunity_id`（真实旧模板整段精确识别，main `level_decision_v2.py:852-853`），`classify_opportunity_id` 真实旧模板判 legacy 原串保留、其余 `opp:` 串拒绝不降级，`bridge_legacy_to_v1` 收三元组做原样重建核对；本文档 §3.3 随迁 + docs/reviews/probes/2026-12-02-t236c-d127-parent-red.txt（S1 节父版红证据，4 failed，路径占位写法） |
+| `afd3485` | S2 测试先行：test_t236_sparse.py 追加一例红测（`D61_FROZEN_MEANINGS` 四键签准含义表、mean_w 订正口径钉死、「可见日毛均值」不得再现）；sparse.py 未动 |
+| S2 实现（本提交） | scripts/research/t236/sparse.py：新增 `D61_FROZEN_MEANINGS`（四键签准含义，mean_w=目标格全部计划日的等权毛均值——对读核 `d61_v2a._aggregate` 一致）+ 白名单常量注释与复算 docstring 换订正口径；本文档 §4 按裁决重写（版本先核、签准含义含 mean_w 订正、类型规则含无损整数、radius>0、a 取自支持契约、精确有理数+down64、8 字节比较、三种合法写法表、直存路径接受、planned_days≥1 不放宽）+ §5.4/§6 指向改签准稿 + §8 追加；红档 S2 节（afd3485 上 1 failed 断言红，路径占位写法） |
 
 哈希表（blob 从 `git rev-parse <提交>:<路径>`、原始字节 SHA-256 从 `git show <提交>:<路径>` 的字节算）：
 
