@@ -145,3 +145,39 @@
 - 审核②记录 `2026-12-01-t234-impl-review.md` §18.5 的 runner blob 笔误
   `bd3aa53c…` 已在该文件行内附注更正（对 `cab4c04`/`68e920f` 应为
   `bc8882d3…`；绑定七轮修改 runner 后 blob 见实现说明 §9/§10 刷新表）。
+
+## 绑定八轮更新（对 `a7a13ea`，2026-12-02 UTC）——第八次绑定剩余阻断红→绿
+
+裁决：`docs/reviews/2026-12-02-t234-audit1-bind8-codex-ruling.md`（只读主工作区）。
+红证据：`docs/reviews/probes/2026-12-02-t234-bind8-parent-red.txt`——**10 条不同
+用例父版全红**（分段串行经互斥包装：四文件 89P、gates 32P、runner 分块 71P+
+69P/2F、bind8 段 10F、E3 1P、夹具+T217 3P/3S；附注一二四记录三处夹具修正的
+父版复跑）。绿：同一组分段全绿——runner 分块 71P+71P、bind8 段 9P + 断言修正
+后单测复跑 1P、E3 1P（9:34，收官总核收紧后 +75s）、其余段计数同红档（合计
+runner 文件 153 条全过）。**运行层（runner.py）与 gates.py 本轮零改动**（六个
+模块 blob `a7a13ea` 与 `aecba3f` 逐一相同，T217 钉死五文件、签件 v2、方案 v4、
+Holm 宿主 blob 不变）；全部修复落在驱动层 `run_fixed.py`（blob 见实现说明
+§11 刷新表）。提交链：红测前置 `c484369` → 驱动收口 `aecba3f` → 测试侧
+断言修正 `a4442a9`。行号为第八次裁决表的矩阵行号。
+
+| 矩阵行 | 阻断项 | 修复位置（均在 run_fixed.py） | 判别用例（红→绿） |
+|---:|---|---|---|
+| 21 | `_attest_entries` 只要求成功键非空且 ⊆ 请求（请求 {0} 时成功 {0} 另含失败键 {1} 的片可被认领）；最后一个待补 rep 普通失败时驱动漏记 attest、重启把自己生成的失败片当无依据片拒；无 manifest 且 checkpoint.jsonl 整个缺失时认领覆盖检查直接跳过 | `_attest_entries` 改按**完整尝试键**（成功 ∪ 封存失败 ∪ 停止）非空且 ⊆ 意图键筛选（成功键/失败键都不得越出意图；无成功键的失败片照常认领）+ attest 行加封成功键集/失败键集/完整尝试键集三集合 + `_checkpoint_adopted_shards`/`_verify_checkpoint_chain` 逐项比对（成功↔失败组成互换即拒）+ `_scan_run_directory` 无检查点文件时在盘片一律"无认领依据"即拒 | `test_bind8_attest_requires_full_attempt_keys_within_intent`（planted 保持在盘：父版被认领 → 修后不认领、合法片照常）+ `test_bind8_driver_attests_pure_failure_shard`（intent→fill 全失败→attest→发布→采纳→首批对账不拒：父版发布依据空、重启拒）+ `test_bind8_scan_rejects_planted_shards_without_checkpoint`（自洽预置片：父版放行 → 修后无依据即拒） |
+| 44 | 有 manifest 的恢复走 `resume_plan`（核登记摘要/键/指纹/停止记录），没对全目录执行与首批扫描同一套内层身份与资源核验 | `_full_directory_inventory` 从首批扫描抽出共用：`_resume_checkpoint` manifest 路径在首个新 rep 前对全目录逐 (条件,阶段) 跑 `stage_inventory` 全套核 + 角色阶段 + 停止凭据阻断（消息与 resume_plan 同构——E2 断言保形） | `test_bind8_manifest_resume_scans_whole_directory_inner_identity`（已登记 P1 片外键 0、内层 rep=1、摘要指纹自洽：父版恢复放行 → 修后 ProtocolMismatch/ValueError 拒） |
+| 55 | 日均核验先对逐对 `x` 与日计数 `n_pairs` 取 `int()`——x=0.75、n_pairs=1.9 被判封存；专项测试好明细 x=3 越出 {−1,0,1} | `_a2_detail_bad_reps` 抽出共用（收官交付核复用）并类型收紧：`x` ∈ {−1,0,1}（布尔拒）、`t`/`day`/`n_pairs` 严格整数（复用 runner._as_int_exact）、`n_pairs` 正整数且等于逐对计数；两处专项测试好明细 x=3→{−1,0,1} | `test_bind8_diagnostic_type_strict_x_and_n_pairs`（x=0.75/n_pairs=1.9/x=2 三子例分目录父版判封存 → 修后 detail_sealed=False；"ok" 对照 x∈{−1,0,1} 两侧均 True） |
+| 57-1 | 读端不核来源覆盖获准 500/1,000 或 200 键、不用来源重算核对结论；同一 JSON `rows` 重名条件被 json.loads 末值覆盖；项目旧目标测试接受 16 条件各 1 rep 的全域 PASS | `_recompute_condition_conclusion`（显式来源路径重算：负端按获准阶段 500/1000 重算门、未获准第二段来源镜像 `_run_neg` 送门核出 complete=False、正端 200 键重算检出；覆盖不足 RuntimeError）+ `_load_d2_rows` 行级三结论字段与重算逐项比对 + `_read_lines` 换 object_pairs_hook 解析层拒重名条件 + 旧 `test_d2_rows_persist_and_merge_across_batches` 就地改名改拒 | `test_bind8_d2_rows_persist_and_reject_incomplete_sources` + `test_bind8_d2_readside_recomputes_conclusion_from_sources`（16 条件各 1 rep 全域 PASS：父版读回 claim=True → 修后来源覆盖不足即拒）+ `test_bind8_d2_readside_rejects_duplicate_condition_keys_in_raw_json`（手写重名 "P4" 两值账本行、行哈希按末值：父版读回 → 修后解析层即拒）；E3 为全量来源的正例绿证 |
+| 57-2 | 收官 `delivered_conditions` 只问每条件有没有非空片（73 条各一条记录即 missing=[]）；不重核历史 P2 获准键集与角色终局 | run_batch 收官批总核改逐条件核回：负端按获准阶段重算门结论（合法 FAIL_point/FAIL_CP/NA_struct/NA_capacity 仍交付）、正端重算检出（PASS/FAIL_power/not_gated）、A-2 重算明细封存——未核回的点名 `delivery_unverified_total` | `test_bind8_final_total_check_verifies_approved_keys_and_finality`（56 个历史条件各 1 rep 非空片 + D2 十六行齐 + A-2 完整：父版 batch_complete=True → 修后 False 且点名未核回条件、全量已核条件不误伤、旧口径 delivery_complete 不变） |
+| 58 | 彩排 `run_rehearsal("X")` 与正式批 `run_id="X-rehearsal"` 共写 `runs/<commit>-X-rehearsal` | 彩排输出收独立子根 `runs/rehearsal/<commit>-<run_id>`（run_id 无路径分隔符、正式目录恒为输出根直接子目录——两族目录不可能相交）+ 证据夹具 `_claim_seeded`（intent→attest→release，意图键=完整尝试键并集含纯停止片）接入 E1/E2/E3（矩阵 21 收紧后预置片与真实片同规过认领覆盖核） | `test_bind8_rehearsal_dir_disjoint_from_formal_run_id`（fill 探针在建目录后中断、纯路径运算：父版彩排目录=正式目录 → 修后子根隔离；附注四：断言形式修正后父版复红 2.90s、修后绿 1.71s）；E3/E1/E2 全绿证明证据夹具认领链成立 |
+
+### 引证与说明（绑定八轮）
+
+- 行 21 的"测试曾在调用 `_attest_entries` 之前删掉 planted 片"——本轮判别用例
+  的 planted 片**全程保持在盘**（断言 `planted.is_file()` 在前）。
+- 行 57-1 的旧目标测试改名对照：`test_d2_rows_persist_and_merge_across_batches`
+  → `test_bind8_d2_rows_persist_and_reject_incomplete_sources`（收集位置不变，
+  父版红出现在 runner 分块段而非 bind8 段，红档如实记录）。
+- `_read_lines` 的解析层拒绝同时覆盖 checkpoint.jsonl 与 d2-rows.jsonl 两类
+  账本（fail-closed；合法文件无重复键，行为不变）。
+- runner.py 零改动说明：矩阵 44 的"同一套核验"由驱动层在两个恢复入口统一
+  调用 `stage_inventory`（paths 显式参数，绑定七轮已具备）实现；矩阵 55/57
+  的重算与类型严格化是编排语义，按既有分工落在 run_fixed.py。
