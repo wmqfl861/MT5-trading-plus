@@ -753,14 +753,29 @@ def _b2_plain_data_sha(bars) -> str:
 
 
 def _b2_reuse_identity(ledger, card, orch, *, strategy_ref: str,
-                       params: dict, symbol: str, bars,
+                       params: dict, symbol: str,
                        data_root) -> dict | None:
     """逐字段核编排器身份（用编排器自己的算法复算当前值）；全部一致 →
-    返回复用上下文 {trial_key, data_sha256, cost_version, strategy_sha}；
-    任一不一致 → 打印原因并返回 None（调用方按正式身份建新键，不误复用）。"""
+    返回复用上下文 {trial_key, data_sha256, cost_version, strategy_sha,
+    bars, qualified_start}；任一不一致 → 打印原因并返回 None（调用方按
+    正式身份建新键，不误复用）。
+
+    T262-⑥（2026-12-02 裁决⑥）：复用核对与编排器共用**同一套帧口径**——
+    开发上界（load_dev_view 钉住 HOLDOUT_START）、qualified_start 按年过滤、
+    同一规范化（plain v2 摘要）与同窗口缺口清单（缺口按资格窗内 bar 求交）。
+    数据摘要因此对**同一批 bar**复算：含稀疏前缀的库不再因"gate 装载帧含
+    资格起点前的稀疏年"而误拒（T257 附带发现的两帧 41,148 vs 40,365）；
+    --end 截止点也不改变核对帧。返回的 ``bars`` 即该帧——调用方的基准回测、
+    数据摘要与 runs 行首末时间都用它（计算、摘要、首末时间同一批 bar）。
+
+    T261-①：本次装载的成本串（内嵌模型+水位 SHA 冻结摘要）与编排器
+    ``identity["cost"]`` 不符 → ``B2CostIdentityMismatch``（错冻结件/错
+    快照硬拒绝，占位与写 runs/gates 之前、不退回新占位）。
+    """
     from mt5quant.research.iterate import round1 as b2proto
     from mt5quant.research.iterate import runner as b2runner
-    from mt5quant.research.iterate.data import HOLDOUT_START
+    from mt5quant.research.iterate.data import (HOLDOUT_START, load_dev_view,
+                                                qualified_start)
     from mt5quant.research.iterate.devview import gaps_list_sha256
     from mt5quant.research.iterate.evaluator import (
         cost_version as b2_cost_version)
@@ -771,9 +786,18 @@ def _b2_reuse_identity(ledger, card, orch, *, strategy_ref: str,
     key = payload["trial_key"]
     slot = b2proto.SLOT_BY_ID[ident["slot"]]
     mism: list[str] = []
-    dsha_plain = _b2_plain_data_sha(bars)
+    try:
+        view = load_dev_view(str(data_root), symbol, card.timeframe)
+        times_all = pd.to_datetime(view.bars["time"])
+        q_start, _qinfo = qualified_start(times_all)
+        orch_bars = view.bars[times_all >= q_start].reset_index(drop=True)
+        dsha_plain = _b2_plain_data_sha(orch_bars)
+    except Exception as e:
+        print(f"— B2 跨入口（T247）：编排器帧口径复算失败（{type(e).__name__}: "
+              f"{e}）——按正式身份新建占位（不误复用）")
+        return None
     if dsha_plain != ident.get("data_sha256"):
-        mism.append(f"data_sha256（现算 {dsha_plain[:12]}… ≠ 身份 "
+        mism.append(f"data_sha256（编排器帧口径现算 {dsha_plain[:12]}… ≠ 身份 "
                     f"{str(ident.get('data_sha256'))[:12]}…）")
     if row["strategy"] != strategy_ref:
         mism.append("strategy 引用")
@@ -792,12 +816,21 @@ def _b2_reuse_identity(ledger, card, orch, *, strategy_ref: str,
             str(Path(data_root) / "costs" / "spread_model.json"), symbol,
             bound=HOLDOUT_START)
         cost_now = b2_cost_version(sp_info)
+        if cost_now != ident.get("cost"):
+            # T261-①：冻结摘要（模型+水位 SHA）与编排器身份不符——错冻结件
+            raise B2CostIdentityMismatch(
+                "本次装配的成本串与编排器身份不符（本次 "
+                f"{cost_now[:28]}… ≠ 身份 {str(ident.get('cost'))[:28]}…）"
+                "——点差快照/冻结件与编排器运行时不是同一份（模型+水位 SHA "
+                "不同），错冻结件在占位与写 runs/gates 之前拒绝（T261-①）")
         gaps_now = gaps_list_sha256(b2runner.load_known_gaps(
             str(data_root), symbol, card.timeframe,
-            pd.to_datetime(bars["time"])))
+            pd.to_datetime(orch_bars["time"])))
         recomputed = b2proto.trial_identity(
             slot, strategy_sha=sha_now, data_sha256=dsha_plain,
             cost_version=cost_now, gaps_sha256=gaps_now)
+    except B2CostIdentityMismatch:
+        raise
     except Exception as e:
         print(f"— B2 跨入口（T247）：编排器身份复算失败（{type(e).__name__}: "
               f"{e}）——按正式身份新建占位（不误复用）")
@@ -810,7 +843,8 @@ def _b2_reuse_identity(ledger, card, orch, *, strategy_ref: str,
               f"不同（{'；'.join(mism)}）——按正式身份新建占位（不误复用）")
         return None
     return {"trial_key": key, "data_sha256": dsha_plain,
-            "cost_version": cost_now, "strategy_sha": sha_now}
+            "cost_version": cost_now, "strategy_sha": sha_now,
+            "bars": orch_bars, "qualified_start": q_start}
 
 
 # P-04（T98/D52）：轮次 Holm 假设族在开启时冻结、记入 rounds 行
@@ -5231,10 +5265,10 @@ def cmd_gate(args) -> int:
         # 零模式零新增占位、零运行、零关卡（拒绝发生在装配、占位与写
         # runs/gates 之前）。复用路径上 runs 列记编排器成本而 metrics 记
         # zero-v0 的 T247 形态由此废除（T261-①）。
-        if args.costs == "zero" and getattr(args, "b2", False):
-            # 复用路径（台账里有编排器占位行）的拒零随 T261-①⑤ 的下一提交扩上
-            print("✗ [B2 拒零] 正式 B2 gate 不接受 --costs zero（--b2 模式）"
-                  "——B2 基准是 spread-only 有效模型装配，薄桶/"
+        if args.costs == "zero" and (getattr(args, "b2", False)
+                                     or _b2_orch is not None):
+            print("✗ [B2 拒零] 正式 B2 gate 不接受 --costs zero（显式 --b2 "
+                  "或复用路径）——B2 基准是 spread-only 有效模型装配，薄桶/"
                   "缺桶禁入与平仓回退依赖这份快照（ZeroCosts 提供不了）；请"
                   "用 --b2 --costs auto 运行。本次零写入：不占位、不记 "
                   "runs/gates（T261-⑤）")
@@ -5557,22 +5591,38 @@ def cmd_gate(args) -> int:
             v3_ctx["verdict_code_sha"] = verdict_code_sha
             v3_ctx["verdict_commit"] = verdict_commit
         # 基准运行（引擎 A）：先入台账（失败的也记），关卡结果挂在它名下
-        data_first, data_last = pd_iso(bars["time"].iloc[0]), pd_iso(bars["time"].iloc[-1])
         rec_params, _unused = _prob_run_fields(fit_ctx, params, None)
         # T247：封存卡跨入口占位复用——reservation 口径轮里定位到编排器
         # 占位且身份逐字段一致 → 沿用原 trial_key；runs 行身份字段记编排器
         # 身份值（八元键与编排器运行行一致，对账后盾不新增身份）。身份不
         # 一致 / 复算失败 → None，按正式身份建新键（不误复用）。
+        # T261-①：成本串/冻结摘要与编排器身份不符 → 硬拒绝（占位与写
+        # runs/gates 之前，不退回新占位继续跑）；复用只认**本次 B2 装配**。
         _b2_reuse = None
         if resv is not None and _pre_gate_key is None and _b2_orch is not None:
-            _b2_reuse = _b2_reuse_identity(
-                ledger, card, _b2_orch, strategy_ref=args.strategy,
-                params=rec_params, symbol=symbol, bars=bars,
-                data_root=data_root)
+            try:
+                _b2_reuse = _b2_reuse_identity(
+                    ledger, card, _b2_orch, strategy_ref=args.strategy,
+                    params=rec_params, symbol=symbol, data_root=data_root)
+            except B2CostIdentityMismatch as e:
+                print(f"✗ [B2 成本身份] {e}——拒绝（不占位、不写 runs/gates；"
+                      "不能退回新占位继续跑，T261-①）")
+                return 1
             if _b2_reuse is not None:
+                # T261-①：本次装配的成本串必须与编排器身份串同源（三处相等
+                # 之第一处钉死）——复用要求 --b2 auto（B2 有效模型装配）；
+                # --costs zero 已在上方拒绝、通用装配的串不可能等于它。
+                if cost_version_by_sym[symbol] != _b2_reuse["cost_version"]:
+                    print(f"✗ [B2 成本身份] 复用路径的执行装配串（"
+                          f"{cost_version_by_sym[symbol][:28]}…）≠ 编排器身份"
+                          f"成本串（{_b2_reuse['cost_version'][:28]}…）——复用"
+                          "只认本次 B2 装配（--b2 --costs auto）；拒绝（占位"
+                          "与写 runs/gates 之前，T261-①）")
+                    return 1
                 print(f"— B2 跨入口占位复用（T247）：{card.id} 沿用编排器占位 "
                       f"trial_key={_b2_reuse['trial_key'][:12]}…（同一试验身份，"
                       "不占新额度）")
+        data_first, data_last = pd_iso(bars["time"].iloc[0]), pd_iso(bars["time"].iloc[-1])
         common = dict(
             card_id=card.id, card_version=card.version,
             strategy=args.strategy, params=rec_params, symbol=symbol,

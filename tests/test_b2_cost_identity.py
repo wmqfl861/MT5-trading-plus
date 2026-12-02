@@ -44,11 +44,14 @@ from tests.test_iterate_cards_b2 import (
     REPO,
     _insert_history,
     _t247_orch_identity,
+    _t247_orch_payload,
     _t247_registered_card,
+    _t247_reservations,
     _t247_round_file,
+    _t247_run_orchestrator,
 )
 from tests.test_iterate_round1 import make_store
-from tests.test_research_bt_script import patch_card_git
+from tests.test_research_bt_script import load_bt, patch_card_git
 from mt5quant.research import cards as cards_mod
 from mt5quant.research.ledger import Ledger
 
@@ -362,5 +365,77 @@ class TestT261AskLegProof:
         assert len(empty) == 0
         assert_ask_leg_spread_charged(bars, empty, costs, SYM,
                                       contract_size=100.0)
+
+
+# --------------------------- T261-①⑤：复用路径强校验与拒零
+
+class TestT261ReusePath:
+    """复用路径（R247 形态：同台账、同封存卡沿用原 reservation_id）的
+    reserve 前强校验：--costs zero 拒、错冻结件拒——占位用量不变、runs/gates
+    无新增行；不能退回新占位继续跑。"""
+
+    def test_b2_reuse_path_rejects_costs_zero_before_reserve(
+            self, tmp_path, monkeypatch, capsys):
+        """R247 形态（--costs zero、无 --b2、台账里有编排器占位）→ 拒绝；
+        零新增占位、零运行、零关卡（T247 点 2 的「列=身份、metrics=执行」
+        形态废除）。"""
+        mod = load_bt()
+        fx = _fx(tmp_path, monkeypatch, history=False)
+        ident, rid = _seed_orchestrator_identity(fx)
+        before = _t247_reservations(fx["ledger"])
+        runs_before, gates_before = _runs_gates_counts(fx["ledger"])
+        rc = mod.main(_gate_argv(fx, b2=False))          # R247 形态
+        out = capsys.readouterr().out
+        assert rc == 1
+        assert "拒零" in out
+        assert "沿用编排器占位" not in out
+        assert _t247_reservations(fx["ledger"]) == before
+        assert _runs_gates_counts(fx["ledger"]) == (runs_before, gates_before)
+        assert ident["trial_key"] == before[0]["trial_key"]
+        assert rid == before[0]["reservation_id"]
+
+    def test_b2_reuse_wrong_snapshot_rejected_before_reserve(
+            self, tmp_path, monkeypatch, capsys):
+        """错冻结件（换一份自洽快照）→ 成本/冻结摘要与编排器身份不符 →
+        硬拒绝：不占新位、不写 runs/gates（不能退回新占位继续跑）。"""
+        mod = load_bt()
+        fx = _fx(tmp_path, monkeypatch, history=False)
+        _ident, rid = _seed_orchestrator_identity(fx)
+        _swap_snapshot(fx["store"])
+        runs_before, gates_before = _runs_gates_counts(fx["ledger"])
+        rc = mod.main(_gate_argv(fx))
+        out = capsys.readouterr().out
+        assert rc == 1
+        assert "成本" in out and "拒绝" in out
+        assert "新建占位" not in out
+        rows = _t247_reservations(fx["ledger"])
+        assert len(rows) == 1 and rows[0]["reservation_id"] == rid
+        assert _runs_gates_counts(fx["ledger"]) == (runs_before, gates_before)
+
+    def test_b2_gate_wrong_slippage_rejected_zero_writes(
+            self, tmp_path, monkeypatch, capsys):
+        """错误滑点（显式 --spread-fraction 0.2 冒充基准）在占位与写
+        runs/gates 之前拒绝（T260-③ 行为的零写入钉测）。"""
+        from tests.test_research_bt_script import write_card
+        mod = _load_script("bt.py", "t261slip")
+        store = _prescreen_root(tmp_path)
+        cards_dir = write_card(tmp_path)
+        patch_card_git(monkeypatch, mod)
+        argv = ["gate", "--card", "H099", "--cards-dir", str(cards_dir),
+                "--data-root", str(store),
+                "--ledger", str(tmp_path / "led.sqlite"),
+                "--strategy", BUY_HOLD, "--gates", "G0", "--costs", "auto",
+                "--b2", "--spread-fraction", "0.2", "--volume-lots", "0.01",
+                "--params", "{}", "--allow-unbounded-data", "--allow-no-round"]
+        rc = mod.main(argv)
+        assert rc == 1
+        assert "基准" in capsys.readouterr().out
+        with Ledger(str(tmp_path / "led.sqlite")) as led:
+            assert led.conn.execute(
+                "SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+            assert led.conn.execute(
+                "SELECT COUNT(*) FROM gates").fetchone()[0] == 0
+            assert led.conn.execute(
+                "SELECT COUNT(*) FROM trial_reservations").fetchone()[0] == 0
 
 
