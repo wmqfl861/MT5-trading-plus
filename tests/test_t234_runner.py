@@ -4297,3 +4297,240 @@ def test_bind11_d2_expected_sources_come_from_registered_claims(tmp_path):
                                     "source": dict(src_full)})
     with pytest.raises(RuntimeError, match="结论与来源重算不符"):
         run_fixed._load_d2_rows(d_true)
+
+
+# ===========================================================================
+# codex 审核①第十二次绑定（对 92b8843）——两项阻断反例先红（行 21a/57-1）
+# ===========================================================================
+
+
+def test_bind12_non_object_shards_container_rejected_before_reconciliation(
+        tmp_path, monkeypatch):
+    """bind12 阻断一（矩阵 21a，裁决原文反例）：原 manifest 的 `shards`
+    写成合法 JSON 键值对数组 `[N, 错摘要登记]`、`[N, 真摘要登记]`（同名
+    两项、完成键同为 {0}、盘上无外来片）时，父版 `ext["shards"] =
+    dict(checkpoint.get("shards") or {})` 对重复片名**保留末值**——冲突
+    摘要在原清单对账前消失，正式入口（`_resume_checkpoint`）通过检查点
+    并追加 1 条 release；同一份原清单交给 `runner.resume_plan` 却以
+    `TypeError: unhashable type: 'list'` 拒绝——两条路径一拒一过。修后：
+    `_resume_checkpoint` 在**复制原清单登记之前**核落盘原 `shards` 的
+    容器——必须为 JSON 对象（缺省视同空对象），键值对数组、列表、字符串
+    等一律在任何追加前受控拒绝（不留下发布凭据）；`resume_plan` 一侧父版
+    即拒——对同一份原清单两条路径同拒（同口径）。合法对象清单的正例钉住
+    第十四轮行为不回退：首次恢复补 1 条待发布 release、二次恢复补 0 条。"""
+    from t234 import run_fixed
+    commit = "f" * 40
+    monkeypatch.setattr(runner, "run_identity", lambda: commit)
+    sig = runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
+    env0 = runner.run_scenario_rep("S-3", 0)
+
+    def _pending_true_shard(d):
+        # 已 attest、尚未 release 的 S-3 真片（成功键 {0}）——合法的
+        # attest → release 中断窗口
+        p = runner.write_shard(d, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                               records={0: env0},
+                               resources={"0": _four_field_ok()})
+        run_fixed._append_intent(d, "S-3", 1, [0])
+        run_fixed._append_attest(d, run_fixed._attest_entries(
+            d, "S-3", 1, [0]))
+        return p
+
+    base = tmp_path / "base"
+    base.mkdir()
+    p = _pending_true_shard(base)
+    true_sha = runner.load_shard(base / p.name)["sha256"]
+
+    def _with_manifest(name, shards_value):
+        # 同一盘面（真片 + intent/attest），只换原清单的 shards 表示
+        d = tmp_path / name
+        shutil.copytree(base, d)
+        man = runner.build_manifest(d, commit=commit, run_id="rid",
+                                    signature_sha256=sig)
+        man["shards"] = shards_value
+        runner.write_manifest(d, man)
+        return d
+
+    def _no_append(d, n_before):
+        lines = run_fixed._read_lines(d, run_fixed.CHECKPOINT_FILE)
+        assert len(lines) == n_before
+        assert not [ln for ln in lines if ln.get("kind") == "release"]
+
+    wrong = {"sha256": "0" * 64, "keys": [0]}
+    truth = {"sha256": true_sha, "keys": [0]}
+
+    # 子例①（裁决原文反例）：同名冲突键值对数组——正式入口父版通过检查点
+    # 并为真片追加 1 条 release（红）；修后在任何追加前受控拒绝且行数不变
+    d1 = _with_manifest("pair-array-conflict",
+                        [[p.name, wrong], [p.name, truth]])
+    n0 = len(run_fixed._read_lines(d1, run_fixed.CHECKPOINT_FILE))
+    with pytest.raises(RuntimeError, match="shards"):
+        run_fixed._resume_checkpoint(d1, ["S-3"], "rid", sig)  # 判别点（父版红）
+    _no_append(d1, n0)
+    # 同一份原清单，`resume_plan` 一侧同样拒绝（同口径：两条路径要么都拒、
+    # 要么都不拒——父版 TypeError: unhashable type: 'list'，钉住不回退）
+    with pytest.raises(TypeError):
+        runner.resume_plan(d1, "S-3", stage=1,
+                           expected_reps=runner.rep_range("S-3", 1),
+                           manifest=runner.read_manifest(
+                               d1 / "manifest.json"),
+                           run_id="rid", signature_sha256=sig)
+
+    # 子例②：无冲突的单项键值对数组同样按容器拒绝——manifest 格式要求
+    # JSON 对象，不引入「须无损核对旧表示」的旁路（父版会转换后放行并追加）
+    d2 = _with_manifest("pair-array-single", [[p.name, truth]])
+    n2 = len(run_fixed._read_lines(d2, run_fixed.CHECKPOINT_FILE))
+    with pytest.raises(RuntimeError, match="shards"):
+        run_fixed._resume_checkpoint(d2, ["S-3"], "rid", sig)
+    _no_append(d2, n2)
+
+    # 子例③：字符串容器同拒（dict(str) 一类意外异常不再可达）
+    d3 = _with_manifest("string-container", p.name)
+    n3 = len(run_fixed._read_lines(d3, run_fixed.CHECKPOINT_FILE))
+    with pytest.raises(RuntimeError, match="shards"):
+        run_fixed._resume_checkpoint(d3, ["S-3"], "rid", sig)
+    _no_append(d3, n3)
+
+    # 子例④（正例对照，第十四轮行为不回退）：合法对象清单——首次恢复补
+    # 1 条待发布 release、二次恢复补 0 条（幂等）
+    d4 = _with_manifest("object-legal", {p.name: truth})
+    run_fixed._resume_checkpoint(d4, ["S-3"], "rid", sig)
+    lines4 = run_fixed._read_lines(d4, run_fixed.CHECKPOINT_FILE)
+    assert [ln["shard"] for ln in lines4 if ln.get("kind") == "release"] \
+        == [p.name]
+    n4 = len(lines4)
+    run_fixed._resume_checkpoint(d4, ["S-3"], "rid", sig)
+    assert len(run_fixed._read_lines(d4, run_fixed.CHECKPOINT_FILE)) == n4
+
+
+def test_bind12_d2_cross_prefix_shard_owned_by_registration_not_underlisted(
+        tmp_path):
+    """bind12 阻断二（矩阵 57-1/57-2，裁决原文反例·缩小规模）：已核登记给
+    `N2-200-b3` 的片（片头/记录/摘要/认领条件一致指向 N2-200-b3 / stage 1）
+    只因**文件名**取 `shard-N2-400-b3-stage1-fill-…` 而命中另一条件的规范
+    前缀（名字与 N2-400-b3 自己的片名均不同）——父版读端把该片算进
+    N2-400-b3 的「应列全集」：N2-400-b3 行列自己的登记片被拒「行列 1 片、
+    应列 2 片」，把该片列入又被拒「属条件 'N2-200-b3'」——两个条件各自
+    列全自己登记片的 D2 行不能同时读回（正确行被拒）。修后（读端方案
+    延续）：`_load_d2_rows` 对命中本条件规范前缀的盘上文件区分「全局未
+    登记」与「已核登记给另一条件」——后者不是本条件的欠列片，不进本条件
+    应列全集；各条件按自己的登记片列全即读回 `complete=True, PASS,
+    allowed`。中性错名片（不命中任何条件前缀）的三行对照由既有 bind11
+    用例钉住；「全局未登记的前缀植入片仍拒」（§23 B8，fail-closed）与本
+    用例的漏列拒、归属不符拒一并钉住不回退。注：该盘面不再能用
+    `build_manifest` 出新清单（`shard_inventory` 因文件名与片头归属冲突
+    拒绝——裁决原文已点名），登记归属以检查点认领链为准。"""
+    from t234 import run_fixed
+    d2_neg = sorted(run_fixed._d2_expected_conditions(1))
+    assert len(d2_neg) == 11
+    assert {"N2-200-b3", "N2-400-b3"} <= set(d2_neg)
+    renamed = "shard-N2-400-b3-stage1-fill-00250-00500-001.json"
+
+    def _seed_all(d):
+        for sid in d2_neg:
+            if sid == "N2-200-b3":
+                continue
+            spec = runner.gen.SCENARIOS[sid]
+            run_fixed._seed_stage(
+                d, sid, 1, runner.rep_range(sid, 1),
+                lambda s, r, sp=spec: run_fixed._forge_neg_env(s, r, h=sp.h))
+        spec = runner.gen.SCENARIOS["N2-200-b3"]
+        # N2-200-b3 拆两片（多片条件）：0–249 规范名；250–499 写规范名后
+        # **只改文件名**命中 N2-400-b3 规范前缀（片头/内容不动）
+        run_fixed._seed_stage(d, "N2-200-b3", 1, list(range(250)),
+                              lambda s, r: run_fixed._forge_neg_env(
+                                  s, r, h=spec.h))
+        run_fixed._seed_stage(d, "N2-200-b3", 1, list(range(250, 500)),
+                              lambda s, r: run_fixed._forge_neg_env(
+                                  s, r, h=spec.h))
+        (d / "shard-N2-200-b3-stage1-00250-00500.json").rename(d / renamed)
+        _claim_all_seeded(d)  # 前缀名片：intent → attest → release
+        _release_claim(d, d / renamed)  # 改名片按片头登记给 N2-200-b3
+
+    base = tmp_path / "base"
+    base.mkdir()
+    _seed_all(base)
+    # 前提自证（裁决盘面）：链核通过；已核库存 12 张、改名片在册且归属
+    # N2-200-b3；改名片命中 N2-400-b3 规范前缀、与其自己的片名不同；
+    # N2-200-b3 的前缀 glob 只剩规范片；首批全目录扫描通过
+    run_fixed._verify_checkpoint_chain(base)
+    inv = run_fixed._registered_shard_inventory(base)
+    assert len(inv) == 12 and renamed in inv
+    assert {p.name for p in runner.list_shards(base, "N2-400-b3", 1)} == \
+        {"shard-N2-400-b3-stage1-00000-00500.json", renamed}
+    assert len(runner.list_shards(base, "N2-200-b3", 1)) == 1
+    run_fixed._scan_run_directory(base)
+
+    def _own_sources(d, sid):
+        # 「本条件登记片」按内容片头取（本构造中与登记归属一致）：
+        # N2-200-b3 → 规范片 + 改名片；N2-400-b3 → 只自己的规范片
+        return {p.name: runner.load_shard(p)["sha256"]
+                for p in sorted(d.glob("shard-*.json"))
+                if runner.load_shard(p)["meta"].get("scenario") == sid}
+
+    def _variant(name, fixup):
+        d = tmp_path / name
+        shutil.copytree(base, d)
+        rows = {}
+        for sid in d2_neg:
+            row = {"complete": True, "verdict": "PASS", "signout": "allowed"}
+            if sid not in ("N2-200-b3", "N2-400-b3"):
+                row["source"] = run_fixed._d2_row_sources(d, sid)
+            rows[sid] = row
+        rows["N2-200-b3"] = {"complete": True, "verdict": "PASS",
+                             "signout": "allowed",
+                             "source": _own_sources(d, "N2-200-b3")}
+        rows["N2-400-b3"] = {"complete": True, "verdict": "PASS",
+                             "signout": "allowed",
+                             "source": _own_sources(d, "N2-400-b3")}
+        fixup(rows, d)
+        body = {"batch": 1, "rows": rows}
+        line = dict(body, line_sha256=hashlib.sha256(
+            run_fixed._canonical_line(body)).hexdigest())
+        with open(d / run_fixed.D2_ROWS_FILE, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line, ensure_ascii=False, sort_keys=True)
+                     + "\n")
+        return d
+
+    # ①（判别红）：两条件各自列全自己登记片——读端必须同时读回（父版红：
+    # N2-400-b3 行被拒「行列 1 片、该条件应列 2 片」——改名片被算进应列全集）
+    d_ok = _variant("both-correct", lambda rows, d: None)
+    merged = run_fixed._load_d2_rows(d_ok)
+    assert merged["N2-200-b3"] == {"complete": True, "verdict": "PASS",
+                                   "signout": "allowed"}
+    assert merged["N2-400-b3"] == {"complete": True, "verdict": "PASS",
+                                   "signout": "allowed"}
+
+    # ②（漏列仍拒，不回退）：N2-200-b3 行只列前缀名片、漏登记的改名片
+    # ——两个版本都必须拒（列全门）
+    def _omit(rows, d):
+        rows["N2-200-b3"]["source"] = {
+            p.name: runner.load_shard(p)["sha256"]
+            for p in runner.list_shards(d, "N2-200-b3", 1)}
+
+    d_omit = _variant("omit-registered", _omit)
+    with pytest.raises(RuntimeError, match="来源|不完整|列全|应列|登记"):
+        run_fixed._load_d2_rows(d_omit)
+
+    # ③（归属不符仍拒，不回退）：把改名片列进 N2-400-b3 行（前缀枚举恰好
+    # 含它）——两个版本都必须拒在「属条件」（不得因修后全集剔除而放行）
+    def _steal(rows, d):
+        rows["N2-400-b3"]["source"] = run_fixed._d2_row_sources(
+            d, "N2-400-b3")
+
+    d_steal = _variant("steal-foreign", _steal)
+    with pytest.raises(RuntimeError, match="属条件"):
+        run_fixed._load_d2_rows(d_steal)
+
+    # ④（§23 B8 不回退）：全局未登记的前缀植入片（无任何认领/发布登记）
+    # ——N2-400-b3 行只列自己的登记片仍必须拒（该植入片照样使行不可列全）
+    def _plant(rows, d):
+        planted = runner._write_payload(
+            d / "shard-N2-400-b3-stage1-fill-00500-00501-001.json",
+            runner._build_shard_payload(
+                "N2-400-b3", 1, 500, 501, {},
+                {"500": _four_field_failed()}, [500]))
+        assert planted.name not in inv  # 全局未登记（对照改名片在册）
+
+    d_plant = _variant("unregistered-planted", _plant)
+    with pytest.raises(RuntimeError, match="来源|不完整|列全|应列|登记"):
+        run_fixed._load_d2_rows(d_plant)
