@@ -133,4 +133,41 @@ E   Failed: DID NOT RAISE ValueError
 FAILED tests/test_t236_sparse.py::test_frozen_value_type_and_radius_surface
 1 failed, 39 deselected in 0.87s
 
+============================================================
+S4 D61 的有符号零位等 —— 父版红（测试提交 edfc4fd）
+============================================================
+背景：裁决三-1(a)——`frozen.guard` 必须与复算 `G` 的 8 字节相同、
+`lower_gross` 在场时必须与 `L` 的 8 字节相同（可用 `struct.pack(">d", x)`
+比较；差一 ulp、零的符号位不同均拒）。父版 `check_frozen_consistency` 的
+两处 `!=` 把 `+0.0` 与 `−0.0` 判成相同——guard 存 `−0.0` 而复算 `+0.0`
+（或 lower_gross 同情形）会被放行。
+
+命令（互斥包装，前台串行；互斥锁由另一并行运行持有约 21 分钟（1260 秒），
+下面摘掉大段重复等待行、保留首尾等待行各若干；取得锁后实际运行 0.84 秒）：
+  <venv> <pytest_one> tests/test_t236_sparse.py -p no:cacheprovider -q --tb=short -k "signed_zero"
+（运行目录 <工作树>；父提交 `edfc4fd` = S3 实现提交 + 仅测试先行提交，
+此时 `scripts/research/t236/sparse.py` 未改；用例停在父版放行 `−0.0` guard
+的 DID NOT RAISE——行为红，非收集/导入错误。）
+
+下面的运行输出原样（pytest 输出内不含本机绝对路径；命令行路径占位写法同上；
+等待行共 28 行，中间以「……」折叠）：
+
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+……
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 450s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 495s)...
+……
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 1260s)...
+F                                                                        [100%]
+================================== FAILURES ===================================
+______________ test_frozen_guard_lower_signed_zero_bit_equality _______________
+tests\test_t236_sparse.py:847: in test_frozen_guard_lower_signed_zero_bit_equality
+    with pytest.raises(ValueError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ValueError
+=========================== short test summary info ===========================
+FAILED tests/test_t236_sparse.py::test_frozen_guard_lower_signed_zero_bit_equality
+1 failed, 40 deselected in 0.84s
+
+
 

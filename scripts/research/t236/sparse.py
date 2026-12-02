@@ -34,6 +34,7 @@ import hashlib
 import json
 import math
 import re
+import struct
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -931,6 +932,13 @@ def _recompute_v2a_k1(nums: dict, support_a) -> tuple[float, float]:
     return _directed_down(lower_exact), _directed_down(guard_exact)
 
 
+def _bits64(x: float) -> bytes:
+    """binary64 的 8 字节大端表示（D127 三-1：位等判等用
+    `struct.pack(">d", x)`——`+0.0` 与 `−0.0` 数值相等但 8 字节不同，
+    差一 ulp 也不同；判等必须是位等）。"""
+    return struct.pack(">d", x)
+
+
 def check_frozen_consistency(version, frozen: Mapping, support_a, *,
                              lower_gross=None, has_planned_days: bool = True,
                              support_strictly_increasing: bool = True
@@ -945,14 +953,18 @@ def check_frozen_consistency(version, frozen: Mapping, support_a, *,
                                   support_strictly_increasing
                                   =support_strictly_increasing)
     lower, guard = _recompute_v2a_k1(nums, support_a)
-    if nums["guard"] != guard:
+    # 位等判等（D127 三-1）：8 字节 `struct.pack(">d")` 比较——`!=` 会把
+    # `+0.0` 与 `−0.0` 判成相同；差一 ulp、零的符号位不同均拒绝。
+    if _bits64(nums["guard"]) != _bits64(guard):
         raise ValueError(
             f"d61.frozen 的 guard {nums['guard']!r} 与冻结量复算值 {guard!r} "
-            "不逐位相等——两条路径须复得同一个按核规则定向舍入的下界")
+            "不 8 字节位等（差一 ulp、零的符号位不同也拒）——两条路径须复得"
+            "同一个按核规则定向舍入的下界")
     if lower_gross is not None:
         stored = _require_finite(lower_gross, "lower_gross")
-        if stored != lower:
+        if _bits64(stored) != _bits64(lower):
             raise ValueError(
-                f"lower_gross {stored!r} 与冻结量复算值 {lower!r} 不逐位相等"
-                "（差一 ulp 也拒；只存 lower_gross 的生产路径不受影响）")
+                f"lower_gross {stored!r} 与冻结量复算值 {lower!r} 不 8 字节"
+                "位等（差一 ulp、零的符号位不同也拒；只存 lower_gross 的生产"
+                "路径不受影响）")
     return lower, guard
