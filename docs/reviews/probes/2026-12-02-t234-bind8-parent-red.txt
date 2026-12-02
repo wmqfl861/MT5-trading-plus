@@ -93,3 +93,10 @@ FAILED tests/test_t234_runner.py::test_bind8_rehearsal_dir_disjoint_from_formal_
   `test_diagnostic_rejects_missing_retained_missing_d_duplicate_day` 的 good 明细
   x=3/d=3.0 改为 x ∈ {−1,0,1}（方案 §3.3 两个二值赢标签之差只可能 −1/0/1）——
   父版段落 3 中两用例均绿（x=0 父版本就合法）。
+- **附注四（矩阵 58 断言形式修正）**：`test_bind8_rehearsal_dir_disjoint…` 首版
+  断言把"独立彩排子根目录本身"也计入"不在输出根直接子目录"检查——修后实现
+  的子根 `runs/rehearsal/` 必然新出现在输出根下（预期行为）而被误判；断言改为
+  "子根本身豁免、其余新目录须在子根下且不等于正式目录"。修正后判别力复核：
+  父版代码（detached 工作树 @ `a7a13ea` + 修正断言的测试文件）复跑仍红——
+  `assert d != formal` 失败（彩排目录 = `runs/<commit>-BIND8R-rehearsal` 与正式
+  目录重合，2.90s）；修后代码同断言绿（1.71s）。

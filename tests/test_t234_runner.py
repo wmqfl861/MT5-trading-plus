@@ -3371,10 +3371,14 @@ def test_bind8_rehearsal_dir_disjoint_from_formal_run_id(monkeypatch):
                           if Path(x).is_dir())
         assert new_dirs, "彩排探针应在建目录后中断"
         formal = root / f"{commit}-BIND8R-rehearsal"
-        # 彩排目录不得与任何正式 run_id 目录重合（父版恰巧重合——阻断）
-        assert all(d != formal for d in new_dirs)
-        # 且彩排目录不在正式目录的父根下（独立子根隔离）
-        assert all(d.parent != root for d in new_dirs)
+        rehearsal_sub = root / "rehearsal"
+        for d in new_dirs:
+            if d == rehearsal_sub:
+                continue  # 独立彩排子根本身（修后新出现，预期）
+            # 彩排目录收在独立子根下、不与任何正式 run_id 目录重合
+            #（父版彩排目录恰为 formal——阻断）
+            assert d != formal, d
+            assert d.parent == rehearsal_sub, d
         assert not formal.exists()  # 正式身份目录未被彩排触碰
     finally:
         after = {str(p) for p in root.rglob("*")} if root.is_dir() else set()
