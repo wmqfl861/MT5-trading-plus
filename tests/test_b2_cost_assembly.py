@@ -7,8 +7,9 @@
   ×1.5/×2/0.1 滑点变体常量；ScaledCosts 对零成本是空操作（--costs zero 下 ×1.5 否决
   空转的机理）；领取闸凭证无成本字段、生产缺表 fail-fast。
 - 红（xfail(strict=True) 钉住现状不符合 B2，修接线后须删 xfai 改断言）：
-  主仓 Costs（bt gate/screen/candidate check auto 的装配）在薄桶小时按自身 p90；
-  零成本装配（ZeroCosts）丢失薄桶禁入。
+  零成本装配（ZeroCosts）丢失薄桶禁入——属 T261（reserve 前强校验、B2 拒
+  `--costs zero`），保留 xfail。薄桶平仓回退那条的红钉已随 T260-② 删除
+  （主仓 build_costs 装配有效模型，2026-12-02 裁决②）。
 
 全部合成输入（synthetic.synth_spread_payload 的合成点差缓存 + 最小 meta 哨兵）+
 临时目录；不读真实行情/锁箱/留出段/生产台账；不连终端。
@@ -153,15 +154,13 @@ def test_x15_over_zero_costs_is_vacuous(tmp_path):
     assert z15.spread_p90("XAUUSD", 8, price=PRICE) == 0.0
 
 
-# ----------------------------------------- 入口③/①：现状不符合 B2 的钉子（红）
+# ----------------------------------------- 入口③/①：主仓装配的 B2 口径（T260-② 修后绿）
 
-@pytest.mark.xfail(strict=True, reason="T257 矩阵四.2：主仓 Costs 装配原始点差"
-                   "模型、引擎查询不带 min_days_per_hour——薄桶按自身 p90 平仓，"
-                   "不符合 B2（薄桶当缺桶、回退最大有效 p90）；修接线后删 xfail")
 def test_mainline_costs_thin_hour_exit_should_fall_back_to_max_valid_p90(tmp_path):
-    """B2 期望（当前红）：bt gate/screen/candidate check auto 的装配函数
-    （scripts/run_backtest.build_costs，research_store 语义）在薄桶小时的
-    spread_p90 查询应与编排器同口径（回退有效小时最大 p90）。"""
+    """B2 期望（T260-② 修后绿；原 T257 红钉 xfail(strict=True) 已删）：bt
+    gate/screen/candidate check auto 的装配函数（scripts/run_backtest.
+    build_costs，research_store 语义）在薄桶小时的 spread_p90 查询与编排器
+    同口径——薄桶当缺桶、回退有效小时最大 p90（2026-12-02 裁决②）。"""
     rb = _load_run_backtest()
     path = _write_spread_cache(tmp_path)
     assert Path(path).exists()
@@ -175,7 +174,7 @@ def test_mainline_costs_thin_hour_exit_should_fall_back_to_max_valid_p90(tmp_pat
     costs, _ver = rb.build_costs(str(tmp_path), "XAUUSD", 0.0, 0.0,
                                  research_store=True)
     assert costs.spread_p90("XAUUSD", THIN_HOUR, price=PRICE) \
-        == pytest.approx(HWIDE_REL * PRICE)   # 实测 = H8_REL×PRICE（自身 p90）→ 红
+        == pytest.approx(HWIDE_REL * PRICE)   # 修后 = 回退 6e-5×PRICE（原自身 4e-5）
 
 
 @pytest.mark.xfail(strict=True, reason="T257 矩阵四.6：--costs zero 的 ZeroCosts 无"
