@@ -776,6 +776,14 @@ class DayEqualCost:
     per_day_means: tuple[float, ...]
 
 
+def _fsum_exact(values, where: str) -> float:
+    """`math.fsum`；有限输入的精确和也可能超出 binary64 范围，溢出转 ModelSchemaError。"""
+    try:
+        return math.fsum(values)
+    except OverflowError as e:
+        raise _err(f"{where} 的精确和溢出 binary64 范围（{e}）") from e
+
+
 def day_equal_weight_cost(costs_by_day) -> DayEqualCost:
     """按机会日等权聚合成本：**每个 UTC 日只贡献一份权重**（该日各信号成本的
     平均值），不按信号数放大分母——同日多信号共享同一份分母。求和用 `math.fsum`
@@ -792,11 +800,11 @@ def day_equal_weight_cost(costs_by_day) -> DayEqualCost:
         for x in values:
             if x < 0.0:
                 raise _err(f"机会日 {day_id!r} 的成本须 ≥ 0，收到 {x!r}")
-        per_day.append((day_id, math.fsum(values) / len(values)))
+        per_day.append((day_id, _fsum_exact(values, f"cost[{day_id!r}]") / len(values)))
     per_day.sort(key=lambda item: item[0])
     day_ids = tuple(d for d, _ in per_day)
     means = tuple(m for _, m in per_day)
-    numerator = math.fsum(means)
+    numerator = _fsum_exact(means, "逐日平均成本之和")
     return DayEqualCost(numerator=numerator, denominator=len(day_ids),
                         c=numerator / len(day_ids), day_ids=day_ids,
                         per_day_means=means)
@@ -2060,12 +2068,14 @@ def reconcile_day_pricing(pricing: PricingRecord, opportunities, cost_of, *,
         _require_str(source, "source")
     if model is not None:
         cost = model.get("cost") if isinstance(model, dict) else None
-        entry = (cost.get("per_pair", {}).get(next(iter(pairs)))
-                 if isinstance(cost, dict) else None)
-        if not isinstance(cost, dict) or cost.get("weighting") != "day" \
-                or not isinstance(entry, dict):
-            raise _err(f"模型 cost.weighting 须为 'day' 且含 "
-                       f"{next(iter(pairs))!r} 的日权条目——日权对账须对日权模型")
+        if not isinstance(cost, dict) or cost.get("weighting") != "day":
+            raise _err("模型 cost.weighting 须为 'day'——日权对账须对日权模型")
+        # 成本块先全量校验（键集、单位、逐对条目的键集与分子分母商）：残缺、行权形、
+        # 带额外键的条目一律 ModelSchemaError——不向下取键而泄漏 KeyError／AttributeError
+        _validate_cost(cost)
+        entry = cost["per_pair"].get(next(iter(pairs)))
+        if not isinstance(entry, dict):
+            raise _err(f"模型 cost.per_pair 须含 {next(iter(pairs))!r} 的日权条目")
         if source is not None and source != entry.get("source"):
             raise _err(f"source={source!r} 与模型 cost.per_pair 的 source="
                        f"{entry.get('source')!r} 不是同一个成本桶")

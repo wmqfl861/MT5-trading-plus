@@ -1,0 +1,37 @@
+D127 第三批③ 补件父版红：在补件红测提交 d7a02ef（实现提交 6bc1f3c 之上、补件未改）上跑 tests/test_prob_day_cost.py（2026-12-02 22:58 UTC）
+
+```
+........................................................................ [ 42%]
+........................................................................ [ 85%]
+.............FFFFFFF.FF.                                                 [100%]
+================================== FAILURES ===================================
+E   KeyError: 'numerator'
+<工作树>/src/mt5quant/prob/model_v2.py:2073: KeyError: 'numerator'
+E   KeyError: 'numerator'
+<工作树>/src/mt5quant/prob/model_v2.py:2073: KeyError: 'numerator'
+E   KeyError: 'denominator'
+<工作树>/src/mt5quant/prob/model_v2.py:2075: KeyError: 'denominator'
+E   KeyError: 'numerator'
+<工作树>/src/mt5quant/prob/model_v2.py:2073: KeyError: 'numerator'
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:455: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:467: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:467: Failed: DID NOT RAISE ModelSchemaError
+E   AttributeError: 'list' object has no attribute 'get'
+<工作树>/src/mt5quant/prob/model_v2.py:2063: AttributeError: 'list' object has no attribute 'get'
+E   OverflowError: intermediate overflow in fsum
+<工作树>/src/mt5quant/prob/model_v2.py:795: OverflowError: intermediate overflow in fsum
+=========================== short test summary info ===========================
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_malformed_model_entry[entry0]
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_malformed_model_entry[entry1]
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_malformed_model_entry[entry2]
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_malformed_model_entry[entry3]
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_malformed_model_entry[entry4]
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_malformed_model_cost_block[bad0]
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_malformed_model_cost_block[bad1]
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_malformed_model_cost_block[bad3]
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects_overflowing_sum
+9 failed, 159 passed in 1.27s
+```
