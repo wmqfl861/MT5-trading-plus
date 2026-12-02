@@ -232,7 +232,7 @@ SHA-256 = 118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
 | --- | --- |
 | `41b348e` | tests/test_t236_sparse.py（32 例）+ docs/reviews/probes/2026-12-02-t236c-parent-red.txt（父版红证据；本机路径换占位写法） |
 | `48d9568` | scripts/research/t236/sparse.py（参考实现） |
-| 本文档提交 | docs/research/t236-c-interfaces.md |
+| 本文档提交 | docs/research/t236-c-interfaces.md（`1a99830`） |
 | 回填提交 | 本文档自身行的 blob/字节 SHA-256 回填（自引用不可能在提交前钉住；照 `dfd0a98`「先提交 JSON 再回填自身 SHA」先例，机械提交一次） |
 
 哈希表（blob 从 `git rev-parse <提交>:<路径>`、原始字节 SHA-256 从 `git show <提交>:<路径>` 的字节算）：
@@ -241,7 +241,9 @@ SHA-256 = 118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
 | --- | --- | --- | --- | --- |
 | `tests/test_t236_sparse.py` | `41b348e` | `0d51d6e3b754d80831eb2595966dfe1bd1ce2b99` | 29,834 | `568c814a9aa78fbb906eeec41e3c67c4e73fb9621f22c3eee843eed7118a3cd0` |
 | `scripts/research/t236/sparse.py` | `48d9568` | `fb6fa7e5ae911421f782fe552684269579456f42` | 38,470 | `a190d50c91142798779b80e5669129cede945a08769cc3a8b69aab95e2ac34b6` |
-| `docs/research/t236-c-interfaces.md` | 本文档提交 | 待回填（见上） | — | 待回填 |
+| `docs/research/t236-c-interfaces.md` | `1a99830`（本文档首个提交） | `bdaa2337a1a60c774bf42b9615b39e5efcadf3d5` | 36,171 | `e5e19d663a146ad1a9293eacff1ca423a41344b9fb1cc98c0183e540082791d8` |
+
+回填说明：上一行的哈希钉的是 `1a99830` 里本文档的字节（首个文档提交）；回填提交本身只加这一行说明并更新「待回填」占位，属机械提交（照 `dfd0a98`「先提交 JSON 再回填自身 SHA」先例）。
 
 测试计数与用时（互斥包装前台串行；终态复跑）：父版红——`1 error in 0.72s`（整文件收集失败，`FileNotFoundError`，无等锁）；实现绿——`32 passed in 0.63s`（等锁 225 秒后获锁）；守卫四套件同跑（终态 32 例版）——`81 passed, 3 skipped in 17.37s`（skip = 本机无 ruff 的 T217 三项与 real_terminal_probe 标记项；`MT5_STRICT_DEPS` 下不跳）。D126 AST 近似（stdlib，覆盖函数内导入、`as _` 不豁免、`__future__` 豁免）对两个新 .py：E9/F401/F821/F841 全干净。
 
