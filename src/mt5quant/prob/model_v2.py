@@ -78,6 +78,7 @@ from mt5quant.prob.opportunity_id import (
     classify_opportunity_id,
     legacy_ids_for,
     verify_legacy_opp,
+    verify_opportunity_id,
 )
 
 # --------------------------------------------------------------- 冻结常量
@@ -1250,6 +1251,9 @@ class Opportunity:
       （T237-2 留下的名字分歧②就此冻结）。
     - 等待期限、取消规则和 K 由版本化键（`trade_key` 的键内字段）给出。
     - `exclusion_reason` 只允许决策时已知的机械失格（`EXCLUSION_REASONS`）。
+    - `opportunity_id` 只收 v1 机会 ID（`opp:tk-v1:<64 位小写十六进制>`：完整 15
+      字段键规范化后的规范 JSON 做 SHA-256；构造时与 `trade_key` 复算核对，D127
+      第一批①）。旧可读串只在 `LegacyOpportunity`（历史读入口）出现。
     - 实际成交根 `e′` 在本层**没有落点**（只进 `LabelRecord`）。
     统计对象（机会分母、日内聚合）归 T236-c 签；本层只定字段与校验。
     """
@@ -1272,6 +1276,11 @@ class Opportunity:
     def __post_init__(self):
         _require_str(self.opportunity_id, "opportunity_id")
         _validate_opportunity_fields(self)
+        try:
+            verify_opportunity_id(self.opportunity_id,
+                                  trade_key_to_dict(self.trade_key))
+        except OpportunityIdError as e:
+            raise _err(str(e)) from e
 
     def to_dict(self) -> dict:
         return _opportunity_payload(self)

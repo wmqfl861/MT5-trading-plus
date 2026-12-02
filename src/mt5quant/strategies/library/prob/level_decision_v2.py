@@ -70,6 +70,7 @@ from mt5quant.prob.model_v2 import (
     per_cell_entry,
     validate_model_v2,
 )
+from mt5quant.prob.opportunity_id import opportunity_id_v1
 from mt5quant.prob.tables import ProbTable
 from mt5quant.strategies import BaseStrategy, ExitRules
 from mt5quant.prob.counting import level_rows_for_situation
@@ -843,14 +844,15 @@ class LevelDecisionV2(BaseStrategy):
         无 na——入场只在预热后、特征就绪的时点发生）；只有决策时已知的
         机械失格可记排除（目录外候选不产生入场决定 → exclusion_reason
         恒 null）；实际成交根 `e′` 只进标签层，此处没有落点。
+        `opportunity_id` = 规范化 15 字段键的 SHA-256（`opp:tk-v1:`，与
+        读端核验同一函数；D127 第一批①）。
         """
         signal_open = _bar_time_utc(pd.Timestamp(bars["time"].iloc[i]))
         tk = quote.trade_key
         feats = {"trend_sma200": _feature_str(snap.sma, i),
                  "atr_pct_2000": _feature_str(snap.pct, i)}
         return Opportunity(
-            opportunity_id=f"opp:{tk.card_version}:{tk.timepoint_utc}:"
-                           f"{quote.action}",
+            opportunity_id=opportunity_id_v1(tk),
             day_id=signal_open[:10],
             signal_bar_open_utc=signal_open,
             decision_utc=tk.timepoint_utc,
