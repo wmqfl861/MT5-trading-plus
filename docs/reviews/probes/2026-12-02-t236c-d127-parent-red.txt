@@ -1,0 +1,68 @@
+T236-c 定向补件（codex 裁决 D127「合入的是修正版」五项）父版红测证据；研究子代理 2026-12-02 执行；工作树 <工作树>，分支 `t236c-sparse`。每次运行都是「先提交该项测试（sparse.py 未动）→ 经 D125 互斥包装前台串行只跑该项新用例 → 原样摘录输出」。命令行路径一律占位写法：<venv>＝分支工作树共用的虚拟环境解释器、<pytest_one>＝互斥包装脚本、<工作树>＝分支工作树目录；pytest 输出内路径为仓库相对路径，原样保留。
+
+============================================================
+S1 真实旧串的识别与桥接 —— 父版红（测试提交 77d06b9）
+============================================================
+背景：主线策略真实写出的旧 ID 也以 `opp:` 开头（main `level_decision_v2.py:852-853` 的
+f"opp:{tk.card_version}:{tk.timepoint_utc}:{quote.action}"），父版 `classify_opportunity_id`
+把一切非严格 v1 的 `opp:` 前缀串拒绝（fail-closed 无误），但不认识真实旧模板——裁决要求
+按已知旧记录格式识别、原串保留、可原样重建核对，其余 `opp:` 串继续拒绝不降级。
+
+命令（互斥包装，前台串行；本次取得锁前无等待行）：
+  <venv> <pytest_one> tests/test_t236_sparse.py -p no:cacheprovider -q --tb=short
+    -k "real_legacy_template or legacy_template_bridge or synthetic_legacy_report or legacy_without_full_key"
+（运行目录 <工作树>；父提交 `77d06b9` = `49748a3` + 并入 main + 仅测试先行提交，
+此时 `scripts/research/t236/sparse.py` 未改）
+
+预期：四条新用例都红——父版对真实旧模板串 `opp:P001-v1:2026-12-01T13:00:00Z:A1`
+抛 ValueError（应判 legacy 原样保留），建桥三元组记录项在父版按二元组解包失败。
+四条都是行为红（父版实现抛出/解包失败，非收集或导入错误）。
+
+下面的运行输出原样（无等待行；pytest 输出内不含本机绝对路径）：
+
+FFFF                                                                     [100%]
+================================== FAILURES ===================================
+_______ test_real_legacy_template_recognized_and_bad_variants_rejected ________
+tests\test_t236_sparse.py:595: in test_real_legacy_template_recognized_and_bad_variants_rejected
+    kind, kept = sp.classify_opportunity_id(REAL_LEGACY_A)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:676: in classify_opportunity_id
+    return ("v1", _split_v1(value))
+                  ^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:642: in _split_v1
+    raise ValueError(f"机会 ID 须以 {OPPORTUNITY_ID_PREFIX!r} 开头，"
+E   ValueError: 机会 ID 须以 'opp:tk-v1:' 开头，收到 'opp:P001-v1:2026-12-01T13:00:00Z:A1'
+________ test_legacy_template_bridge_reconstruction_join_and_ambiguity ________
+tests\test_t236_sparse.py:643: in test_legacy_template_bridge_reconstruction_join_and_ambiguity
+    bridge = sp.bridge_legacy_to_v1([(REAL_LEGACY_A, BASE_FIELDS, "A1")])
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:694: in bridge_legacy_to_v1
+    for legacy_id, fields in records:
+        ^^^^^^^^^^^^^^^^^
+E   ValueError: too many values to unpack (expected 2)
+___________ test_synthetic_legacy_report_bridge_and_join_acceptance ___________
+tests\test_t236_sparse.py:686: in test_synthetic_legacy_report_bridge_and_join_acceptance
+    kind, kept = sp.classify_opportunity_id(legacy)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:676: in classify_opportunity_id
+    return ("v1", _split_v1(value))
+                  ^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:642: in _split_v1
+    raise ValueError(f"机会 ID 须以 'opp:tk-v1:' 开头，"
+E   ValueError: 机会 ID 须以 'opp:tk-v1:' 开头，收到 'opp:P001-v1:2026-12-01T13:00:00Z:A1'
+__________ test_legacy_without_full_key_displayable_but_not_joinable __________
+tests\test_t236_sparse.py:700: in test_legacy_without_full_key_displayable_but_not_joinable
+    kind, kept = sp.classify_opportunity_id(REAL_LEGACY_A)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:676: in classify_opportunity_id
+    return ("v1", _split_v1(value))
+                  ^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:642: in _split_v1
+    raise ValueError(f"机会 ID 须以 'opp:tk-v1:' 开头，"
+E   ValueError: 机会 ID 须以 'opp:tk-v1:' 开头，收到 'opp:P001-v1:2026-12-01T13:00:00Z:A1'
+=========================== short test summary info ===========================
+FAILED tests/test_t236_sparse.py::test_real_legacy_template_recognized_and_bad_variants_rejected
+FAILED tests/test_t236_sparse.py::test_legacy_template_bridge_reconstruction_join_and_ambiguity
+FAILED tests/test_t236_sparse.py::test_synthetic_legacy_report_bridge_and_join_acceptance
+FAILED tests/test_t236_sparse.py::test_legacy_without_full_key_displayable_but_not_joinable
+4 failed, 34 deselected in 1.13s

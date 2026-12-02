@@ -13,7 +13,9 @@
 - 机会 ID `opp:tk-v1:<64 位小写 SHA-256>`（12-01 裁决第 9 项）：对经规范化
   的 15 个 `trade_key` 具名字段按规范 JSON（UTF-8、键排序、紧凑分隔符）
   编码取 SHA-256；生产端与读端走同一函数；旧可读机会串识别为旧版并原样
-  保留、不混入 v1 键空间；跨版联结凭完整 15 字段键，拒绝前缀/片段；
+  保留、不混入 v1 键空间；主线旧写端模板 `opp:{卡版本}:{时点Z串}:{动作}`
+  （D127 四）按已知旧记录格式识别、原串保留、可原样重建核对，其余一切
+  `opp:` 前缀串拒绝不降级；跨版联结凭完整 15 字段键，拒绝前缀/片段；
 - `d61.frozen` 按版本白名单（12-01 裁决第 2 项的 T236-c 提案）：v2a-k1 只
   收 `center/mean_w/guard/radius` 四个有限数，额外键、缺失键、非法类型与
   白名单外版本一律拒绝；冻结量路径按核的口径（精确有理数算术 + binary64
@@ -651,6 +653,44 @@ def _split_v1(value) -> str:
     return hexpart
 
 
+#: 真实旧写端模板（D127 四：main `level_decision_v2.py:852-853` 的
+#: f"opp:{tk.card_version}:{tk.timepoint_utc}:{quote.action}"，全仓唯一写端）。
+#: 三段的实际格式：卡版本段是卡级常量（`_require_card_version` 只要求非空
+#: str；识别时要求不含 `:`——含冒号四段即歧义——且不进 `tk-` 版本命名空间）；
+#: 时点段经 `decision_v2._normalize_timepoint`（`trade_key()` 构造时）规范化为
+#: 'YYYY-MM-DDTHH:MM:SS[.ffffff]Z'（亚秒恰 6 位、有零微秒不带小数节）；
+#: 动作段 ∈ 生产动作目录 `V2_ALL_ACTIONS` = ("A1","A2","A3","A4")。
+LEGACY_OPP_ID_RE = re.compile(
+    r"opp:(?P<card_version>[^:\n]+):"
+    r"(?P<timepoint_utc>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?Z):"
+    r"(?P<action>A[1-4])")
+
+
+def parse_legacy_opportunity_id(value):
+    """识别真实旧写端模板 `opp:{卡版本}:{时点}:{动作}`（D127 四），返回
+    (卡版本, 时点串, 动作名) 三元组；不是该已知旧记录格式返回 None（调用方
+    决定拒绝，不得降级）。识别条件：整段精确匹配（`fullmatch`——任何尾随
+    字符、前缀大小写变体都不匹配）；时点段须能经 `normalize_z_time` 往返
+    一致（真实旧写端的时点来自规范化 Z 串，非法日期/时刻在这里被拒）；
+    卡版本段不进 `tk-` 版本命名空间（那是 v1 键空间的规则版本前缀，已知
+    版本只有 `tk-v1` 且必须带 64 位 hex 哈希段，未知 `tk` 版本一律拒绝）。"""
+    if not isinstance(value, str):
+        raise TypeError(f"机会串须为字符串，收到 {type(value).__name__}")
+    m = LEGACY_OPP_ID_RE.fullmatch(value)
+    if m is None:
+        return None
+    card_version = m.group("card_version")
+    if card_version.lower().startswith("tk-"):
+        return None
+    timepoint = m.group("timepoint_utc")
+    try:
+        if normalize_z_time(timepoint, "timepoint_utc") != timepoint:
+            return None
+    except ValueError:
+        return None
+    return (card_version, timepoint, m.group("action"))
+
+
 def verify_opportunity_id(opp_id: str, fields: Mapping) -> None:
     """读端：与生产端**同一函数**重算 ID 再比对——格式不合法或与完整键不符
     即拒（机会构造时核 ID 与完整键相符——裁决第 9 项）。"""
@@ -663,17 +703,30 @@ def verify_opportunity_id(opp_id: str, fields: Mapping) -> None:
 
 
 def classify_opportunity_id(value) -> tuple[str, str]:
-    """识别机会串的版本：
+    """识别机会串的版本（D127 裁决三-1/四）：
     - `opp:tk-v1:<64hex>` → ("v1", 哈希段)；
-    - 其余字符串 → ("legacy", 原样保留的旧可读串)——旧报告仍可读，不混入
-      v1 键空间（裁决第 9 项）；
-    - `opp:` 前缀但版本/格式不对 → 拒绝（fail-closed，防伪造与前缀联结）。
+    - 真实旧写端模板 `opp:{卡版本}:{时点Z串}:{动作}`（已知旧记录格式）→
+      ("legacy", 原样保留的旧串)——旧报告仍可读，不混入 v1 键空间；
+    - 其余一切 `opp:` 开头（含任何大小写变体前缀）的串 → 拒绝
+      （fail-closed，防伪造与前缀联结；不得解析失败就降级为旧串）；
+    - 非 `opp:` 开头的串 → ("legacy", 原串)（现行旧可读串处置不变）。
     """
     if not isinstance(value, str):
         raise TypeError(f"机会串须为字符串，收到 {type(value).__name__}")
-    # 任何大小写变体的 opp: 前缀都进严格解析——伪造的前缀变体不得当旧串保留。
-    if value[:4].lower() == "opp:":
+    if value.startswith(OPPORTUNITY_ID_PREFIX):
         return ("v1", _split_v1(value))
+    # 任何大小写变体的 opp: 前缀都进严格分支——伪造的前缀变体不得当旧串
+    # 保留；只有真实旧写端模板（已知旧记录格式，整段精确匹配）判 legacy，
+    # 其余（坏哈希、尾随空白、大小写变体、未知 tk 版本、多字段、错分隔符）
+    # 一律拒绝，不降级为 legacy（D127 四）。
+    if value[:4].lower() == "opp:":
+        if parse_legacy_opportunity_id(value) is None:
+            raise ValueError(
+                f"机会串以 opp: 开头，但既不是严格 v1 ID（"
+                f"{OPPORTUNITY_ID_PREFIX}<64 位小写 hex>）也不是已知旧记录"
+                f"格式 opp:{{卡版本}}:{{时点Z串}}:{{动作}}——拒绝（不降级为"
+                f"旧串）：{value!r}")
+        return ("legacy", value)
     return ("legacy", value)
 
 
@@ -684,14 +737,29 @@ def full_key_tuple(fields: Mapping) -> tuple:
     return tuple(canon[name] for name in TRADE_KEY_FIELDS)
 
 
-def bridge_legacy_to_v1(records: Iterable[tuple[str, Mapping]]) -> dict:
-    """从携带**完整 trade_key 字段**的旧机会记录建桥：旧可读串 → v1 ID
+def bridge_legacy_to_v1(records: Iterable[tuple]) -> dict:
+    """从携带**完整 trade_key 字段**的旧机会记录建桥：旧串 → v1 ID
     （裁决第 9 项：需要跨版本联结时，从旧记录的完整键建映射；单凭旧字符串
-    无法可靠转换）。旧 ID 本身必须是非 `opp:` 前缀、非空非纯空白的可读串
+    无法可靠转换）。每项可为：
+    - `(旧串, 完整 15 字段)`——现行规则建桥，旧串只用于查找映射；
+    - `(旧串, 完整 15 字段, 动作名)`——旧串是真实旧模板时另做**原样重建
+      核对**（D127 四）：动作名不在 15 字段键内，由调用方显式传入；键规范
+      化后的 `card_version`、`timepoint_utc` 须与旧串解析三元组一致（时点
+      按规范化 Z 串比较——异写法折同一 Z 串），动作名须与旧串解析的动作
+      一致，且由三元组原样重建 `opp:{卡版本}:{时点}:{动作}` 必须与旧串
+      逐字符相同——任一不符即拒。给不出对应字段就不做重建核对（现行规则）。
+    旧 ID 本身必须是非 `opp:` 前缀的真实旧可读串、或真实旧模板串（按已知
+    旧记录格式识别；其余 `opp:` 串在 classify 处已拒），非空非纯空白
     （空串/纯空白拒——规格审 §6 N2 的最低格式闸；非空白旧串原样保留、
     不规范化）；同一旧 ID 绑两个不同完整键 → 拒绝。"""
     bridge: dict[str, str] = {}
-    for legacy_id, fields in records:
+    for item in records:
+        if not isinstance(item, (tuple, list)) or len(item) not in (2, 3):
+            raise ValueError(
+                f"桥的记录项须为 (旧串, 完整键) 或 (旧串, 完整键, 动作名)，"
+                f"收到 {item!r}")
+        legacy_id, fields = item[0], item[1]
+        legacy_action = item[2] if len(item) == 3 else None
         kind, _ = classify_opportunity_id(legacy_id)
         if kind != "legacy":
             raise ValueError(
@@ -699,6 +767,30 @@ def bridge_legacy_to_v1(records: Iterable[tuple[str, Mapping]]) -> dict:
         if not legacy_id.strip():
             raise ValueError(
                 f"桥的键须为非空旧可读串，收到空串/纯空白 {legacy_id!r}")
+        if legacy_action is not None:
+            parsed = parse_legacy_opportunity_id(legacy_id)
+            if parsed is None:
+                raise ValueError(
+                    f"给了动作名 {legacy_action!r} 但旧串 {legacy_id!r} 不是"
+                    "已知旧记录格式——无法原样重建核对，拒绝")
+            if not isinstance(legacy_action, str):
+                raise ValueError(
+                    f"动作名须为字符串，收到 {legacy_action!r}")
+            canon = canonical_trade_key_fields(fields)
+            if canon["card_version"] != parsed[0] \
+                    or canon["timepoint_utc"] != parsed[1]:
+                raise ValueError(
+                    f"完整键的 card_version/timepoint_utc 与旧串解析三元组"
+                    f"（{parsed[0]!r}, {parsed[1]!r}）不符——原样重建核对拒绝")
+            if legacy_action != parsed[2]:
+                raise ValueError(
+                    f"调用方动作名 {legacy_action!r} 与旧串解析的动作 "
+                    f"{parsed[2]!r} 不符——原样重建核对拒绝")
+            rebuilt = f"opp:{parsed[0]}:{parsed[1]}:{parsed[2]}"
+            if rebuilt != legacy_id:
+                raise ValueError(
+                    f"原样重建核对失败：重建串 {rebuilt!r} ≠ 原串 "
+                    f"{legacy_id!r}——拒绝")
         oid = opportunity_id_v1(fields)
         if legacy_id in bridge and bridge[legacy_id] != oid:
             previous = bridge[legacy_id]
