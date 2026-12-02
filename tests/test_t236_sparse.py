@@ -722,6 +722,31 @@ def test_frozen_whitelist_accepts_v2a_k1_required_keys():
         == set(sp.D61_FROZEN_VERSIONS["v2a-k1"])
 
 
+def test_frozen_mean_w_definition_is_planned_days_equal_weight_gross():
+    # D127 三-1(b)（S2 口径订正）：mean_w = **目标格全部计划日的等权毛均值**
+    # ——每个计划日内，可见行取毛 R，缺失行取全局支持下端 a，按该日全部
+    # 计划行求均值，再对全部目标格计划日等权平均；回退到父层或动作层也取
+    # 目标格的 mean_w。参考实现的四键签准含义表须写订正后口径，不得再写
+    # 「可见日毛均值」。（与核对读：d61_v2a._aggregate 逐日缺失行取 a、按
+    # 该日全部计划行求均值，再对全部计划日等权平均；结果恒取 cell 的
+    # mean_w——订正后文字与核一致。）
+    meanings = getattr(sp, "D61_FROZEN_MEANINGS", None)
+    assert meanings is not None                # 父版没有四键签准含义表
+    mean_w_text = meanings.get("mean_w", "")
+    assert "全部计划日" in mean_w_text and "等权毛均值" in mean_w_text
+    assert "可见日毛均值" not in mean_w_text
+    assert "缺失行取全局支持下端" in mean_w_text
+    assert "父层或动作层" in mean_w_text
+    # 恰为四键、每键都有签准含义。
+    assert set(meanings) == set(sp.D61_FROZEN_REQUIRED)
+    for key in ("center", "guard", "radius"):
+        assert meanings.get(key)
+    # 复算入口与白名单常量的说明也不再带旧口径。
+    assert "可见日毛均值" not in (sp.recompute_lower_guard_from_frozen.__doc__
+                                  or "")
+    assert "可见日毛均值" not in (sp.frozen_whitelist_check.__doc__ or "")
+
+
 def test_frozen_whitelist_rejects_illegal_entries():
     good = _frozen()
     for bad in (
