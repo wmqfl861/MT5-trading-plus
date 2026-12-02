@@ -1,0 +1,197 @@
+# T237-5 第一段 父版红测存档（2026-12-02）
+
+- 被测父版：main 顶 90829ea（工作树分支 t237-5-v2-fingerprint；红档在新增指纹模块
+  src/mt5quant/strategies/library/prob/fingerprint_v2.py 落地**之前**采集——当时只新增了
+  tests/test_t78_model_loading.py 的 T237-5 追加段，既有行零改动）。
+- 依据：codex 12-02 并行开工裁决三项验收
+  （docs/reviews/2026-12-02-pline-parallel-codex-ruling.md）与 12-01 开放问题裁决第 10 项；
+  用例见测试提交（本提交）。
+- 命令（D125 互斥包装前台，一次一份；等待锁的行原样保留）：
+  1. `python pytest_one.py tests/test_t78_model_loading.py -k t237_5 -v -ra --tb=short`（标记生效）
+  2. `python pytest_one.py tests/test_t78_model_loading.py -k t237_5_seg2 --runxfail --tb=short -q`
+     （--runxfail 展示 xfail(strict=True) 用例的现状真实失败点，按裁决要求逐个核
+     「失败在接线尚未存在这个点」，不得是收集错误或夹具错误）。
+- 结果分列（如实）：
+  - 运行 1：**4 failed + 2 passed + 10 xfailed**。4 个 failed 全是指纹实现用例的
+    `ModuleNotFoundError: No module named 'mt5quant.strategies.library.prob.fingerprint_v2'`
+    （实现未落地时的导入失败——实现提交后转绿）。2 个 passed 按设计即绿：
+    test_t237_5_seg1_v1_six_dim_fingerprint_original_algorithm（v1 六维指纹按原算法回归——
+    钉既有行为，父版本来就成立）；test_t237_5_seg1_v2_online_fittable_refusal_precedes_artifact_reads
+    （main() 的 fittable 在线拒绝与策略族无关、先于任何卡/模型读取——D118 首版已合入的行为，
+    对 v2 配置同样成立；作为 v2 装载的前置行为钉住，第二段接线不得回退）。
+    10 个 xfailed 是第二段接线用例（strict）。
+  - 运行 2（--runxfail）：**10 failed**——每个用例的现状失败点均为
+    `模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族`
+    （三个 happy 路径用例断言 rc==0/记录一致而失败；七个拒载用例断言 v2 分支的
+    具体拒绝原因标记，而现行输出只有策略族检查消息）——即「接线尚未存在」这一点本身；
+    无收集错误、无夹具错误。
+- 路径脱敏：输出里的本机绝对路径按既有父档约定替换为
+  <工作树> / <VENV> / <TMP>/pytest-of-<user>。
+
+## 运行 1 原文（标记生效）
+
+```text
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 45s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 90s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 135s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 180s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 225s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 270s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 315s)...
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.1.1, pluggy-1.7.0 -- <VENV>\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: <工作树>
+configfile: pyproject.toml
+plugins: anyio-4.15.1
+collecting ... collected 191 items / 175 deselected / 16 selected
+
+tests/test_t78_model_loading.py::test_t237_5_seg1_v2_text_normalization_crlf_cr_to_lf FAILED [  6%]
+tests/test_t78_model_loading.py::test_t237_5_seg1_v2_fingerprint_two_roots_and_line_endings FAILED [ 12%]
+tests/test_t78_model_loading.py::test_t237_5_seg1_v2_fingerprint_dependency_drift FAILED [ 18%]
+tests/test_t78_model_loading.py::test_t237_5_seg1_v2_strategy_sha_three_way_cross_check FAILED [ 25%]
+tests/test_t78_model_loading.py::test_t237_5_seg1_v1_six_dim_fingerprint_original_algorithm PASSED [ 31%]
+tests/test_t78_model_loading.py::test_t237_5_seg1_v2_online_fittable_refusal_precedes_artifact_reads PASSED [ 37%]
+tests/test_t78_model_loading.py::test_t237_5_seg2_v2_model_paper_offline_end_to_end XFAIL [ 43%]
+tests/test_t78_model_loading.py::test_t237_5_seg2_with_model_v2_new_instance_and_fit_free XFAIL [ 50%]
+tests/test_t78_model_loading.py::test_t237_5_seg2_paper_records_byte_identical_with_research_replay XFAIL [ 56%]
+tests/test_t78_model_loading.py::test_t237_5_seg2_wrong_card_rejected XFAIL [ 62%]
+tests/test_t78_model_loading.py::test_t237_5_seg2_wrong_model_bytes_rejected XFAIL [ 68%]
+tests/test_t78_model_loading.py::test_t237_5_seg2_wrong_experiment_fingerprint_rejected XFAIL [ 75%]
+tests/test_t78_model_loading.py::test_t237_5_seg2_missing_closure_rejected XFAIL [ 81%]
+tests/test_t78_model_loading.py::test_t237_5_seg2_cross_schema_rejected XFAIL [ 87%]
+tests/test_t78_model_loading.py::test_t237_5_seg2_warmup_declaration_mismatch_rejected XFAIL [ 93%]
+tests/test_t78_model_loading.py::test_t237_5_seg2_unsupported_v2a_estimator_rejected XFAIL [100%]
+
+================================== FAILURES ===================================
+____________ test_t237_5_seg1_v2_text_normalization_crlf_cr_to_lf _____________
+tests\test_t78_model_loading.py:953: in test_t237_5_seg1_v2_text_normalization_crlf_cr_to_lf
+    from mt5quant.strategies.library.prob.fingerprint_v2 import (
+E   ModuleNotFoundError: No module named 'mt5quant.strategies.library.prob.fingerprint_v2'
+_________ test_t237_5_seg1_v2_fingerprint_two_roots_and_line_endings __________
+tests\test_t78_model_loading.py:974: in test_t237_5_seg1_v2_fingerprint_two_roots_and_line_endings
+    from mt5quant.strategies.library.prob.fingerprint_v2 import (
+E   ModuleNotFoundError: No module named 'mt5quant.strategies.library.prob.fingerprint_v2'
+______________ test_t237_5_seg1_v2_fingerprint_dependency_drift _______________
+tests\test_t78_model_loading.py:1016: in test_t237_5_seg1_v2_fingerprint_dependency_drift
+    from mt5quant.strategies.library.prob.fingerprint_v2 import (
+E   ModuleNotFoundError: No module named 'mt5quant.strategies.library.prob.fingerprint_v2'
+___________ test_t237_5_seg1_v2_strategy_sha_three_way_cross_check ____________
+tests\test_t78_model_loading.py:1054: in test_t237_5_seg1_v2_strategy_sha_three_way_cross_check
+    from mt5quant.strategies.library.prob.fingerprint_v2 import (
+E   ModuleNotFoundError: No module named 'mt5quant.strategies.library.prob.fingerprint_v2'
+=========================== short test summary info ===========================
+XFAIL tests/test_t78_model_loading.py::test_t237_5_seg2_v2_model_paper_offline_end_to_end - T237-5 第二段：live_runner 接线待机会 ID 统一后由主会话完成
+XFAIL tests/test_t78_model_loading.py::test_t237_5_seg2_with_model_v2_new_instance_and_fit_free - T237-5 第二段：live_runner 接线待机会 ID 统一后由主会话完成
+XFAIL tests/test_t78_model_loading.py::test_t237_5_seg2_paper_records_byte_identical_with_research_replay - T237-5 第二段：live_runner 接线待机会 ID 统一后由主会话完成
+XFAIL tests/test_t78_model_loading.py::test_t237_5_seg2_wrong_card_rejected - T237-5 第二段：live_runner 接线待机会 ID 统一后由主会话完成
+XFAIL tests/test_t78_model_loading.py::test_t237_5_seg2_wrong_model_bytes_rejected - T237-5 第二段：live_runner 接线待机会 ID 统一后由主会话完成
+XFAIL tests/test_t78_model_loading.py::test_t237_5_seg2_wrong_experiment_fingerprint_rejected - T237-5 第二段：live_runner 接线待机会 ID 统一后由主会话完成
+XFAIL tests/test_t78_model_loading.py::test_t237_5_seg2_missing_closure_rejected - T237-5 第二段：live_runner 接线待机会 ID 统一后由主会话完成
+XFAIL tests/test_t78_model_loading.py::test_t237_5_seg2_cross_schema_rejected - T237-5 第二段：live_runner 接线待机会 ID 统一后由主会话完成
+XFAIL tests/test_t78_model_loading.py::test_t237_5_seg2_warmup_declaration_mismatch_rejected - T237-5 第二段：live_runner 接线待机会 ID 统一后由主会话完成
+XFAIL tests/test_t78_model_loading.py::test_t237_5_seg2_unsupported_v2a_estimator_rejected - T237-5 第二段：live_runner 接线待机会 ID 统一后由主会话完成
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg1_v2_text_normalization_crlf_cr_to_lf
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg1_v2_fingerprint_two_roots_and_line_endings
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg1_v2_fingerprint_dependency_drift
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg1_v2_strategy_sha_three_way_cross_check
+========== 4 failed, 2 passed, 175 deselected, 10 xfailed in 19.22s ===========
+
+```
+
+## 运行 2 原文（--runxfail 展示现状失败点）
+
+```text
+FFFFFFFFFF                                                               [100%]
+================================== FAILURES ===================================
+_____________ test_t237_5_seg2_v2_model_paper_offline_end_to_end ______________
+tests\test_t78_model_loading.py:1185: in test_t237_5_seg2_v2_model_paper_offline_end_to_end
+    assert runner.main(offline_args(path) + ["--data-dir", str(data)] + args) == 0
+E   AssertionError: assert 2 == 0
+E    +  where 2 = <function main at 0x000001A66B6CDBC0>(((['--config', '<TMP>/pytest-of-<user>\pytest-4982\test_t237_5_seg2_v2_model_pape0\config\live-v2.toml', '--once', '--dry-run', '--offline', '--paper'] + ['--data-dir', '<TMP>/pytest-of-<user>\pytest-4982\test_t237_5_seg2_v2_model_pape0\paper-data']) + ['--risk-config', '<TMP>/pytest-of-<user>\pytest-4982\test_t237_5_s...al\Temp\pytest-of-<user>\pytest-4982\test_t237_5_seg2_v2_model_pape0\sessions-v2.toml', '--no-spread-gate']))
+E    +    where <function main at 0x000001A66B6CDBC0> = <module 't78_live_runner' from '<工作树>\scripts\live_runner.py'>.main
+E    +    and   ['--config', '<TMP>/pytest-of-<user>\pytest-4982\test_t237_5_seg2_v2_model_pape0\config\live-v2.toml', '--once', '--dry-run', '--offline', '--paper'] = offline_args(WindowsPath('<TMP>/pytest-of-<user>/pytest-4982/test_t237_5_seg2_v2_model_pape0/config/live-v2.toml'))
+---------------------------- Captured stdout call -----------------------------
+模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族
+__________ test_t237_5_seg2_with_model_v2_new_instance_and_fit_free ___________
+tests\test_t78_model_loading.py:1227: in test_t237_5_seg2_with_model_v2_new_instance_and_fit_free
+    assert runner.main(offline_args(path) + ["--data-dir", str(data)] + args) == 0
+E   AssertionError: assert 2 == 0
+E    +  where 2 = <function main at 0x000001A66B802660>(((['--config', '<TMP>/pytest-of-<user>\pytest-4982\test_t237_5_seg2_with_model_v20\config\live-v2.toml', '--once', '--dry-run', '--offline', '--paper'] + ['--data-dir', '<TMP>/pytest-of-<user>\pytest-4982\test_t237_5_seg2_with_model_v20\paper-data']) + ['--risk-config', '<TMP>/pytest-of-<user>\pytest-4982\test_t237_5_s...al\Temp\pytest-of-<user>\pytest-4982\test_t237_5_seg2_with_model_v20\sessions-v2.toml', '--no-spread-gate']))
+E    +    where <function main at 0x000001A66B802660> = <module 't78_live_runner' from '<工作树>\scripts\live_runner.py'>.main
+E    +    and   ['--config', '<TMP>/pytest-of-<user>\pytest-4982\test_t237_5_seg2_with_model_v20\config\live-v2.toml', '--once', '--dry-run', '--offline', '--paper'] = offline_args(WindowsPath('<TMP>/pytest-of-<user>/pytest-4982/test_t237_5_seg2_with_model_v20/config/live-v2.toml'))
+---------------------------- Captured stdout call -----------------------------
+模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族
+_____ test_t237_5_seg2_paper_records_byte_identical_with_research_replay ______
+tests\test_t78_model_loading.py:1241: in test_t237_5_seg2_paper_records_byte_identical_with_research_replay
+    assert runner.main(offline_args(path) + ["--data-dir", str(data)] + args) == 0
+E   AssertionError: assert 2 == 0
+E    +  where 2 = <function main at 0x000001A66B7E0360>(((['--config', '<TMP>/pytest-of-<user>\pytest-4982\test_t237_5_seg2_paper_records0\config\live-v2.toml', '--once', '--dry-run', '--offline', '--paper'] + ['--data-dir', '<TMP>/pytest-of-<user>\pytest-4982\test_t237_5_seg2_paper_records0\paper-data']) + ['--risk-config', '<TMP>/pytest-of-<user>\pytest-4982\test_t237_5_s...al\Temp\pytest-of-<user>\pytest-4982\test_t237_5_seg2_paper_records0\sessions-v2.toml', '--no-spread-gate']))
+E    +    where <function main at 0x000001A66B7E0360> = <module 't78_live_runner' from '<工作树>\scripts\live_runner.py'>.main
+E    +    and   ['--config', '<TMP>/pytest-of-<user>\pytest-4982\test_t237_5_seg2_paper_records0\config\live-v2.toml', '--once', '--dry-run', '--offline', '--paper'] = offline_args(WindowsPath('<TMP>/pytest-of-<user>/pytest-4982/test_t237_5_seg2_paper_records0/config/live-v2.toml'))
+---------------------------- Captured stdout call -----------------------------
+模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族
+____________________ test_t237_5_seg2_wrong_card_rejected _____________________
+tests\test_t78_model_loading.py:1260: in test_t237_5_seg2_wrong_card_rejected
+    assert "card" in capsys.readouterr().out
+E   AssertionError: assert 'card' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n'
+E    +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='').out
+E    +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='') = readouterr()
+E    +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001A66BA7A270>.readouterr
+_________________ test_t237_5_seg2_wrong_model_bytes_rejected _________________
+tests\test_t78_model_loading.py:1271: in test_t237_5_seg2_wrong_model_bytes_rejected
+    assert "哈希" in capsys.readouterr().out
+E   AssertionError: assert '哈希' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n'
+E    +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='').out
+E    +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='') = readouterr()
+E    +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001A66B6E2390>.readouterr
+___________ test_t237_5_seg2_wrong_experiment_fingerprint_rejected ____________
+tests\test_t78_model_loading.py:1283: in test_t237_5_seg2_wrong_experiment_fingerprint_rejected
+    assert "experiment_sha256" in capsys.readouterr().out
+E   AssertionError: assert 'experiment_sha256' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n'
+E    +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='').out
+E    +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='') = readouterr()
+E    +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001A64AA8DCD0>.readouterr
+__________________ test_t237_5_seg2_missing_closure_rejected __________________
+tests\test_t78_model_loading.py:1294: in test_t237_5_seg2_missing_closure_rejected
+    assert "闭包" in capsys.readouterr().out
+E   AssertionError: assert '闭包' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n'
+E    +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='').out
+E    +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='') = readouterr()
+E    +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001A64AA54E90>.readouterr
+___________________ test_t237_5_seg2_cross_schema_rejected ____________________
+tests\test_t78_model_loading.py:1310: in test_t237_5_seg2_cross_schema_rejected
+    assert "schema" in capsys.readouterr().out
+E   AssertionError: assert 'schema' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n'
+E    +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='').out
+E    +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='') = readouterr()
+E    +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001A66B6E3410>.readouterr
+____________ test_t237_5_seg2_warmup_declaration_mismatch_rejected ____________
+tests\test_t78_model_loading.py:1321: in test_t237_5_seg2_warmup_declaration_mismatch_rejected
+    assert "预热" in capsys.readouterr().out
+E   AssertionError: assert '预热' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n'
+E    +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='').out
+E    +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='') = readouterr()
+E    +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001A64AAA42F0>.readouterr
+_____________ test_t237_5_seg2_unsupported_v2a_estimator_rejected _____________
+tests\test_t78_model_loading.py:1344: in test_t237_5_seg2_unsupported_v2a_estimator_rejected
+    assert "v2a" in capsys.readouterr().out
+E   AssertionError: assert 'v2a' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n'
+E    +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='').out
+E    +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族\n', err='') = readouterr()
+E    +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001A66BA7B320>.readouterr
+=========================== short test summary info ===========================
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_v2_model_paper_offline_end_to_end
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_with_model_v2_new_instance_and_fit_free
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_paper_records_byte_identical_with_research_replay
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_wrong_card_rejected
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_wrong_model_bytes_rejected
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_wrong_experiment_fingerprint_rejected
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_missing_closure_rejected
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_cross_schema_rejected
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_warmup_declaration_mismatch_rejected
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_unsupported_v2a_estimator_rejected
+10 failed, 181 deselected in 17.64s
+
+```

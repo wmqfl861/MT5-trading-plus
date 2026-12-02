@@ -1,0 +1,64 @@
+T236-c 审后修正父版红测（规格审 §6 N1/N2 两例；研究子代理 2026-12-02 执行；工作树 <工作树>，分支 `t236c-sparse`，父提交 `3c9909a` = 规格审顶 `a2eb323` + 仅测试先行提交，此时 `scripts/research/t236/sparse.py` 未改）
+
+命令（D125 互斥包装，前台串行）：
+  <venv> <pytest_one> tests/test_t236_sparse.py::test_classify_rejects_trailing_whitespace_after_hash tests/test_t236_sparse.py::test_bridge_rejects_empty_or_blank_legacy_ids -q
+
+预期：两条新用例都红——N1 的 `<ID1>+"\n"` 在父版被 classify 漏判为 v1（不抛），
+N2 的空串旧 ID 在父版被建桥接受（不抛），各停在第一条新行为断言
+DID NOT RAISE ValueError。互斥锁由另一并行运行持有，等锁约 800 秒
+（下面前 18 行是包装器的每 45 秒等待行），取得锁后实际运行 0.92 秒。
+下面的运行输出原样（pytest 输出内不含本机绝对路径；命令行路径已换占位写法
+<venv>、<pytest_one>、<工作树>）。
+
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 45s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 90s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 135s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 180s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 225s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 270s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 315s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 360s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 405s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 450s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 495s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 540s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 585s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 630s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 675s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 720s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 765s)...
+FF                                                                       [100%]
+================================== FAILURES ===================================
+____________ test_classify_rejects_trailing_whitespace_after_hash _____________
+
+    def test_classify_rejects_trailing_whitespace_after_hash():
+        # 规格审 §6 N1：合法 v1 机会 ID 尾随任意空白都须落进上面同一畸形拒绝
+        # 分支（同型：ValueError）——`$` 锚在尾换行前也匹配，不得漏判成 v1。
+        assert sp.classify_opportunity_id(ID1) == ("v1", ID1.split(":", 2)[2])
+        for bad in (ID1 + "\n", ID1 + "\r\n", ID1 + " ", ID1 + "\t"):
+>           with pytest.raises(ValueError):
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE ValueError
+
+tests\test_t236_sparse.py:542: Failed
+________________ test_bridge_rejects_empty_or_blank_legacy_ids ________________
+
+    def test_bridge_rejects_empty_or_blank_legacy_ids():
+        # 规格审 §6 N2：建桥旧 ID 侧最低格式闸——空串/纯空白一律拒绝
+        # （与「同一旧 ID 绑两键」同型：ValueError）；非空白的带空白旧串按
+        # 裁决第 9 项原样保留、不规范化。
+        for bad in ("", "   ", "\n", "\t \n"):
+>           with pytest.raises(ValueError):
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE ValueError
+
+tests\test_t236_sparse.py:572: Failed
+=========================== short test summary info ===========================
+FAILED tests/test_t236_sparse.py::test_classify_rejects_trailing_whitespace_after_hash
+FAILED tests/test_t236_sparse.py::test_bridge_rejects_empty_or_blank_legacy_ids
+2 failed in 0.92s
+
+exit: 1
+
+（修后绿测与守卫回归见接口文档 §8 哈希表所指提交。）
