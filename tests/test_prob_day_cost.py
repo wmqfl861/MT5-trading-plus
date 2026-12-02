@@ -432,3 +432,53 @@ def test_reconcile_source_and_model_bucket():
     with pytest.raises(ModelSchemaError, match="day"):
         mv.reconcile_day_pricing(_day_pricing(), BATCH, _cost_of(), source=MODEL_SOURCE,
                                  model=build_model_v2(**_model_kwargs()))
+
+
+# ------------------------------------------- 对账入口给了模型：成本块先全量校验（实现后自查补件）
+# 逐对条目的分子分母对上还不够：给了 `model` 就先按 `_validate_cost` 全量核成本块——
+# 残缺、行权形、带额外键的条目与单位／键集非法的成本块一律 ModelSchemaError，
+# 不向下取键而泄漏 KeyError／AttributeError，也不放行；逐日聚合的精确和溢出同样转
+# ModelSchemaError（不泄漏 OverflowError）。
+
+FULL = dict(c=NUM / 2, n=4, source=MODEL_SOURCE, numerator=NUM, denominator=2)
+
+
+@pytest.mark.parametrize("entry", [
+    dict(c=NUM / 2),                                                    # 只有 c
+    dict(c=NUM / 2, n=4, source=MODEL_SOURCE),                          # 行权三键形
+    dict(c=NUM / 2, n=4, source=MODEL_SOURCE, numerator=NUM),           # 缺 denominator
+    dict(c=NUM / 2, n=4, source=MODEL_SOURCE, denominator=2),           # 缺 numerator
+    dict(c=NUM / 2, n=4, source=MODEL_SOURCE, numerator=NUM, denominator=2,
+         bucket="x"),                                                   # 额外键
+])
+def test_reconcile_rejects_malformed_model_entry(entry):
+    with pytest.raises(ModelSchemaError):
+        mv.reconcile_day_pricing(_day_pricing(), BATCH, _cost_of(),
+                                 model={"cost": _cost_block(entry)})
+
+
+@pytest.mark.parametrize("bad", [
+    {"unit": "pips", "weighting": "day", "per_pair": {"S1|A3": dict(FULL)}},           # 单位
+    {"unit": "R", "weighting": "day", "per_pair": {"S1|A3": dict(FULL)}, "extra": 1},  # 键集
+    {"unit": "R", "weighting": "day", "per_pair": {"S1:A3": dict(FULL)}},              # 键形
+    {"unit": "R", "weighting": "day", "per_pair": []},                                 # 非 dict
+])
+def test_reconcile_rejects_malformed_model_cost_block(bad):
+    with pytest.raises(ModelSchemaError):
+        mv.reconcile_day_pricing(_day_pricing(), BATCH, _cost_of(), model={"cost": bad})
+
+
+def test_day_equal_cost_rejects_overflowing_sum():
+    # 三个 1e308 都有限且非负，但精确和溢出 binary64——须是 ModelSchemaError，不泄漏 OverflowError
+    with pytest.raises(ModelSchemaError):
+        mv.day_equal_weight_cost({D1: [1e308, 1e308, 1e308], D2: [0.05]})
+    with pytest.raises(ModelSchemaError):
+        mv.day_equal_weight_cost({D1: [1e308], D2: [1e308], D3: [1e308]})
+
+
+def test_reconcile_accepts_well_formed_minimal_model_cost_block():
+    model = {"cost": _cost_block(mv.cost_pair(c=NUM / 2, n=4, source=MODEL_SOURCE,
+                                             numerator=NUM, denominator=2))}
+    dec = mv.reconcile_day_pricing(_day_pricing(), BATCH, _cost_of(),
+                                   source=MODEL_SOURCE, model=model)
+    assert _bits(dec.c) == _bits(NUM / 2)
