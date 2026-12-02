@@ -701,3 +701,644 @@ def test_fix2_nonfittable_volume_overflow_keeps_guarded_evidence(
     assert marker["rc"] == 2
     assert "int too large to convert to float" in marker["reason"]
     assert "OverflowError" in caplog.text
+
+
+# ===================================================================
+# T237-5 第一段（分支 t237-5-v2-fingerprint）：P 线专用 v2 指纹（现在就能绿）
+# + 依赖 scripts/live_runner.py::load_live_strategy 的 v2 接线的合成红测
+# （strict xfail 钉住；第二段由主会话待机会 ID 统一后接线并转绿）。
+# 依据：docs/reviews/2026-12-02-pline-parallel-codex-ruling.md（三项验收）、
+# docs/reviews/2026-12-01-t237-open-questions-codex-ruling.md 第 10 项、
+# docs/research/t237-p2-offline-engineering-spec-2026-12-01.md §7 T237-5 行。
+# 本段不改 scripts/live_runner.py 与任何既有文件的既有行；行情/模型/卡全部
+# 为隔离合成夹具；装载期禁止 fit。
+# ===================================================================
+
+from mt5quant.prob.artifact import _canonical_bytes
+from mt5quant.prob.model_v2 import (
+    build_model_v2,
+    cost_pair,
+    d40_row,
+    d61_bound,
+    per_cell_entry,
+    save_model_v2,
+)
+from mt5quant.strategies import RequiredData
+from mt5quant.strategies.library.prob.level_decision_v2 import (
+    LevelDecisionV2,
+    run_to_jsonable,
+)
+from mt5quant.strategies.library.prob.situations import Approach
+from tests.p2v2_synthetic import (
+    model_case1,
+    synth_bars_p2_baseline,
+    synthetic_marker,
+)
+
+#: 第二段（主会话接线）完成前钉住现状的统一 reason。
+XFAIL_REASON = "T237-5 第二段：live_runner 接线待机会 ID 统一后由主会话完成"
+#: v2 指纹用例绑定的真实入口模块（策略类定义模块 = level_decision_v2.py）。
+V2_ENTRY_REF = ("mt5quant.strategies.library.prob.level_decision_v2:"
+                "LevelDecisionV2")
+V2_ENTRY_KEY = "src/mt5quant/strategies/library/prob/level_decision_v2.py"
+#: 红测用的 V2 策略引用（类定义在本测试文件里，进程内可装载）。
+V2_T78_REF = "tests.test_t78_model_loading:LevelDecisionV2T78"
+V2_CARD_ID = "P978-v2"
+V2_MAGIC = 780405
+V2_NOW = datetime(2025, 1, 31, 2, 0, 7)   # 晚于夹具 fit_window.end（合成窗）
+V2_COST_SOURCE = "synthetic-cost-v1 handwritten (T237-5 seg1 fixtures)"
+
+V2_CARD = f'''id = "{V2_CARD_ID}"
+version = 1
+strategy = "{V2_T78_REF}"
+symbols = ["XAUUSD"]
+timeframe = "H1"
+segment = "validation"
+primary_statistic = "dsr_v0"
+session = "synthetic only"
+phenomenon = "synthetic fixture"
+mechanism = "synthetic fixture"
+should_fail_when = "synthetic fixture"
+falsified_if = "synthetic fixture"
+graveyard_checked = []
+[rules]
+entry = "synthetic"
+exit = "synthetic"
+stop = "synthetic"
+[expected]
+delta_p = "synthetic"
+triggers_per_year = "synthetic"
+[prob]
+situations = ["S1"]
+hypotheses = ["S1:A3:fade>base"]
+expected_delta_p = 0.04
+bracket = {{ sl_atr = 1.0, tp_atr = 2.0, horizon_bars = 24 }}
+level_grid = {{ XAUUSD = 2.0 }}
+approach = {{ lookback_bars = 12, min_distance_atr = 1.0, touch_atr = 0.25 }}
+breakout_atr = 0.25
+retest_window_bars = 4
+features = ["trend_sma200", "atr_pct_2000"]
+prior_strength = 100
+min_cell = 100
+lb_z = 1.0
+entry_threshold_cost_mult = 2.0
+'''
+
+
+class LevelDecisionV2T78(LevelDecisionV2):
+    """T78 v2 装载红测的 V2 决策侧子类——常量与 tests.p2v2_synthetic 的合成
+    卡常量逐一对应（与 T237-4 验收夹具 LevelDecisionV2P2V2 同形，strategy_ref
+    指向本测试文件）。不是新产品卡，不授予任何研究或产品资格。"""
+
+    SL_ATR = 1.0
+    TP_ATR = 2.0
+    HORIZON_BARS = 24
+    SITUATIONS = ("S1",)
+    LEVEL_GRID = {"XAUUSD": 2.0}
+    APPROACH = Approach(lookback_bars=12, min_distance_atr=1.0, touch_atr=0.25)
+    BREAKOUT_ATR = 0.25
+    RETEST_WINDOW_BARS = 4
+    FEATURES = ("trend_sma200", "atr_pct_2000")
+    PRIOR_STRENGTH = 100
+    MIN_CELL = 100
+    LB_Z = 1.0
+    FEATURE_WARMUP_BARS = 2100
+    SYMBOLS = ("XAUUSD",)
+    TIMEFRAME = "H1"
+    CARD_VERSION = V2_CARD_ID
+    COST_MODEL_VERSION = "synthetic-cost-v1"
+    CATALOG_VERSION = "actions-v1"
+    TRADE_KEY_RULES = "tk-v1"
+    ENTRY_KIND = "market_next_open"
+    ENTRY_RULE_HASH_BY_ACTION = {
+        "A1": "mkt-next-open-A1-v1", "A2": "mkt-next-open-A2-v1",
+        "A3": "mkt-next-open-A3-v1", "A4": "mkt-next-open-A4-v1",
+    }
+    ENTRY_POLICY_HASH = "synthetic-policy-v1"
+    SL_RULE = "sl=1.0*ATR(signal-bar)"
+    TP_RULE = "tp=2.0*ATR(signal-bar)"
+    EXPIRY_RULE = "flat-after-24-bars"
+    CANCEL_RULE = "none-immediate"
+    GAP_RULE = "next-open-fill"
+    REENTRY_RULE = "after_signal_change"
+    ALLOWED_HYPOTHESES = ("S1:A3",)
+    required_data = RequiredData(symbols=("XAUUSD",), timeframe="H1",
+                                 lookback_bars=2100)
+
+
+def v2_entry_text_sha():
+    """入口模块 v2 文本哈希（stdlib 复算）。夹具自备，不 import 指纹模块——
+    红档阶段 fingerprint_v2 尚不存在，xfail 用例不得因夹具导入失败而错位。"""
+    spec = importlib.util.find_spec("tests.test_t78_model_loading")
+    text = Path(spec.origin).read_text(encoding="utf-8")
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def frozen_model_v2(*, strategy_ref=V2_T78_REF, warmup_bars=2100,
+                    strategy_sha=None):
+    """手写冻结 schema v2 模型（wald-v1 外层；构造即全量校验，全程无 fit）。
+    prob_table 原样携带 T237-1 夹具（甲：S1:A3 格过门）。"""
+    v1 = model_case1("jia")
+    cell = v1["prob_table"]["cells"][0]
+    est = {k: float(cell[k]) for k in ("p_win", "p_loss", "p_time", "se_win",
+                                       "se_loss", "r_win", "r_loss", "r_time")}
+    payload = synthetic_marker(synth_bars_p2_baseline(),
+                               label="baseline")["payload_sha256"]
+    return build_model_v2(
+        card=V2_CARD_ID, strategy_ref=strategy_ref,
+        strategy_sha=strategy_sha or v2_entry_text_sha(),
+        symbols=list(v1["symbols"]), timeframe=v1["timeframe"],
+        fit_window=dict(v1["fit_window"]), purge_bars=int(v1["purge_bars"]),
+        data_sha256={v1["symbols"][0]: payload},
+        cost_model_version="synthetic-cost-v1",
+        bracket=dict(v1["bracket"]),
+        catalog={"version": "actions-v1",
+                 "tie_order": ["A1", "A2", "A3", "A4"],
+                 "trade_key_rules": "tk-v1", "allowed": ["S1:A3"]},
+        features={"names": ["trend_sma200", "atr_pct_2000"],
+                  "warmup_bars": warmup_bars, "unavailable": "A0"},
+        estimator={"name": "wald-v1", "lb_z": 1.0, "unit": "row",
+                   "support": None,
+                   "per_cell": [per_cell_entry(
+                       situation="S1", action="A3",
+                       features=dict(cell["features"]),
+                       d40=d40_row(version="wald-v1", selected_layer="cell",
+                                   n_rows=int(cell["n"]), cost_unit="R",
+                                   cost_source=V2_COST_SOURCE, **est),
+                       d61=d61_bound(cost_unit="R",
+                                     cost_source=V2_COST_SOURCE))]},
+        cost={"unit": "R", "weighting": "row",
+              "per_pair": {"S1|A3": cost_pair(c=0.05, n=int(cell["n"]),
+                                              source=V2_COST_SOURCE)}},
+        support=None, prob_table=v1["prob_table"])
+
+
+def v2_experiment_sha(model, card_bytes, cfg):
+    """装配指纹占位值（暂用 v1 六维算法复算）。第二段接线时改为 v2 指纹绑定
+    （见 docs/research/t237-5-seg1-fingerprint-2026-12-02.md 交接清单）。"""
+    return experiment_fingerprint(
+        strategy_ref=cfg["strategy"], card=V2_CARD_ID, model_dict=model,
+        params={"strategy_params": cfg.get("params", {}),
+                "card_sha256": hashlib.sha256(card_bytes).hexdigest()},
+        features=["trend_sma200", "atr_pct_2000"],
+        **cfg["experiment"])["sha256"]
+
+
+def make_v2_config(tmp_path, *, model=None):
+    """v2 冻结模型 + 卡 + 模型组配置（布局同 make_config；模型文件经
+    save_model_v2 落在 models/<卡>/<sha>.json）。"""
+    model = frozen_model_v2() if model is None else model
+    card = write(tmp_path / "config" / f"{V2_CARD_ID}.toml", V2_CARD)
+    model_path, sha = save_model_v2(model, card.parent / "models")
+    cfg = dict(symbol="XAUUSD", timeframe="H1", strategy=V2_T78_REF,
+               magic=V2_MAGIC, lookback_bars=2100, volume_lots=0.01,
+               data_root=str(tmp_path / "data"),
+               model_path="models/" + f"{V2_CARD_ID}/" + Path(model_path).name,
+               model_sha256=sha, card_path=card.name,
+               experiment=EXPERIMENT)
+    cfg["experiment_sha256"] = v2_experiment_sha(model, card.read_bytes(), cfg)
+    path = write_config_to(tmp_path, "live-v2.toml", cfg)
+    return path, cfg, model
+
+
+def write_config_to(tmp_path, name, cfg):
+    path = tmp_path / "config" / name
+    write_config(path, cfg)
+    return path
+
+
+def v2_paper_inputs(tmp_path, data_root, now=V2_NOW):
+    """T237-4 用例 6(a) 同款合成输入：基准样例截至触发根 2114（bar 2113 收盘
+    触发 S1:A3，甲格过门 → 入场卖单）；风控心跳与运行时钟同一时刻。"""
+    bars = synth_bars_p2_baseline().iloc[:2114].reset_index(drop=True)
+    save_bars(str(data_root), "XAUUSD", "H1", bars)
+    write(data_root / "specs/latest.json", json.dumps({"XAUUSD": {
+        "contract_size": 100.0, "volume_min": 0.01, "volume_step": 0.01,
+        "volume_max": 100.0}}))
+    risk = write(tmp_path / "risk-v2.toml", '''version = 1
+symbols = ["XAUUSD"]
+max_lots_per_order = 0.01
+max_positions_per_symbol = 1
+max_usd_exposure = 100000.0
+max_orders_per_minute = 6
+daily_loss_cap_usd = 500.0
+''')
+    sessions = write(tmp_path / "sessions-v2.toml", '''version = 1
+[rollover]
+local_time = "17:00"
+tz = "America/New_York"
+[forbidden]
+pre_minutes = 0
+post_minutes = 0
+exempt_symbols = []
+[costs]
+spread_gate_multiplier = 3.0
+missing_hour_policy = "forbid"
+''')
+    write_role_heartbeat(str(data_root / "live"), "risk", interval=10.0, now=now)
+    return ["--risk-config", str(risk), "--sessions-config", str(sessions),
+            "--no-spread-gate"]
+
+
+# ---------------------------------------------------------------
+# T237-5 第一段·绿测（针对 v2 指纹实现；fingerprint_v2 落点
+# src/mt5quant/strategies/library/prob/，T237-4 同包、D45 研究角色可写）
+# ---------------------------------------------------------------
+
+
+def test_t237_5_seg1_v2_text_normalization_crlf_cr_to_lf(tmp_path):
+    """裁决第 10 项：逐文件按 UTF-8 解码，CRLF 与单独 CR 统一为 LF，再取
+    SHA-256——同一文本任意行尾同一哈希；非 UTF-8 文件拒绝。"""
+    from mt5quant.strategies.library.prob.fingerprint_v2 import (
+        normalized_text_sha256,
+    )
+    p = tmp_path / "module.py"
+    p.write_bytes(b"a = 1\r\nb = 2\rc = 3\n")
+    crlf = normalized_text_sha256(p)
+    p.write_bytes(b"a = 1\nb = 2\nc = 3\n")
+    assert normalized_text_sha256(p) == crlf
+    p.write_bytes(b"a = 1\rb = 2\rc = 3\r")
+    assert normalized_text_sha256(p) == crlf
+    assert crlf == hashlib.sha256(b"a = 1\nb = 2\nc = 3\n").hexdigest()
+    p.write_bytes(b"a = 1\nb = 2\nc = 3")          # 末行无换行 → 不同文本
+    assert normalized_text_sha256(p) != crlf
+    p.write_bytes(b"\xff\xfe=a")                    # 非 UTF-8 → 拒绝
+    with pytest.raises(ValueError):
+        normalized_text_sha256(p)
+
+
+def test_t237_5_seg1_v2_fingerprint_two_roots_and_line_endings(tmp_path):
+    """不同检出根和行尾（LF / CRLF / 混合）必须得到同一 v2 指纹；文件键为
+    仓库相对 POSIX 路径（不含盘符/反斜杠/绝对路径）。"""
+    from mt5quant.strategies.library.prob.fingerprint_v2 import (
+        FILES_VERSION_V2,
+        code_files_v2,
+        experiment_fingerprint_v2,
+        normalized_text_sha256,
+    )
+    files = code_files_v2(V2_ENTRY_REF)
+    assert files and all(not Path(k).is_absolute() and "\\" not in k
+                         for k in files)
+    repo = Path(__file__).resolve().parents[1]
+    root_a = tmp_path / "checkout-a"               # 原样字节（检出现在态）
+    root_b = tmp_path / "checkout-b"               # 全文 CRLF 化的同一文本
+    for rel in files:
+        raw = (repo / rel).read_bytes()
+        dst = root_a / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(raw)
+        lf = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        dst = root_b / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(lf.replace("\n", "\r\n").encode("utf-8"))
+    map_a = {rel: normalized_text_sha256(root_a / rel) for rel in files}
+    map_b = {rel: normalized_text_sha256(root_b / rel) for rel in files}
+    assert map_a == map_b
+    kw = dict(strategy_ref=V2_ENTRY_REF, card=V2_CARD_ID,
+              model_dict={"schema_version": 2, "probe": True},
+              bars_meta={"source": "handwritten synthetic fixture"},
+              cost_version="synthetic-only", sessions_sha="synth-session-v1",
+              params={"probe": 1},
+              features=["trend_sma200", "atr_pct_2000"])
+    fp_a = experiment_fingerprint_v2(**kw, code_files=map_a)
+    fp_b = experiment_fingerprint_v2(**kw, code_files=map_b)
+    assert fp_a == fp_b
+    code = fp_a["components"]["code"]
+    assert code["files_version"] == FILES_VERSION_V2
+    assert code["entry_file"] == V2_ENTRY_KEY
+    assert code["files"] == map_a
+
+
+def test_t237_5_seg1_v2_fingerprint_dependency_drift(tmp_path):
+    """指纹继续收齐传递依赖：仅依赖文件漂移 → 整体指纹变、入口 strategy_sha
+    不变；入口漂移 → 整体与入口项都变。闭包映射对真实检出逐文件可复算。"""
+    from mt5quant.strategies.library.prob.fingerprint_v2 import (
+        code_files_v2,
+        experiment_fingerprint_v2,
+        normalized_text_sha256,
+        strategy_entry_key,
+    )
+    files = code_files_v2(V2_ENTRY_REF)
+    entry = strategy_entry_key(V2_ENTRY_REF)
+    assert entry == V2_ENTRY_KEY
+    assert len(files) > 1
+    dep = "src/mt5quant/prob/model_v2.py"          # 传递依赖（T237-3 schema）
+    assert dep in files
+    repo = Path(__file__).resolve().parents[1]
+    assert files[entry] == normalized_text_sha256(repo / entry)
+    assert files[dep] == normalized_text_sha256(repo / dep)
+    kw = dict(strategy_ref=V2_ENTRY_REF, card=V2_CARD_ID,
+              model_dict={"schema_version": 2, "probe": True},
+              bars_meta={"source": "synthetic"},
+              cost_version="synthetic-only", sessions_sha="synth-session-v1",
+              params={"probe": 1},
+              features=["trend_sma200", "atr_pct_2000"])
+    fp0 = experiment_fingerprint_v2(**kw, code_files=files)
+    drifted = dict(files)
+    drifted[dep] = hashlib.sha256(b"drifted dependency").hexdigest()
+    fp1 = experiment_fingerprint_v2(**kw, code_files=drifted)
+    assert fp1["sha256"] != fp0["sha256"]
+    assert fp1["components"]["code"]["files"][entry] == files[entry]
+    drifted_entry = dict(files)
+    drifted_entry[entry] = hashlib.sha256(b"drifted entry").hexdigest()
+    fp2 = experiment_fingerprint_v2(**kw, code_files=drifted_entry)
+    assert fp2["sha256"] != fp0["sha256"]
+    assert fp2["components"]["code"]["files"][entry] != files[entry]
+
+
+def test_t237_5_seg1_v2_strategy_sha_three_way_cross_check():
+    """三处核对：闭包中策略类定义模块那一项 == model.strategy_sha ==
+    显式 __fit__.strategy_sha（复算）；任一不符或闭包缺失即拒绝。fit 的
+    类缺省（_default_strategy_sha）与同一算法同源。"""
+    from mt5quant.strategies.library.prob.fingerprint_v2 import (
+        code_files_v2,
+        strategy_entry_key,
+        strategy_sha_v2,
+        verify_strategy_sha_v2,
+    )
+    files = code_files_v2(V2_ENTRY_REF)
+    entry = strategy_entry_key(V2_ENTRY_REF)
+    entry_sha = files[entry]
+    assert entry_sha == strategy_sha_v2(V2_ENTRY_REF)
+    assert entry_sha == LevelDecisionV2()._default_strategy_sha()
+    ok = {"schema_version": 2, "strategy_ref": V2_ENTRY_REF,
+          "strategy_sha": entry_sha}
+    res = verify_strategy_sha_v2(model=ok, strategy_ref=V2_ENTRY_REF)
+    assert res["entry_file"] == entry and res["strategy_sha"] == entry_sha
+    verify_strategy_sha_v2(model=ok, strategy_ref=V2_ENTRY_REF,
+                           fit_params={"__fit__": {"strategy_sha": entry_sha}})
+    with pytest.raises(ValueError, match="__fit__"):
+        verify_strategy_sha_v2(model=ok, strategy_ref=V2_ENTRY_REF,
+                               fit_params={"__fit__": {"strategy_sha": "0" * 64}})
+    bad_sha = dict(ok, strategy_sha="a" * 64)
+    with pytest.raises(ValueError, match="strategy_sha"):
+        verify_strategy_sha_v2(model=bad_sha, strategy_ref=V2_ENTRY_REF)
+    bad_ref = dict(ok, strategy_ref="other.module:Other")
+    with pytest.raises(ValueError, match="strategy_ref"):
+        verify_strategy_sha_v2(model=bad_ref, strategy_ref=V2_ENTRY_REF)
+    with pytest.raises(ValueError, match="闭包"):
+        verify_strategy_sha_v2(model=ok, strategy_ref=V2_ENTRY_REF,
+                               code_files={})
+    without_entry = {k: v for k, v in files.items() if k != entry}
+    with pytest.raises(ValueError, match="闭包"):
+        verify_strategy_sha_v2(model=ok, strategy_ref=V2_ENTRY_REF,
+                               code_files=without_entry)
+
+
+def test_t237_5_seg1_v1_six_dim_fingerprint_original_algorithm(tmp_path,
+                                                               monkeypatch):
+    """v1 六维指纹按原算法回归（不改 v1 算法）：闭包文件按原始字节 sha256、
+    键为绝对 POSIX 路径、六维 components、sha256 = 规范化 JSON 的哈希、
+    run_id = 前 16 位；行尾字节变化必须改变 v1 指纹；两个检出根（相同字节）
+    的 v1 指纹不同——根无关性是 v2 推导才引入的修复。"""
+    import mt5quant.research.cards as cards_mod
+    root = tmp_path / "repo-a"
+    root_b = tmp_path / "repo-b"
+    texts = {"src/entry.py": "import dep\nVALUE = 1\n",
+             "src/dep.py": "THING = 2\n"}
+    for base in (root, root_b):
+        for rel, text in texts.items():
+            # newline=""：按字面字节落盘（Windows 默认会把 \n 翻译成 \r\n，
+            # 会吞掉下面"仅行尾变化"这一步的差异）。
+            dst = base / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(text, encoding="utf-8", newline="")
+    paths = [root / "src/dep.py", root / "src/entry.py"]
+    paths_b = [root_b / "src/dep.py", root_b / "src/entry.py"]
+    monkeypatch.setattr(cards_mod, "strategy_files", lambda ref: list(paths))
+    kw = dict(strategy_ref="synthetic.pkg:Cls", card="P978-v1",
+              model_dict={"schema_version": 1, "probe": True},
+              bars_meta={"source": "synthetic"}, cost_version="synthetic-only",
+              sessions_sha="synth-session-v1", params={"probe": 1},
+              features=["f2", "f1"])
+    fp1 = experiment_fingerprint(**kw)
+    canon = json.dumps(fp1["components"], sort_keys=True, ensure_ascii=False,
+                       separators=(",", ":"), default=str)
+    assert fp1["sha256"] == hashlib.sha256(canon.encode("utf-8")).hexdigest()
+    assert fp1["run_id"] == fp1["sha256"][:16]
+    comps = fp1["components"]
+    assert set(comps) == {"code", "data", "params", "features", "cost",
+                          "evaluator"}
+    assert comps["features"] == ["f1", "f2"]        # 排序后（顺序无关）
+    files_map = comps["code"]["files"]
+    assert files_map == {p.as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                         for p in paths}            # 绝对路径键 + 原始字节
+    (root / "src/dep.py").write_bytes(b"THING = 2\r\n")   # 仅行尾字节变化
+    fp2 = experiment_fingerprint(**kw)
+    assert fp2["sha256"] != fp1["sha256"]           # v1 不做行尾规范化
+    monkeypatch.setattr(cards_mod, "strategy_files",
+                        lambda ref: list(paths_b))  # 相同字节的另一检出根
+    fp_b = experiment_fingerprint(**kw)
+    assert fp_b["sha256"] != fp1["sha256"]          # v1 键为绝对路径 → 根敏感
+
+
+def test_t237_5_seg1_v2_online_fittable_refusal_precedes_artifact_reads(
+        tmp_path, monkeypatch, runner, capsys):
+    """在线 fittable 请求在读卡与模型前返回 2，拒绝路径不产生锁、心跳、意图
+    或 paper 状态。该项今天已绿：main() 的 fittable 在线拒绝（D118 首版合入）
+    与策略族无关、发生在任何工件读取之前，v2 配置同样被拒——作为 v2 装载
+    的前置行为钉住，第二段接线不得回退它。"""
+    path, cfg, _ = make_v2_config(tmp_path)
+    original = Path.read_bytes
+
+    def no_artifact_read(self):
+        if self.suffix in {".json", ".toml"} and "config" in self.parts:
+            pytest.fail("online fittable startup must refuse before artifact reads")
+        return original(self)
+
+    monkeypatch.setattr("mt5quant.prob.artifact.load_model",
+                        lambda *a, **kw: pytest.fail("model read"))
+    monkeypatch.setattr("mt5quant.prob.model_v2.load_model_v2",
+                        lambda *a, **kw: pytest.fail("v2 model read"))
+    monkeypatch.setattr(runner, "guarded_main",
+                        lambda *a, **kw: pytest.fail("guard reached"))
+    monkeypatch.setattr(Path, "read_bytes", no_artifact_read)
+    assert runner.main(["--config", str(path), "--once", "--paper"]) == 2
+    assert "release" in capsys.readouterr().out
+    assert not Path(cfg["data_root"]).exists()
+
+
+# ---------------------------------------------------------------
+# T237-5 第二段·红测（strict xfail 钉住现状）：依赖
+# scripts/live_runner.py::load_live_strategy 的 v2 分支——今天对所有 v2
+# 配置一律"仅支持 LevelDecisionV1 策略族"拒绝，以下用例断言的都是 v2
+# 分支落地后的行为，故逐一失败在接线未存在的点上（父档红测）。
+# ---------------------------------------------------------------
+
+
+@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
+def test_t237_5_seg2_v2_model_paper_offline_end_to_end(tmp_path, monkeypatch,
+                                                       runner):
+    """临时根 + 合成 bars + 冻结 wald-v1 外层 v2 模型走 --paper --dry-run
+    --offline：装载成功、装载期禁 fit、触发根入场并落 paper 状态。"""
+    monkeypatch.setattr(runner, "now_utc", lambda: V2_NOW)
+
+    def forbidden(*a, **kw):
+        pytest.fail("T78 离线测试不得 fit、不得连网关")
+
+    monkeypatch.setattr(LevelDecisionV2T78, "fit", forbidden)
+    monkeypatch.setattr("mt5gw.MT5Gateway.from_config_file", forbidden)
+    path, cfg, _ = make_v2_config(tmp_path)
+    data = tmp_path / "paper-data"
+    args = v2_paper_inputs(tmp_path, data)
+    assert runner.main(offline_args(path) + ["--data-dir", str(data)] + args) == 0
+    hb = read_json(data / "live" / f"heartbeat-{V2_MAGIC}.json")
+    assert hb["last_error"] is None
+    assert hb["last_decision"]["signal"] == -1      # 甲格在触发根 2113 入场
+    book = read_json(data / "live/paper" / f"state-{V2_MAGIC}.json")
+    assert book["positions"] and book["positions"][0]["side"] == "sell"
+    assert not Path(cfg["data_root"]).exists()
+
+
+@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
+def test_t237_5_seg2_with_model_v2_new_instance_and_fit_free(tmp_path,
+                                                             monkeypatch,
+                                                             runner):
+    """装载经 with_model_v2 返回同类型新实例（不可变协议），SignalRunner 消费
+    的正是该新实例；装载路径全程不触 fit。"""
+    monkeypatch.setattr(runner, "now_utc", lambda: V2_NOW)
+
+    def forbidden(*a, **kw):
+        pytest.fail("T78 离线测试不得 fit、不得连网关")
+
+    monkeypatch.setattr(LevelDecisionV2T78, "fit", forbidden)
+    monkeypatch.setattr("mt5gw.MT5Gateway.from_config_file", forbidden)
+    path, cfg, _ = make_v2_config(tmp_path)
+    attached = []
+    original = LevelDecisionV2T78.with_model_v2
+
+    def observe(self, model):
+        result = original(self, model)
+        assert result is not self and type(result) is type(self)
+        attached.append(result)
+        return result
+
+    monkeypatch.setattr(LevelDecisionV2T78, "with_model_v2", observe)
+    original_runner = runner.SignalRunner
+
+    def consume(cfg, strategy, **kw):
+        assert strategy is attached[-1]
+        return original_runner(cfg, strategy, **kw)
+
+    monkeypatch.setattr(runner, "SignalRunner", consume)
+    data = tmp_path / "paper-data"
+    args = v2_paper_inputs(tmp_path, data)
+    assert runner.main(offline_args(path) + ["--data-dir", str(data)] + args) == 0
+    assert len(attached) == 1
+
+
+@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
+def test_t237_5_seg2_paper_records_byte_identical_with_research_replay(
+        tmp_path, monkeypatch, runner):
+    """同一输入下，paper 路径记录的信号与决策须与研究侧重放逐字节一致：
+    last_decision.signal == 重放触发根信号；记录的 v2_run_sha256 == 重放
+    运行记录（run_to_jsonable 规范 JSON）的 SHA-256。"""
+    monkeypatch.setattr(runner, "now_utc", lambda: V2_NOW)
+    path, cfg, model = make_v2_config(tmp_path)
+    data = tmp_path / "paper-data"
+    args = v2_paper_inputs(tmp_path, data)
+    assert runner.main(offline_args(path) + ["--data-dir", str(data)] + args) == 0
+    bars = synth_bars_p2_baseline().iloc[:2114].reset_index(drop=True)
+    research = LevelDecisionV2T78().with_model_v2(model)
+    run = research.generate_signals_v2(bars, {})
+    payload = json.dumps(run_to_jsonable(run), sort_keys=True,
+                         ensure_ascii=False, separators=(",", ":"))
+    hb = read_json(data / "live" / f"heartbeat-{V2_MAGIC}.json")
+    assert hb["last_decision"]["signal"] == int(run.signals.iloc[2113])
+    assert hb["last_decision"]["v2_run_sha256"] == hashlib.sha256(
+        payload.encode("utf-8")).hexdigest()
+
+
+@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
+def test_t237_5_seg2_wrong_card_rejected(tmp_path, monkeypatch, runner, capsys):
+    """错卡（卡与模型/策略绑定不符）拒载且无副作用。"""
+    path, cfg, _ = make_v2_config(tmp_path)
+    card = path.parent / cfg["card_path"]
+    write(card, V2_CARD.replace('symbols = ["XAUUSD"]', 'symbols = ["EURUSD"]'))
+    assert_rejected_without_effects(runner, path, cfg, monkeypatch)
+    assert "card" in capsys.readouterr().out
+
+
+@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
+def test_t237_5_seg2_wrong_model_bytes_rejected(tmp_path, monkeypatch, runner,
+                                                capsys):
+    """错模型字节（声明 SHA-256 与文件不符）拒载且无副作用。"""
+    path, cfg, _ = make_v2_config(tmp_path)
+    cfg["model_sha256"] = "0" * 64
+    write_config(path, cfg)
+    assert_rejected_without_effects(runner, path, cfg, monkeypatch)
+    assert "哈希" in capsys.readouterr().out
+
+
+@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
+def test_t237_5_seg2_wrong_experiment_fingerprint_rejected(tmp_path,
+                                                           monkeypatch,
+                                                           runner, capsys):
+    """错实验指纹（装配身份不符）拒载且无副作用。"""
+    path, cfg, _ = make_v2_config(tmp_path)
+    cfg["experiment_sha256"] = "a" * 64
+    write_config(path, cfg)
+    assert_rejected_without_effects(runner, path, cfg, monkeypatch)
+    assert "experiment_sha256" in capsys.readouterr().out
+
+
+@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
+def test_t237_5_seg2_missing_closure_rejected(tmp_path, monkeypatch, runner,
+                                              capsys):
+    """闭包缺失（策略代码闭包不可复算）拒载且无副作用——rehash 也不行。"""
+    path, cfg, _ = make_v2_config(tmp_path)
+    monkeypatch.setattr("mt5quant.research.cards.strategy_files",
+                        lambda ref: [])
+    assert_rejected_without_effects(runner, path, cfg, monkeypatch)
+    assert "闭包" in capsys.readouterr().out
+
+
+@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
+def test_t237_5_seg2_cross_schema_rejected(tmp_path, monkeypatch, runner,
+                                           capsys):
+    """交叉 schema（v1 工件装到 V2 策略）拒载且不静默回退。"""
+    path, cfg, _ = make_v2_config(tmp_path)
+    legacy = frozen_model()                          # schema_version = 1
+    model_path, sha = save_model(legacy, path.parent / "models")
+    cfg["model_path"] = "models/" + Path(model_path).name
+    cfg["model_sha256"] = sha
+    cfg["experiment_sha256"] = v2_experiment_sha(legacy, V2_CARD.encode("utf-8"),
+                                                 cfg)
+    write_config(path, cfg)
+    assert_rejected_without_effects(runner, path, cfg, monkeypatch)
+    assert "schema" in capsys.readouterr().out
+
+
+@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
+def test_t237_5_seg2_warmup_declaration_mismatch_rejected(tmp_path,
+                                                          monkeypatch, runner,
+                                                          capsys):
+    """预热声明不符（模型 features.warmup_bars ≠ 卡/策略常量）拒载。"""
+    model = frozen_model_v2(warmup_bars=1000)
+    path, cfg, _ = make_v2_config(tmp_path, model=model)
+    assert_rejected_without_effects(runner, path, cfg, monkeypatch)
+    assert "预热" in capsys.readouterr().out
+
+
+@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
+def test_t237_5_seg2_unsupported_v2a_estimator_rejected(tmp_path, monkeypatch,
+                                                        runner, capsys):
+    """未支持的 v2a 估计器（只实现 Wald 的策略入口显式拒绝把 v2a 装成可决策
+    策略——12-01 裁决第 3 项）拒载。模型按 wald 构造后仅改 estimator.name，
+    绕过 save_model_v2 的通用校验直接落规范字节。"""
+    model = frozen_model_v2()
+    model["estimator"]["name"] = "v2a"
+    path, cfg, _ = make_v2_config(tmp_path)
+    payload = _canonical_bytes(model)
+    sha = hashlib.sha256(payload).hexdigest()
+    model_file = path.parent / "models" / V2_CARD_ID / f"{sha}.json"
+    model_file.parent.mkdir(parents=True, exist_ok=True)
+    model_file.write_bytes(payload)
+    cfg["model_path"] = "models/" + f"{V2_CARD_ID}/" + f"{sha}.json"
+    cfg["model_sha256"] = sha
+    cfg["experiment_sha256"] = v2_experiment_sha(model, V2_CARD.encode("utf-8"),
+                                                 cfg)
+    write_config(path, cfg)
+    assert_rejected_without_effects(runner, path, cfg, monkeypatch)
+    assert "v2a" in capsys.readouterr().out
