@@ -2412,6 +2412,25 @@ def _b2_baseline_fraction_or_reject(args, entry: str):
     return None
 
 
+def _b2_reject_explicit_nonzero_costs(args, entry: str) -> bool:
+    """T261-3a②（2026-12-02 独立评审非阻断观察②）：B2 基准三零，不接受
+    显式非零成本参数——--commission 显式非零（此前会被三零装配静默归零）
+    在装配与任何占位之前拒绝；显式 0 与缺省同口径。返回 True = 已拒。"""
+    v = getattr(args, "commission", None)
+    if v is None or float(v) == 0.0:
+        return False
+    print(f"✗ B2 模式（{entry}）拒绝显式非零 --commission {v:g}——B2 基准"
+          "三零，不接受显式非零成本参数（佣金/隔夜费/额外滑点恒 0；显式"
+          "非零会被三零装配静默归零，属 T261-3a② 封堵的静默口径混入）")
+    return True
+
+
+class B2CostIdentityMismatch(RuntimeError):
+    """T261-①：本次装配的成本串/冻结摘要（模型+水位 SHA）与编排器身份的
+    成本串不符——错冻结件/错快照。必须在占位与写 runs/gates 之前拒绝，
+    不能退回新占位继续跑。"""
+
+
 def _active_mechanism_classes(candidates_dir: Path,
                               exclude_id: str) -> set[str]:
     """组合内已有活跃谱系的机制类别（蓝图 §6.2 条件 5 的"排后"依据）。
@@ -2615,6 +2634,8 @@ def cmd_candidate_check(args) -> int:
     else:
         if _b2_freeze_path(args) is not None:
             if _b2_baseline_fraction_or_reject(args, "candidate check") is None:
+                return 1
+            if _b2_reject_explicit_nonzero_costs(args, "candidate check"):
                 return 1
         try:
             if _b2_freeze_path(args) is not None:
@@ -4564,6 +4585,9 @@ def cmd_screen(args) -> int:
         if frac is None:
             return 1
         args.spread_fraction = frac
+        # T261-3a②：B2 基准三零，不接受显式非零成本参数
+        if _b2_reject_explicit_nonzero_costs(args, "screen"):
+            return 1
     elif getattr(args, "spread_fraction", None) is None:
         args.spread_fraction = 0.1            # 通用缺省不变（T260-③）
     path = _card_path(args.card, Path(args.cards_dir))
@@ -5202,6 +5226,23 @@ def cmd_gate(args) -> int:
                                           b2_orch=_b2_orch)
         if strategy_sha is None:
             return 1
+        # T261-⑤（2026-12-02 裁决⑤）：正式 B2 gate 两条路径拒 --costs zero
+        # ——显式 --b2 或复用路径（台账里有编排器占位）都是正式 B2 入口；
+        # 零模式零新增占位、零运行、零关卡（拒绝发生在装配、占位与写
+        # runs/gates 之前）。复用路径上 runs 列记编排器成本而 metrics 记
+        # zero-v0 的 T247 形态由此废除（T261-①）。
+        if args.costs == "zero" and getattr(args, "b2", False):
+            # 复用路径（台账里有编排器占位行）的拒零随 T261-①⑤ 的下一提交扩上
+            print("✗ [B2 拒零] 正式 B2 gate 不接受 --costs zero（--b2 模式）"
+                  "——B2 基准是 spread-only 有效模型装配，薄桶/"
+                  "缺桶禁入与平仓回退依赖这份快照（ZeroCosts 提供不了）；请"
+                  "用 --b2 --costs auto 运行。本次零写入：不占位、不记 "
+                  "runs/gates（T261-⑤）")
+            return 1
+        # T261-3a②：B2 基准三零，不接受显式非零成本参数
+        if getattr(args, "b2", False) \
+                and _b2_reject_explicit_nonzero_costs(args, "gate"):
+            return 1
         ledger.register_card(card.id, card.version, str(path),
                              current_git_commit(), committed)
         # T63/D32（铁律 16）：研究卡只能属于已开启轮次；G5 另查本轮
@@ -5606,9 +5647,14 @@ def cmd_gate(args) -> int:
                 summary = summarize(base, cost_version=cost_version)
             _, summary = _prob_run_fields(fit_ctx, params, summary)
             if getattr(args, "b2", False) and args.costs == "auto":
+                from mt5quant.research.iterate import b2_entry
+                # T261-①：有成交的记录里 Ask 腿实扣**非零**点差（逐笔可
+                # 复算的成交证明——实扣与本次装配对不上或全零即拒）
+                b2_entry.assert_ask_leg_spread_charged(
+                    bars, base.trades, costs, symbol,
+                    contract_size=sizes[symbol])
                 # T260-④：gate 对**有成交记录**再核三零（与装配级断言互为
                 # 印证——装配说三零而记录说非零 = 快照/calibrated 值混入执行）
-                from mt5quant.research.iterate import b2_entry
                 b2_entry.assert_fill_records_three_zero(summary)
             if h_ctx is not None:
                 summary["runtime_coverage"] = h_ctx["coverage"]
