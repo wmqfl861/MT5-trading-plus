@@ -162,11 +162,39 @@
     固定部署重用同一组路径与 SHA；旧 PID/basename 登记不能自动迁移。
     禁止清登记后满组重跑，禁止仅杀 venv launcher。
 
+    PaperSoak 角色死亡后的受支持恢复路径（T245，D118；细节见 .PARAMETER
+    AdoptDeadRegistry）：本版起的登记带 verified_identity {tree_head,
+    deployment_dir, data_dir, mode}（tree_head 是部署树 HEAD；deployment_sha 语义
+    不变，保持空串），整棵树确证不在时归档旧登记（live\evidence\instances\
+    retired-<utc>.json + sha256 + 原因）再全新启动，不需要开关；旧登记（没有
+    verified_identity）走显式 -AdoptDeadRegistry "<原因>"，缺省不开（fail-closed，
+    不自动收编）。收编/恢复都先按 T225 的全新启动口径核对残留控制文件：
+    pause-<magic>.json 是残留（脚本不代删，按维护流程显式归档或移除并记录）；
+    runner-<magic>.lock 是内核锁的残壳，不算残留。运行窗 kind 用 restart
+    （demo_check 的 manifest.run 白名单只认 start|restart；收编续的是同一份窗）。
+
 .PARAMETER Mode
     PaperSoak | Demo（必填；-Stop 时不需要）。
 .PARAMETER Stop
     仅固定 Demo 部署：共用 supervisor 的完整树核验与停止；需要 killSwitch
     和完整固定部署路径参数，保留登记。不需要 -Mode。
+.PARAMETER AdoptDeadRegistry
+    T245：显式收编旧登记（只接受 -Mode PaperSoak；必须带原因，会照录进归档，
+    如 -AdoptDeadRegistry "incident 2026-12-01: three roles dead"）。用于"全部
+    登记角色已退出、原目录仍有旧登记（没有验证身份）"的受支持恢复路径：逐条核
+    mode/data_dir/deployment_dir 与本次一致、runner 的 magic 在本次配置里、整棵树
+    确证不在（缺席核验查全部三个角色种类，候选按 argv 里的角色脚本名认、幸存者按
+    可核的 --data-dir 的最终路径判——展开 8.3 短名/盘符别名；命令行不可读的相关
+    进程身份不可判即拒绝），全部通过才把整份 instances.json 原样归档到
+    live\evidence\instances\retired-<utc>.json（+ sha256 + 原因；目标已存在则拒绝，
+    绝不覆盖归档），再走 T225 的全新启动路径。收编要求登记存在且非空（T245-b）：
+    缺失或空表都拒绝——那不是收编，是全新启动，绝不静默放行。缺省不开：不带开关时
+    旧登记仍按现状拒绝（fail-closed，不自动收编）。Demo 拒绝这个开关：Demo 的恢复路径是
+    -DeploymentSha + supervisor 的整树核验，收编对 Demo 无效——拒绝而不是忽略。
+    本版起的 PaperSoak 登记带 verified_identity {tree_head, deployment_dir,
+    data_dir, mode}（tree_head 是部署树 HEAD；deployment_sha 语义不变，保持空串）：
+    这样的登记在角色死亡后再启动时走验证身份的恢复路径，不需要本开关。已有嵌套
+    身份时，显式换代只能授权旧 tree_head——目录或模式自相矛盾仍拒绝（T245-b）。
 .PARAMETER PrecheckOnly
     只做启动前检查 + 生命周期检测（含风控配置的身份核对、Demo 模式的
     DEMO 保险丝与网关预检 dry 检查），不启动任何进程、不写 pids.txt、
@@ -226,12 +254,18 @@ param(
     [string]$GatewayConfig = "",
     [string]$SessionsConfig = "config/sessions.toml",
     [string]$DeploymentSha = "",
+    [string]$AdoptDeadRegistry = "",
     [double]$MinFreeGB = 5,
     [int]$ReadinessTimeoutSec = 45
 )
 
 # ---- 模式/开关校验（先于一切副作用；R8-I4 拒绝裸跑；T51 防后门） ----
 if ($Stop) {
+    if ($PSBoundParameters.ContainsKey("AdoptDeadRegistry")) {
+        # T245：收编是启动路径的入口；停止流程核验并停止已登记的树，不收编、不归档任何登记。
+        Write-Host "× -AdoptDeadRegistry 与 -Stop 互斥：停止流程核验并停止已登记的树，不收编、不归档任何登记。" -ForegroundColor Red
+        exit 1
+    }
     if ($PrecheckOnly) {
         Write-Host "× -Stop 与 -PrecheckOnly 互斥：停止就是停止，不是检查。" -ForegroundColor Red
         exit 1
@@ -265,6 +299,23 @@ if ($Stop) {
         Write-Host "× -SkipGatewayCheck requires -PrecheckOnly：跳过网关预检只允许配合 -PrecheckOnly（只检查、不启动进程）。" -ForegroundColor Red
         Write-Host "  实际启动（不带 -PrecheckOnly）必须完整执行 DEMO 保险丝与网关预检——这是 Demo 模式的强制边界。" -ForegroundColor Red
         exit 1
+    }
+    if ($PSBoundParameters.ContainsKey("AdoptDeadRegistry")) {
+        # T245：收编是 PaperSoak 的受支持恢复路径（角色已死、原目录仍有旧登记）的显式入口。
+        # Demo 不开放：Demo 有更强的固定部署恢复路径（-DeploymentSha + supervisor 的整树核验），
+        # 给 Demo 放开收编等于提供绕过最强身份核对的路径——拒绝而不是忽略（fail-closed）。
+        if ($Mode -ne "PaperSoak") {
+            Write-Host "× -AdoptDeadRegistry 只接受 -Mode PaperSoak：Demo 的恢复路径是 -DeploymentSha + supervisor 的整树核验（T110/T226），收编开关对 Demo 无效——拒绝而不是忽略（fail-closed）。" -ForegroundColor Red
+            exit 1
+        }
+        if (-not [string]::IsNullOrWhiteSpace($DeploymentSha)) {
+            Write-Host "× -AdoptDeadRegistry 与 -DeploymentSha 互斥：PaperSoak 拒收 -DeploymentSha，收编也不接受它。" -ForegroundColor Red
+            exit 1
+        }
+        if ([string]::IsNullOrWhiteSpace($AdoptDeadRegistry)) {
+            Write-Host "× -AdoptDeadRegistry 必须带原因（例：-AdoptDeadRegistry 'incident 2026-12-01: three roles dead, registry is legacy'）：收编会把整份 instances.json 原样归档，原因要照录进归档记录。" -ForegroundColor Red
+            exit 1
+        }
     }
 }
 
@@ -317,6 +368,17 @@ public static class Mt5DemoNative {
     private static extern IntPtr CommandLineToArgvW(string commandLine, out int count);
     [DllImport("kernel32.dll")]
     private static extern IntPtr LocalFree(IntPtr handle);
+    // T245-b: the final path of a directory (expands 8.3 short names, resolves subst /
+    // mapped drive letters, strips the \\?\ prefix). Opened read-only (desired access 0
+    // with FILE_FLAG_BACKUP_SEMANTICS); the caller closes the handle.
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr CreateFileW(string fileName, uint desiredAccess, uint shareMode,
+        IntPtr securityAttributes, uint creationDisposition, uint flagsAndAttributes, IntPtr templateFile);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint GetFinalPathNameByHandleW(IntPtr handle,
+        System.Text.StringBuilder buffer, uint bufferLength, uint flags);
+    [DllImport("kernel32.dll")]
+    public static extern bool CloseHandle(IntPtr handle);
     // Split a command line into argv the way Windows itself does (the same function the
     // supervisor's WindowsProcesses.snapshot uses).
     public static string[] SplitCommandLine(string commandLine) {
@@ -1059,6 +1121,305 @@ function Get-FreshStartResidue([string]$LiveDir, $Entries, $Magics) {
     return $found.ToArray()
 }
 
+# ---- T245：PaperSoak 的恢复路径（角色已死、原目录仍有旧登记） ----
+# 2026-12-01 生产事故：三角色被外部结束后，原载体重启被"登记非空且无 -DeploymentSha"拒绝，
+# 而 PaperSoak 拒收 -DeploymentSha——候选从此不能重启。裁决（选 (3)）：不移走任何文件、
+# 不绕过检查，按 D118 补一条能处理旧登记的受支持恢复路径。两条出路，其余一律拒绝：
+#   · 显式收编（-AdoptDeadRegistry '<原因>'）：逐条核 mode/data_dir/deployment_dir 与本次
+#     一致、runner 的 magic 在本次配置里、整棵树确证不在；全部通过才把整份 instances.json
+#     原样归档，再走 T225 的全新启动路径；
+#   · 验证身份恢复（不需要开关）：登记全部带 verified_identity 且与本次一致 + 整棵树确证
+#     不在 → 同样归档后全新启动。
+# 旧登记的拒因一行（verified-tree-required: legacy entries …）逐字节保留——事故预检捕获的
+# 就是它。拒绝原因全部走 Write-Host（包装脚本的信息流捕获是另一项待办）。
+
+function Get-EntryLabel($Entry) {
+    if ([string]$Entry.kind -eq "runner") { return ("runner {0}" -f $Entry.magic) }
+    return [string]$Entry.kind
+}
+
+function Test-SamePath([string]$a, [string]$b) {
+    # 规范绝对路径之后忽略大小写的判等（口径同 Test-SameArgv 的路径分支）；空串/算不出 = 不同
+    try {
+        if ([string]::IsNullOrWhiteSpace($a) -or [string]::IsNullOrWhiteSpace($b)) { return $false }
+        return [string]::Equals([IO.Path]::GetFullPath($a), [IO.Path]::GetFullPath($b),
+            [StringComparison]::OrdinalIgnoreCase)
+    } catch { return $false }
+}
+
+function Get-FinalPath([string]$Path) {
+    # 路径的最终形态（T245-b）：打得开句柄就走 GetFinalPathNameByHandleW——展开 8.3 短名、
+    # 解析 subst/映射盘符、剥 \\?\ 前缀；打不开退回词法规范化（GetFullPath）。两者都失败
+    # 返回 $null。只读（DesiredAccess=0 + FILE_FLAG_BACKUP_SEMANTICS），不改动任何文件。
+    # 目录和文件都打得开；幸存者判定靠它把不同拼写的同一目录归一到同一个串。
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $null }
+    $lexical = $null
+    try { $lexical = [IO.Path]::GetFullPath($Path).TrimEnd('\').ToLowerInvariant() } catch { return $null }
+    try {
+        $handle = [Mt5DemoNative]::CreateFileW([IO.Path]::GetFullPath($Path), 0, 7,
+            [IntPtr]::Zero, 3, 0x02000000, [IntPtr]::Zero)
+        if ($handle -eq [IntPtr](-1)) { return $lexical }
+        try {
+            $length = 1024
+            while ($true) {
+                $buffer = New-Object System.Text.StringBuilder ($length + 1)
+                $written = [Mt5DemoNative]::GetFinalPathNameByHandleW($handle, $buffer, ($length + 1), 0)
+                if ($written -eq 0) { return $lexical }
+                if ($written -le $length) {
+                    $final = $buffer.ToString(0, $written)
+                    if ($final.StartsWith('\\?\UNC\')) { $final = $final.Substring(8) }
+                    elseif ($final.StartsWith('\\?\')) { $final = $final.Substring(4) }
+                    return $final.TrimEnd('\').ToLowerInvariant()
+                }
+                $length = $written
+            }
+        } finally { [void][Mt5DemoNative]::CloseHandle($handle) }
+    } catch { return $lexical }
+}
+
+function Test-VerifiedIdentityDirs($Entry, [string]$DataDir, [string]$DeployDir) {
+    # verified_identity 里除 tree_head 之外的分量与本次是否一致（T245-b）。"" = 一致；否则
+    # 是原因。目录或模式自相矛盾在显式收编（授权旧 tree_head 的换代）时也必须拒绝——
+    # 显式授权的只是"换提交代次"，不是"换目录/换模式"。
+    $vi = $Entry.verified_identity
+    if ($null -eq $vi) { return "" }
+    if (-not (Test-SamePath $vi.deployment_dir $DeployDir)) {
+        return ("deployment_dir 不一致（登记的是 '{0}'，本次是 '{1}'）——嵌套身份自相矛盾" -f [string]$vi.deployment_dir, $DeployDir)
+    }
+    if (-not (Test-SamePath $vi.data_dir $DataDir)) {
+        return ("data_dir 不一致（登记的是 '{0}'，本次是 '{1}'）——嵌套身份自相矛盾" -f [string]$vi.data_dir, $DataDir)
+    }
+    if ([string]$vi.mode -cne "PaperSoak") {
+        return ("mode 不是 PaperSoak（登记的是 '{0}'）——嵌套身份自相矛盾" -f [string]$vi.mode)
+    }
+    return ""
+}
+
+function Test-VerifiedIdentity($Entry, [string]$TreeHead, [string]$DataDir, [string]$DeployDir) {
+    # 登记的 verified_identity 与本次调用是否一致（T245）。"" = 一致；否则是原因（逐条点名）。
+    # 目录/模式先核（T245-b），再核 tree_head。
+    $vi = $Entry.verified_identity
+    if ($null -eq $vi) { return "登记没有 verified_identity：本版之前的旧登记（T245）" }
+    $whyDirs = Test-VerifiedIdentityDirs $Entry $DataDir $DeployDir
+    if ($whyDirs -ne "") { return $whyDirs }
+    $head = [string]$vi.tree_head
+    if ($head -cne $TreeHead) {
+        return ("tree_head 不一致（登记的是 {0}，本次部署树 HEAD 是 {1}）——不是同一代的登记" -f
+            $(if ([string]::IsNullOrWhiteSpace($head)) { "空" } else { $head }), $TreeHead)
+    }
+    return ""
+}
+
+function Test-AdoptableEntry($Entry, [string]$DataDir, [string]$DeployDir, $Magics) {
+    # 显式收编的逐条身份核对（T245）。"" = 可收编；否则是原因。mode 在 mode conflict 一节
+    # 已整体核过一遍，这里对收编再逐条核（收编要的是"与本次一致"的显式结论）。runner 的
+    # magic 必须在本次配置里：收编后不会有人拉起配置之外的角色，归档它的登记等于孤儿化
+    # 那个策略，先拒绝。verified_identity 不要求：旧登记正是收编的对象。
+    if ([string]$Entry.mode -cne "PaperSoak") {
+        return ("mode 不一致（登记的是 '{0}'，本次是 PaperSoak）——外来登记不收编" -f [string]$Entry.mode)
+    }
+    # 注意：Test-SamePath 的调用不带 [string] 内联 cast——argument 模式下 [string]$x.y 会被
+    # 解析成 ([string]$x).y（整个对象先被字符串化，再取属性），传进去的是对象格式化串；
+    # 参数本身已声明 [string]，传原值即可。
+    if (-not (Test-SamePath $Entry.data_dir $DataDir)) {
+        return ("data_dir 不一致（登记的是 '{0}'，本次是 '{1}'）——外来登记不收编" -f [string]$Entry.data_dir, $DataDir)
+    }
+    if (-not (Test-SamePath $Entry.deployment_dir $DeployDir)) {
+        return ("deployment_dir 不一致（登记的是 '{0}'，本次是 '{1}'）——外来登记不收编" -f [string]$Entry.deployment_dir, $DeployDir)
+    }
+    $kind = [string]$Entry.kind
+    if ($kind -notin @("runner", "risk", "reconcile")) {
+        return ("kind 不是 runner/risk/reconcile（登记的是 '{0}'）" -f $kind)
+    }
+    if ($kind -eq "runner") {
+        $m = 0
+        if (-not [int]::TryParse([string]$Entry.magic, [ref]$m) -or (@($Magics) -notcontains $m)) {
+            return ("runner 的 magic {0} 不在本次配置里（本次：{1}）——收编后这个策略不会被拉起，先不收编" -f
+                [string]$Entry.magic, (@($Magics) -join "、"))
+        }
+    }
+    return ""
+}
+
+function Test-RegisteredChild($Row, $Table, $Registered) {
+    # 命令行读不出来的进程是否与登记实例相关（T245-b）：父 PID 是登记 pid，创建时刻不早于
+    # 登记启动时刻（-1 秒容差），且（该 PID 已被别的进程占用时）不早于现主人的创建时刻
+    # ——旧父 PID 的陈旧链接不算，口径同 supervisor 的 _require_launcher_gone。
+    # 时刻读不出来时按"相关"处理（相关且不可判 = 拒绝）。
+    foreach ($r in $Registered) {
+        if ([int]$Row.parent -ne [int]$r.pid) { continue }
+        $created = $null
+        try { $created = ([DateTime]$Row.created).ToUniversalTime() } catch { return $true }
+        if ($null -eq $r.started) { return $true }
+        if (($created - $r.started).TotalSeconds -lt -1) { continue }
+        $occupant = $Table[[int]$r.pid]
+        if ($null -ne $occupant -and $null -ne $occupant.created) {
+            try {
+                if ($created -ge (([DateTime]$occupant.created).ToUniversalTime())) { continue }
+            } catch { }
+        }
+        return $true
+    }
+    return $false
+}
+
+function Get-TreeAbsentIssues($Entries, [string]$DataDir) {
+    # 登记树是否整体缺席的只读核验（T245；T245-b 依裁决补漏）。supervisor 的 inspect
+    # （live_supervisor.py 的 verify_deployment → verified_tree）强依赖完整 --sha、detached/
+    # 干净部署与 Demo 登记，PaperSoak 用不了；这里只抽它"缺席"那一半的口径：
+    #   · 登记的 pid 不在进程表里（在表里 = 角色可能活着或 PID 被占用——拒绝）；
+    #   · 三个角色种类（runner/risk/reconcile）全部都查，不限于登记里出现的——部分登记
+    #     （只登记 runner）而同目录有 risk 幸存时同样拦住（T245-b）；
+    #   · 候选进程按 argv 认（CommandLineToArgvW 拆开，命令行里有以该角色脚本为文件名的项），
+    #     幸存者按可核的 --data-dir 判：值经 Get-FinalPath 归一（展开 8.3 短名、subst/映射盘
+    #     符、剥 \\?\ 前缀）后与本次数据目录一致才算幸存（T245-b——子串匹配会被另一种路径
+    #     拼写骗过）；候选的 --data-dir 缺失或核不出来 = 身份不可判 = 拒绝，不得跳过；
+    #   · 命令行读不出来的进程：与登记实例相关（Test-RegisteredChild 的父 PID/创建时刻口径）
+    #     就拒绝；合法的系统 conhost 叶子（Test-ConsoleLeaf）照旧豁免；
+    #   · 进程表读不出来 = 核对不了 = 拒绝。只读，不结束任何进程。返回原因列表；空 = 全部
+    #     确证不在。
+    $issues = New-Object System.Collections.ArrayList
+    $table = Get-ProcessTable
+    if ($null -eq $table) {
+        [void]$issues.Add("进程表读不出来：核实不了登记的角色树是不是整体缺席（T245）——不收编、不启动")
+        return $issues.ToArray()
+    }
+    $dataCanon = Get-FinalPath $DataDir
+    if ([string]::IsNullOrWhiteSpace($dataCanon)) {
+        [void]$issues.Add(("本次数据目录的最终路径核不出来（{0}）：缺席核验判不了——不收编、不启动。（T245-b）" -f $DataDir))
+        return $issues.ToArray()
+    }
+    $roleScripts = @{ "runner" = "live_runner.py"; "risk" = "risk_process.py"; "reconcile" = "live_reconcile.py" }
+    # 登记条目：pid 有效性 + 存活；相关子进程判定用的登记身份
+    $registered = @()
+    foreach ($e in @($Entries)) {
+        $label = Get-EntryLabel $e
+        $regPid = 0
+        if (-not [int]::TryParse([string]$e.pid, [ref]$regPid) -or $regPid -le 0) {
+            [void]$issues.Add(("{0} 的登记 pid 不可用（{1}）" -f $label, [string]$e.pid))
+            continue
+        }
+        if ($table.ContainsKey($regPid)) {
+            [void]$issues.Add(("{0} 的登记 PID {1} 还在进程表里：角色可能还活着（或 PID 已被别的进程占用）——绝不并行第二份，先按维护流程确认并处置。（T245）" -f $label, $regPid))
+        }
+        $started = $null
+        try {
+            $started = [DateTimeOffset]::MinValue
+            if (-not [DateTimeOffset]::TryParse([string]$e.started_utc, [Globalization.CultureInfo]::InvariantCulture,
+                    [Globalization.DateTimeStyles]::None, [ref]$started)) { $started = $null }
+            if ($null -ne $started) { $started = $started.UtcDateTime }
+        } catch { $started = $null }
+        $registered += @{ pid = $regPid; started = $started }
+    }
+    # 每个进程分类一次：argv 拆一次、候选脚本种类、--data-dir 可核性各算一次
+    $classified = @{}
+    foreach ($procId in @($table.Keys)) {
+        $row = $table[$procId]
+        $argv = Split-CommandLine ([string]$row.cmd)
+        if ($null -eq $argv) { $classified[$procId] = @{ argv = $null }; continue }
+        $kinds = @()
+        foreach ($kind in @("runner", "risk", "reconcile")) {
+            $roleScript = [string]$roleScripts[$kind]
+            foreach ($a in $argv) {
+                try {
+                    if ([IO.Path]::GetFileName(([string]$a).Trim()) -ieq $roleScript) { $kinds += $kind; break }
+                } catch { }
+            }
+        }
+        $dataOk = $false
+        if ($kinds.Count -gt 0) {
+            $items = @($argv)
+            for ($i = 0; $i -lt $items.Count - 1; $i++) {
+                if ([string]$items[$i] -ceq "--data-dir") {
+                    $canonical = Get-FinalPath ([string]$items[$i + 1])
+                    if (-not [string]::IsNullOrEmpty($canonical) -and $canonical -eq $dataCanon) {
+                        $dataOk = $true
+                        break
+                    }
+                }
+            }
+        }
+        $classified[$procId] = @{ argv = $argv; kinds = $kinds; dataOk = $dataOk }
+    }
+    # 三个角色种类全部都查（T245-b），不限于登记里出现的种类
+    foreach ($kind in @("runner", "risk", "reconcile")) {
+        foreach ($procId in @($table.Keys)) {
+            $row = $table[$procId]
+            $cls = $classified[$procId]
+            if ($null -eq $cls.argv) {
+                # 命令行读不出来：合法系统 conhost 叶子豁免；与登记实例相关就拒绝（不可判）
+                if (Test-ConsoleLeaf ([int]$procId) $row $table) { continue }
+                if (Test-RegisteredChild $row $table $registered) {
+                    [void]$issues.Add(("命令行读不出来的相关进程（PID {0}，父 PID {1}）：它可能是登记实例的幸存 worker（身份不可判）——不收编、不启动。（T245-b）" -f
+                        $procId, [int]$row.parent))
+                }
+                continue
+            }
+            if (@($cls.kinds) -notcontains $kind) { continue }
+            if (Test-ConsoleLeaf ([int]$procId) $row $table) { continue }
+            if ($cls.dataOk) {
+                [void]$issues.Add(("进程表里有同数据目录的 {0} 幸存进程（PID {1}，命令行带角色脚本 {2}、--data-dir 与本次一致）：{0} 的整棵树没有确证不在——绝不并行第二份。（T245-b）" -f
+                    $kind, $procId, [string]$roleScripts[$kind]))
+            } else {
+                [void]$issues.Add(("候选进程（PID {1}）命令行带角色脚本 {2} 但 --data-dir 核不出来（没有 --data-dir 或解析不了）：可能是 {0} 的幸存 worker（整棵树没有确证不在、身份不可判）——不收编、不启动。（T245-b）" -f
+                    $kind, $procId, [string]$roleScripts[$kind]))
+            }
+        }
+    }
+    return $issues.ToArray()
+}
+
+function Invoke-RegistryRetirement([string]$Reason, [string]$TreeHead, [string]$RegistryFile,
+                                   [string]$LiveDir, [string]$ModeLabel, [string]$DataDir,
+                                   [string]$DeployDir, [int]$EntryCount) {
+    # T245：整份 instances.json 原样归档（不删不改）到 <live>\evidence\instances\：
+    #   retired-<utc>.json         原字节（逐字节相同）
+    #   retired-<utc>.sha256       一行 "<sha256>  retired-<utc>.json"（sha256sum 口径）
+    #   retired-<utc>.reason.json  {"utc","mode","reason","tree_head","data_dir","deployment_dir",
+    #                              "entries","sha256","archived_from"}
+    # 目标已存在 → 拒绝（绝不覆盖归档）；写失败 → 拒绝启动并点名（可能留下的半截文件由维护
+    # 流程核对处置，脚本不回滚、不静默删除）。磁盘上的 instances.json 原样保留（内容还是旧的），
+    # 直到第一个新角色注册时被原子替换（T226 机制照旧）。调用方在全部条目核对通过、
+    # instances.lock 独占内、任何角色启动之前调用；时间取 Get-Date（UTC），与脚本其余部分同钟。
+    if (-not (Test-Path -LiteralPath $RegistryFile -PathType Leaf)) {
+        Write-Host ("× 归档源不在（{0}）——拒绝收编。（T245，不应发生：收编只在登记存在时进入）" -f $RegistryFile) -ForegroundColor Red
+        exit 1
+    }
+    $raw = [IO.File]::ReadAllBytes($RegistryFile)
+    $utc = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmss-fff")
+    $dir = Join-Path $LiveDir "evidence\instances"
+    $base = Join-Path $dir ("retired-" + $utc)
+    $targets = @(($base + ".json"), ($base + ".sha256"), ($base + ".reason.json"))
+    foreach ($t in $targets) {
+        if (Test-Path -LiteralPath $t) {
+            Write-Host ("× 归档目标已存在：{0}——绝不覆盖归档。换一个时刻再收编，或先按维护流程核对这份旧归档。（T245）" -f $t) -ForegroundColor Red
+            exit 1
+        }
+    }
+    try { [void](New-Item -ItemType Directory -Force -Path $dir) } catch {
+        Write-Host ("× 归档目录建不了（{0}）：{1}——拒绝收编，登记原样保留。（T245）" -f $dir, $_.Exception.Message) -ForegroundColor Red
+        exit 1
+    }
+    $sha = Get-Sha256Hex $raw
+    try {
+        [IO.File]::WriteAllBytes($targets[0], $raw)
+        [IO.File]::WriteAllText($targets[1], ($sha + "  retired-" + $utc + ".json`n"), $script:Utf8NoBom)
+        $meta = [ordered]@{
+            utc = (Get-Date).ToUniversalTime().ToString("o"); mode = $ModeLabel
+            reason = $Reason; tree_head = $TreeHead
+            data_dir = $DataDir; deployment_dir = $DeployDir
+            entries = $EntryCount; sha256 = $sha; archived_from = $RegistryFile
+        }
+        [IO.File]::WriteAllText($targets[2], (($meta | ConvertTo-Json -Depth 4) + "`n"), $script:Utf8NoBom)
+    } catch {
+        Write-Host ("× 归档写失败（{0}）：登记没有动、角色没有启动；{1} 下可能留下半截的归档文件，按维护流程核对处置后再来。（T245）" -f $_.Exception.Message, $dir) -ForegroundColor Red
+        exit 1
+    }
+    Write-Host ("  [OK] 旧登记已原样归档（T245）：{0}" -f $targets[0])
+    Write-Host ("       sha256={0}" -f $sha)
+    Write-Host ("       归档原因：{0}" -f $Reason)
+}
+
 # ---- Stop shares the supervisor's full-tree identity and termination path. ----
 if ($Stop) {
     try {
@@ -1142,6 +1503,29 @@ $drive = (Get-Item $DataDirAbs -ErrorAction SilentlyContinue).PSDrive
 if ($null -eq $drive) { $drive = Get-PSDrive -Name ((Split-Path $DataDirAbs -Qualifier).TrimEnd(":")) }
 $freeGB = [math]::Round($drive.Free / 1GB, 2)
 Assert-Ok ($drive.Free / 1GB -ge $MinFreeGB) "磁盘剩余 ${freeGB} GB ≥ ${MinFreeGB} GB（盘 $($drive.Name):）"
+
+# ---- T245：PaperSoak 的验证身份 ----
+# PaperSoak 不能用 -DeploymentSha 的"固定部署"核对（上面：DeploymentSha requires Demo），
+# 但可以把部署树 HEAD 作为身份记进登记：{tree_head, deployment_dir, data_dir, mode}。
+# 本版起的 PaperSoak 登记都带它（见 Start-DemoProcess）：角色死亡后再启动时，四项与本次
+# 一致 + 整棵树确证不在 → 旧登记原样归档 → 全新启动，是受支持的恢复路径（不需要开关）；
+# 对不上仍然一律拒绝。git 给不出 HEAD 就拒绝：没有验证身份，这一次的登记在角色死亡后
+# 就没有受支持的恢复路径（fail-closed）。git 的可用性在这里不是新约束——T224 起两种模式
+# 都要经 git 核对风控配置的身份，git 不在就已经拒绝启动。
+$script:TreeHead = ""
+if ($Mode -eq "PaperSoak") {
+    $headLines = $null
+    try {
+        $headLines = @(& git -C $RepoRoot rev-parse HEAD)
+        if ($LASTEXITCODE -ne 0) { $headLines = $null }
+    } catch { $headLines = $null }
+    if ($null -ne $headLines -and $headLines.Count -ge 1) { $script:TreeHead = ([string]$headLines[0]).Trim() }
+    if ($script:TreeHead -notmatch '^[0-9a-f]{40}$') {
+        Write-Host "× PaperSoak 的验证身份核不出来：git -C <部署树> rev-parse HEAD 没有给出完整的 HEAD 编号（git 不在 PATH 里，或脚本所在目录不是 git 仓库）。没有验证身份的登记在角色死亡后没有受支持的恢复路径——拒绝启动，不启动任何进程。（T245）" -ForegroundColor Red
+        exit 1
+    }
+    Write-Host ("  [OK] PaperSoak 验证身份（T245）：tree_head={0} deployment_dir={1} data_dir={2} mode=PaperSoak" -f $script:TreeHead, $RepoRoot, $DataDirAbs)
+}
 
 # 8) 配置目录：每个配置经真解析器装载，magic 唯一（T224）
 #    两种模式都做。magic、symbol、timeframe 只取 scripts/config_check.py 的结果——它调
@@ -1231,6 +1615,8 @@ $accountHint = "paper"
 if ($Mode -eq "Demo") { $accountHint = "demo" }
 # T226：进入启动阶段（下面"---- 启动 ----"那一段）之后为 $true——从那里起的异常按部分启动失败处置
 $script:StartPhase = $false
+# T245：收编/恢复路径是否已经把旧登记归档（收编恢复续窗：运行窗 kind=restart）
+$script:Adopted = $false
 
 try {
     $script:InstancesLockHandle = [IO.File]::Open($InstanceLockPath,
@@ -1281,9 +1667,96 @@ try {
         }
     }
     if ([string]::IsNullOrWhiteSpace($DeploymentSha)) {
-        if ($entries.Count -gt 0) {
-            Write-Host "verified-tree-required: legacy entries cannot authorize stop/replacement; retain registry and migrate verified identity" -ForegroundColor Red
+        $adoptWanted = $PSBoundParameters.ContainsKey("AdoptDeadRegistry")
+        if ($adoptWanted -and $entries.Count -eq 0) {
+            # T245-b（阻断一）：显式收编必须在锁内读到有效、非空的原登记。登记缺失或空表的
+            # "收编"其实就是全新启动——绝不静默放行：退出非零、零角色、零新增运行记录；
+            # 不带开关的普通首次启动仍走原入口（下面 entries.Count -gt 0 的分支不进来）。
+            if (Test-Path -LiteralPath $InstanceRegistryFile) {
+                Write-Host ("× 收编要求有非空的原登记：{0} 里没有条目——显式收编不成立，拒绝启动、零角色、没有写入任何运行记录；确认这是全新启动的话，去掉 -AdoptDeadRegistry 再来。（T245-b）" -f $InstanceRegistryFile) -ForegroundColor Red
+            } else {
+                Write-Host ("× 收编要求有原登记：{0} 不存在——没有可收编的旧登记，显式收编不成立，拒绝启动、零角色、没有写入任何运行记录；确认这是全新启动的话，去掉 -AdoptDeadRegistry 再来。（T245-b）" -f $InstanceRegistryFile) -ForegroundColor Red
+            }
             exit 1
+        }
+        if ($entries.Count -gt 0) {
+            if ($Mode -ne "PaperSoak") {
+                Write-Host "verified-tree-required: legacy entries cannot authorize stop/replacement; retain registry and migrate verified identity" -ForegroundColor Red
+                exit 1
+            }
+            # ---- T245：PaperSoak 的恢复路径（角色已死、原目录仍有旧登记） ----
+            # T245-b（阻断二）：目录/角色/runner magic 的逐条核对（adoptIssues）两条路径共用；
+            # 已有嵌套身份时，显式换代可以授权旧 tree_head（mismatchIssues 不拦显式），但目录
+            # 或模式自相矛盾（contradictionIssues：嵌套身份里除 tree_head 外的分量与本次不一致）
+            # 在哪条路径都拒绝。
+            $adoptIssues = @()
+            $legacyIssues = @()
+            $mismatchIssues = @()
+            $contradictionIssues = @()
+            foreach ($e in $entries) {
+                $whyAdopt = Test-AdoptableEntry $e $DataDirAbs $RepoRoot @($magics.Keys)
+                if ($whyAdopt -ne "") { $adoptIssues += ("{0}（PID {1}）：{2}" -f (Get-EntryLabel $e), $e.pid, $whyAdopt) }
+                if ($null -eq $e.verified_identity) {
+                    $legacyIssues += ("{0}（PID {1}）没有 verified_identity：本版之前的旧登记（T245）" -f (Get-EntryLabel $e), $e.pid)
+                } else {
+                    $whyDirs = Test-VerifiedIdentityDirs $e $DataDirAbs $RepoRoot
+                    if ($whyDirs -ne "") { $contradictionIssues += ("{0}（PID {1}）：{2}" -f (Get-EntryLabel $e), $e.pid, $whyDirs) }
+                    $whyId = Test-VerifiedIdentity $e $script:TreeHead $DataDirAbs $RepoRoot
+                    if ($whyId -ne "") { $mismatchIssues += ("{0}（PID {1}）：{2}" -f (Get-EntryLabel $e), $e.pid, $whyId) }
+                }
+            }
+            $absentIssues = @()
+            if ($adoptWanted -or ($legacyIssues.Count -eq 0 -and $mismatchIssues.Count -eq 0 -and
+                    $adoptIssues.Count -eq 0 -and $contradictionIssues.Count -eq 0)) {
+                $absentIssues = @(Get-TreeAbsentIssues $entries $DataDirAbs)
+            }
+            $canAdopt = ($adoptWanted -and $adoptIssues.Count -eq 0 -and $contradictionIssues.Count -eq 0 -and $absentIssues.Count -eq 0) -or
+                        (-not $adoptWanted -and $legacyIssues.Count -eq 0 -and $mismatchIssues.Count -eq 0 -and
+                         $adoptIssues.Count -eq 0 -and $contradictionIssues.Count -eq 0 -and $absentIssues.Count -eq 0)
+            if (-not $canAdopt) {
+                foreach ($why in @($adoptIssues + $legacyIssues + $mismatchIssues + $contradictionIssues + $absentIssues)) {
+                    Write-Host ("× " + $why) -ForegroundColor Red
+                }
+                if (-not $adoptWanted) {
+                    if ($legacyIssues.Count -gt 0) {
+                        Write-Host "verified-tree-required: legacy entries cannot authorize stop/replacement; retain registry and migrate verified identity" -ForegroundColor Red
+                        Write-Host "  （T245）显式收编这份旧登记：demo_run.ps1 -Mode PaperSoak -AdoptDeadRegistry '<原因>'——逐条核 mode/data_dir/deployment_dir 与本次一致、整棵树确证不在，全部通过才把整份 instances.json 原样归档，然后全新启动。不带开关不会自动收编（fail-closed）。" -ForegroundColor Red
+                    } elseif ($adoptIssues.Count -gt 0) {
+                        Write-Host "× 顶层登记与本次不一致（见上）：即便嵌套验证身份一致也拒绝——换数据目录或换配置的重启不是恢复，按维护流程处置，或显式收编（-AdoptDeadRegistry '<原因>'）换代。（T245-b）" -ForegroundColor Red
+                    } else {
+                        Write-Host "× verified-identity mismatch：登记的验证身份与本次部署树不一致（见上）——不是同一代的登记，不自动收编。确要换代重跑的话显式收编：-AdoptDeadRegistry '<原因>'。（T245）" -ForegroundColor Red
+                    }
+                } else {
+                    Write-Host "× 收编被拒绝：登记一条都没归档、一个角色都没启动（fail-closed）。逐条处置上面点名的问题之后再来；外来登记（mode/data_dir/deployment_dir 与本次不一致）和嵌套身份自相矛盾（目录或模式对不上——显式换代只能授权旧 tree_head）都不收编。（T245/T245-b）" -ForegroundColor Red
+                }
+                exit 1
+            }
+            # 残留控制文件先核（T225 口径；登记传空——收编本来就是要把这份登记退役），有残留
+            # 就不归档、不启动：被拒的收编零副作用。树已确证不在，这些文件不会再被任何角色更新；
+            # 脚本不代删——按维护流程显式归档或移除（处置写进运维日志）之后再来。
+            $adoptResidue = @(Get-FreshStartResidue $LiveDirAbs @() @($magics.Keys))
+            if ($adoptResidue.Count -gt 0) {
+                foreach ($item in $adoptResidue) {
+                    Write-Host ("× 残留控制文件（收编恢复按 T225 全新启动口径核对）：{0}" -f $item) -ForegroundColor Red
+                }
+                Write-Host "× 收编被拒绝：live 目录里有残留的控制文件（见上）——登记一条都没归档、一个角色都没启动。整棵树已确证不在，这些文件不会再被任何角色更新；按维护流程显式归档或移除（处置写进运维日志；脚本不代删）之后再来。（T245/T225）" -ForegroundColor Red
+                exit 1
+            }
+            $retireReason = $(if ($adoptWanted) { "operator adoption: " + $AdoptDeadRegistry } else { "verified-identity recovery: registered tree verified absent as a whole (T245)" })
+            if ($PrecheckOnly) {
+                Write-Host ("  [i] 收编预检（T245）：逐条核对已通过、归档未执行——正式启动将把整份 instances.json 原样归档到 evidence\instances\（原因：{0}）并全新启动全部角色；本次预检没有归档、没有启动任何进程。" -f $retireReason)
+            } else {
+                Invoke-RegistryRetirement -Reason $retireReason -TreeHead $script:TreeHead `
+                    -RegistryFile $InstanceRegistryFile -LiveDir $LiveDirAbs -ModeLabel $Mode `
+                    -DataDir $DataDirAbs -DeployDir $RepoRoot -EntryCount @($entries).Count
+                if ($adoptWanted) {
+                    Write-Host "  [OK] 收编完成（T245）：旧登记已原样归档（原因照录），下面全新拉起全部角色。"
+                } else {
+                    Write-Host "  [OK] 恢复启动（T245）：登记的验证身份与本次一致、整棵树确证不在——旧登记已原样归档，全新拉起全部角色（不需要开关的受支持恢复路径）。"
+                }
+            }
+            $entries = @()
+            $script:Adopted = $true
         }
     } else {
         try { $inspection = Invoke-VerifiedLifecycle "inspect" } catch {
@@ -1338,7 +1811,23 @@ try {
     $freshStart = ($notFresh.Count -eq 0)
     $freshResidue = @()
     $magicList = (@($magics.Keys | Sort-Object) -join "、")
-    if ($freshStart) {
+    if ($script:Adopted) {
+        # T245：收编/恢复按 T225 的全新启动口径核对残留控制文件（上面收编入口已核过一次并拒绝过；
+        # 这里是同一把尺再核一遍——两次之间没有任何东西写进 live）。执行日志有未决项也不影响：
+        # 那决定执行器的恢复动作，不决定这些控制文件的归属。
+        $freshResidue = @(Get-FreshStartResidue $LiveDirAbs @() @($magics.Keys))
+        if ($freshResidue.Count -eq 0) {
+            if ($PrecheckOnly) {
+                Write-Host "  [OK] 收编预检（T245/T225）：live 目录里没有残留的控制文件——按全新启动口径核对通过（本次预演没有归档，正式启动才会把旧登记原样归档）。"
+            } else {
+                Write-Host "  [OK] 收编恢复（T245/T225）：旧登记已归档，live 目录里没有残留的控制文件——按全新启动口径核对通过。"
+            }
+        } else {
+            foreach ($item in $freshResidue) {
+                Write-Host ("  × 残留控制文件（收编恢复按 T225 全新启动口径核对）：{0}" -f $item) -ForegroundColor Red
+            }
+        }
+    } elseif ($freshStart) {
         Write-Host ("  [i] 全新启动（T225）：{0} 里没有登记，本次配置的 magic（{1}）没有待恢复的执行日志条目。" -f $LiveDirAbs, $magicList)
         $freshResidue = @(Get-FreshStartResidue $LiveDirAbs $entries @($magics.Keys))
         if ($freshResidue.Count -eq 0) {
@@ -1505,7 +1994,11 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
     }
 
     if ($freshResidue.Count -gt 0) {
-        Write-Host ("× 全新启动的 live 目录里有残留的控制文件（{0} 项，见上）——拒绝启动，不启动任何进程；按维护流程处置后再启动（T225）。" -f $freshResidue.Count) -ForegroundColor Red
+        if ($script:Adopted) {
+            Write-Host ("× 收编恢复被拒绝：live 目录里有残留的控制文件（{0} 项，见上）——登记已归档但本次不启动、一个角色都没拉起（fail-closed）。按维护流程处置（显式归档或移除，写进运维日志；脚本不代删）之后重新收编。（T245/T225）" -f $freshResidue.Count) -ForegroundColor Red
+        } else {
+            Write-Host ("× 全新启动的 live 目录里有残留的控制文件（{0} 项，见上）——拒绝启动，不启动任何进程；按维护流程处置后再启动（T225）。" -f $freshResidue.Count) -ForegroundColor Red
+        }
         exit 1
     }
 
@@ -1641,7 +2134,7 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
         }
         Append-PidLine $p.Id $kind $name $log
         # T55 实例登记（instances.json，锁内）：存活三要素据此核验
-        $script:RegistryKept += [ordered]@{
+        $newEntry = [ordered]@{
             pid = $p.Id; kind = $kind; magic = $magicVal; mode = $Mode
             started_utc = $registeredStart
             log = $log; account_hint = $accountHint
@@ -1649,6 +2142,16 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
             data_dir = $DataDirAbs; deployment_dir = $RepoRoot
             deployment_sha = $DeploymentSha; gateway_config = $GatewayConfigAbs
         }
+        if ($Mode -eq "PaperSoak") {
+            # T245：PaperSoak 的验证身份（不能带 -DeploymentSha 的"固定部署"核对，把部署树
+            # HEAD 记进登记，供角色死亡后的受支持恢复路径核对；deployment_sha 的语义不变，
+            # 保持空串）。Demo 的登记不加这一块——Demo 路径的行为逐字节不变。
+            $newEntry["verified_identity"] = [ordered]@{
+                tree_head = $script:TreeHead; deployment_dir = $RepoRoot
+                data_dir = $DataDirAbs; mode = "PaperSoak"
+            }
+        }
+        $script:RegistryKept += $newEntry
         Write-InstancesFile $InstanceRegistryFile $script:RegistryKept
         return $p.Id
     }
@@ -1764,7 +2267,10 @@ print('sha256=' + hashlib.sha256(data).hexdigest())
     # demo_check --accept 据此判定运行窗）。经原子替换写入；之后任何一步失败都由
     # Undo-RunRecord 撤掉这一条。
     $runKind = "start"
-    if ($aliveRunners.Count -gt 0 -or $aliveRoles.Count -gt 0) { $runKind = "restart" }
+    # T245：收编/恢复也续窗——它接的是同一份运行窗与纸面状态（重启不清窗）。kind 不造新值：
+    # demo_check 的 manifest.run 校验只认 start|restart，新 kind 会破坏验收检查；语义上
+    # "本次启动延续了已存在的运行代"与既有 restart（"有实例因存活被跳过"）同属一代延续。
+    if ($aliveRunners.Count -gt 0 -or $aliveRoles.Count -gt 0 -or $script:Adopted) { $runKind = "restart" }
     $runs = @()
     if (Test-Path $RunManifestFile) {
         $existing = Get-Content -Raw -Encoding UTF8 $RunManifestFile | ConvertFrom-Json

@@ -2677,3 +2677,797 @@ def test_t239b_fake_role_survives_a_reader_holding_the_heartbeat_handle(tmp_path
         except subprocess.TimeoutExpired:
             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
             proc.wait(timeout=15)
+
+
+# ------------------------------------------------ T245：PaperSoak 的受支持恢复路径
+# （角色已死、原目录仍有旧登记——2026-12-01 生产事故的 D118 路径，裁决
+# docs/reviews/2026-12-01-papersoak-restart-codex-ruling.md 第 2 步）
+# 事故现场：20:01 三个角色进程被外部结束，data-paper\live 留下三条旧登记（pid 已不在、
+# mode=PaperSoak、deployment_sha=""——没有验证身份）、run-manifest.json、pause-902610.json、
+# runner-902610.lock、paper\state-902610.json。20:24 经原载体重启在 3.5 秒内被拒：
+# 不带 -DeploymentSha 时登记里有条目就拒（verified-tree-required: legacy entries …），
+# 而 PaperSoak 拒收 -DeploymentSha——候选从此不能在"角色已死、原目录仍有旧登记"时重启。
+# 修复（裁决选 (3)，不移文件、不绕过检查）：
+#   · PaperSoak 的验证身份 {tree_head, deployment_dir, data_dir, mode} 写进新登记
+#     （deployment_sha 语义不变，保持空串）；本版起的登记在角色死亡后再启动时，
+#     身份一致 + 整棵树确证不在 → 旧登记原样归档 → 全新启动，不需要开关；
+#   · 旧登记（没有验证身份）的收编入口：显式 -AdoptDeadRegistry "<原因>"，缺省不开——
+#     不带开关时旧登记仍按现状拒绝（fail-closed，不自动收编）；
+#   · 收编逐条核 mode/data_dir/deployment_dir 与本次一致、runner 的 magic 在本次配置里、
+#     整棵树确证不在（登记 pid 不在进程表，且进程表里没有命令行同时含登记 data_dir 与
+#     角色脚本的进程）；全部通过才把整份 instances.json 原样归档（evidence\instances\
+#     retired-<utc>.json + sha256 + 原因，目标已存在则拒绝），再走 T225 的全新启动路径
+#     （残留控制文件核对照旧生效：pause-<magic>.json 是残留，脚本不代删；<role>.lock 是
+#     fileio 内核锁的残壳，进程死后锁自动失效，不算残留）；
+#   · Demo 不开放收编：Demo 有更强的固定部署恢复路径（-DeploymentSha + supervisor 整树
+#     核验），拒绝而不是忽略；Demo 路径（带 -DeploymentSha）的行为逐字节不变。
+
+def head_of_repo() -> str:
+    return subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
+                          capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+
+
+def legacy_paper_entries(data: Path, cfg: Path) -> list[dict]:
+    """三条旧登记（2026-12-01 事故现场形状）：pid 都已退出、mode=PaperSoak、
+    deployment_sha 是空串（没有 verified_identity），data_dir/deployment_dir/argv
+    与本次调用一致。"""
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    common = {"mode": "PaperSoak", "started_utc": now, "data_dir": str(data),
+              "deployment_dir": str(REPO_ROOT), "deployment_sha": "",
+              "account_hint": "paper", "gateway_config": str(data.parent / "gateway.json")}
+    script_argv = [sys.executable, "-u", "--data-dir", str(data), "--loop"]
+    return [
+        {**common, "pid": _dead_pid(), "kind": "runner", "magic": MAGIC,
+         "log": "C:\\synthetic.log",
+         "argv": [sys.executable, "-u", str(REPO_ROOT / "scripts" / "live_runner.py")]
+                 + script_argv[2:] + ["--config", str(cfg), "--paper"]},
+        {**common, "pid": _dead_pid(), "kind": "risk", "magic": None,
+         "log": "C:\\synthetic.log",
+         "argv": [sys.executable, "-u", str(REPO_ROOT / "scripts" / "risk_process.py")]
+                 + script_argv[2:]},
+        {**common, "pid": _dead_pid(), "kind": "reconcile", "magic": None,
+         "log": "C:\\synthetic.log",
+         "argv": [sys.executable, "-u", str(REPO_ROOT / "scripts" / "live_reconcile.py")]
+                 + script_argv[2:]},
+    ]
+
+
+def incident_live_dir(data: Path, cfg: Path) -> tuple[bytes, bytes]:
+    """事故现场的最小复刻：三条旧登记 + paper 状态（0.01 手多单、余额 10013.795）+
+    runner 锁残壳 + 运行窗（一条 start）。返回 (instances.json 字节, run-manifest.json 字节)。"""
+    live = data / "live"
+    (live / "paper").mkdir(parents=True, exist_ok=True)
+    write_instances(data, legacy_paper_entries(data, cfg))
+    (live / "paper" / f"state-{MAGIC}.json").write_text(json.dumps(
+        {"magic": MAGIC, "positions": [{"side": "buy", "volume": 0.01, "price": 2641.5}],
+         "balance": 10013.795, "equity": 10019.95}, ensure_ascii=True), encoding="utf-8")
+    (live / f"runner-{MAGIC}.lock").write_text("", encoding="utf-8")
+    manifest = {"schema_version": 1, "mode": "PaperSoak", "magics": [MAGIC],
+                "runs": [{"started_utc": "2026-12-01T11:44:00.0000000Z",
+                          "log_dir": "C:\\logs", "kind": "start", "mode": "PaperSoak"}],
+                "account_hint": "paper"}
+    (live / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return (live / "instances.json").read_bytes(), (live / "run-manifest.json").read_bytes()
+
+
+def assert_refused_in_place(data: Path, log_dir: Path, *, instances: bytes,
+                            manifest: bytes | None, out: str) -> None:
+    """拒绝且现场原样：登记与运行窗字节不变、没有归档、零角色（日志目录没有日志、
+    没有 pids.txt）。"""
+    said = flat(out)
+    assert (data / "live" / "instances.json").read_bytes() == instances, "登记被改动了\n" + out
+    mf = data / "live" / "run-manifest.json"
+    if manifest is None:
+        assert not mf.exists(), "运行窗被写了\n" + out
+    else:
+        assert mf.read_bytes() == manifest, "运行窗被改动了\n" + out
+    assert not (data / "live" / "evidence" / "instances").exists(), "发生了归档\n" + out
+    assert not list(log_dir.glob("*.log")), "起了角色（日志目录里有日志）\n" + out
+    assert not (log_dir / "pids.txt").exists(), "起了角色（pids.txt 有记录）\n" + out
+    return said
+
+
+T245_PINNED_NOW = "2026-12-01T20:30:00Z"
+
+
+def fixed_clock_prelude(path: Path, now: str) -> Path:
+    """把 Get-Date 钉在固定 UTC 时刻（T245）：只用于让归档的 retired-<utc> 文件名确定，
+    好预先放一个同名归档来核对"目标已存在则拒绝"。拒绝发生在任何角色启动之前，钉住的
+    钟不影响心跳新鲜度核对。被测的脚本本身一字不改。"""
+    path.write_text(
+        "function global:Get-Date {\n"
+        "    param([string]$Format)\n"
+        "    $t = [DateTime]'" + now + "'\n"
+        "    if ($Format) { return $t.ToString($Format, [Globalization.CultureInfo]::InvariantCulture) }\n"
+        "    return $t\n"
+        "}\n", encoding="utf-8")
+    return path
+
+
+def test_t245_adopt_retires_a_dead_legacy_registry_and_starts_verified(tmp_path):
+    """【T245 主案，父提交上红】本案条件：instances.json 三条旧登记（无 deployment_sha、
+    pid 都不在进程表）、mode=PaperSoak、data_dir/deployment_dir/argv 与本次一致、
+    paper 状态在、run-manifest 在 → -AdoptDeadRegistry 显式恢复启动成功：三角色起来；
+    旧登记原样归档（retired-<utc>.json 逐字节相同 + sha256 + 原因照录）；新登记带
+    PaperSoak 的验证身份（tree_head=部署树 HEAD、deployment_dir、data_dir、mode；
+    deployment_sha 保持空串）；paper 状态字节不变；运行窗追加一条 restart（demo_check 的
+    manifest.run 白名单只认 start/restart，收编续的是同一份运行窗与纸面状态，故复用
+    restart 而不是新 kind）；runner-<magic>.lock 不算残留，不拦收编。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    instances_before, _manifest_before = incident_live_dir(data, cfg_dir)
+    paper_state = data / "live" / "paper" / f"state-{MAGIC}.json"
+    state_bytes = paper_state.read_bytes()
+    reason = "incident 2026-12-01: three roles dead, registry has no verified identity"
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, "-AdoptDeadRegistry", reason, cfg_dir=cfg_dir)
+        out = out_text(proc)
+        entries = read_instances(data)["instances"]
+    assert proc.returncode == 0, _diag(proc)
+    assert "收编完成（T245）" in flat(out), out
+    assert reason in flat(out), out
+    assert sorted(e["kind"] for e in entries) == ["reconcile", "risk", "runner"], entries
+    for e in entries:
+        assert e["deployment_sha"] == "", entries
+        vi = e["verified_identity"]
+        assert vi["tree_head"] == head_of_repo(), entries
+        assert vi["deployment_dir"] == str(REPO_ROOT), entries
+        assert vi["data_dir"] == str(data), entries
+        assert vi["mode"] == "PaperSoak", entries
+    assert paper_state.read_bytes() == state_bytes, "纸面状态被改动了"
+    assert (data / "live" / f"runner-{MAGIC}.lock").exists()
+    ev = data / "live" / "evidence" / "instances"
+    retired = [p for p in ev.glob("retired-*.json") if not p.name.endswith(".reason.json")]
+    assert len(retired) == 1, list(ev.iterdir())
+    assert retired[0].read_bytes() == instances_before, "归档不是原字节"
+    digest = hashlib.sha256(instances_before).hexdigest()
+    sidecars = list(ev.glob("retired-*.sha256"))
+    assert len(sidecars) == 1
+    assert sidecars[0].read_text(encoding="utf-8").strip() == f"{digest}  {retired[0].name}"
+    reasons = list(ev.glob("retired-*.reason.json"))
+    assert len(reasons) == 1
+    meta = json.loads(reasons[0].read_text(encoding="utf-8"))
+    assert meta["reason"] == "operator adoption: " + reason
+    assert meta["sha256"] == digest and meta["tree_head"] == head_of_repo()
+    assert meta["mode"] == "PaperSoak" and meta["entries"] == 3
+    runs = read_run_manifest(data)["runs"]
+    assert [r["kind"] for r in runs] == ["start", "restart"], runs
+    assert runs[0]["started_utc"] == "2026-12-01T11:44:00.0000000Z"
+    assert "deploy_completed_utc=" in out
+
+
+def test_t245_adopt_refuses_a_registered_pid_that_is_still_alive(tmp_path):
+    """【父提交上红】登记里任一 pid 仍活着（别的登记项都是死的）：收编拒绝——不归档、
+    零角色、现场原样，输出点名那个 PID 和角色。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    live = data / "live"
+    (live / "paper").mkdir(parents=True, exist_ok=True)
+    entries = legacy_paper_entries(data, cfg_dir)
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        entries[1]["pid"] = sleeper.pid          # risk 的登记 pid 还活着
+        write_instances(data, entries)
+        before = (live / "instances.json").read_bytes()
+        with fake_roles(tmp_path, data) as roles:
+            proc = launch(tmp_path, roles, "-AdoptDeadRegistry", "should refuse a live pid",
+                          cfg_dir=cfg_dir)
+            out = out_text(proc)
+        said = assert_refused_in_place(data, tmp_path / "demo", instances=before,
+                                       manifest=None, out=out)
+        assert proc.returncode != 0, "登记里有活着的 pid，收编却成功了\n" + out
+        assert "还在进程表里" in said and f"PID {sleeper.pid}" in said, out
+    finally:
+        with contextlib.suppress(OSError):
+            sleeper.kill()
+        with contextlib.suppress(Exception):
+            sleeper.wait(timeout=15)
+
+
+def test_t245_adopt_refuses_a_live_process_matching_the_data_dir_and_role_script(tmp_path):
+    """【父提交上红】登记的 pid 都已不在，但进程表里有命令行同时含登记的 data_dir 与
+    该角色脚本（live_runner.py）的存活进程——登记 pid 被复用、或 launcher 死后 worker
+    幸存的情形：整棵树没有确证不在，收编拒绝——不归档、零角色、现场原样。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    live = data / "live"
+    (live / "paper").mkdir(parents=True, exist_ok=True)
+    write_instances(data, legacy_paper_entries(data, cfg_dir))
+    before = (live / "instances.json").read_bytes()
+    decoy = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(600)", str(data), "live_runner.py"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        with fake_roles(tmp_path, data) as roles:
+            proc = launch(tmp_path, roles, "-AdoptDeadRegistry", "should refuse a survivor",
+                          cfg_dir=cfg_dir)
+            out = out_text(proc)
+        said = assert_refused_in_place(data, tmp_path / "demo", instances=before,
+                                       manifest=None, out=out)
+        assert proc.returncode != 0, "有命令行匹配 data_dir+角色脚本的活进程，收编却成功了\n" + out
+        assert "没有确证不在" in said and "live_runner.py" in said, out
+    finally:
+        with contextlib.suppress(OSError):
+            decoy.kill()
+        with contextlib.suppress(Exception):
+            decoy.wait(timeout=15)
+
+
+@pytest.mark.parametrize("field", ["data_dir", "deployment_dir", "mode"])
+def test_t245_adopt_refuses_a_foreign_registry(tmp_path, field):
+    """【父提交上红】登记的 data_dir / deployment_dir / mode 与本次调用不一致（外来登记）：
+    收编拒绝——不归档、零角色、现场原样；mode 不一致由既有的 mode conflict 一节先拒。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    live = data / "live"
+    (live / "paper").mkdir(parents=True, exist_ok=True)
+    entries = legacy_paper_entries(data, cfg_dir)
+    foreign = {"data_dir": str(tmp_path / "elsewhere"),
+               "deployment_dir": str(tmp_path / "other-deploy"),
+               "mode": "Demo"}[field]
+    for e in entries:
+        e[field] = foreign
+    write_instances(data, entries)
+    before = (live / "instances.json").read_bytes()
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, "-AdoptDeadRegistry", "should refuse a foreign registry",
+                      cfg_dir=cfg_dir)
+        out = out_text(proc)
+    said = assert_refused_in_place(data, tmp_path / "demo", instances=before,
+                                   manifest=None, out=out)
+    assert proc.returncode != 0, f"外来登记（{field} 不一致）却被收编了\n" + out
+    if field == "mode":
+        assert "mode conflict" in said, out
+    else:
+        assert f"{field} 不一致" in said and "外来登记" in said, out
+
+
+def test_t245_adopt_refuses_a_corrupt_registry(tmp_path):
+    """【父提交上红】instances.json 损坏：收编不能绕过既有的 fail-closed 拒绝——不归档、
+    零角色、文件原样。（不起假角色：拒绝发生在任何进程之前，夹具收尾也不必读这份损坏的
+    登记。）"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    live = data / "live"
+    live.mkdir(parents=True)
+    (live / "instances.json").write_text("{ not json !!", encoding="utf-8")
+    before = (live / "instances.json").read_bytes()
+    proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
+                   "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
+                   *precheck_artifact_args(tmp_path),
+                   "-AdoptDeadRegistry", "must not adopt a corrupt registry")
+    out = out_text(proc)
+    said = assert_refused_in_place(data, tmp_path / "demo", instances=before,
+                                   manifest=None, out=out)
+    assert proc.returncode != 0
+    assert "instances.json invalid" in said, out
+
+
+def test_t245_adopt_refuses_when_the_archive_target_already_exists(tmp_path):
+    """【父提交上红】归档目标已存在（钉住 Get-Date 得到确定的 retired-<utc> 文件名，预先
+    放一份旧归档）：绝不覆盖归档——拒绝收编，旧归档原样、登记原样、零角色。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    instances_before, manifest_before = incident_live_dir(data, cfg_dir)
+    stamp = "20261201-203000-000"
+    ev = data / "live" / "evidence" / "instances"
+    ev.mkdir(parents=True)
+    (ev / f"retired-{stamp}.json").write_bytes(b"an older archive")
+    prelude = fixed_clock_prelude(tmp_path / "pin-clock.ps1", T245_PINNED_NOW)
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, "-AdoptDeadRegistry", "incident recovery",
+                      cfg_dir=cfg_dir, prelude=prelude)
+        out = out_text(proc)
+    said = flat(out)
+    assert proc.returncode != 0, "归档目标已存在，收编却成功了\n" + out
+    assert "归档目标已存在" in said and f"retired-{stamp}.json" in said, out
+    assert (data / "live" / "instances.json").read_bytes() == instances_before, "登记被改动了\n" + out
+    assert (data / "live" / "run-manifest.json").read_bytes() == manifest_before, "运行窗被改动了\n" + out
+    assert (ev / f"retired-{stamp}.json").read_bytes() == b"an older archive", "旧归档被覆盖了\n" + out
+    assert not list(ev.glob("retired-*.sha256")), "半截归档（sha256 边车）被写出来了"
+    assert not list(ev.glob("retired-*.reason.json")), "半截归档（原因件）被写出来了"
+    assert not list((tmp_path / "demo").glob("*.log")), "起了角色（日志目录里有日志）\n" + out
+    assert not (tmp_path / "demo" / "pids.txt").exists(), "起了角色（pids.txt 有记录）\n" + out
+
+
+def test_t245_without_the_switch_a_dead_legacy_registry_is_still_refused(tmp_path):
+    """【父提交上红】不显式要求恢复时（没有 -AdoptDeadRegistry）：旧登记仍在 → 仍按现状
+    拒绝（默认 fail-closed，不自动收编）——同一行拒因（事故预检捕获的那一行）、登记原样、
+    零角色。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    instances_before, manifest_before = incident_live_dir(data, cfg_dir)
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, cfg_dir=cfg_dir)
+        out = out_text(proc)
+    said = assert_refused_in_place(data, tmp_path / "demo", instances=instances_before,
+                                   manifest=manifest_before, out=out)
+    assert proc.returncode != 0, "不带开关，旧登记却被收编了\n" + out
+    assert ("verified-tree-required: legacy entries cannot authorize stop/replacement; "
+            "retain registry and migrate verified identity") in said, out
+
+
+def test_t245_a_verified_identity_generation_recovers_without_the_switch(tmp_path):
+    """【父提交上红】今后的运行：PaperSoak 新登记带验证身份后，角色死亡再次启动时，
+    走验证身份的恢复路径（核身份一致 + 整棵树确证不在 → 归档 → 全新启动），不需要
+    显式收编旧登记的开关；运行窗 kinds 是 [start, restart]。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = two_magics(tmp_path)          # 只建一次：两次启动共用（launch 缺省会再建）
+    with fake_roles(tmp_path, data) as roles:
+        first = launch(tmp_path, roles, cfg_dir=cfg_dir)
+        assert first.returncode == 0, "空目录的全新启动就失败了\n" + _diag(first)
+        first_registry = (data / "live" / "instances.json").read_bytes()
+        first_pids = {e["pid"] for e in read_instances(data)["instances"]}
+        assert all("verified_identity" in e for e in read_instances(data)["instances"])
+        _stop_registered_trees(data)
+        second = launch(tmp_path, roles, cfg_dir=cfg_dir)
+        out = out_text(second)
+        entries = read_instances(data)["instances"]
+    assert second.returncode == 0, "验证身份一致的恢复启动被拦住了\n" + _diag(second)
+    assert "恢复启动（T245）" in flat(out), out
+    ev = data / "live" / "evidence" / "instances"
+    retired = [q for q in ev.glob("retired-*.json") if not q.name.endswith(".reason.json")]
+    assert len(retired) == 1 and retired[0].read_bytes() == first_registry
+    meta = json.loads(list(ev.glob("retired-*.reason.json"))[0].read_text(encoding="utf-8"))
+    assert "verified-identity recovery" in meta["reason"]
+    for e in entries:
+        assert e["pid"] not in first_pids, entries
+        assert e["verified_identity"]["tree_head"] == head_of_repo(), entries
+    assert [r["kind"] for r in read_run_manifest(data)["runs"]] == ["start", "restart"]
+
+
+@pytest.mark.parametrize("variant", ["tree-alive", "stale-head"])
+def test_t245_verified_identity_refuses_then_the_switch_migrates(tmp_path, variant):
+    """【父提交上红】验证身份一代的边界：树还活着（哪怕身份一致）→ 拒绝，登记与运行窗
+    原样；身份对不上（换候选，tree_head 变了）→ 拒绝，不自动收编；显式 -AdoptDeadRegistry
+    显式收编迁移 → 归档 + 全新启动 + 新身份。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = two_magics(tmp_path)          # 只建一次：多次启动共用（launch 缺省会再建）
+    with fake_roles(tmp_path, data) as roles:
+        first = launch(tmp_path, roles, cfg_dir=cfg_dir)
+        assert first.returncode == 0, _diag(first)
+        first_manifest = read_run_manifest(data)
+        if variant == "tree-alive":
+            before = (data / "live" / "instances.json").read_bytes()
+            second = launch(tmp_path, roles, "-ReadinessTimeoutSec", "6", cfg_dir=cfg_dir)
+            out = out_text(second)
+        else:
+            _stop_registered_trees(data)
+            doc = read_instances(data)
+            for e in doc["instances"]:
+                e["verified_identity"]["tree_head"] = "0" * 40
+            (data / "live" / "instances.json").write_text(json.dumps(doc), encoding="utf-8")
+            before = (data / "live" / "instances.json").read_bytes()
+            second = launch(tmp_path, roles, "-ReadinessTimeoutSec", "6", cfg_dir=cfg_dir)
+            out = out_text(second)
+        assert second.returncode != 0, f"{variant}：没有拒绝\n" + out
+        said = flat(out)
+        assert (data / "live" / "instances.json").read_bytes() == before, "登记被改动了\n" + out
+        assert read_run_manifest(data) == first_manifest, "运行窗被改动了\n" + out
+        assert not (data / "live" / "evidence" / "instances").exists(), "发生了归档\n" + out
+        if variant == "tree-alive":
+            assert "还在进程表里" in said, out
+        else:
+            assert "tree_head 不一致" in said and "verified-identity mismatch" in said, out
+        if variant == "stale-head":
+            third = launch(tmp_path, roles, "-AdoptDeadRegistry",
+                           "new candidate supersedes the retired generation", cfg_dir=cfg_dir)
+            out3 = out_text(third)
+            entries = read_instances(data)["instances"]
+        else:
+            third = None
+    if variant == "stale-head":
+        assert third is not None and third.returncode == 0, \
+            "显式收编没有接住换代的登记\n" + _diag(third)
+        assert "收编完成（T245）" in flat(out3), out3
+        ev = data / "live" / "evidence" / "instances"
+        retired = [q for q in ev.glob("retired-*.json") if not q.name.endswith(".reason.json")]
+        assert len(retired) == 1 and retired[0].read_bytes() == before, "归档不是收编前的那份登记"
+        for e in entries:
+            assert e["verified_identity"]["tree_head"] == head_of_repo(), entries
+
+
+def test_t245_precheck_with_the_switch_reports_without_archiving(tmp_path):
+    """【父提交上红】-PrecheckOnly 与开关同用是正式启动的预演：逐条核对（mode/data_dir/
+    deployment_dir、整棵树确证不在）照做并报告将归档什么，但不归档、不启动，退出码 0。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    instances_before, _m = incident_live_dir(data, cfg_dir)
+    proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
+                   "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
+                   *precheck_artifact_args(tmp_path),
+                   "-AdoptDeadRegistry", "precheck of the supported recovery", "-PrecheckOnly")
+    out = out_text(proc)
+    assert proc.returncode == 0, _diag(proc)
+    said = flat(out)
+    assert "收编预检（T245）" in said and "没有归档" in said, out
+    assert "检查完成" in said, out
+    assert "旧登记已归档" not in said, "预演里打印了只在正式启动为真的那一句\n" + out
+    assert (data / "live" / "instances.json").read_bytes() == instances_before
+    assert not (data / "live" / "evidence" / "instances").exists()
+    assert not (tmp_path / "demo" / "pids.txt").exists()
+
+
+def test_t245_adopt_refuses_an_orphaned_pause_file_and_says_the_disposal_rule(tmp_path):
+    """【父提交上红】收编与残留控制文件（T225 归类的核对照旧生效）：事故现场还有
+    pause-<magic>.json（运行期状态文件，角色死后再也没有人更新，但在 T225 的清单里是
+    残留控制文件）→ 收编拒绝：一条都没归档、零角色、文件原样——脚本不代删，输出给出
+    明确的处置规则（按维护流程显式归档或移除并记录）。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    instances_before, manifest_before = incident_live_dir(data, cfg_dir)
+    pause = data / "live" / f"pause-{MAGIC}.json"
+    pause_body = json.dumps({"paused": True, "reason": "left over"})
+    pause.write_text(pause_body, encoding="utf-8")
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, "-AdoptDeadRegistry", "incident recovery",
+                      cfg_dir=cfg_dir)
+        out = out_text(proc)
+    said = assert_refused_in_place(data, tmp_path / "demo", instances=instances_before,
+                                   manifest=manifest_before, out=out)
+    assert proc.returncode != 0, "有孤儿的 pause 文件，收编却成功了\n" + out
+    assert (f"残留控制文件（收编恢复按 T225 全新启动口径核对）：pause-{MAGIC}.json" in said), out
+    assert "不代删" in said, out
+    assert pause.read_text(encoding="utf-8") == pause_body
+
+
+def test_t245_adopt_switch_validation(tmp_path):
+    """【父提交上红】开关的边界（先于一切副作用）：Demo 拒绝（Demo 的恢复路径是
+    -DeploymentSha + supervisor 整树核验，收编对 Demo 无效——拒绝而不是忽略）；
+    空原因拒绝（归档要照录原因）；与 -Stop 互斥。"""
+    proc = run_ps1("-Mode", "Demo", "-AdoptDeadRegistry", "demo has its own path")
+    assert proc.returncode == 1
+    assert "只接受 -Mode PaperSoak" in flat(out_text(proc))
+    proc = run_ps1("-Mode", "PaperSoak", "-AdoptDeadRegistry", "")
+    assert proc.returncode == 1
+    assert "必须带原因" in flat(out_text(proc))
+    proc = run_ps1("-Stop", "-AdoptDeadRegistry", "stop never adopts")
+    assert proc.returncode == 1
+    assert "与 -Stop 互斥" in flat(out_text(proc))
+
+
+def test_t245_static_pins_for_the_recovery_path():
+    """【父提交上红】静态钉：开关校验先于一切副作用；收编核对、归档、残留核对都在登记
+    解析之后、T225 判定之前、第一个角色之前（instances.lock 独占内）；归档绝不覆盖已存在
+    的目标；旧登记的拒因一行保持原样（事故预检捕获的就是它）；verified_identity 只写进
+    PaperSoak 的登记（Demo 的登记与路径逐字节不变）；收编恢复续窗（kind=restart）。"""
+    src = SCRIPT.read_text(encoding="utf-8-sig")
+    assert '[string]$AdoptDeadRegistry = ""' in src
+    assert "-AdoptDeadRegistry 只接受 -Mode PaperSoak" in src
+    assert "与 -Stop 互斥" in src and "必须带原因" in src
+    assert ("verified-tree-required: legacy entries cannot authorize stop/replacement; "
+            "retain registry and migrate verified identity") in src
+    after_registry_parse = src.index("instances.json invalid: refuse startup")
+    adopt = src.index("PaperSoak 的恢复路径（角色已死、原目录仍有旧登记）", after_registry_parse)
+    assert adopt > after_registry_parse
+    assert adopt < src.index("全新启动（T225）"), "收编路径必须排在 T225 判定之前"
+    assert adopt < src.index('Start-DemoProcess "runner"'), "收编路径必须在第一个角色之前"
+    assert src.index("function Invoke-RegistryRetirement") < src.index(STOP_MARKER)
+    assert "归档目标已存在" in src and "不代删" in src
+    assert "tree_head" in src and src.count("rev-parse HEAD") >= 2
+    sd = src.index("function Start-DemoProcess")
+    guard = src.index('if ($Mode -eq "PaperSoak")', sd)
+    assert guard < src.index('$newEntry["verified_identity"]', sd) < src.index("Write-InstancesFile", sd)
+    assert re.search(r"aliveRunners\.Count -gt 0 -or \$aliveRoles\.Count -gt 0 -or "
+                     r"\$script:Adopted", src), "收编恢复必须续窗（kind=restart）"
+    # T245-b 静态钉：显式收编在锁内要求有效、非空的原登记（缺失/空表拒绝），排在第一个角色之前；
+    # 缺席核验查全部三个角色种类、解析 argv（CommandLineToArgvW）、按 --data-dir 的最终路径判幸存者
+    after_registry_parse = src.index("instances.json invalid: refuse startup")
+    adopt_required = src.index("收编要求有")
+    assert after_registry_parse < adopt_required < src.index('Start-DemoProcess "runner"'), \
+        "显式收编的登记存在性核对必须在锁内、T225 判定之前"
+    assert '@("runner", "risk", "reconcile")' in src, "缺席核验必须查全部三个角色种类"
+    assert "GetFinalPathNameByHandleW" in src and "--data-dir" in src, \
+        "幸存者判定必须解析 argv 并核 --data-dir 的最终路径"
+
+
+# ------------------------------------------------ T245-b：重新定版前的三处补修
+# （裁决 docs/reviews/2026-12-01-t245-design-codex-ruling.md 第 4 节；父版＝T245-a 之后
+#   的当前实现，阻断条目按裁决第 4 节编号）
+# 阻断一：显式收编没有收到登记也能走首次启动——带了 -AdoptDeadRegistry 而登记缺失或为空时，
+#   其余预检通过就全新启动、无旧登记归档。→ 显式收编必须在锁内读到有效、非空的原登记；
+#   缺失、空表均退出非零、零角色、零新增运行记录；普通首次启动（不带开关）仍走原入口。
+# 阻断二：免开关恢复漏用逐条核对结果——目录/角色/runner magic 的核对结果（adoptIssues）只在
+#   显式分支被看到，免开关分支只看旧格式、嵌套身份和缺席结果；显式分支又忽略全部嵌套身份
+#   冲突。→ 两条路径共用目录、角色、magic 核对；已有嵌套身份时，显式换代可以授权旧
+#   tree_head，目录或模式自相矛盾仍须拒绝。
+# 阻断三："整树缺席"的证据有漏口——只扫登记里出现的角色种类、跳过空命令行、按登记字段的
+#   原拼写做子串匹配。→ 检查全部角色种类（runner/risk/reconcile 都查），候选按 argv 里的
+#   角色脚本名认、幸存者按可核的 --data-dir（最终路径：展开 8.3 短名/盘符别名/剥 \\?\）判；
+#   命令行不可读的相关进程（登记 pid 的子进程，创建时刻口径同 supervisor 的
+#   _require_launcher_gone）身份不可判即拒绝；合法系统 conhost 叶子照旧豁免。
+
+
+def verified_paper_entries(data: Path, cfg: Path, *, kinds=("runner", "risk", "reconcile"),
+                           head=None, nested=None, top=None, runner_magic=MAGIC) -> list[dict]:
+    """本代验证身份登记（Start-DemoProcess 写出的形状）：嵌套身份默认与本次一致。
+    top/nested 是逐条合并的覆盖字典；runner_magic 只改 runner 的顶层 magic。"""
+    head = head or head_of_repo()
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    scripts = {"runner": "live_runner.py", "risk": "risk_process.py",
+               "reconcile": "live_reconcile.py"}
+    entries = []
+    for kind in kinds:
+        entry = {"pid": _dead_pid(), "kind": kind,
+                 "magic": runner_magic if kind == "runner" else None,
+                 "mode": "PaperSoak", "started_utc": now, "log": "C:\\synthetic.log",
+                 "account_hint": "paper", "data_dir": str(data),
+                 "deployment_dir": str(REPO_ROOT), "deployment_sha": "",
+                 "gateway_config": str(data.parent / "gateway.json"),
+                 "argv": [sys.executable, "-u", str(REPO_ROOT / "scripts" / scripts[kind]),
+                          "--data-dir", str(data), "--loop"],
+                 "verified_identity": {"tree_head": head, "deployment_dir": str(REPO_ROOT),
+                                       "data_dir": str(data), "mode": "PaperSoak"}}
+        if top:
+            entry.update(top)
+        if nested:
+            entry["verified_identity"].update(nested)
+        entries.append(entry)
+    return entries
+
+
+def script_decoy(script: str, *args: str):
+    """命令行带角色脚本与给定参数的睡觉进程（-c 宿主，不执行任何角色代码）。"""
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", *args, script],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def kill_decoy(proc) -> None:
+    with contextlib.suppress(OSError):
+        proc.kill()
+    with contextlib.suppress(Exception):
+        proc.wait(timeout=15)
+
+
+def short_path_alias(p: Path) -> str | None:
+    """同一目录的另一种拼写：优先 8.3 短名（FSO ShortPath），卷上没有短名再试 subst 盘符
+    别名；都造不出来返回 None（调用方跳过并说明）。"""
+    out = subprocess.run(
+        ["powershell", "-NoProfile", "-Command",
+         "(New-Object -ComObject Scripting.FileSystemObject).GetFolder('" + str(p) + "').ShortPath"],
+        capture_output=True, text=True, timeout=60)
+    candidate = (out.stdout or "").strip()
+    if out.returncode == 0 and candidate and candidate.lower() != str(p).lower():
+        return candidate
+    for letter in ("Q:", "X:", "Y:", "Z:"):
+        made = subprocess.run(["subst", letter, str(p)], capture_output=True, timeout=30)
+        if made.returncode == 0:
+            return letter + "\\"
+    return None
+
+
+def release_alias(alias: str) -> None:
+    if re.fullmatch(r"[A-Za-z]:\\", alias):
+        subprocess.run(["subst", alias[:2], "/D"], capture_output=True, timeout=30)
+
+
+@pytest.mark.parametrize("registry_shape", ["missing", "empty"])
+def test_t245b_adopt_requires_a_valid_nonempty_registry(tmp_path, registry_shape):
+    """【父版上红】显式收编必须在锁内读到有效、非空的原登记：登记缺失或为空表时带了
+    -AdoptDeadRegistry 就拒绝——退出非零、零角色、零新增运行记录（父版上其余预检通过就
+    全新启动、无旧登记归档）。对照：不带开关的首次启动仍走原入口、照常成功。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    empty_bytes = json.dumps({"schema_version": 1, "instances": []}, ensure_ascii=True).encode()
+    if registry_shape == "empty":
+        write_instances(data, [])
+    proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
+                   "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
+                   *precheck_artifact_args(tmp_path),
+                   "-AdoptDeadRegistry", "must require an existing registry")
+    out = out_text(proc)
+    said = flat(out)
+    assert proc.returncode != 0, f"登记{registry_shape}，显式收编却放行了\n" + _diag(proc)
+    assert "收编要求有" in said and "不成立" in said, out
+    if registry_shape == "empty":
+        assert (data / "live" / "instances.json").read_bytes() == empty_bytes, "登记被改动了\n" + out
+    else:
+        assert not (data / "live" / "instances.json").exists(), "登记被造出来了\n" + out
+    assert not (data / "live" / "run-manifest.json").exists(), "运行窗被写了\n" + out
+    assert not (data / "live" / "evidence" / "instances").exists(), "发生了归档\n" + out
+    assert not list((tmp_path / "demo").glob("*.log")), "起了角色\n" + out
+    assert not (tmp_path / "demo" / "pids.txt").exists(), "起了角色\n" + out
+    # 对照：同一目录、不带开关的首次启动仍走原入口
+    with fake_roles(tmp_path, data) as roles:
+        control = launch(tmp_path, roles, cfg_dir=cfg_dir)
+    assert control.returncode == 0, "不带开关的首次启动被拦住了\n" + _diag(control)
+    assert [r["kind"] for r in read_run_manifest(data)["runs"]] == ["start"]
+
+
+def test_t245b_adopt_requires_a_valid_registry_in_precheck_too(tmp_path):
+    """【父版上红】-PrecheckOnly 与开关同用是正式启动的预演：登记缺失同样拒绝（父版上
+    预检以"检查完成"通过）。"""
+    cfg_dir = strategy_dir(tmp_path)
+    proc = run_ps1("-Mode", "PaperSoak", "-ConfigDir", str(cfg_dir),
+                   "-LogDir", str(tmp_path / "demo"), "-PythonExe", sys.executable,
+                   *precheck_artifact_args(tmp_path),
+                   "-AdoptDeadRegistry", "precheck must require a registry", "-PrecheckOnly")
+    out = out_text(proc)
+    said = flat(out)
+    assert proc.returncode != 0, "登记缺失，收编预检却通过了\n" + _diag(proc)
+    assert "收编要求有" in said and "检查完成" not in said, out
+
+
+@pytest.mark.parametrize("conflict", ["top-data-dir", "runner-magic"])
+def test_t245b_auto_recovery_shares_the_top_level_checks(tmp_path, conflict):
+    """【父版上红】免开关恢复与显式收编共用目录、角色、magic 核对：嵌套验证身份仍一致时，
+    顶层 data_dir 与本次冲突、或 runner 的 magic 不在本次配置里，都不得放行（父版上免开关
+    分支不看目录/角色/magic 的核对结果，照常归档并全新启动）。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    if conflict == "top-data-dir":
+        entries = verified_paper_entries(data, cfg_dir,
+                                         top={"data_dir": str(tmp_path / "elsewhere")})
+        marker = "data_dir 不一致"
+    else:
+        entries = verified_paper_entries(data, cfg_dir, runner_magic=OTHER_MAGIC)
+        marker = "不在本次配置"
+    write_instances(data, entries)
+    before = (data / "live" / "instances.json").read_bytes()
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, cfg_dir=cfg_dir)
+        out = out_text(proc)
+    assert proc.returncode != 0, f"{conflict}：免开关恢复放行了顶层冲突\n" + _diag(proc)
+    said = flat(out)
+    assert marker in said, out
+    assert (data / "live" / "instances.json").read_bytes() == before, "登记被改动了\n" + out
+    assert not (data / "live" / "evidence" / "instances").exists(), "发生了归档\n" + out
+    assert not (data / "live" / "run-manifest.json").exists(), "运行窗被写了\n" + out
+    assert not (tmp_path / "demo" / "pids.txt").exists(), "起了角色\n" + out
+
+
+def test_t245b_explicit_adopt_refuses_a_nested_directory_contradiction(tmp_path):
+    """【父版上红】显式换代可以授权旧 tree_head，但目录或模式自相矛盾仍须拒绝：登记的
+    嵌套 verified_identity 把 data_dir 写成别的目录（顶层与本次一致、tree_head 是旧值——
+    正是显式授权想放行的形状），收编必须拒绝（父版上显式分支忽略嵌套身份冲突，照常
+    归档并全新启动）。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    entries = verified_paper_entries(data, cfg_dir, head="0" * 40,
+                                     nested={"data_dir": str(tmp_path / "elsewhere")})
+    write_instances(data, entries)
+    before = (data / "live" / "instances.json").read_bytes()
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, "-AdoptDeadRegistry",
+                      "old generation, but nested identity contradicts the invocation",
+                      cfg_dir=cfg_dir)
+        out = out_text(proc)
+    assert proc.returncode != 0, "嵌套身份自相矛盾，显式收编却放行了\n" + _diag(proc)
+    said = flat(out)
+    assert "自相矛盾" in said and "data_dir 不一致" in said, out
+    assert (data / "live" / "instances.json").read_bytes() == before, "登记被改动了\n" + out
+    assert not (data / "live" / "evidence" / "instances").exists(), "发生了归档\n" + out
+    assert not (tmp_path / "demo" / "pids.txt").exists(), "起了角色\n" + out
+
+
+def test_t245b_tree_absence_checks_every_role_kind(tmp_path):
+    """【父版上红】缺席核验查全部三个角色种类，不限于登记里出现的：登记只写了 runner，
+    同目录却有 risk 的幸存进程（命令行带 risk_process.py、--data-dir 与本次一致）——收编
+    必须拒绝（父版上只扫登记里出现的种类，risk 幸存被漏过、照常归档并全新启动）。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    write_instances(data, verified_paper_entries(data, cfg_dir, kinds=("runner",)))
+    before = (data / "live" / "instances.json").read_bytes()
+    decoy = script_decoy("risk_process.py", "--data-dir", str(data), "--loop")
+    try:
+        with fake_roles(tmp_path, data) as roles:
+            proc = launch(tmp_path, roles, "-AdoptDeadRegistry",
+                          "partial registry must still see a risk survivor", cfg_dir=cfg_dir)
+            out = out_text(proc)
+    finally:
+        kill_decoy(decoy)
+    assert proc.returncode != 0, "同目录有 risk 幸存进程，收编却放行了\n" + _diag(proc)
+    said = flat(out)
+    assert "risk_process.py" in said and "没有确证不在" in said, out
+    assert (data / "live" / "instances.json").read_bytes() == before, "登记被改动了\n" + out
+    assert not (data / "live" / "evidence" / "instances").exists(), "发生了归档\n" + out
+    assert not (tmp_path / "demo" / "pids.txt").exists(), "起了角色\n" + out
+
+
+def test_t245b_tree_absence_refuses_an_unreadable_related_process(tmp_path):
+    """【父版上红】命令行不可读的相关进程不得跳过：登记的 runner 是已退出的父进程，它
+    起的常驻子进程还在（父 PID 指向登记 pid、创建时刻晚于登记启动——口径同 supervisor 的
+    _require_launcher_gone），预检把这条命令行置盲（Get-CimInstance 故障注入，被测脚本
+    一字不改）——子进程身份不可判，收编必须拒绝（父版上空命令行被静默跳过、照常放行）。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    child_pid_file = tmp_path / "childpid.txt"
+    self_pid_file = tmp_path / "selfpid.txt"
+    # sys.executable（.venv\Scripts\python.exe）是 venv shim：Popen 出来的孙进程的父 PID
+    # 是 shim 拉起的真实解释器（os.getpid()），不是 P 本身——登记它（C 的直接父进程）
+    parent = subprocess.Popen(
+        [sys.executable, "-c",
+         "import subprocess, sys, time, os\n"
+         "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+         "open(r'" + str(child_pid_file) + "', 'w').write(str(p.pid))\n"
+         "open(r'" + str(self_pid_file) + "', 'w').write(str(os.getpid()))\n"
+         "time.sleep(1.5)\n"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    child = None
+    try:
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if child_pid_file.exists() and self_pid_file.exists():
+                ctext = child_pid_file.read_text(encoding="utf-8").strip()
+                stext = self_pid_file.read_text(encoding="utf-8").strip()
+                if ctext.isdigit() and stext.isdigit() and _process_alive(int(ctext)):
+                    child = int(ctext)
+                    real_parent = int(stext)
+                    break
+            time.sleep(0.2)
+        assert child is not None, "常驻子进程没有起来"
+        # 登记的启动时刻取真实父进程的 StartTime（同 Start-DemoProcess 的口径）：子进程在
+        # 父进程启动之后立刻创建，相对这个时刻才算相关（早于它 1 秒以上的是陈旧链接）
+        started = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "(Get-Process -Id " + str(real_parent) +
+             ").StartTime.ToUniversalTime().ToString('o')"],
+            capture_output=True, text=True, timeout=30).stdout.strip()
+        assert started, "真实父进程的 StartTime 读不出来"
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and _process_alive(parent.pid):
+            time.sleep(0.2)
+        assert not _process_alive(parent.pid), "登记的父进程没有按时退出"
+        entries = verified_paper_entries(data, cfg_dir, kinds=("runner",))
+        for e in entries:
+            if e["kind"] == "runner":
+                e["pid"] = real_parent
+                e["started_utc"] = started
+        write_instances(data, entries)
+        before = (data / "live" / "instances.json").read_bytes()
+        blind = tmp_path / "blind-cmdline.ps1"
+        blind.write_text(
+            "$global:T245BlindPid = " + str(child) + "\n"
+            "function global:Get-CimInstance {\n"
+            "    CimCmdlets\\Get-CimInstance @args | ForEach-Object {\n"
+            "        if ($_.PSObject.Properties['ProcessId'] -and $_.ProcessId -eq $global:T245BlindPid) {\n"
+            "            [pscustomobject]@{ ProcessId = $_.ProcessId; ParentProcessId = $_.ParentProcessId;\n"
+            "                CreationDate = $_.CreationDate; CommandLine = $null;\n"
+            "                ExecutablePath = $_.ExecutablePath }\n"
+            "        } else { $_ }\n"
+            "    }\n"
+            "}\n", encoding="utf-8")
+        with fake_roles(tmp_path, data) as roles:
+            proc = launch(tmp_path, roles, "-AdoptDeadRegistry",
+                          "unreadable related child must refuse", cfg_dir=cfg_dir,
+                          prelude=blind)
+            out = out_text(proc)
+    finally:
+        if child is not None and _process_alive(child):
+            subprocess.run(["taskkill", "/PID", str(child), "/T", "/F"], capture_output=True)
+        kill_decoy(parent)
+    assert proc.returncode != 0, "命令行不可读的相关子进程被跳过，收编却放行了\n" + _diag(proc)
+    said = flat(out)
+    assert "读不出来" in said and "不可判" in said, out
+    assert str(child) in said, out
+    assert (data / "live" / "instances.json").read_bytes() == before, "登记被改动了\n" + out
+    assert not (data / "live" / "evidence" / "instances").exists(), "发生了归档\n" + out
+
+
+def test_t245b_tree_absence_survivor_through_an_equivalent_path_spelling(tmp_path):
+    """【父版上红】幸存 worker 用另一种路径拼写（8.3 短名或盘符别名）指向同一数据目录时，
+    按登记字段原拼写的子串匹配会漏——缺席核验必须解析 argv、把 --data-dir 规范成最终路径
+    再比（两者是同一目录即幸存）。造不出等价拼写的卷上跳过并说明。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    write_instances(data, verified_paper_entries(data, cfg_dir, kinds=("runner",)))
+    before = (data / "live" / "instances.json").read_bytes()
+    alias = short_path_alias(data)
+    if alias is None:
+        pytest.skip("本卷没有 8.3 短名且 subst 不可用：等价路径拼写的反例造不出来")
+    decoy = script_decoy("live_runner.py", "--data-dir", alias, "--loop")
+    try:
+        with fake_roles(tmp_path, data) as roles:
+            proc = launch(tmp_path, roles, "-AdoptDeadRegistry",
+                          "equivalent path spelling must not hide a survivor", cfg_dir=cfg_dir)
+            out = out_text(proc)
+    finally:
+        kill_decoy(decoy)
+        release_alias(alias)
+    assert proc.returncode != 0, "等价路径拼写把幸存者藏住了，收编却放行了\n" + _diag(proc)
+    said = flat(out)
+    assert "live_runner.py" in said and "--data-dir" in said and "没有确证不在" in said, out
+    assert (data / "live" / "instances.json").read_bytes() == before, "登记被改动了\n" + out
+    assert not (data / "live" / "evidence" / "instances").exists(), "发生了归档\n" + out
+    assert not (tmp_path / "demo" / "pids.txt").exists(), "起了角色\n" + out
