@@ -697,6 +697,122 @@ def _round_budget_exceeded(ledger, ctx) -> bool:
     return False
 
 
+# ------------------------------------------------ B2 封存卡跨入口占位复用
+# （T247，裁决 2026-12-02 合入前置 1）：编排器（b2_iterate）用
+# round1.trial_identity 的全量哈希占位（裁决三 D/T241：协议/槽位/参数/策略
+# /代码指纹/数据指纹/成本/选法/窗口/出场/手数/初资/缺口清单 sha），本入口
+# 另用 _trial_key（七元组+版本位）建键，台账只按 (round_id, trial_key) 查重
+# ——两侧键不同会让封存卡进入正式关卡时另占一份额度。接法：round/candidate
+# 已登记、reservation 口径轮里的真卡，定位编排器为本卡写下的成功运行行，用
+# **编排器自己的算法**逐字段复算当前身份，全部一致才沿用原 trial_key
+# （reserve_trial 的幂等复用、voided 复活、预算满拒绝等既有规则原样生效）；
+# 任一字段不一致 → 如实打印并按正式身份建新键（不误复用）。复用路径的
+# runs 行 data_sha256/cost_model_version/strategy_sha 记编排器身份值——
+# 八元键与编排器运行行一致，X-01 对账后盾不新增身份、重放稳定。
+
+def _b2_orchestrator_payload(ledger, card) -> dict | None:
+    """定位编排器为本卡写下的最新成功运行行：runs.payload（metrics_json 的
+    metrics 键）带完整 identity + trial_key 且 slot 在 B2 名额表内才算编排器
+    形状（bt 自己的 screen/gate 行没有 identity，不会被误认）；没有 → None
+    （未登记卡 / 编排器未跑 → 行为不变）。"""
+    if not getattr(card, "round", None):
+        return None
+    try:
+        rows = ledger.conn.execute(
+            "SELECT run_id, metrics_json, strategy, params_json, symbol,"
+            " timeframe, data_sha256 FROM runs WHERE round_id=? AND card_id=?"
+            " AND run_class='research' AND json_extract(metrics_json,'$.ok')=1"
+            " ORDER BY run_id", (card.round, card.id)).fetchall()
+    except Exception:                                    # 台账无 runs 表等
+        return None
+    from mt5quant.research.iterate import round1 as b2proto
+    for row in reversed(rows):
+        try:
+            payload = (json.loads(row["metrics_json"]) or {}).get("metrics") \
+                or {}
+        except ValueError:
+            continue
+        ident = payload.get("identity")
+        key = payload.get("trial_key")
+        if (isinstance(ident, dict) and isinstance(key, str) and key
+                and ident.get("slot") in b2proto.SLOT_BY_ID):
+            return {"payload": payload, "row": row}
+    return None
+
+
+def _b2_plain_data_sha(bars) -> str:
+    """bars 的 plain v2 数据摘要：去掉 H 研究装配附加的 _research_source 列
+    与 research_input attrs 后再算（编排器身份里的 data_sha256 是 dev 视图
+    原帧的 plain 摘要——两侧同摘要才同数据；H-12 的 h-input 封装是本入口
+    对同一数据的另一种表示，不是另一个数据）。"""
+    plain = (bars.drop(columns=["_research_source"])
+             if "_research_source" in bars.columns else bars)
+    plain = plain.copy()
+    plain.attrs = {}
+    return data_sha256(plain)
+
+
+def _b2_reuse_identity(ledger, card, orch, *, strategy_ref: str,
+                       params: dict, symbol: str, bars,
+                       data_root) -> dict | None:
+    """逐字段核编排器身份（用编排器自己的算法复算当前值）；全部一致 →
+    返回复用上下文 {trial_key, data_sha256, cost_version, strategy_sha}；
+    任一不一致 → 打印原因并返回 None（调用方按正式身份建新键，不误复用）。"""
+    from mt5quant.research.iterate import round1 as b2proto
+    from mt5quant.research.iterate import runner as b2runner
+    from mt5quant.research.iterate.data import HOLDOUT_START
+    from mt5quant.research.iterate.devview import gaps_list_sha256
+    from mt5quant.research.iterate.evaluator import (
+        cost_version as b2_cost_version)
+    from mt5quant.research.iterate.official import code_fingerprint
+    from mt5quant.research.iterate.spread_input import load_spread_model
+    payload, row = orch["payload"], orch["row"]
+    ident = payload["identity"]
+    key = payload["trial_key"]
+    slot = b2proto.SLOT_BY_ID[ident["slot"]]
+    mism: list[str] = []
+    dsha_plain = _b2_plain_data_sha(bars)
+    if dsha_plain != ident.get("data_sha256"):
+        mism.append(f"data_sha256（现算 {dsha_plain[:12]}… ≠ 身份 "
+                    f"{str(ident.get('data_sha256'))[:12]}…）")
+    if row["strategy"] != strategy_ref:
+        mism.append("strategy 引用")
+    if row["symbol"] != symbol:
+        mism.append("symbol")
+    if row["timeframe"] != card.timeframe:
+        mism.append("timeframe")
+    try:
+        if json.loads(row["params_json"]) != params:
+            mism.append("params")
+    except ValueError:
+        mism.append("params_json")
+    try:
+        sha_now = code_fingerprint(REPO_ROOT)
+        _model, sp_info = load_spread_model(
+            str(Path(data_root) / "costs" / "spread_model.json"), symbol,
+            bound=HOLDOUT_START)
+        cost_now = b2_cost_version(sp_info)
+        gaps_now = gaps_list_sha256(b2runner.load_known_gaps(
+            str(data_root), symbol, card.timeframe,
+            pd.to_datetime(bars["time"])))
+        recomputed = b2proto.trial_identity(
+            slot, strategy_sha=sha_now, data_sha256=dsha_plain,
+            cost_version=cost_now, gaps_sha256=gaps_now)
+    except Exception as e:
+        print(f"— B2 跨入口（T247）：编排器身份复算失败（{type(e).__name__}: "
+              f"{e}）——按正式身份新建占位（不误复用）")
+        return None
+    if recomputed["trial_key"] != key:
+        mism.append("trial_key 全量重算不一致（协议/槽位/参数/代码/成本/"
+                    "缺口清单之一变了）")
+    if mism:
+        print(f"— B2 跨入口身份不一致（T247）：{card.id} 与编排器占位身份"
+              f"不同（{'；'.join(mism)}）——按正式身份新建占位（不误复用）")
+        return None
+    return {"trial_key": key, "data_sha256": dsha_plain,
+            "cost_version": cost_now, "strategy_sha": sha_now}
+
+
 # P-04（T98/D52）：轮次 Holm 假设族在开启时冻结、记入 rounds 行
 # evaluation_json 的保留键（H 线候选的评估方式经 [evaluation] 预注册，
 # 概率候选另带冻结族；旧轮次无此键 → 磁盘轮次文件 + sha 校验等价回退）
@@ -1368,21 +1484,32 @@ def _bars_per_day(timeframe: str) -> int:
     return max(1, round(86400.0 / TIMEFRAME_SECONDS[timeframe.upper()]))
 
 
-def _bind_strategy_sha(ledger, card, strategy_ref: str) -> str | None:
+def _bind_strategy_sha(ledger, card, strategy_ref: str, *,
+                       b2_orch: dict | None = None) -> str | None:
     """T37/D23：策略代码必须已提交且干净，并登记/校验卡版本的指纹绑定。
 
     - ensure_strategy_clean 不过 → 打印原因，返回 None（调用方退出 1，
       不产生任何 runs）；
     - 该卡版本已绑定其他指纹（首跑登记后代码改动）→ 拒绝，提示新建
       下一版本卡；legacy 行（迁移前的运行，无指纹）不构成绑定；
-    - 返回当前代码指纹（record_run 落 runs.strategy_sha）。
+    - 返回当前代码指纹（record_run 落 runs.strategy_sha）；
+    - T247：b2_orch（编排器为本卡写下的成功运行行）存在 → 卡版本绑定
+      与返回指纹都改用**编排器算法**（official.code_fingerprint——覆盖
+      策略 + 评估/编排/成本装配等会改数字的文件，与 bt 单策略闭包指纹
+      不同值；同一试验身份跨入口共享一个绑定，封存卡进正式 gate 不再被
+      误判"首跑后改代码"）。代码在编排器运行后变更仍在此拒绝（T37/D23
+      语义不变）。
     """
     try:
         cards.ensure_strategy_clean(strategy_ref, STRATEGY_FP_ROOT)
     except cards.StrategyDirtyError as e:
         print(f"✗ {e}")
         return None
-    sha = cards.strategy_fingerprint(strategy_ref, STRATEGY_FP_ROOT)
+    if b2_orch is not None:
+        from mt5quant.research.iterate.official import code_fingerprint
+        sha = code_fingerprint(REPO_ROOT)
+    else:
+        sha = cards.strategy_fingerprint(strategy_ref, STRATEGY_FP_ROOT)
     registered = ledger.card_strategy_sha(card.id, card.version)
     if registered is not None and registered != sha:
         print(
@@ -4954,7 +5081,12 @@ def cmd_gate(args) -> int:
             print(f"✗ {e}")
             return 1
         # T37/D23：策略代码已提交且干净 + 卡版本的指纹绑定校验
-        strategy_sha = _bind_strategy_sha(ledger, card, args.strategy)
+        # T247：先定位编排器为本卡写下的成功运行行（封存卡跨入口）——
+        # 定位命中时卡版本绑定按编排器算法（同一试验身份跨入口一个绑定）；
+        # 未登记卡 / 无编排器行 → None，行为不变。
+        _b2_orch = _b2_orchestrator_payload(ledger, card)
+        strategy_sha = _bind_strategy_sha(ledger, card, args.strategy,
+                                          b2_orch=_b2_orch)
         if strategy_sha is None:
             return 1
         ledger.register_card(card.id, card.version, str(path),
@@ -5261,13 +5393,31 @@ def cmd_gate(args) -> int:
         # 基准运行（引擎 A）：先入台账（失败的也记），关卡结果挂在它名下
         data_first, data_last = pd_iso(bars["time"].iloc[0]), pd_iso(bars["time"].iloc[-1])
         rec_params, _unused = _prob_run_fields(fit_ctx, params, None)
+        # T247：封存卡跨入口占位复用——reservation 口径轮里定位到编排器
+        # 占位且身份逐字段一致 → 沿用原 trial_key；runs 行身份字段记编排器
+        # 身份值（八元键与编排器运行行一致，对账后盾不新增身份）。身份不
+        # 一致 / 复算失败 → None，按正式身份建新键（不误复用）。
+        _b2_reuse = None
+        if resv is not None and _pre_gate_key is None and _b2_orch is not None:
+            _b2_reuse = _b2_reuse_identity(
+                ledger, card, _b2_orch, strategy_ref=args.strategy,
+                params=rec_params, symbol=symbol, bars=bars,
+                data_root=data_root)
+            if _b2_reuse is not None:
+                print(f"— B2 跨入口占位复用（T247）：{card.id} 沿用编排器占位 "
+                      f"trial_key={_b2_reuse['trial_key'][:12]}…（同一试验身份，"
+                      "不占新额度）")
         common = dict(
             card_id=card.id, card_version=card.version,
             strategy=args.strategy, params=rec_params, symbol=symbol,
             timeframe=card.timeframe, data_first=data_first,
-            data_last=data_last, data_sha256=dsha,
-            engine_version=ENGINE_VERSION, cost_model_version=cost_version,
-            gates_hash=gsha, actor=actor, strategy_sha=strategy_sha,
+            data_last=data_last,
+            data_sha256=(_b2_reuse or {}).get("data_sha256") or dsha,
+            engine_version=ENGINE_VERSION,
+            cost_model_version=(_b2_reuse or {}).get("cost_version")
+            or cost_version,
+            gates_hash=gsha, actor=actor,
+            strategy_sha=(_b2_reuse or {}).get("strategy_sha") or strategy_sha,
             run_class=run_class,
             round_id=(round_ctx or {}).get("round_id"),
             verdict_code_sha=verdict_code_sha,   # T151-4/D66：事件模式裁决指纹
@@ -5282,6 +5432,8 @@ def cmd_gate(args) -> int:
             if _pre_gate_key is not None:
                 _gate_tk = _pre_gate_key
                 _pre_gate_key = None      # 只消费一次
+            elif _b2_reuse is not None:
+                _gate_tk = _b2_reuse["trial_key"]   # T247：沿用编排器占位键
             else:
                 _extra = ({"model_sha256": fit_ctx["model_sha"]}
                           if fit_ctx is not None else None)
@@ -5589,8 +5741,10 @@ def cmd_gate(args) -> int:
             # T151/D66：事件模式另带裁决代码指纹（bar 级 None，行为不变）
             run_trial = vgate.LockboxTrial(
                 params=rec_params, data_sha256=dsha,
-                cost_model_version=cost_version,
-                strategy_sha=strategy_sha, gates_hash=gsha,
+                cost_model_version=(_b2_reuse or {}).get("cost_version")
+                or cost_version,
+                strategy_sha=(_b2_reuse or {}).get("strategy_sha")
+                or strategy_sha, gates_hash=gsha,
                 verdict_code_sha=verdict_code_sha)
         else:
             run_trial = None
