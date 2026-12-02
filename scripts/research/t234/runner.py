@@ -712,8 +712,8 @@ def resume_plan(out_dir: Path, scenario_id: str, stage: int,
     续；方案/Holm 哈希、续算协议（原生 build_manifest 产物直接可用）、
     运行身份（**commit vs run_identity、run_id、signature_v2_sha256**）
     不符、已登记分片丢失、分片摘要与登记不符、出现未登记分片、完成键
-    集合与登记不符、rep 指纹缺项或值不符——均识别为漂移并拒绝（另立
-    运行身份）。**磁盘枚举与 manifest 登记项不再按 scenario_id+stage
+    集合与登记不符、rep 指纹缺项或值不符、登记片不属该角色的合法阶段
+    （绑定七轮·矩阵 45）——均识别为漂移并拒绝（另立运行身份）。**磁盘枚举与 manifest 登记项不再按 scenario_id+stage
     过滤**——续 S-3/stage1 也看得见同运行目录里 S-6/stage2 的丢片/新片/
     停止片（跨条件、跨阶段），完整运行目录核完才谈得上无漂移；逐 rep
     重算已完成 rep 的 `rep_fingerprints`；跨片重复完成键（同条件同阶段
@@ -765,6 +765,17 @@ def resume_plan(out_dir: Path, scenario_id: str, stage: int,
                 "（另立运行身份）")
         for name, info in registered.items():
             payload = load_shard(Path(out_dir) / name)
+            meta_reg = payload["meta"]
+            # 绑定七轮（矩阵 45）：对**全部登记片**核角色的合法阶段——
+            # 固定单段角色（正端/A-2/无追加负端）登记第二段即拒，不得因
+            # "摘要、指纹自洽"躲过
+            sc_r = meta_reg.get("scenario")
+            st_r = meta_reg.get("stage")
+            if sc_r not in gen.SCENARIOS or st_r not in \
+                    {s for s in (1, 2) if rep_range(sc_r, s)}:
+                raise ProtocolMismatchError(
+                    f"登记分片 {name}：条件 {sc_r!r} 不允许 stage{st_r!r}"
+                    "（固定单段/无追加路径——角色阶段合法性核，绑定七轮）")
             if payload.get("sha256") != info.get("sha256"):
                 raise ProtocolMismatchError(
                     f"分片 {name} 摘要与原 manifest 登记不一致"
@@ -787,6 +798,8 @@ def resume_plan(out_dir: Path, scenario_id: str, stage: int,
         if got != protocol:
             raise ProtocolMismatchError(
                 f"分片协议与当前不一致（另立运行身份）：{path}")
+        key_sc = meta.get("scenario")
+        key_st = meta.get("stage")
         # B（绑定二轮）：逐 rep 重算指纹；链2：指纹缺项不得跳过
         fps = meta.get("rep_fingerprints") or {}
         for rep_str, rec in payload["records"].items():
@@ -797,11 +810,10 @@ def resume_plan(out_dir: Path, scenario_id: str, stage: int,
                 raise ShardHashError(f"rep {rep_str} 指纹不符：{path}")
         stops = meta.get("stop_records") or []
         if stops:
-            sealed_stops.extend(stops)
+            # 绑定七轮：携带条件/阶段上下文（恢复阻断消息必须确指哪张片）
+            sealed_stops.extend((key_sc, key_st, s) for s in stops)
         # 绑定四轮：完成键按 (条件, 阶段, rep) 分组查重——跨条件同号合法、
         # 同条件同阶段重复仍 MergeError
-        key_sc = meta.get("scenario")
-        key_st = meta.get("stage")
         for rep_str in payload["records"]:
             triple = (key_sc, key_st, int(rep_str))
             if triple in seen:
@@ -812,9 +824,12 @@ def resume_plan(out_dir: Path, scenario_id: str, stage: int,
             if key_sc == scenario_id and key_st == stage:
                 completed.add(int(rep_str))
     if sealed_stops:
-        # B（绑定二轮）：续算不能越过封存的终止原因（另立运行身份）
+        # B（绑定二轮）：续算不能越过封存的终止原因（另立运行身份）；
+        # 绑定七轮：阻断消息确指条件/阶段/rep（证据 E2 断言所需）
+        head = "；".join(f"{sc}/stage{st}：{rec}"
+                         for sc, st, rec in sealed_stops[:3])
         raise RuntimeError(
-            f"存在封存的终止原因 {sealed_stops[:3]}…（共 {len(sealed_stops)} 条）"
+            f"存在封存的终止原因 {head}…（共 {len(sealed_stops)} 条）"
             "——续算不能越过它，须另立运行身份")
     return {"completed": sorted(completed),
             "sealed_stops": [],
@@ -1394,10 +1409,15 @@ def shard_inventory(out_dir: Path | None) -> dict:
     return inv
 
 
-def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
+def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int,
+                    paths: list | None = None) -> dict:
     """阶段聚合（审核①四轮第 3 项）：回答"**阶段还缺哪些键**"——
     missing = 阶段预期键 − 所有有效分片完成键的并集；`failed_attempts` =
-    各片封存失败索引的并集（"哪次尝试失败"）。完整阶段的 missing 为空。"""
+    各片封存失败索引的并集（"哪次尝试失败"）。完整阶段的 missing 为空。
+    **绑定七轮（矩阵 44）**：① `paths` 显式给定时逐片核这批路径（改写
+    扫描按片头分组后的已枚举路径不得丢弃、不得按文件名前缀重新枚举——
+    错名片逃不过身份/资源/停止记录核验）；② 逐 rep **重算指纹**
+    （整片自哈希正确而 rep_fingerprints 缺项或值错即拒）。"""
     if out_dir is None or not Path(out_dir).is_dir():
         return {"expected_n": len(rep_range(scenario_id, stage)),
                 "completed_keys": [], "missing": rep_range(scenario_id, stage),
@@ -1412,7 +1432,9 @@ def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
     stopped_union: set = set()
     shards = {}
     schema_inputs: list = []
-    for path in list_shards(out_dir, scenario_id, stage):
+    shard_paths = paths if paths is not None \
+        else list_shards(out_dir, scenario_id, stage)
+    for path in shard_paths:
         payload = load_shard(path)
         meta = payload["meta"]
         # A2（绑定二轮）：参与并集的分片核片内条件、阶段、协议
@@ -1423,6 +1445,15 @@ def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int) -> dict:
         if meta.get("protocol") != current_protocol:
             raise ProtocolMismatchError(
                 f"分片 {path.name}：协议与当前运行身份不一致")
+        # 绑定七轮（矩阵 44）：逐 rep **重算指纹**——`_verify_fingerprints`
+        # 的那套核验在改写扫描里不得缺席
+        fps = meta.get("rep_fingerprints") or {}
+        for rep_str, rec in payload["records"].items():
+            if rep_str not in fps:
+                raise ShardHashError(f"rep {rep_str} 指纹缺项：{path}")
+            if hashlib.sha256(
+                    _canonical_bytes(rec)).hexdigest() != fps[rep_str]:
+                raise ShardHashError(f"rep {rep_str} 指纹不符：{path}")
         keys = sorted(int(r) for r in payload["records"])
         dup = completed_union & set(keys)
         if dup:
