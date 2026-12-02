@@ -751,7 +751,8 @@ V2_NOW = datetime(2025, 1, 31, 2, 0, 7)   # 晚于夹具 fit_window.end（合成
 V2_COST_SOURCE = "synthetic-cost-v1 handwritten (T237-5 seg1 fixtures)"
 
 V2_CARD = f'''id = "{V2_CARD_ID}"
-version = 1
+version = 2
+parent = "P978-v1"
 strategy = "{V2_T78_REF}"
 symbols = ["XAUUSD"]
 timeframe = "H1"
