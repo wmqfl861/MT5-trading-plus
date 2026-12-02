@@ -108,3 +108,42 @@
 ## 9. 审人执行过的命令与越界声明
 
 `git rev-parse`（HEAD、分支、blob、`<提交>:<路径>`）、`git status --porcelain`（本任务书明确要求的工作树核对；非 codex 白名单场景）、`git diff --no-ext-diff --name-status main...HEAD`、`git log`（分支/单提交/单文件）、`git merge-base`、`git show <ref>:<具名文件>`（裁决、规格、方案、登记、`model_v2.py`、`decision_v2.py`、`d61_v2a.py`、`artifact.py`、`gate.py`、`pyproject.toml`、四个新文件、钉死五文件）、`git archive c183254 | tar -x`（%TEMP% 副本，用后已删）、`git grep 钉死五文件 main -- docs/ tests/ pyproject.toml`、`git config user.name/user.email`（只读取）、标准库 `python -I -B -X utf8`（向量复算与探针）、互斥包装 pytest 一次（前台）。**写入仅本记录文件及其提交**；未改任何代码/测试/配置；未推送、未合并、未改 git 配置；未结束任何进程；未读真实行情/台账/锁箱/留出段、未连终端、未联网、未 `pip install`；`src/mt5quant/prob/` 零改动。无越界。
+
+## 10. 审后修正增量复核（2026-12-02 UTC；只核修正提交 `3c9909a`→`4bf2941`→`99e1780`，不重审全量）
+
+**一句话结论：增量复核通过**——N1/N2 修正恰如规格审 §6 所列、只有这两处行为改动、父红绿闭环属实、对抗 49 断言全过、文档随迁与哈希回填属实、四套件 114 过 3 跳；修正后维持签出。
+
+**复核对象链**：`fe66ed6`（本记录）→ `a2eb323`（合并 main `9a1ff58`，带入 T217 F401 守卫与日志/STATUS，与本任务四文件无交集——`git diff` 对本任务文件核对为零改动）→ `3c9909a`（只加两条测试，+22 行）→ `4bf2941`（`sparse.py` 修 N1/N2 + 接口文档 §3.3/§8/§10 随迁 + 新红档）→ `99e1780`（哈希两行回填，`git diff 4bf2941 99e1780 --stat` 恰 2 行）。
+
+**修正 diff 要点**（`git diff a2eb323 99e1780 -- scripts/research/t236/sparse.py`，仅两处）：
+
+| 处 | 修正 | 核验 |
+| --- | --- | --- |
+| N1（原 `sparse.py:645` `_split_v1`） | `_HEX64_RE.match` → `_HEX64_RE.fullmatch`（整段精确匹配，附注释） | 无签名/导入/其它行为改动；`opp:` 前缀路由与大小写变体处置不变 |
+| N2（`bridge_legacy_to_v1`） | `kind` 核后加 `if not legacy_id.strip(): raise ValueError(...)`（与「绑两键」同型），docstring 随迁 | 非 str 仍先经 classify 的 TypeError；非空白旧串原样保留、不规范化 |
+
+**父红复现**（审人在 `git archive 3c9909a` 的 %TEMP% 副本、互斥包装前台复跑两条用例）：`2 failed in 0.82s`，两条均 `Failed: DID NOT RAISE ValueError`（N2 停在 `tests/test_t236_sparse.py:572`，与红档行号一致；N1 停在其 `pytest.raises`）；副本的 `sparse.py` 经核为修前字节（SHA-256 `a190d50c…`、645 行仍是 `.match`、无 `strip()` 闸）。红档 `docs/reviews/probes/2026-12-02-t236c-n1n2-parent-red.txt` 与本次复现相符（红档自报 `2 failed in 0.92s`、等锁约 800 秒；审人本次等锁约 756 秒）。
+
+**对抗表**（审人自写探针，`git archive 99e1780` 的 %TEMP% 副本，49 断言全过；副本已删）：
+
+| 组 | 断言数 | 结果 |
+| --- | --- | --- |
+| N1 尾随字符 | 12 | 全过：`"\n"`/`"\r\n"`/`"\r"`/`" "`/`"\t"`/`"\x0b"`/`"\x0c"`/`"\u00a0"`/`"\u2028"`/`"  \n\t"`/`"x"`/`"\x00"` 全部 ValueError 且不判 legacy（不混入旧串键空间） |
+| 既有处置回归 | 10 | 全过：`OPP:`/`Opp:` 变体仍拒；`opp;`/`opportunity:`/前导空格仍归 legacy（既有设计）；63/65 位、非 hex、大写哈希、`tk-v2`、空哈希段仍拒；合法 v1 仍判 `("v1", <64hex>)`；verify 对尾随换行 ID 仍拒 |
+| 向量不变 | 2 | 全过：两条手算向量 ID 逐字符不变（`118fb15c…`/`dad6e5b4…`） |
+| N2 建桥空白闸 | 11 | 全过：`""`/`" "`/`"\n"`/`"\t"`/`" \t\n"`/`"\r\n"`/`"\u00a0"`/`"\u2028"`/`"\x0b"`/`"\x0c"`/`"   \n  "` 全拒 |
+| N2 非空白保留 | 6 | 全过：`"  legacy-x  "` 原样保留为键（不规范化）、映射到正确 v1 ID、与 `"legacy-x"` 是两个不同旧 ID（同一桥两键共存、不误判绑两键）；带 `opp:` 前缀键、绑两键、非 str 旧 ID 既有防线不变 |
+| join 不变 | 6 | 全过：完整键联结、int/float 归一容忍、字段子集/超集/空桥拒、`full_key_tuple` 15 元组序不变 |
+
+**文档核对**：§3.3 新增两句与实现逐字相符（N1 整段精确匹配＋「其余一律拒绝」含尾随空白闭环；N2 空串/纯空白拒、非空白原样保留不规范化）；§8 提交表加 `3c9909a` 与提交 2 两行、哈希表「提交 2」两行经审人从 `git show 4bf2941:<路径>` 独立复算**逐字符相符**（见下表），回填提交 `99e1780` 恰只改这两行占位；§10 如实指向本记录 §6，N3 归生产端清单第 1 项、N4 归清单第 4 项的转述正确，32→34 例与「不改任何函数签名、不动 N3/N4」属实。
+
+**测试计数与用时**（互斥包装前台串行）：父红复现 `2 failed in 0.82s`（等锁约 756 秒）；四套件 `tests/test_t236_sparse.py tests/test_t209_terminal_guard.py tests/test_t217_static_gate.py tests/test_repo_hygiene.py` → **114 passed, 3 skipped in 32.12s**（墙钟 64 秒，等锁约 0；34 例版 + 守卫；skip = 本机无 ruff 的 T217 三项）。运行后工作树 `git status --porcelain` 仍空；库内既有 `__pycache__`（01:51/01:53 +0800）为实现者更早运行所留，非本次写入。
+
+**修正后哈希**（`git show 4bf2941:<路径>` 原始字节；`99e1780` 与 `4bf2941` 的两文件 blob 相同）：
+
+| 文件 | blob | 字节 | SHA-256 |
+| --- | --- | --- | --- |
+| `scripts/research/t236/sparse.py` | `080e10f14b11dbc12a77121f34205b675a1b5bc7` | 39,015 | `a7ceb356912cf28d21d521854c71cb5710eeb64404ad1ee71bb2839529e7d8e3` |
+| `tests/test_t236_sparse.py` | `a87b2eafeda507c618cd26d265264374ccd59bbe` | 30,965 | `1a04cd9fa7505d5456b561aa57c19f8193cc7d6509edd8200ba773454f81e753` |
+
+实现者自报两行与本表逐字符相符。**增量复核后维持签出**；N3/N4 仍按 §6 归生产端清单随落。
