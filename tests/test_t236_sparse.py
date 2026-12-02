@@ -534,6 +534,15 @@ def test_malformed_opp_prefixed_strings_rejected():
             sp.classify_opportunity_id(bad)
 
 
+def test_classify_rejects_trailing_whitespace_after_hash():
+    # 规格审 §6 N1：合法 v1 机会 ID 尾随任意空白都须落进上面同一畸形拒绝
+    # 分支（同型：ValueError）——`$` 锚在尾换行前也匹配，不得漏判成 v1。
+    assert sp.classify_opportunity_id(ID1) == ("v1", ID1.split(":", 2)[2])
+    for bad in (ID1 + "\n", ID1 + "\r\n", ID1 + " ", ID1 + "\t"):
+        with pytest.raises(ValueError):
+            sp.classify_opportunity_id(bad)
+
+
 def test_cross_version_join_requires_complete_key():
     legacy_id = "S1/A3/2026-12-01T13Z/XAUUSD"
     bridge = sp.bridge_legacy_to_v1([(legacy_id, BASE_FIELDS)])
@@ -553,6 +562,19 @@ def test_cross_version_join_requires_complete_key():
     with pytest.raises(ValueError):
         sp.bridge_legacy_to_v1([(legacy_id, BASE_FIELDS),
                                 (legacy_id, dict(BASE_FIELDS, symbol="EURUSD"))])
+
+
+def test_bridge_rejects_empty_or_blank_legacy_ids():
+    # 规格审 §6 N2：建桥旧 ID 侧最低格式闸——空串/纯空白一律拒绝
+    # （与「同一旧 ID 绑两键」同型：ValueError）；非空白的带空白旧串按
+    # 裁决第 9 项原样保留、不规范化。
+    for bad in ("", "   ", "\n", "\t \n"):
+        with pytest.raises(ValueError):
+            sp.bridge_legacy_to_v1([(bad, BASE_FIELDS)])
+    padded = "  legacy-x  "
+    bridge = sp.bridge_legacy_to_v1([(padded, BASE_FIELDS)])
+    assert list(bridge) == [padded]                  # 原样保留：键不做规范化
+    assert bridge[padded] == ID1
 
 
 # --------------------------------------------------------------- G. d61.frozen 白名单
