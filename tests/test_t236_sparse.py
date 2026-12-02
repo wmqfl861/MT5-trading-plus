@@ -977,7 +977,8 @@ def test_both_paths_clamp_at_a_four_key_path_usable():
     # ——目标格 1 个计划日的实测网格：核 lower/guard 都是 a=−2.0，导出
     # radius 复算同样截在 a，位等 → 双写接受。
     core = _core_frozen(S5_CORE_1)
-    assert core["lower"] == -2.0 and core["guard"] == -2.0
+    assert float.fromhex(S5_CORE_1["lower"]) == -2.0 \
+        and float.fromhex(S5_CORE_1["guard"]) == -2.0   # 核实际值都截在 a
     assert core["radius"] > 0.0
     lower, guard = sp.recompute_lower_guard_from_frozen(core, -2.0)
     assert lower == -2.0 and guard == -2.0
