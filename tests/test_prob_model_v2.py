@@ -1166,7 +1166,7 @@ def test_label_net_identity_and_missing_reason_rules():
                  outcome_if_filled=None, gross_r=None, cost_r=None,
                  net_r=None)
     validate_label_record(lab.to_dict())
-    assert set(MISSING_REASONS) == {"purge", "followup_incomplete"}
+    assert set(MISSING_REASONS) == {"purge", "end_of_data", "followup_incomplete"}
     assert set(FILL_STATUSES) == {"filled", "confirmed_nofill", "unknown"}
     with pytest.raises(ModelSchemaError):
         _label(fill_status="unknown", payoff_visible=True,

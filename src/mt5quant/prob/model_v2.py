@@ -121,7 +121,10 @@ COST_UNIT_V2 = "R"
 
 #: 标签层词表（第六份裁决②四层表"事后标签与可见性"的冻结取值域）。
 FILL_STATUSES: tuple[str, str, str] = ("filled", "confirmed_nofill", "unknown")
-MISSING_REASONS: tuple[str, str] = ("purge", "followup_incomplete")
+#: 缺失原因（D127 D-1 扩入 `end_of_data`：观察段尽头——成交状态未知、或已知成交
+#: 但退出被截尾，都写它；计划行保留，结局与收益留空）。
+MISSING_REASONS: tuple[str, str, str] = ("purge", "end_of_data",
+                                        "followup_incomplete")
 
 #: 机会层 `exclusion_reason` 的冻结取值域：只有**决策时已知**的机械失格可记
 #: 排除（裁决②四层表）。目录外候选是唯一这样的码；`A0_ev_below` 等定价判定、
@@ -1527,8 +1530,8 @@ class LabelRecord:
     - 确认未成交且无费 → `gross_r = cost_r = net_r = 0`；有实际费用则据实计费
       （gross 仍为 0，net = −cost）。确认未成交**不得**编码成 `time`
       （污染到期率）也**不得**编码成缺失（污染缺失率）——两处显式拒绝。
-    - purge 或未观察完 → 三项收益留缺失（None），`missing_reason` 必填
-      （词表 `MISSING_REASONS`）。
+    - purge、观察段尽头（`end_of_data`）或未观察完 → 三项收益留缺失（None），
+      `missing_reason` 必填（词表 `MISSING_REASONS`；D127 D-1）。
     - 已知成交但退出被截尾 → 合法形态"成交可见、收益缺失"。
     - 实际成交根 `e′` 的落点是本层 `fill_time_utc`——机会层与计价层都没有它。
     """
@@ -1581,7 +1584,8 @@ class LabelRecord:
             raise _err("成交与收益都可见时不得带 missing_reason")
         if not fully_visible and self.missing_reason is None:
             raise _err("未观察完（成交或收益缺失）必须写 missing_reason"
-                       "（purge 或随访未完留缺失——裁决③）")
+                       "（purge、观察段尽头 end_of_data 或随访未完留缺失"
+                       "——裁决③、D127 D-1）")
         if self.outcome_if_filled is not None \
                 and self.outcome_if_filled not in OUTCOMES_V2:
             raise _err(f"outcome_if_filled 须为 {OUTCOMES_V2} 之一或 null，"
@@ -1768,7 +1772,7 @@ class PricingRecord:
             if planned != visible + missing:
                 raise _err(
                     f"n_planned ({planned}) 必须 = n_visible + n_missing "
-                    f"({visible} + {missing})——purge/未观察完留缺失，"
+                    f"({visible} + {missing})——purge/观察段尽头/未观察完留缺失，"
                     "不删计划")
             if filled + nofill > visible:
                 raise _err(
