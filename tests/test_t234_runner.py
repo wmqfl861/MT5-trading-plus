@@ -337,27 +337,62 @@ def test_resume_rejects_software_version_change(tmp_path):
 # 环境未跟踪文件不得影响 run_identity/_module_hashes；不削弱 run_identity
 # 语义——默认仍拒绝任何 git status --porcelain 非空） ============
 
+def _force_remove_temp_worktree(repo_root, td):
+    """按**本次确切路径**清理 detached 临时工作树（12-02 清理实验）：
+    remove --force → prune → 目录兜底删除。每步失败都不抛、逐步留痕——
+    实测 Windows 下 remove 在检出目录有被占用文件时返回非零
+    （rc=255 "failed to delete ... Invalid argument"），且 git 在删目录失败
+    前已移除该工作树的元数据（重试报 128 "is not a working tree"）；
+    旧夹具 check=True 在这里抛出，prune 与目录删除被跳过，留下清理不
+    完整的残留（残留模式 2）。返回 [(步骤名, 退出码, 诊断尾), ...]。
+    注意：进程被强停（TaskStop/超时硬退出）时本函数根本不会运行，那种
+    残留（模式 1）只能靠运行手册按确切路径事后清理。"""
+    import subprocess
+
+    steps = []
+    r = subprocess.run(["git", "worktree", "remove", "--force", str(td)],
+                       capture_output=True, text=True, cwd=str(repo_root))
+    steps.append(("worktree_remove", r.returncode,
+                  (r.stderr or "")[-200:] if r.returncode else ""))
+    r = subprocess.run(["git", "worktree", "prune"], capture_output=True,
+                       text=True, cwd=str(repo_root))
+    steps.append(("worktree_prune", r.returncode,
+                  (r.stderr or "")[-200:] if r.returncode else ""))
+    p = Path(td)
+    if p.exists():
+        import shutil
+        shutil.rmtree(p, ignore_errors=True)
+        gone = not p.exists()
+        steps.append(("dir_delete", 0 if gone else 1,
+                      "" if gone else "目录兜底删除失败（仍被占用？）"))
+    return steps
+
+
 @pytest.fixture(scope="session")
 def clean_checkout():
     """从当前 HEAD 建一个**真正干净**的临时 detached 工作树（teardown 时
-    force remove + prune）。run_identity()/_module_hashes() 都在调用时读
+    按本次确切路径容错清理：force remove → prune → 目录兜底删除，每步
+    失败不抛、逐步留痕，只在清理不彻底时告警——teardown 绝不因清理失败
+    抛异常掩盖用例结果）。run_identity()/_module_hashes() 都在调用时读
     `t234stats.REPO_ROOT`——测试里 monkeypatch 指到本检出即可与仓库内
     逐位一致，且不受宿主工作树未跟踪文件（如 CI 的 pytest-output.txt）
     影响。"""
     import subprocess
     import tempfile
+    import warnings
 
     repo_root = Path(__file__).resolve().parents[1]
-    with tempfile.TemporaryDirectory(prefix="t234-clean-") as td:
-        subprocess.run(["git", "worktree", "add", "--detach", td, "HEAD"],
-                       capture_output=True, check=True, cwd=str(repo_root))
-        try:
-            yield Path(td)
-        finally:
-            subprocess.run(["git", "worktree", "remove", "--force", td],
-                           capture_output=True, check=True, cwd=str(repo_root))
-            subprocess.run(["git", "worktree", "prune"],
-                           capture_output=True, check=True, cwd=str(repo_root))
+    td = tempfile.mkdtemp(prefix="t234-clean-")
+    subprocess.run(["git", "worktree", "add", "--detach", td, "HEAD"],
+                   capture_output=True, check=True, cwd=str(repo_root))
+    try:
+        yield Path(td)
+    finally:
+        steps = _force_remove_temp_worktree(repo_root, td)
+        bad = [s for s in steps if s[1] != 0]
+        if bad:
+            warnings.warn(f"clean_checkout 清理未彻底（按确切路径 {td}）:"
+                          f"{bad}")
 
 
 @pytest.fixture
