@@ -14,7 +14,7 @@ from mt5quant.prob.model_v2 import (
     LegacyOpportunity, ModelSchemaError, Opportunity, bridge_legacy_opportunities,
     legacy_ids_for_opportunity, opportunity_from_report,
     opportunities_from_run_report, record_to_json, trade_key_to_dict)
-from mt5quant.prob.opportunity_id import opportunity_id_v1
+from mt5quant.prob.opportunity_id import classify_opportunity_id, opportunity_id_v1
 
 KEY = dict(symbol="XAUUSD", card_version="P001-v1",
            timepoint_utc="2026-12-01T13:00:00Z", side=1,
@@ -79,6 +79,7 @@ def test_old_format_record_reads_as_legacy_opportunity_and_bridges():
     {"opportunity_id": "opp:P001-v1:2026-12-01T13:00:00Z:A1\n"},
     {"opportunity_id": "opp:a:b:2026-12-01T13:00:00Z:A1"},
     {"opportunity_id": "OPP:P001-v1:2026-12-01T13:00:00Z:A1"},
+    {"opportunity_id": "opp:tk-v1:" + "0" * 64},
     {"opportunity_id": "opp:tk-v2:" + "0" * 64},
     {"trade_key": {**KEY, "card_version": "P002-v1"}}])
 def test_old_record_must_match_known_template_and_full_key(override):
@@ -123,3 +124,66 @@ def test_run_report_entry_accepts_dict_bytes_and_text():
         opportunities_from_run_report({"opportunities": [{"opportunity_id": "opp:x"}]})
     with pytest.raises(TypeError):
         opportunities_from_run_report(42)
+
+
+# --------------------------------- 新写入口只收 v1 机会 ID（严格核验，D127 第一批①）
+
+HEX = V1_ID[len("opp:tk-v1:"):]
+NON_V1_IDS = [
+    OLD_ID,                                   # 已知旧记录格式
+    "opp-0001",                               # 非 opp: 的旧串
+    "opp:tk-v1:" + "0" * 64,                  # 形式合规但哈希不符
+    "opp:tk-v1:" + HEX[:-1],                  # 63 位
+    "opp:tk-v1:" + HEX.upper(),               # 大写十六进制
+    "opp:tk-v1:" + HEX + "\n",                # 尾随换行
+    "OPP:tk-v1:" + HEX,                       # 前缀大小写变体
+    "opp:tk-v2:" + "0" * 64,                  # 未知 tk 版本
+    "opp:",                                   # 只有前缀
+    "",                                       # 空串
+]
+
+
+def _with_id(opp_id: str) -> dict:
+    return {**_new_opportunity().to_dict(), "opportunity_id": opp_id}
+
+
+@pytest.mark.parametrize("bad_id", NON_V1_IDS)
+def test_strict_opportunity_rejects_every_non_v1_id(bad_id):
+    with pytest.raises(ModelSchemaError):
+        Opportunity(**{**_with_id(bad_id), "trade_key": trade_key(**KEY)})
+    with pytest.raises(ModelSchemaError):
+        Opportunity.from_dict(_with_id(bad_id))
+
+
+def test_strict_opportunity_rejects_v1_id_of_another_key():
+    other_key = {**KEY, "side": -1}
+    with pytest.raises(ModelSchemaError):
+        replace(_new_opportunity(), trade_key=trade_key(**other_key))
+    with pytest.raises(ModelSchemaError):
+        replace(_new_opportunity(), opportunity_id=opportunity_id_v1(other_key))
+
+
+def test_strict_opportunity_accepts_equivalent_key_spellings():
+    int_key = {**KEY, "sl_rule": 1, "tp_rule": 2}
+    opp = Opportunity(**{**_with_id(V1_ID), "trade_key": trade_key(**int_key)})
+    assert opp.opportunity_id == V1_ID
+
+
+def test_strict_opportunity_keeps_type_error_for_non_trade_key():
+    with pytest.raises(TypeError):
+        Opportunity(**{**_with_id(V1_ID), "trade_key": dict(KEY)})
+
+
+def test_read_entry_rejects_v1_id_that_does_not_match_the_key():
+    d = _with_id("opp:tk-v1:" + "0" * 64)
+    with pytest.raises(ModelSchemaError):
+        opportunity_from_report(d)
+    run = {"signals": [], "opportunities": [_new_opportunity().to_dict(), d]}
+    with pytest.raises(ModelSchemaError):
+        opportunities_from_run_report(json.dumps(run).encode("utf-8"))
+
+
+def test_legacy_opportunity_and_opportunity_partition_on_id_kind():
+    assert classify_opportunity_id(_new_opportunity().opportunity_id)[0] == "v1"
+    assert classify_opportunity_id(
+        LegacyOpportunity.from_dict(_old_report()).opportunity_id)[0] == "legacy"
