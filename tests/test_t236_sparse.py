@@ -19,6 +19,7 @@ import json
 import math
 import sys
 from datetime import date, datetime, timedelta, timezone
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -835,6 +836,29 @@ def test_frozen_recompute_exact_hand_vector_bit_equality():
     lower2, guard2 = sp.recompute_lower_guard_from_frozen(
         _frozen(center=-5.0, mean_w=-5.0, guard=-2.0, radius=0.25), -2.0)
     assert lower2 == -2.0 and guard2 == -2.0
+
+
+def test_frozen_guard_lower_signed_zero_bit_equality():
+    # D127 三-1(a)（S4）：判等必须是 8 字节位等——+0.0 与 −0.0 数值相等但
+    # 8 字节不同（struct.pack(">d") 可分）；差一 ulp 仍拒（既有用例保留）。
+    # guard 存 −0.0 而复算 +0.0：父版的 != 判等会放行（DID NOT RAISE）。
+    frozen_neg_guard = _frozen(center=0.25, mean_w=0.25, radius=0.25,
+                               guard=-0.0)
+    with pytest.raises(ValueError):
+        sp.check_frozen_consistency("v2a-k1", frozen_neg_guard, -2.0)
+    # lower_gross 存 −0.0 而复算 +0.0：同样拒（父版放行，DID NOT RAISE）。
+    frozen_ok = _frozen(center=0.25, mean_w=0.25, radius=0.25, guard=0.0)
+    with pytest.raises(ValueError):
+        sp.check_frozen_consistency("v2a-k1", frozen_ok, -2.0,
+                                    lower_gross=-0.0)
+    # 同值正零路径自洽可过（对照）：guard=+0.0、lower_gross=+0.0。
+    lower, guard = sp.check_frozen_consistency("v2a-k1", frozen_ok, -2.0,
+                                               lower_gross=0.0)
+    assert lower == 0.0 and guard == 0.0
+    # down64 是「精确有理数 → 各出口一次向下舍入」：精确零必须得 +0.0
+    # （负零只能来自写端，复算侧不会产生 −0.0）。
+    assert math.copysign(1.0, sp._directed_down(Fraction(0))) == 1.0
+    assert sp._directed_down(Fraction(0)) == 0.0
 
 
 def test_frozen_recompute_d400_display_sanity_and_display_rejection():
