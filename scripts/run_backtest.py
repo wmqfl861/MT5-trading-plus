@@ -422,6 +422,41 @@ def load_overshoot_from_cache(path: str, symbol: str):
     return om, str(sha)[:8], "loaded"
 
 
+def _mainline_min_days_threshold() -> int:
+    """[costs] min_days_per_hour（缺省 20）——薄桶剔除阈值，读不到按缺省。"""
+    try:
+        from mt5data.sessions import load_session_policy
+        return int(load_session_policy().min_days_per_hour)
+    except Exception:
+        return 20
+
+
+def _effective_thin_hours_removed(spread, symbol: str):
+    """T260-②（2026-12-02 裁决；T257 矩阵四.2 的接线修复）：主仓装配与编排器
+    同口径——薄桶（有统计但 n_days < sessions.toml [costs].min_days_per_hour，
+    缺省 20）当缺桶：先去薄桶再装配，引擎出场侧不带 min_days 的 ``spread_p90``
+    查询因此回退到**有效小时最大 p90**，薄桶不能按自身 p90 平仓；开仓侧
+    entry_policy_for 的禁入集不变（缺桶 ∪ 薄桶）。退化稀疏数据（剔除后无
+    任何有效小时 / 全零 p90，effective_model 拒装）按**原始模型**装配并注明
+    ——通用口径不因 B2 收紧而阻塞；B2 入口的装配层（iterate.b2_entry）仍
+    按裁决拒全薄与全零。成本版本串的 model sha 取**装配后的有效模型**——
+    身份与实际消费同源（错快照可区分性不降）。"""
+    from mt5quant.research.iterate.spread_input import effective_model
+    try:
+        effective, thin = effective_model(
+            spread, symbol, min_days_per_hour=_mainline_min_days_threshold())
+        if thin:
+            print(f"· {symbol}: 薄桶 {thin} 已剔除（n_days < "
+                  f"{_mainline_min_days_threshold()}）——平仓按有效小时最大 "
+                  "p90 回退（B2 口径，T260-②）")
+        return effective
+    except Exception as e:      # 全薄 / 全零：通用装配回退原始模型（不阻塞）
+        print(f"⚠ {symbol}: 薄桶剔除后无有效小时或全零 p90"
+              f"（{type(e).__name__}），按原始模型装配（通用口径；B2 入口"
+              "的装配层仍拒装）")
+        return spread
+
+
 def build_costs(data_root: str, symbol: str, spread_fraction: float,
                 commission_per_lot: float = 0.0, *,
                 allow_zero_swap: bool = False,
@@ -539,6 +574,7 @@ def build_costs(data_root: str, symbol: str, spread_fraction: float,
                   f"先跑 scripts/download_ticks.py 可启用实测点差/滑点")
             return ZeroCosts(), "zero-v0(no-ticks)"
         spread = SpreadModel.from_ticks(symbol, ticks, mode=spread_mode)
+    spread = _effective_thin_hours_removed(spread, symbol)
     slip = SlippageModel(spread, spread_fraction=spread_fraction)
     mode_tag = "rel" if spread_mode == "relative" else "abs"
 

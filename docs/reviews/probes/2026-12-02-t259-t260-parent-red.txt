@@ -1,0 +1,915 @@
+# T259+T260 父版红测存档（2026-12-02）
+
+- 被测父版：main 顶 2a79eaf（工作树 t259-b2-cost-gates；本次红档在改任何 src/scripts 之前采集——实现改动先 stash、新模块 b2_entry.py 先移出，红档跑完再恢复）。
+- 命令（D125 互斥包装前台一次）：`python pytest_one.py tests/test_b2_cost_gates.py tests/test_b2_cost_assembly.py --runxfail -v --no-header -p no:cacheprovider`。
+- 结果：**36 failed, 7 passed in 12.81s**——红点覆盖 T259-G2/G3/⑧ 与 T260-②③④ 的全部新用例；另按 codex 裁决「父版红档须展示实际断言失败」的要求，`--runxfail` 把 T257 两条 xfail(strict=True) 钉住的**真实断言失败**原样展示（薄桶自身 p90 平仓 = T260-② 的父版红；零成本丢禁入 = T261 范围、保留 xfail 不在本批修）。
+- 7 passed 的构成（都属正常）：tests/test_b2_cost_assembly.py 的 5 条既有绿测（编排器三零/回退/身份串/压力档/领取闸，父版即 B2）；`test_generic_prescreen_default_31_25_and_ignores_bound` 是**不变性守卫**（钉通用 CLI 缺省 0.1 与不核上界——父版本来就成立，修后必须仍然成立，故设计上父版即绿）；还有一条 xfail 展示相关的既有绿测。
+- G2 用例在父版的红点形态：父版 `build_cost_model.main()` 不吃 argv 参数（红档首见 TypeError）——本批把用例改为 monkeypatch sys.argv 后重跑，父版语义缺失（`--b2`/`--bound-ms` 未知参数 → argparse SystemExit）同样是红；红档以下保留首跑原文。
+
+```text
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 45s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 90s)...
+============================= test session starts =============================
+collecting ... collected 43 items
+
+tests/test_b2_cost_gates.py::TestG2BuilderCutoff::test_b2_build_passes_one_ms_under_bound FAILED [  2%]
+tests/test_b2_cost_gates.py::TestG2BuilderCutoff::test_b2_build_rejects_last_tick_exactly_at_bound FAILED [  4%]
+tests/test_b2_cost_gates.py::TestG2BuilderCutoff::test_b2_build_rejects_2026_partition_before_reading_rows FAILED [  6%]
+tests/test_b2_cost_gates.py::TestG2BuilderCutoff::test_b2_build_rejects_missing_watermark FAILED [  9%]
+tests/test_b2_cost_gates.py::TestG2BuilderCutoff::test_b2_flag_and_bound_ms_are_inseparable FAILED [ 11%]
+tests/test_b2_cost_gates.py::TestG2BuilderCutoff::test_b2_build_rejects_whole_root_without_trimming FAILED [ 13%]
+tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_consumes_orchestrator_model_and_continues FAILED [ 16%]
+tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_multiple_25_on_max_valid_p90_hour FAILED [ 18%]
+tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_rejects_equal_bound_watermark FAILED [ 20%]
+tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_rejects_over_bound_watermark FAILED [ 23%]
+tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_rejects_changed_watermark FAILED [ 25%]
+tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_rejects_other_self_consistent_snapshot FAILED [ 27%]
+tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_rejects_watermark_model_mismatch FAILED [ 30%]
+tests/test_b2_cost_gates.py::TestT259AllZeroSpread::test_all_zero_valid_buckets_refused FAILED [ 32%]
+tests/test_b2_cost_gates.py::TestT259AllZeroSpread::test_only_thin_buckets_nonzero_refused FAILED [ 34%]
+tests/test_b2_cost_gates.py::TestT259AllZeroSpread::test_any_positive_p90_passes_no_bp_floor FAILED [ 37%]
+tests/test_b2_cost_gates.py::TestT259AllZeroSpread::test_all_thin_refused FAILED [ 39%]
+tests/test_b2_cost_gates.py::TestT259AllZeroSpread::test_prescreen_declared_zero_round_trip_refuses_before_multiple FAILED [ 41%]
+tests/test_b2_cost_gates.py::TestT260SharedEffectiveModel::test_b2_costs_fall_back_when_thin_below_max FAILED [ 44%]
+tests/test_b2_cost_gates.py::TestT260SharedEffectiveModel::test_b2_costs_fall_back_when_thin_above_max FAILED [ 46%]
+tests/test_b2_cost_gates.py::TestT260SharedEffectiveModel::test_entry_policy_bans_missing_and_thin FAILED [ 48%]
+tests/test_b2_cost_gates.py::TestT260SharedEffectiveModel::test_prescreen_declared_thin_hour_stops_at_step6 FAILED [ 51%]
+tests/test_b2_cost_gates.py::TestT260SharedEffectiveModel::test_prescreen_declared_missing_hour_stops_at_step6 FAILED [ 53%]
+tests/test_b2_cost_gates.py::TestT260SharedEffectiveModel::test_engine_short_exit_at_thin_hour_uses_fallback FAILED [ 55%]
+tests/test_b2_cost_gates.py::TestT260BaselineFraction::test_fraction_resolution_helpers FAILED [ 58%]
+tests/test_b2_cost_gates.py::TestT260BaselineFraction::test_parser_defaults_and_flags FAILED [ 60%]
+tests/test_b2_cost_gates.py::TestT260BaselineFraction::test_prescreen_b2_rejects_explicit_nonzero_fraction FAILED [ 62%]
+tests/test_b2_cost_gates.py::TestT260BaselineFraction::test_prescreen_b2_accepts_explicit_zero_fraction FAILED [ 65%]
+tests/test_b2_cost_gates.py::TestT260BaselineFraction::test_generic_prescreen_default_31_25_and_ignores_bound PASSED [ 67%]
+tests/test_b2_cost_gates.py::TestT260ThreeZeroAndVeto::test_b2_assembly_three_zero FAILED [ 69%]
+tests/test_b2_cost_gates.py::TestT260ThreeZeroAndVeto::test_fill_records_helper_rejects_nonzero FAILED [ 72%]
+tests/test_b2_cost_gates.py::TestT260ThreeZeroAndVeto::test_engine_fills_actual_ny_hours_full_p90 FAILED [ 74%]
+tests/test_b2_cost_gates.py::TestT260ThreeZeroAndVeto::test_x15_changes_cost_and_triggers_formal_veto FAILED [ 76%]
+tests/test_b2_cost_gates.py::TestT260ThreeZeroAndVeto::test_b2_screen_end_to_end_spread_only FAILED [ 79%]
+tests/test_b2_cost_gates.py::TestT260ThreeZeroAndVeto::test_b2_gate_end_to_end_three_zero FAILED [ 81%]
+tests/test_b2_cost_assembly.py::test_orchestrator_costs_are_spread_only_with_thin_hours_removed PASSED [ 83%]
+tests/test_b2_cost_assembly.py::test_orchestrator_ask_leg_full_p90_and_fallback PASSED [ 86%]
+tests/test_b2_cost_assembly.py::test_cost_version_tracks_model_and_watermark PASSED [ 88%]
+tests/test_b2_cost_assembly.py::test_pressure_and_slippage_variant_constants PASSED [ 90%]
+tests/test_b2_cost_assembly.py::test_x15_over_zero_costs_is_vacuous PASSED [ 93%]
+tests/test_b2_cost_assembly.py::test_mainline_costs_thin_hour_exit_should_fall_back_to_max_valid_p90 FAILED [ 95%]
+tests/test_b2_cost_assembly.py::test_mainline_zero_costs_should_keep_thin_hour_entry_ban FAILED [ 97%]
+tests/test_b2_cost_assembly.py::test_claims_flow_records_no_cost_fields PASSED [100%]
+
+================================== FAILURES ===================================
+_________ TestG2BuilderCutoff.test_b2_build_passes_one_ms_under_bound _________
+
+self = <tests.test_b2_cost_gates.TestG2BuilderCutoff object at 0x0000016EC333FF80>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_b2_build_passes_one_ms_un0')
+
+    def test_b2_build_passes_one_ms_under_bound(self, tmp_path):
+        """边界正例：last_msc = 上界 − 1 ms → 放行并写缓存；--b2 必须配
+        --bound-ms（操作单的 B2 调用无法绕过截止参数）。"""
+        bcm = _load_script("build_cost_model.py", "g2")
+        _write_ticks(tmp_path, BOUND_MS - 3 * 3600_000, BOUND_MS - 1)
+        out = tmp_path / "costs" / "spread_model.json"
+>       rc = bcm.main(["--data-root", str(tmp_path), "--symbols", SYM,
+                       "--b2", "--bound-ms", str(BOUND_MS),
+                       "--out", str(out)])
+E       TypeError: main() takes 0 positional arguments but 1 was given
+
+tests\test_b2_cost_gates.py:80: TypeError
+____ TestG2BuilderCutoff.test_b2_build_rejects_last_tick_exactly_at_bound _____
+
+self = <tests.test_b2_cost_gates.TestG2BuilderCutoff object at 0x0000016EC506C200>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_b2_build_rejects_last_tic0')
+
+    def test_b2_build_rejects_last_tick_exactly_at_bound(self, tmp_path):
+        """恰等上界（last_msc == bound）→ 在读行情行、建缓存前拒绝；
+        已存在的缓存文件一个字节不动（覆盖被拒）。"""
+        bcm = _load_script("build_cost_model.py", "g2")
+        _write_ticks(tmp_path, BOUND_MS - 3600_000, BOUND_MS)
+        out = tmp_path / "costs" / "spread_model.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text('{"sentinel": true}', encoding="utf-8")
+        before = out.read_bytes()
+        with pytest.raises(ValueError, match="上界"):
+>           bcm.build_cost_models(str(tmp_path), [SYM], b2_bound_ms=BOUND_MS,
+                                  out_path=str(out))
+E           TypeError: build_cost_models() got an unexpected keyword argument 'b2_bound_ms'
+
+tests\test_b2_cost_gates.py:98: TypeError
+_ TestG2BuilderCutoff.test_b2_build_rejects_2026_partition_before_reading_rows _
+
+self = <tests.test_b2_cost_gates.TestG2BuilderCutoff object at 0x0000016EC506C560>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_b2_build_rejects_2026_par0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000016EC531F650>
+
+    def test_b2_build_rejects_2026_partition_before_reading_rows(
+            self, tmp_path, monkeypatch):
+        """越界片（2023 主件 + 2026 片）→ 拒绝发生在读任何月分区 tick 行
+        之前：把 load_ticks 换成哨兵（被调即炸），拒收信息是水位越界而非
+        读行错误；缓存未被创建。"""
+        bcm = _load_script("build_cost_model.py", "g2")
+        from mt5data.ticks import save_ticks
+        both = pd.concat([_minute_ticks(BOUND_MS - 2 * 3600_000,
+                                        BOUND_MS - 60_000),
+                          _minute_ticks(1767225600000, 1767571200000)],
+                         ignore_index=True)
+        save_ticks(str(tmp_path), SYM, both, server="synthetic", login=0)
+    
+        def _no_rows(*a, **k):
+            raise AssertionError("B2 截止门必须先核水位——不得读任何 tick 行")
+    
+        monkeypatch.setattr(bcm, "load_ticks", _no_rows)
+        out = tmp_path / "costs" / "spread_model.json"
+        with pytest.raises(ValueError, match="不早于|越界|上界"):
+>           bcm.build_cost_models(str(tmp_path), [SYM], b2_bound_ms=BOUND_MS,
+                                  out_path=str(out))
+E           TypeError: build_cost_models() got an unexpected keyword argument 'b2_bound_ms'
+
+tests\test_b2_cost_gates.py:125: TypeError
+_________ TestG2BuilderCutoff.test_b2_build_rejects_missing_watermark _________
+
+self = <tests.test_b2_cost_gates.TestG2BuilderCutoff object at 0x0000016EC506C890>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_b2_build_rejects_missing_0')
+
+    def test_b2_build_rejects_missing_watermark(self, tmp_path):
+        """缺水位（无任何月分区）→ 拒绝（不静默放行，也不退回通用路径）。"""
+        bcm = _load_script("build_cost_model.py", "g2")
+        (tmp_path / "ticks" / SYM).mkdir(parents=True)   # 目录在、分区缺
+        with pytest.raises(ValueError, match="水位"):
+>           bcm.build_cost_models(str(tmp_path), [SYM], b2_bound_ms=BOUND_MS)
+E           TypeError: build_cost_models() got an unexpected keyword argument 'b2_bound_ms'
+
+tests\test_b2_cost_gates.py:134: TypeError
+________ TestG2BuilderCutoff.test_b2_flag_and_bound_ms_are_inseparable ________
+
+self = <tests.test_b2_cost_gates.TestG2BuilderCutoff object at 0x0000016EC506CBC0>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_b2_flag_and_bound_ms_are_0')
+
+    def test_b2_flag_and_bound_ms_are_inseparable(self, tmp_path):
+        """--b2 必填 --bound-ms、--bound-ms 不能脱离 --b2：操作单的 B2 调用
+        无法省略截止；通用调用（无两 flag）行为不变。"""
+        bcm = _load_script("build_cost_model.py", "g2")
+        _write_ticks(tmp_path, BOUND_MS - 3600_000, BOUND_MS - 1)
+>       assert bcm.main(["--data-root", str(tmp_path), "--symbols", SYM,
+                         "--b2"]) == 1                    # 缺 --bound-ms
+E       TypeError: main() takes 0 positional arguments but 1 was given
+
+tests\test_b2_cost_gates.py:144: TypeError
+____ TestG2BuilderCutoff.test_b2_build_rejects_whole_root_without_trimming ____
+
+self = <tests.test_b2_cost_gates.TestG2BuilderCutoff object at 0x0000016EC506CEF0>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_b2_build_rejects_whole_ro0')
+
+    def test_b2_build_rejects_whole_root_without_trimming(self, tmp_path):
+        """污染根整根退回：品种甲合格、品种乙越界 → 整次构建中止，
+        不裁掉末段继续（乙的越界分区不能被悄悄丢掉）。"""
+        bcm = _load_script("build_cost_model.py", "g2")
+        _write_ticks(tmp_path, BOUND_MS - 3600_000, BOUND_MS - 1, "AAAUSD")
+        _write_ticks(tmp_path, BOUND_MS - 3600_000, BOUND_MS + 60_000, "BBBUSD")
+        out = tmp_path / "costs" / "spread_model.json"
+        with pytest.raises(ValueError, match="BBBUSD"):
+>           bcm.build_cost_models(str(tmp_path), ["AAAUSD", "BBBUSD"],
+                                  b2_bound_ms=BOUND_MS, out_path=str(out))
+E           TypeError: build_cost_models() got an unexpected keyword argument 'b2_bound_ms'
+
+tests\test_b2_cost_gates.py:160: TypeError
+_ TestG3PrescreenBound.test_prescreen_b2_consumes_orchestrator_model_and_continues _
+
+self = <tests.test_b2_cost_gates.TestG3PrescreenBound object at 0x0000016EC506D1F0>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_consumes_orc0')
+
+    def test_prescreen_b2_consumes_orchestrator_model_and_continues(
+            self, tmp_path):
+        """正例：合格快照 + 冻结记录 → 入口继续（waiting_data 照常签出）；
+        版本串含冻结记录的模型+水位摘要、slip=0.0；分项只含完整点差。"""
+        mod = _load_script("bt.py", "g3")
+        store = _prescreen_root(tmp_path)
+        _c910_dir(tmp_path)
+>       freeze = _write_freeze_file(tmp_path, store)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_b2_cost_gates.py:293: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_b2_cost_gates.py:233: in _write_freeze_file
+    p.write_text(json.dumps(_freeze_record_for(store), ensure_ascii=False,
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+store = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_consumes_orc0/store')
+
+    def _freeze_record_for(store: Path) -> dict:
+>       from mt5quant.research.iterate.spread_input import freeze_record
+E       ImportError: cannot import name 'freeze_record' from 'mt5quant.research.iterate.spread_input' (<WORKTREE>\src\mt5quant\research\iterate\spread_input.py)
+
+tests\test_b2_cost_gates.py:225: ImportError
+__ TestG3PrescreenBound.test_prescreen_b2_multiple_25_on_max_valid_p90_hour ___
+
+self = <tests.test_b2_cost_gates.TestG3PrescreenBound object at 0x0000016EC506D520>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_multiple_25_0')
+
+    def test_prescreen_b2_multiple_25_on_max_valid_p90_hour(self, tmp_path):
+        """裁决的倍数纠正：声明小时 = 有效最大 p90 小时（16，6e-5）→ 倍数
+        25（不是日志 §70 的 12.5）；进/出点差与分项可直接复算。"""
+        mod = _load_script("bt.py", "g3")
+        store = _prescreen_root(tmp_path)
+        d = tmp_path / "candidates"
+        d.mkdir(parents=True)
+        body = (REPO / "research" / "candidates" / "C910.toml").read_text(
+            encoding="utf-8").replace("entry_hour_ny = 8",
+                                      "entry_hour_ny = 16").replace(
+            "exit_hour_ny = 8", "exit_hour_ny = 16")
+        (d / "C910.toml").write_text(body, encoding="utf-8")
+>       freeze = _write_freeze_file(tmp_path, store)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_b2_cost_gates.py:326: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_b2_cost_gates.py:233: in _write_freeze_file
+    p.write_text(json.dumps(_freeze_record_for(store), ensure_ascii=False,
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+store = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_multiple_25_0/store')
+
+    def _freeze_record_for(store: Path) -> dict:
+>       from mt5quant.research.iterate.spread_input import freeze_record
+E       ImportError: cannot import name 'freeze_record' from 'mt5quant.research.iterate.spread_input' (<WORKTREE>\src\mt5quant\research\iterate\spread_input.py)
+
+tests\test_b2_cost_gates.py:225: ImportError
+____ TestG3PrescreenBound.test_prescreen_b2_rejects_equal_bound_watermark _____
+
+self = <tests.test_b2_cost_gates.TestG3PrescreenBound object at 0x0000016EC506D880>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_rejects_equa0')
+capsys = <_pytest.capture.CaptureFixture object at 0x0000016EC533DF40>
+
+    def test_prescreen_b2_rejects_equal_bound_watermark(self, tmp_path, capsys):
+        """恰等上界（last_msc == 1698105600000）→ 拒绝，零写入。"""
+        store = _prescreen_root(tmp_path, last_msc=BOUND_MS)
+        (tmp_path / "freeze.json").write_text(json.dumps(
+            _manual_freeze_record(store)), encoding="utf-8")
+>       self._reject_case(tmp_path, store, tmp_path / "freeze.json",
+                          "不早于", capsys)
+
+tests\test_b2_cost_gates.py:356: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_b2_cost_gates.py:342: in _reject_case
+    rc = mod.main(_candidate_run_args(tmp_path, store,
+scripts\bt.py:6374: in main
+    args = build_parser().parse_args(argv)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\py312\tools\Lib\argparse.py:1908: in parse_args
+    self.error(msg)
+..\..\..\py312\tools\Lib\argparse.py:2650: in error
+    self.exit(2, _('%(prog)s: error: %(message)s\n') % args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = ArgumentParser(prog='bt', usage=None, description='研究命令行：假设卡检查、网格筛选进台账、台账统计', formatter_class=<class 'argparse.HelpFormatter'>, conflict_handler='error', add_help=True)
+status = 2
+message = 'bt: error: unrecognized arguments: --b2-freeze C:\\Users\\<user>\\AppData\\Local\\Temp\\pytest-of-<user>\\pytest-4901\\test_prescreen_b2_rejects_equa0\\freeze.json\n'
+
+    def exit(self, status=0, message=None):
+        if message:
+            self._print_message(message, _sys.stderr)
+>       _sys.exit(status)
+E       SystemExit: 2
+
+..\..\..\py312\tools\Lib\argparse.py:2637: SystemExit
+---------------------------- Captured stderr call -----------------------------
+usage: bt [-h] {candidate,prob,fit,segment,card,round,screen,gate,ledger} ...
+bt: error: unrecognized arguments: --b2-freeze <TMP>\pytest-of-<user>\pytest-4901\test_prescreen_b2_rejects_equa0\freeze.json
+_____ TestG3PrescreenBound.test_prescreen_b2_rejects_over_bound_watermark _____
+
+self = <tests.test_b2_cost_gates.TestG3PrescreenBound object at 0x0000016EC506DBB0>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_rejects_over0')
+capsys = <_pytest.capture.CaptureFixture object at 0x0000016EC5326870>
+
+    def test_prescreen_b2_rejects_over_bound_watermark(self, tmp_path, capsys):
+        """越界片水位（last_msc > 上界）→ 拒绝，零写入。"""
+        store = _prescreen_root(tmp_path, last_msc=BOUND_MS + 86_400_000)
+        (tmp_path / "freeze.json").write_text(json.dumps(
+            _manual_freeze_record(store)), encoding="utf-8")
+>       self._reject_case(tmp_path, store, tmp_path / "freeze.json",
+                          "不早于", capsys)
+
+tests\test_b2_cost_gates.py:364: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_b2_cost_gates.py:342: in _reject_case
+    rc = mod.main(_candidate_run_args(tmp_path, store,
+scripts\bt.py:6374: in main
+    args = build_parser().parse_args(argv)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\py312\tools\Lib\argparse.py:1908: in parse_args
+    self.error(msg)
+..\..\..\py312\tools\Lib\argparse.py:2650: in error
+    self.exit(2, _('%(prog)s: error: %(message)s\n') % args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = ArgumentParser(prog='bt', usage=None, description='研究命令行：假设卡检查、网格筛选进台账、台账统计', formatter_class=<class 'argparse.HelpFormatter'>, conflict_handler='error', add_help=True)
+status = 2
+message = 'bt: error: unrecognized arguments: --b2-freeze C:\\Users\\<user>\\AppData\\Local\\Temp\\pytest-of-<user>\\pytest-4901\\test_prescreen_b2_rejects_over0\\freeze.json\n'
+
+    def exit(self, status=0, message=None):
+        if message:
+            self._print_message(message, _sys.stderr)
+>       _sys.exit(status)
+E       SystemExit: 2
+
+..\..\..\py312\tools\Lib\argparse.py:2637: SystemExit
+---------------------------- Captured stderr call -----------------------------
+usage: bt [-h] {candidate,prob,fit,segment,card,round,screen,gate,ledger} ...
+bt: error: unrecognized arguments: --b2-freeze <TMP>\pytest-of-<user>\pytest-4901\test_prescreen_b2_rejects_over0\freeze.json
+______ TestG3PrescreenBound.test_prescreen_b2_rejects_changed_watermark _______
+
+self = <tests.test_b2_cost_gates.TestG3PrescreenBound object at 0x0000016EC506DEE0>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_rejects_chan0')
+capsys = <_pytest.capture.CaptureFixture object at 0x0000016EC5327F80>
+
+    def test_prescreen_b2_rejects_changed_watermark(self, tmp_path, capsys):
+        """改水位（仍在界内、RS6 仍自洽）→ 与冻结记录不符 → 拒绝，零写入。"""
+        store = _prescreen_root(tmp_path)
+>       freeze = _write_freeze_file(tmp_path, store)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_b2_cost_gates.py:370: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_b2_cost_gates.py:233: in _write_freeze_file
+    p.write_text(json.dumps(_freeze_record_for(store), ensure_ascii=False,
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+store = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_rejects_chan0/store')
+
+    def _freeze_record_for(store: Path) -> dict:
+>       from mt5quant.research.iterate.spread_input import freeze_record
+E       ImportError: cannot import name 'freeze_record' from 'mt5quant.research.iterate.spread_input' (<WORKTREE>\src\mt5quant\research\iterate\spread_input.py)
+
+tests\test_b2_cost_gates.py:225: ImportError
+_ TestG3PrescreenBound.test_prescreen_b2_rejects_other_self_consistent_snapshot _
+
+self = <tests.test_b2_cost_gates.TestG3PrescreenBound object at 0x0000016EC506E210>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_rejects_othe0')
+capsys = <_pytest.capture.CaptureFixture object at 0x0000016EC5361C70>
+
+    def test_prescreen_b2_rejects_other_self_consistent_snapshot(
+            self, tmp_path, capsys):
+        """换成另一份自洽快照（封装合法、界内，但摘要不同）→ 拒绝。"""
+        store = _prescreen_root(tmp_path)
+        other = _prescreen_root(tmp_path / "other")
+        doc = json.loads((other / "costs" / "spread_model.json").read_text(
+            encoding="utf-8"))
+        for h, st in doc["model"]["per_symbol"][SYM].items():
+            if int(h) not in (3, 17):
+                st["p90"] = round(st["p90"] * 1.5, 9)
+        import hashlib
+        from mt5quant.research.iterate.ledger import canonical_json
+        doc["model_sha256"] = hashlib.sha256(
+            canonical_json(doc["model"]).encode("utf-8")).hexdigest()
+        (other / "costs" / "spread_model.json").write_text(
+            json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+>       freeze = _write_freeze_file(tmp_path, store)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_b2_cost_gates.py:394: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_b2_cost_gates.py:233: in _write_freeze_file
+    p.write_text(json.dumps(_freeze_record_for(store), ensure_ascii=False,
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+store = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_rejects_othe0/store')
+
+    def _freeze_record_for(store: Path) -> dict:
+>       from mt5quant.research.iterate.spread_input import freeze_record
+E       ImportError: cannot import name 'freeze_record' from 'mt5quant.research.iterate.spread_input' (<WORKTREE>\src\mt5quant\research\iterate\spread_input.py)
+
+tests\test_b2_cost_gates.py:225: ImportError
+___ TestG3PrescreenBound.test_prescreen_b2_rejects_watermark_model_mismatch ___
+
+self = <tests.test_b2_cost_gates.TestG3PrescreenBound object at 0x0000016EC506E570>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_rejects_wate0')
+
+    def test_prescreen_b2_rejects_watermark_model_mismatch(self, tmp_path):
+        """水位-覆盖不自洽（RS6：rows 容不下样本和）→ 装载层拒绝。"""
+        store = _prescreen_root(tmp_path)
+        doc = json.loads((store / "costs" / "spread_model.json").read_text(
+            encoding="utf-8"))
+        doc["watermarks"][SYM]["rows"] = 100
+        (store / "costs" / "spread_model.json").write_text(
+            json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+        (tmp_path / "freeze.json").write_text(json.dumps(
+            _manual_freeze_record(store)), encoding="utf-8")
+        mod = _load_script("bt.py", "g3")
+        _c910_dir(tmp_path)
+>       rc = mod.main(_candidate_run_args(
+            tmp_path, store, extra=["--b2-freeze", str(tmp_path / "freeze.json")]))
+
+tests\test_b2_cost_gates.py:409: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+scripts\bt.py:6374: in main
+    args = build_parser().parse_args(argv)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\py312\tools\Lib\argparse.py:1908: in parse_args
+    self.error(msg)
+..\..\..\py312\tools\Lib\argparse.py:2650: in error
+    self.exit(2, _('%(prog)s: error: %(message)s\n') % args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = ArgumentParser(prog='bt', usage=None, description='研究命令行：假设卡检查、网格筛选进台账、台账统计', formatter_class=<class 'argparse.HelpFormatter'>, conflict_handler='error', add_help=True)
+status = 2
+message = 'bt: error: unrecognized arguments: --b2-freeze C:\\Users\\<user>\\AppData\\Local\\Temp\\pytest-of-<user>\\pytest-4901\\test_prescreen_b2_rejects_wate0\\freeze.json\n'
+
+    def exit(self, status=0, message=None):
+        if message:
+            self._print_message(message, _sys.stderr)
+>       _sys.exit(status)
+E       SystemExit: 2
+
+..\..\..\py312\tools\Lib\argparse.py:2637: SystemExit
+---------------------------- Captured stderr call -----------------------------
+usage: bt [-h] {candidate,prob,fit,segment,card,round,screen,gate,ledger} ...
+bt: error: unrecognized arguments: --b2-freeze <TMP>\pytest-of-<user>\pytest-4901\test_prescreen_b2_rejects_wate0\freeze.json
+__________ TestT259AllZeroSpread.test_all_zero_valid_buckets_refused __________
+
+self = <tests.test_b2_cost_gates.TestT259AllZeroSpread object at 0x0000016EC506E930>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_all_zero_valid_buckets_re0')
+
+    def test_all_zero_valid_buckets_refused(self, tmp_path):
+>       from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:448: ModuleNotFoundError
+________ TestT259AllZeroSpread.test_only_thin_buckets_nonzero_refused _________
+
+self = <tests.test_b2_cost_gates.TestT259AllZeroSpread object at 0x0000016EC504BDA0>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_only_thin_buckets_nonzero0')
+
+    def test_only_thin_buckets_nonzero_refused(self, tmp_path):
+        """有效桶全零、只有被剔除薄桶非零 → 同判据拒装。"""
+>       from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:458: ModuleNotFoundError
+_______ TestT259AllZeroSpread.test_any_positive_p90_passes_no_bp_floor ________
+
+self = <tests.test_b2_cost_gates.TestT259AllZeroSpread object at 0x0000016EC506E330>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_any_positive_p90_passes_n0')
+
+    def test_any_positive_p90_passes_no_bp_floor(self, tmp_path):
+        """正例：任何正 p90 都放行（不另设任意 bp 底价）。"""
+>       from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:467: ModuleNotFoundError
+_________________ TestT259AllZeroSpread.test_all_thin_refused _________________
+
+self = <tests.test_b2_cost_gates.TestT259AllZeroSpread object at 0x0000016EC506DCD0>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_all_thin_refused0')
+
+    def test_all_thin_refused(self, tmp_path):
+        """全薄（每桶覆盖都 < 20 天）→ 拒装（effective_model）。"""
+>       from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:476: ModuleNotFoundError
+_ TestT259AllZeroSpread.test_prescreen_declared_zero_round_trip_refuses_before_multiple _
+
+self = <tests.test_b2_cost_gates.TestT259AllZeroSpread object at 0x0000016EC506D580>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_declared_zero_r0')
+capsys = <_pytest.capture.CaptureFixture object at 0x0000016EC5307560>
+
+    def test_prescreen_declared_zero_round_trip_refuses_before_multiple(
+            self, tmp_path, capsys):
+        """C910 08/08 基准声明小时的有效 p90 为零（其余小时非零）→ 零来回
+        成本在算倍数之前报输入异常；零写入。"""
+>       from mt5quant.research.iterate.b2_entry import assemble_b2_costs as _
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:487: ModuleNotFoundError
+__ TestT260SharedEffectiveModel.test_b2_costs_fall_back_when_thin_below_max ___
+
+self = <tests.test_b2_cost_gates.TestT260SharedEffectiveModel object at 0x0000016EC506CF50>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_b2_costs_fall_back_when_t0')
+
+    def test_b2_costs_fall_back_when_thin_below_max(self, tmp_path):
+        """薄桶自身 p90 低于有效最大值 → 平仓查询回退有效最大 p90。"""
+>       from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:509: ModuleNotFoundError
+__ TestT260SharedEffectiveModel.test_b2_costs_fall_back_when_thin_above_max ___
+
+self = <tests.test_b2_cost_gates.TestT260SharedEffectiveModel object at 0x0000016EC506C770>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_b2_costs_fall_back_when_t1')
+
+    def test_b2_costs_fall_back_when_thin_above_max(self, tmp_path):
+        """薄桶自身 p90 高于有效最大值 → 仍回退（不能按自身 p90 平仓）。"""
+>       from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:521: ModuleNotFoundError
+____ TestT260SharedEffectiveModel.test_entry_policy_bans_missing_and_thin _____
+
+self = <tests.test_b2_cost_gates.TestT260SharedEffectiveModel object at 0x0000016EC506EBD0>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_entry_policy_bans_missing0')
+
+    def test_entry_policy_bans_missing_and_thin(self, tmp_path):
+        """禁入规则共用：n_days < 20 与缺桶都在禁入集（装配级 + 策略级）。"""
+        from mt5data.sessions import load_session_policy
+>       from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:531: ModuleNotFoundError
+_ TestT260SharedEffectiveModel.test_prescreen_declared_thin_hour_stops_at_step6 _
+
+self = <tests.test_b2_cost_gates.TestT260SharedEffectiveModel object at 0x0000016EC506EF60>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_declared_thin_h0')
+capsys = <_pytest.capture.CaptureFixture object at 0x0000016EC5336390>
+
+    def test_prescreen_declared_thin_hour_stops_at_step6(self, tmp_path, capsys):
+        """声明小时 3（薄桶）→ 资格门拒绝（停在第 6 步语义），不得用回退
+        价格替它签出代表性；零写入。"""
+        store = _prescreen_root(tmp_path)
+>       freeze = _write_freeze_file(tmp_path, store)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_b2_cost_gates.py:544: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_b2_cost_gates.py:233: in _write_freeze_file
+    p.write_text(json.dumps(_freeze_record_for(store), ensure_ascii=False,
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+store = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_declared_thin_h0/store')
+
+    def _freeze_record_for(store: Path) -> dict:
+>       from mt5quant.research.iterate.spread_input import freeze_record
+E       ImportError: cannot import name 'freeze_record' from 'mt5quant.research.iterate.spread_input' (<WORKTREE>\src\mt5quant\research\iterate\spread_input.py)
+
+tests\test_b2_cost_gates.py:225: ImportError
+_ TestT260SharedEffectiveModel.test_prescreen_declared_missing_hour_stops_at_step6 _
+
+self = <tests.test_b2_cost_gates.TestT260SharedEffectiveModel object at 0x0000016EC506F2F0>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_declared_missin0')
+capsys = <_pytest.capture.CaptureFixture object at 0x0000016EC5336F30>
+
+    def test_prescreen_declared_missing_hour_stops_at_step6(self, tmp_path,
+                                                            capsys):
+        """声明小时 17（缺桶）→ 同拒。"""
+        store = _prescreen_root(tmp_path)
+>       freeze = _write_freeze_file(tmp_path, store)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_b2_cost_gates.py:565: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_b2_cost_gates.py:233: in _write_freeze_file
+    p.write_text(json.dumps(_freeze_record_for(store), ensure_ascii=False,
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+store = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_declared_missin0/store')
+
+    def _freeze_record_for(store: Path) -> dict:
+>       from mt5quant.research.iterate.spread_input import freeze_record
+E       ImportError: cannot import name 'freeze_record' from 'mt5quant.research.iterate.spread_input' (<WORKTREE>\src\mt5quant\research\iterate\spread_input.py)
+
+tests\test_b2_cost_gates.py:225: ImportError
+_ TestT260SharedEffectiveModel.test_engine_short_exit_at_thin_hour_uses_fallback _
+
+self = <tests.test_b2_cost_gates.TestT260SharedEffectiveModel object at 0x0000016EC506F680>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_engine_short_exit_at_thin0')
+
+    def test_engine_short_exit_at_thin_hour_uses_fallback(self, tmp_path):
+        """引擎端到端：空头 Ask 出场落在薄桶小时 → 记完整回退 p90，不是
+        薄桶自身 p90（多头 Ask 入在普通小时记该小时完整 p90）。"""
+>       from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:583: ModuleNotFoundError
+__________ TestT260BaselineFraction.test_fraction_resolution_helpers __________
+
+self = <tests.test_b2_cost_gates.TestT260BaselineFraction object at 0x0000016EC506F9E0>
+
+    def test_fraction_resolution_helpers(self):
+        from types import SimpleNamespace
+        mod = _load_script("bt.py", "frac")
+>       assert mod._generic_spread_fraction(
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            SimpleNamespace(spread_fraction=None)) == 0.1
+E       AttributeError: module 'bt_frac' has no attribute '_generic_spread_fraction'
+
+tests\test_b2_cost_gates.py:630: AttributeError
+___________ TestT260BaselineFraction.test_parser_defaults_and_flags ___________
+
+self = <tests.test_b2_cost_gates.TestT260BaselineFraction object at 0x0000016EC506FD10>
+
+    def test_parser_defaults_and_flags(self):
+        mod = _load_script("bt.py", "frac2")
+        ap = mod.build_parser()
+>       a = ap.parse_args(["gate", "--card", "H008-v1", "--strategy",
+                           BUY_HOLD, "--b2"])
+
+tests\test_b2_cost_gates.py:646: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+..\..\..\py312\tools\Lib\argparse.py:1908: in parse_args
+    self.error(msg)
+..\..\..\py312\tools\Lib\argparse.py:2650: in error
+    self.exit(2, _('%(prog)s: error: %(message)s\n') % args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = ArgumentParser(prog='bt', usage=None, description='研究命令行：假设卡检查、网格筛选进台账、台账统计', formatter_class=<class 'argparse.HelpFormatter'>, conflict_handler='error', add_help=True)
+status = 2, message = 'bt: error: unrecognized arguments: --b2\n'
+
+    def exit(self, status=0, message=None):
+        if message:
+            self._print_message(message, _sys.stderr)
+>       _sys.exit(status)
+E       SystemExit: 2
+
+..\..\..\py312\tools\Lib\argparse.py:2637: SystemExit
+---------------------------- Captured stderr call -----------------------------
+usage: bt [-h] {candidate,prob,fit,segment,card,round,screen,gate,ledger} ...
+bt: error: unrecognized arguments: --b2
+_ TestT260BaselineFraction.test_prescreen_b2_rejects_explicit_nonzero_fraction _
+
+self = <tests.test_b2_cost_gates.TestT260BaselineFraction object at 0x0000016EC509C0E0>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_rejects_expl0')
+capsys = <_pytest.capture.CaptureFixture object at 0x0000016EC5491220>
+
+    def test_prescreen_b2_rejects_explicit_nonzero_fraction(
+            self, tmp_path, capsys):
+        """B2 预筛显式混入 0.1 / 0.2 → 拒绝签出，零写入。"""
+        store = _prescreen_root(tmp_path)
+>       freeze = _write_freeze_file(tmp_path, store)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_b2_cost_gates.py:662: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_b2_cost_gates.py:233: in _write_freeze_file
+    p.write_text(json.dumps(_freeze_record_for(store), ensure_ascii=False,
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+store = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_rejects_expl0/store')
+
+    def _freeze_record_for(store: Path) -> dict:
+>       from mt5quant.research.iterate.spread_input import freeze_record
+E       ImportError: cannot import name 'freeze_record' from 'mt5quant.research.iterate.spread_input' (<WORKTREE>\src\mt5quant\research\iterate\spread_input.py)
+
+tests\test_b2_cost_gates.py:225: ImportError
+__ TestT260BaselineFraction.test_prescreen_b2_accepts_explicit_zero_fraction __
+
+self = <tests.test_b2_cost_gates.TestT260BaselineFraction object at 0x0000016EC509C440>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_accepts_expl0')
+
+    def test_prescreen_b2_accepts_explicit_zero_fraction(self, tmp_path):
+        """显式 0 与缺省同口径（都签出、slip=0.0）。"""
+        store = _prescreen_root(tmp_path)
+>       freeze = _write_freeze_file(tmp_path, store)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_b2_cost_gates.py:678: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_b2_cost_gates.py:233: in _write_freeze_file
+    p.write_text(json.dumps(_freeze_record_for(store), ensure_ascii=False,
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+store = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_prescreen_b2_accepts_expl0/store')
+
+    def _freeze_record_for(store: Path) -> dict:
+>       from mt5quant.research.iterate.spread_input import freeze_record
+E       ImportError: cannot import name 'freeze_record' from 'mt5quant.research.iterate.spread_input' (<WORKTREE>\src\mt5quant\research\iterate\spread_input.py)
+
+tests\test_b2_cost_gates.py:225: ImportError
+____________ TestT260ThreeZeroAndVeto.test_b2_assembly_three_zero _____________
+
+self = <tests.test_b2_cost_gates.TestT260ThreeZeroAndVeto object at 0x0000016EC509CB90>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_b2_assembly_three_zero0')
+
+    def test_b2_assembly_three_zero(self, tmp_path):
+>       from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:722: ModuleNotFoundError
+______ TestT260ThreeZeroAndVeto.test_fill_records_helper_rejects_nonzero ______
+
+self = <tests.test_b2_cost_gates.TestT260ThreeZeroAndVeto object at 0x0000016EC506FE90>
+
+    def test_fill_records_helper_rejects_nonzero(self):
+>       from mt5quant.research.iterate.b2_entry import (
+            assert_fill_records_three_zero)
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:736: ModuleNotFoundError
+_____ TestT260ThreeZeroAndVeto.test_engine_fills_actual_ny_hours_full_p90 _____
+
+self = <tests.test_b2_cost_gates.TestT260ThreeZeroAndVeto object at 0x0000016EC506F890>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_engine_fills_actual_ny_ho0')
+
+    def test_engine_fills_actual_ny_hours_full_p90(self, tmp_path):
+        """多头 Ask 入（纽约 8 时，4e-5）、空头 Ask 出（纽约 16 时，6e-5）：
+        成交记录按**实际成交 bar 的纽约小时**记完整 p90；三零分项为零。"""
+>       from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:753: ModuleNotFoundError
+___ TestT260ThreeZeroAndVeto.test_x15_changes_cost_and_triggers_formal_veto ___
+
+self = <tests.test_b2_cost_gates.TestT260ThreeZeroAndVeto object at 0x0000016EC506F140>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_x15_changes_cost_and_trig0')
+
+    def test_x15_changes_cost_and_triggers_formal_veto(self, tmp_path):
+        """同卡、同帧、非零点差：×1.5 精确放大成本；基准期望 > 0 而 ×1.5
+        期望 < 0 时正式 V3 否决层 cost_scale_x15 判否（evaluate_v3 全链）。"""
+>       from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+E       ModuleNotFoundError: No module named 'mt5quant.research.iterate.b2_entry'
+
+tests\test_b2_cost_gates.py:786: ModuleNotFoundError
+_______ TestT260ThreeZeroAndVeto.test_b2_screen_end_to_end_spread_only ________
+
+self = <tests.test_b2_cost_gates.TestT260ThreeZeroAndVeto object at 0x0000016EC506ECC0>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_b2_screen_end_to_end_spre0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000016F0563C470>
+
+    def test_b2_screen_end_to_end_spread_only(self, tmp_path, monkeypatch):
+        """B2 screen 端到端：成本 = spread-only（slip=0.0）；显式 0.2 拒绝、
+        零 runs。"""
+        from tests.test_research_bt_script import patch_card_git, write_card
+        mod = _load_script("bt.py", "e2e")
+        store = _prescreen_root(tmp_path)
+        cards_dir = write_card(tmp_path)
+        patch_card_git(monkeypatch, mod)
+        common = ["--card", "H099", "--cards-dir", str(cards_dir),
+                  "--data-root", str(store),
+                  "--ledger", str(tmp_path / "led.sqlite"),
+                  "--strategy", BUY_HOLD, "--costs", "auto", "--b2",
+                  "--volume-lots", "0.01", "--allow-unbounded-data",
+                  "--allow-no-round"]
+>       rc = mod.main(["screen", *common])
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_b2_cost_gates.py:838: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+scripts\bt.py:6374: in main
+    args = build_parser().parse_args(argv)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\py312\tools\Lib\argparse.py:1908: in parse_args
+    self.error(msg)
+..\..\..\py312\tools\Lib\argparse.py:2650: in error
+    self.exit(2, _('%(prog)s: error: %(message)s\n') % args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = ArgumentParser(prog='bt', usage=None, description='研究命令行：假设卡检查、网格筛选进台账、台账统计', formatter_class=<class 'argparse.HelpFormatter'>, conflict_handler='error', add_help=True)
+status = 2, message = 'bt: error: unrecognized arguments: --b2\n'
+
+    def exit(self, status=0, message=None):
+        if message:
+            self._print_message(message, _sys.stderr)
+>       _sys.exit(status)
+E       SystemExit: 2
+
+..\..\..\py312\tools\Lib\argparse.py:2637: SystemExit
+---------------------------- Captured stderr call -----------------------------
+usage: bt [-h] {candidate,prob,fit,segment,card,round,screen,gate,ledger} ...
+bt: error: unrecognized arguments: --b2
+_________ TestT260ThreeZeroAndVeto.test_b2_gate_end_to_end_three_zero _________
+
+self = <tests.test_b2_cost_gates.TestT260ThreeZeroAndVeto object at 0x0000016EC506CA40>
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_b2_gate_end_to_end_three_0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000016F05646750>
+
+    def test_b2_gate_end_to_end_three_zero(self, tmp_path, monkeypatch):
+        """B2 gate 端到端：runs 列 = spread-only 成本串；有成交记录的
+        metrics 三零（total_commission/slippage/swap == 0）。"""
+        from tests.test_research_bt_script import patch_card_git, write_card
+        mod = _load_script("bt.py", "e2e3")
+        store = _prescreen_root(tmp_path)
+        cards_dir = write_card(tmp_path)
+        patch_card_git(monkeypatch, mod)
+>       rc = mod.main(["gate", "--card", "H099", "--cards-dir", str(cards_dir),
+                       "--data-root", str(store),
+                       "--ledger", str(tmp_path / "led.sqlite"),
+                       "--strategy", BUY_HOLD, "--gates", "G0",
+                       "--costs", "auto", "--b2", "--volume-lots", "0.01",
+                       "--params", "{}", "--allow-unbounded-data",
+                       "--allow-no-round"])
+
+tests\test_b2_cost_gates.py:864: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+scripts\bt.py:6374: in main
+    args = build_parser().parse_args(argv)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\py312\tools\Lib\argparse.py:1908: in parse_args
+    self.error(msg)
+..\..\..\py312\tools\Lib\argparse.py:2650: in error
+    self.exit(2, _('%(prog)s: error: %(message)s\n') % args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = ArgumentParser(prog='bt', usage=None, description='研究命令行：假设卡检查、网格筛选进台账、台账统计', formatter_class=<class 'argparse.HelpFormatter'>, conflict_handler='error', add_help=True)
+status = 2, message = 'bt: error: unrecognized arguments: --b2\n'
+
+    def exit(self, status=0, message=None):
+        if message:
+            self._print_message(message, _sys.stderr)
+>       _sys.exit(status)
+E       SystemExit: 2
+
+..\..\..\py312\tools\Lib\argparse.py:2637: SystemExit
+---------------------------- Captured stderr call -----------------------------
+usage: bt [-h] {candidate,prob,fit,segment,card,round,screen,gate,ledger} ...
+bt: error: unrecognized arguments: --b2
+____ test_mainline_costs_thin_hour_exit_should_fall_back_to_max_valid_p90 _____
+
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4901/test_mainline_costs_thin_hour_0')
+
+    @pytest.mark.xfail(strict=True, reason="T257 矩阵四.2：主仓 Costs 装配原始点差"
+                       "模型、引擎查询不带 min_days_per_hour——薄桶按自身 p90 平仓，"
+                       "不符合 B2（薄桶当缺桶、回退最大有效 p90）；修接线后删 xfail")
+    def test_mainline_costs_thin_hour_exit_should_fall_back_to_max_valid_p90(tmp_path):
+        """B2 期望（当前红）：bt gate/screen/candidate check auto 的装配函数
+        （scripts/run_backtest.build_costs，research_store 语义）在薄桶小时的
+        spread_p90 查询应与编排器同口径（回退有效小时最大 p90）。"""
+        rb = _load_run_backtest()
+        path = _write_spread_cache(tmp_path)
+        assert Path(path).exists()
+        specs = Path(tmp_path) / "specs" / "latest.json"
+        specs.parent.mkdir(parents=True, exist_ok=True)
+        specs.write_text(json.dumps(
+            {"XAUUSD": {"name": "XAUUSD", "contract_size": 100.0, "volume_min": 0.01,
+                        "volume_step": 0.01, "volume_max": 200.0, "swap_mode": 0,
+                        "swap_long": 0.0, "swap_short": 0.0, "swap_rollover3days": 0}}),
+            encoding="utf-8")
+        costs, _ver = rb.build_costs(str(tmp_path), "XAUUSD", 0.0, 0.0,
+                                     research_store=True)
+>       assert costs.spread_p90("XAUUSD", THIN_HOUR, price=PRICE) \
+            == pytest.approx(HWIDE_REL * PRICE)   # 实测 = H8_REL×PRICE（自身 p90）→ 红
+E       assert 0.08 == 0.12000000000000001 ± 1.2e-07
+E         
+E         comparison failed
+E         Obtained: 0.08
+E         Expected: 0.12000000000000001 ± 1.2e-07
+
+tests\test_b2_cost_assembly.py:177: AssertionError
+---------------------------- Captured stdout call -----------------------------
+⚠ 缓存无止损越幅表（no-table）：stop 出场不加越幅（A-1.5 行为）——重建加 --overshoot（scripts/build_cost_model.py）
+✓ 成本：研究库缓存命中（导出时已对照主库 tick 水位）（rel@NY/bar_open_m1#380fc8b8 p90×成交价）；comm0-cli；swap-snapshot[43920013]；缺统计 1 个纽约小时（forbid 禁入）
+__________ test_mainline_zero_costs_should_keep_thin_hour_entry_ban ___________
+
+    @pytest.mark.xfail(strict=True, reason="T257 矩阵四.6：--costs zero 的 ZeroCosts 无"
+                       " spread 属性，entry_policy_for 不并缺桶/薄桶小时——薄桶禁入"
+                       "丢失；不符合 B2（禁入是可交易性规则，不依赖成本模型）；修接线"
+                       "后删 xfail")
+    def test_mainline_zero_costs_should_keep_thin_hour_entry_ban():
+        """B2 期望（当前红）：零成本装配下禁入策略仍应并入点差模型的缺统计/薄桶
+        小时（sessions.toml [costs] missing_hour_policy=forbid + min_days=20）。"""
+        rb = _load_run_backtest()
+        from mt5data.sessions import load_session_policy
+        policy = load_session_policy(str(REPO / "config" / "sessions.toml"))
+        merged = rb.entry_policy_for(rb.ZeroCosts(), "XAUUSD", policy)
+        banned = merged.forbidden_hours_ny.get("XAUUSD", frozenset())
+>       assert THIN_HOUR in banned and MISSING_HOUR in banned   # 实测恒空 → 红
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       assert (3 in frozenset())
+
+tests\test_b2_cost_assembly.py:193: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_b2_cost_gates.py::TestG2BuilderCutoff::test_b2_build_passes_one_ms_under_bound
+FAILED tests/test_b2_cost_gates.py::TestG2BuilderCutoff::test_b2_build_rejects_last_tick_exactly_at_bound
+FAILED tests/test_b2_cost_gates.py::TestG2BuilderCutoff::test_b2_build_rejects_2026_partition_before_reading_rows
+FAILED tests/test_b2_cost_gates.py::TestG2BuilderCutoff::test_b2_build_rejects_missing_watermark
+FAILED tests/test_b2_cost_gates.py::TestG2BuilderCutoff::test_b2_flag_and_bound_ms_are_inseparable
+FAILED tests/test_b2_cost_gates.py::TestG2BuilderCutoff::test_b2_build_rejects_whole_root_without_trimming
+FAILED tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_consumes_orchestrator_model_and_continues
+FAILED tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_multiple_25_on_max_valid_p90_hour
+FAILED tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_rejects_equal_bound_watermark
+FAILED tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_rejects_over_bound_watermark
+FAILED tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_rejects_changed_watermark
+FAILED tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_rejects_other_self_consistent_snapshot
+FAILED tests/test_b2_cost_gates.py::TestG3PrescreenBound::test_prescreen_b2_rejects_watermark_model_mismatch
+FAILED tests/test_b2_cost_gates.py::TestT259AllZeroSpread::test_all_zero_valid_buckets_refused
+FAILED tests/test_b2_cost_gates.py::TestT259AllZeroSpread::test_only_thin_buckets_nonzero_refused
+FAILED tests/test_b2_cost_gates.py::TestT259AllZeroSpread::test_any_positive_p90_passes_no_bp_floor
+FAILED tests/test_b2_cost_gates.py::TestT259AllZeroSpread::test_all_thin_refused
+FAILED tests/test_b2_cost_gates.py::TestT259AllZeroSpread::test_prescreen_declared_zero_round_trip_refuses_before_multiple
+FAILED tests/test_b2_cost_gates.py::TestT260SharedEffectiveModel::test_b2_costs_fall_back_when_thin_below_max
+FAILED tests/test_b2_cost_gates.py::TestT260SharedEffectiveModel::test_b2_costs_fall_back_when_thin_above_max
+FAILED tests/test_b2_cost_gates.py::TestT260SharedEffectiveModel::test_entry_policy_bans_missing_and_thin
+FAILED tests/test_b2_cost_gates.py::TestT260SharedEffectiveModel::test_prescreen_declared_thin_hour_stops_at_step6
+FAILED tests/test_b2_cost_gates.py::TestT260SharedEffectiveModel::test_prescreen_declared_missing_hour_stops_at_step6
+FAILED tests/test_b2_cost_gates.py::TestT260SharedEffectiveModel::test_engine_short_exit_at_thin_hour_uses_fallback
+FAILED tests/test_b2_cost_gates.py::TestT260BaselineFraction::test_fraction_resolution_helpers
+FAILED tests/test_b2_cost_gates.py::TestT260BaselineFraction::test_parser_defaults_and_flags
+FAILED tests/test_b2_cost_gates.py::TestT260BaselineFraction::test_prescreen_b2_rejects_explicit_nonzero_fraction
+FAILED tests/test_b2_cost_gates.py::TestT260BaselineFraction::test_prescreen_b2_accepts_explicit_zero_fraction
+FAILED tests/test_b2_cost_gates.py::TestT260ThreeZeroAndVeto::test_b2_assembly_three_zero
+FAILED tests/test_b2_cost_gates.py::TestT260ThreeZeroAndVeto::test_fill_records_helper_rejects_nonzero
+FAILED tests/test_b2_cost_gates.py::TestT260ThreeZeroAndVeto::test_engine_fills_actual_ny_hours_full_p90
+FAILED tests/test_b2_cost_gates.py::TestT260ThreeZeroAndVeto::test_x15_changes_cost_and_triggers_formal_veto
+FAILED tests/test_b2_cost_gates.py::TestT260ThreeZeroAndVeto::test_b2_screen_end_to_end_spread_only
+FAILED tests/test_b2_cost_gates.py::TestT260ThreeZeroAndVeto::test_b2_gate_end_to_end_three_zero
+FAILED tests/test_b2_cost_assembly.py::test_mainline_costs_thin_hour_exit_should_fall_back_to_max_valid_p90
+FAILED tests/test_b2_cost_assembly.py::test_mainline_zero_costs_should_keep_thin_hour_entry_ban
+======================== 36 failed, 7 passed in 12.81s ========================
+
+```
+
+- 说明文档与逐项绿档：`docs/research/b2-cost-wiring-t259-t260-2026-12-02.md`。
