@@ -24,8 +24,10 @@
   "candidate": {
     "id": "C910",
     "file": "research/candidates/C910.toml",
-    "file_commit": "34928c6",
-    "file_sha256": "bdec09267021d445cfe8d1553de060a6ca2a30b81121bca397c9cdb6a6a1cebd",
+    "file_commit": "b1f20d6",
+    "file_sha256": "f2a832b0ae48d3f618068815a02a703cda4668e8e4fccb10fb28cf888c389344",
+    "file_commit_pre_erratum": "34928c6",
+    "file_sha256_pre_erratum": "bdec09267021d445cfe8d1553de060a6ca2a30b81121bca397c9cdb6a6a1cebd",
     "continues_families": ["H002", "H005"],
     "lineage_rule": "正式登记后 lineage N 按候选 C910 声明取（R14 §3：候选声明 != 卡自身谱系时以声明为准；缺族/多族在读行情和占位之前拒绝）"
   },
@@ -56,7 +58,22 @@
     "research/cards/H011-v1.toml": "e5f43048891c7baf4058b7cf63492ef7f8763a7337d9d45a053e08a81e53291f",
     "research/cards/H012-v1.toml": "db05f92e05f2e79b5e330af0195e99ecf109bd15c68392626b466fa56d7f8ce0",
     "research/cards/H013-v1.toml": "afa557ceffc7380ce5d1705492a3b12bb2adf5b1cafae6085ef5cd594712fbf0",
-    "research/cards/H014-v1.toml": "9c8010d34a2aa12e14c72f30f3add277cd33da75371f84626c34eab9a39c7d6c"
+    "research/cards/H014-v1.toml": "48159261cfbdbf6afb144e680ec756cfc5f9304ec87b98f6fee45f859937289e"
+  },
+  "erratum_2026_12_02": {
+    "what": "T264 引文甲勘误（选 B；裁决 docs/reviews/2026-12-02-hline-check-codex-ruling.md 三）：C910 `replications` 原引文甲 'Huang, Li, Yu & Zhou (2020), Time Series Momentum Is Not Lost, RAPS 10(1): 33-67' 未能定位，移出（复现 0）；Huang, D., Li, J., Wang, L. & Zhou, G. (2020) JFE 135(3): 774-794（DOI 10.1016/j.jfineco.2019.08.004）列入 `rebuttals`（反驳 1，说明其逐资产弱证据与 TSH 历史均值对照动机）；`search_log`/`published_effect`/`expected_effect` 同步改指。H014-v1 仅 `phenomenon` 与 `graveyard_checked` 两字段改引乙的 TSH 对照动机并标明 24 个月筛选、至少 18 月、方向冻结 6 个月、单一 XAUUSD、统一执行成本属本项目定义——卡号、版本（仍 v1）、槽位与操作规则一字未动（字段级 diff 2+/2-）。",
+    "updated_utc": "2026-12-02",
+    "erratum_commit": "b1f20d6",
+    "h014_erratum_commit": "b1f20d6",
+    "cards_commit_scope_note": "cards_commit=0d34335 仍指七卡模板与映射的原冻结提交（其余六卡与 b2-round1-card-map.json 未改）；H014-v1 的勘误版见 h014_erratum_commit。",
+    "h014_sha256_pre_erratum": "9c8010d34a2aa12e14c72f30f3add277cd33da75371f84626c34eab9a39c7d6c",
+    "h014_bytes_pre_erratum": 5180,
+    "h014_bytes": 5939,
+    "candidate_bytes_pre_erratum": 8500,
+    "candidate_bytes": 10953,
+    "binding": "H-08 `candidate_sha256` 绑定本文件 candidate.file_sha256（勘误后新值）；H014 由本七卡表（card_files_sha256）绑定。旧 SHA（bdec0926…/9c8010d3…）继续指向历史证据，不作预筛绑定。",
+    "a1_signoff_note": "两处 A1 签认位（本文件 countersign 与送审包整体签认）继续留空。",
+    "fact_page": "docs/research/b2-huang-h014-fact-page-2026-12-02.md（勘误节 + 新旧指纹对照）"
   },
   "card_map_file": {
     "path": "research/cards/b2-round1-card-map.json",
