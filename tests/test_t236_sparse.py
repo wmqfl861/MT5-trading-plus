@@ -766,6 +766,55 @@ def test_frozen_whitelist_rejects_illegal_entries():
             sp.frozen_whitelist_check(bad_version, good)
 
 
+def test_frozen_value_type_and_radius_surface():
+    # D127 三-1(a)（S3）：值只收有限 binary64 数；JSON 整数能**无损**转为
+    # binary64（绝对值 ≤ 2**53）才按该数接收；布尔、字符串、null、容器、
+    # NaN、正负无穷、转换溢出或有损的整数均拒绝。radius 在有目标计划日且
+    # 支持区间严格递增时须大于零（显式参数 has_planned_days /
+    # support_strictly_increasing，缺省 True = 生产常态：模型行要求
+    # planned_days≥1、核要求支持区间严格递增 d61_v2a.py:138）。
+    checked = sp.frozen_whitelist_check("v2a-k1", _frozen(center=1, radius=1))
+    assert checked["center"] == 1.0 and isinstance(checked["center"], float)
+    big = 2 ** 53                                   # 2**53 无损可转（含端点）
+    checked = sp.frozen_whitelist_check("v2a-k1", _frozen(center=big))
+    assert checked["center"] == float(big)
+    checked = sp.frozen_whitelist_check("v2a-k1", _frozen(center=-(2 ** 53)))
+    assert checked["center"] == float(-(2 ** 53))
+    # 溢出/有损整数拒（父版会接受 2**53+1——DID NOT RAISE）。
+    for bad_int in (2 ** 53 + 1, -(2 ** 53) - 1):
+        with pytest.raises(ValueError):
+            sp.frozen_whitelist_check("v2a-k1", _frozen(center=bad_int))
+    # 其余类型面：布尔、字符串、null、容器、NaN、±Inf 全拒。
+    for bad_value in (True, False, "0.75", None, {"x": 1.0}, [1.0],
+                      float("nan"), float("inf"), float("-inf")):
+        frozen = _frozen()
+        frozen["center"] = bad_value
+        with pytest.raises(ValueError):
+            sp.frozen_whitelist_check("v2a-k1", frozen)
+    # radius > 0 条件核（缺省两条件都成立）：+0.0 与负半径都拒
+    # （guard/复算自洽也救不了——父版不核半径正性，DID NOT RAISE）。
+    with pytest.raises(ValueError):
+        sp.check_frozen_consistency(
+            "v2a-k1", _frozen(radius=0.0, guard=0.75), -2.0)
+    with pytest.raises(ValueError):
+        sp.check_frozen_consistency(
+            "v2a-k1", _frozen(radius=-0.25, guard=1.0), -2.0,
+            lower_gross=1.0)
+    # 条件门：显式告诉校验器「没有目标计划日」时不作半径正性要求——
+    # 规则是条件的（零计划日模型行仍被 planned_days≥1 约束在别处拒绝）。
+    checked = sp.frozen_whitelist_check(
+        "v2a-k1", _frozen(radius=0.0, guard=0.75), has_planned_days=False)
+    assert checked["radius"] == 0.0
+    checked = sp.frozen_whitelist_check(
+        "v2a-k1", _frozen(radius=0.0, guard=0.75),
+        support_strictly_increasing=False)
+    assert checked["radius"] == 0.0
+    # a 取自支持契约、不写死 −2：同一冻结量在不同 a 下复算随 a 变。
+    deep = _frozen(center=-1.5, mean_w=-1.5, guard=-1.75, radius=0.25)
+    assert sp.recompute_lower_guard_from_frozen(deep, -2.0) == (-1.75, -1.75)
+    assert sp.recompute_lower_guard_from_frozen(deep, -1.6) == (-1.6, -1.6)
+
+
 def test_frozen_recompute_exact_hand_vector_bit_equality():
     # 精确手例：center = mean_w = .75、radius = .25、a = −2.0
     # → lower = guard = max(−2, .75 − 0 − .25) = .5（binary64 精确可表）。
