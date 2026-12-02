@@ -36,7 +36,7 @@
 | 已确认 | 11-21 的操作和 11-26 的手工平仓都是用户本人（11-28 回复）；用户访问国外站点走 VPN，11-28 12:11 UTC 前后已开 | — |
 | VPN | 可以一直开着，规则不禁止。11-29 终端断了 12 次（一次 28 分钟），原因没有查明：延迟和没开 VPN 时一样（约 330 毫秒），11-28 开 VPN 之后的几小时也没有断线。规则只要求交易日里没有 15 分钟以上的断线 | 由你定。Demo 运行期间主会话每个交易日查终端日志；出现 15 分钟以上的断线再分辨是不是 VPN |
 | 下载 | HistData 的服务器 11-28 起把大多数大响应提前截断；开了 VPN 之后 9 次里也只有 1 次完整。推断是服务器对每次响应有约 1.1 秒的传输时限（phase-f-log 11-29 条 §6）。四个币对一个年份都没拿到 | 不再连试；隔一段时间探一次，连续两次完整再续做。你可以照常开关 VPN，不用为它保持开着 |
-| U8 | 清理工作树：`t211-supervisor`、`t211-regress`、`demo-t210`、`t209-terminal-guard`、`t212-supervisor-deferred`、`t213-daily-report`、`t214-liveness`、`t218-link-baseline`、`t217-static-gate`、`pre-freeze-followups`、`post-freeze-followups`、`keeper-state-path`、`gateway-backoff-reason`、`runbook-t215-moveout`、`t220-gap-skip`、`t220-restart-cap`、`t221-f3-data-qualification`（都已合入 main，只剩回归用） | **有条件授权（codex 12-01）**：主会话先把清单与实际路径、HEAD 对齐，确认已退出使用、所需提交已合入或有可恢复备份、没有独有的已修改/未跟踪/被忽略文件或研究证据，满足条件才用普通 `git worktree remove`；不含强制移除、删分支或批量扫目录 |
+| U8 | 清理工作树：`t211-supervisor`、`t211-regress`、`demo-t210`、`t209-terminal-guard`、`t212-supervisor-deferred`、`t213-daily-report`、`t214-liveness`、`t218-link-baseline`、`t217-static-gate`、`pre-freeze-followups`、`post-freeze-followups`、`keeper-state-path`、`gateway-backoff-reason`、`runbook-t215-moveout`、`t220-gap-skip`、`t220-restart-cap`、`t221-f3-data-qualification`（都已合入 main，只剩回归用） | **已执行（12-02 01:56 UTC，phase-f-log §54）**：按 codex 12-01 的有条件授权逐棵核验（17 棵均未锁定、HEAD 已合入 main、无修改/未跟踪、无 stash；`demo-t210` 的 7 份 11-20 T210 SDD 记录先原样保全到主工作区 `.superpowers/sdd/2026-11-20-t210/` 并核哈希），再用普通 `git worktree remove` 移除 17 棵（未用 `--force`，分支保留）；清单外的约 33 棵未动 |
 
 ## 实盘（阶段 F）
 
