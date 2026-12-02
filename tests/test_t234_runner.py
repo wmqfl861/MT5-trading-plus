@@ -2122,10 +2122,22 @@ def test_checkpoint_chain_detects_tampering(tmp_path):
 
 def test_d2_rows_persist_and_merge_across_batches(tmp_path):
     """bind5：D2 行持久化到运行目录并跨批合并——批 1 十一行 + 批 2 五行
-    合并恰为十六键；全部 PASS/allowed 时 claim=True。"""
+    合并恰为十六键；全部 PASS/allowed 时 claim=True。bind7（矩阵 57）：
+    每行以 source 绑定其声称条件的在盘分片摘要、行以 line_sha256 封口。"""
     from t234 import gates as t234gates
     from t234 import run_fixed
     d2 = sorted(t234gates.D2_MUST_SET)
+    for sid in d2:
+        spec = runner.gen.SCENARIOS[sid]
+        if spec.role == "neg":
+            env = run_fixed._forge_neg_env(sid, 0, h=spec.h)
+        else:
+            env = run_fixed._forge_pos_env(sid, 0, h=spec.h,
+                                           h1_rejected=True,
+                                           retained=spec.planned_n or 200)
+        runner.write_shard(tmp_path, sid, stage=1, rep_lo=0, rep_hi=1,
+                           records={0: env},
+                           resources={"0": _four_field_ok()})
     rows1 = {sid: {"complete": True, "verdict": "PASS",
                    "signout": "allowed"} for sid in d2[:11]}
     rows2 = {sid: {"complete": True, "verdict": "PASS",
@@ -2135,6 +2147,10 @@ def test_d2_rows_persist_and_merge_across_batches(tmp_path):
     merged = run_fixed._load_d2_rows(tmp_path)
     assert set(merged) == set(t234gates.D2_MUST_SET)
     assert t234gates.d2_claim_ok(merged) is True
+    lines = run_fixed._read_lines(tmp_path, run_fixed.D2_ROWS_FILE)
+    assert all("source" in row for ln in lines
+               for row in (ln.get("rows") or {}).values())
+    assert all("line_sha256" in ln for ln in lines)
 
 
 def test_run_batch_refuses_reused_evidence_identity(tmp_path, monkeypatch):
@@ -2185,8 +2201,9 @@ def test_resume_consumes_run_level_credentials(tmp_path, monkeypatch):
 
 
 def test_checkpoint_intent_release_and_prev_discrimination(tmp_path):
-    """bind6 阻断②（矩阵 21/56）：**发布片前**留意图行（条件/阶段/确切
-    键），重启只接纳与登记相符的片；prev 前驱校验要能独立判别（仅改
+    """bind6 阻断②（矩阵 21/56）+ bind7（矩阵 21）：**发布片前**留意图行
+    （条件/阶段/确切键）；片内容确定后登记认领（片名/自哈希/完整尝试键）
+    再发布，重启只接纳与登记相符的片；prev 前驱校验要能独立判别（仅改
     prev、片与摘要均真实时仍须红——旧测试改片摘要会被磁盘核先截住）。"""
     from t234 import run_fixed
     keys = [0, 1]
@@ -2195,12 +2212,15 @@ def test_checkpoint_intent_release_and_prev_discrimination(tmp_path):
     p1 = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
                             records={0: out},
                             resources={"0": _four_field_ok()})
+    # 内容确定后登记认领，再发布（绑定七轮·矩阵 21）
+    run_fixed._append_attest(tmp_path, run_fixed._attest_entries(
+        tmp_path, "S-3", 1, keys))
     entries = run_fixed._release_entries_for_intent(tmp_path, "S-3", 1,
                                                     keys)
     assert [e["shard"] for e in entries] == [p1.name]
     run_fixed._append_checkpoint(tmp_path, entries)
     lines = run_fixed._verify_checkpoint_chain(tmp_path)
-    assert lines[-1]["kind"] == "release"
+    assert [ln["kind"] for ln in lines] == ["intent", "attest", "release"]
     stray = runner.write_shard(tmp_path, "S-6", stage=2, rep_lo=500,
                                rep_hi=501,
                                records={500: runner.run_scenario_rep(
@@ -2407,27 +2427,40 @@ def test_diagnostic_deep_detail_validation(tmp_path):
 
 
 def test_d2_ledger_binds_manifest_and_missing_line(tmp_path):
-    """bind6 阻断（矩阵 57）：D2 账本与登记摘要绑定、区分"十六行齐其中
-    有失败"与"账本缺行"；重复批拒绝、来源被篡改即拒。"""
+    """bind6/7 阻断（矩阵 56/57）：D2 账本行以 source 绑定其声称条件的
+    在盘片摘要（来源被改写即拒）、区分"十六行齐其中有失败"与"账本缺行"；
+    同批重发逐字节一致幂等接纳（不一致点名拒绝）。"""
     from t234 import run_fixed
-    out = runner.run_scenario_rep("S-3", 0)
-    p1 = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
-                            records={0: out},
-                            resources={"0": _four_field_ok()})
-    rows = {"N2-200-b3": {"complete": True, "verdict": "PASS",
-                          "signout": "allowed"}}
-    original_bytes = p1.read_bytes()
-    run_fixed._append_d2_rows(tmp_path, 1, rows)  # basis 绑定在盘片摘要
-    # 来源核：片被改写（重封自哈希）→ 来源不符即拒
-    _rewrite_meta(p1, lambda payload: payload["meta"].update(
+    from t234 import gates as t234gates
+    d2 = sorted(t234gates.D2_MUST_SET)[:11]  # 批 1 应有的 11 个负条件
+    shards = {}
+    for sid in d2:
+        env = run_fixed._forge_neg_env(sid, 0, h=1)
+        p = runner.write_shard(tmp_path, sid, stage=1, rep_lo=0, rep_hi=1,
+                               records={0: env},
+                               resources={"0": _four_field_ok()})
+        shards[sid] = p
+    rows = {sid: {"complete": True, "verdict": "PASS",
+                  "signout": "allowed"} for sid in d2}
+    target = shards["N2-200-b3"]
+    original_bytes = target.read_bytes()
+    run_fixed._append_d2_rows(tmp_path, 1, rows)  # source 绑定在盘片摘要
+    # 来源核：N2-200-b3 的片被改写（重封自哈希）→ 来源不符即拒
+    _rewrite_meta(target, lambda payload: payload["meta"].update(
         {"failure_convention": "tampered"}))
     with pytest.raises(RuntimeError, match="来源"):
         run_fixed._load_d2_rows(tmp_path)
-    # 恢复一致来源（原字节）后可读；重复批拒绝
-    p1.write_bytes(original_bytes)
+    # 恢复一致来源（原字节）后可读；同批原样重发幂等接纳
+    target.write_bytes(original_bytes)
     assert run_fixed._load_d2_rows(tmp_path) == rows
-    with pytest.raises(RuntimeError, match="重复|batch"):
-        run_fixed._append_d2_rows(tmp_path, 1, rows)
+    run_fixed._append_d2_rows(tmp_path, 1, dict(rows))
+    assert len(run_fixed._read_lines(tmp_path, run_fixed.D2_ROWS_FILE)) == 1
+    # 重算行与账本不一致 → 拒绝并点名批号
+    rows_bad = dict(rows)
+    rows_bad[d2[0]] = {"complete": True, "verdict": "FAIL_point",
+                       "signout": "allowed"}
+    with pytest.raises(RuntimeError, match="不一致|重算"):
+        run_fixed._append_d2_rows(tmp_path, 1, rows_bad)
     # 缺行区分：要求批 {1,2} 而账本只有批 1 → RuntimeError（非静默）
     with pytest.raises(RuntimeError, match="缺行|2"):
         run_fixed._require_d2_lines(tmp_path, required_batches={1, 2})
@@ -2479,9 +2512,6 @@ def test_intent_claim_rejects_same_keys_different_content(tmp_path):
                             resources={"0": _four_field_ok()})
     # 内容不同的同键片（fill 命名、键 0、自哈希自洽——合法身份/资源）
     forged = dict(legit, pair_table_sha="f" * 64)
-    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
-                       records={1: forged},
-                       resources={"1": _four_field_ok()}).unlink()
     planted = runner._write_payload(
         tmp_path / "shard-S-3-stage1-fill-00000-00001-001.json",
         runner._build_shard_payload("S-3", 1, 0, 1, {0: forged},
@@ -2490,7 +2520,10 @@ def test_intent_claim_rejects_same_keys_different_content(tmp_path):
     assert planted.name not in adopted  # 同键异内容不得凭 intent 被接纳
     with pytest.raises(RuntimeError, match="认领|未登记|依据"):
         run_fixed._scan_run_directory(tmp_path)  # 首批对账：无认领依据即拒
-    # 内容确定后登记（片名+自哈希+完整尝试键）→ 发布 → 恢复逐项比对接纳
+    # 无认领依据的片按"拒绝"处置（运行目录清理后才可继续）——随后按原
+    # 键补片：内容确定后登记（片名+自哈希+完整尝试键）→ 发布 → 恢复
+    # 逐项比对接纳
+    planted.unlink()
     run_fixed._append_attest(tmp_path, run_fixed._attest_entries(
         tmp_path, "S-3", 1, keys))
     entries = run_fixed._release_entries_for_intent(tmp_path, "S-3", 1, keys)
@@ -2544,7 +2577,7 @@ def test_scan_verifies_enumerated_paths_not_filename_prefix(tmp_path):
     # 文件名挂在 stage2 前缀下、片头是 stage1——旧扫描按前缀枚举漏掉它
     runner._write_payload(tmp_path / "shard-S-6-stage2-00500-00501.json",
                           payload)
-    with pytest.raises(Exception, match="资源|字段|四项"):
+    with pytest.raises(Exception, match="失败索引|资源|不一致"):
         run_fixed._scan_run_directory(tmp_path)
 
 
@@ -2609,13 +2642,17 @@ def test_manifest_resume_rejects_registered_illegal_role_stage(
 def test_diagnostic_rejects_missing_retained_missing_d_duplicate_day(tmp_path):
     """bind7 阻断（矩阵 55）：A-2 明细缺 pairs_retained 须核验失败（不是
     跳过）；缺 d 须失败（不是取 NaN 漏判）；日聚合"重复一天、漏掉另一天"
-    （行数相等）也须拒。三个子例各用独立子目录。"""
+    （行数相等）也须拒。三个子例各用独立子目录；每个目录按全 200 键播种
+    （其余 rep 为好明细）——`_complete_stage` 无缺可补、不触发真实补跑。"""
     from t234 import run_fixed
     base = runner.run_scenario_rep("A2-1000", 0)
     good_pairs = [{"t": 10, "c": 12, "hour": 13, "distance": 2, "x": 1},
                   {"t": 20, "c": 18, "hour": 17, "distance": 2, "x": 3}]
     good_agg = [{"day": 10, "d": 1.0, "n_pairs": 1},
                 {"day": 20, "d": 3.0, "n_pairs": 1}]
+    clean = {k: _a2_env_forged(base, k, pairs=good_pairs, agg=good_agg,
+                               retained=2)
+             for k in runner.rep_range("A2-1000", 1)}
     no_retained = _a2_env_forged(base, 0, pairs=good_pairs, agg=good_agg)
     del no_retained["records"][0]["pairs_retained"]  # 缺字段本身
     cases = {
@@ -2628,29 +2665,26 @@ def test_diagnostic_rejects_missing_retained_missing_d_duplicate_day(tmp_path):
             base, 0, pairs=good_pairs,
             agg=[{"day": 10, "d": 1.0, "n_pairs": 1},
                  {"day": 10, "d": 1.0, "n_pairs": 1}], retained=2),
+        "ok": _a2_env_forged(base, 0, pairs=good_pairs, agg=good_agg,
+                             retained=2),
     }
     for name, env in cases.items():
         d = tmp_path / name
         d.mkdir()
-        runner.write_shard(d, "A2-1000", stage=1, rep_lo=0, rep_hi=1,
-                           records={0: env},
-                           resources={"0": _four_field_ok()})
+        envs = dict(clean)
+        envs[0] = env
+        runner.write_shard(d, "A2-1000", stage=1, rep_lo=0,
+                           rep_hi=len(envs),
+                           records=envs,
+                           resources={k: _four_field_ok() for k in envs})
         res = run_fixed._run_diagnostic(d, "A2-1000",
                                         runner.gen.SCENARIOS["A2-1000"])
         diag = res["entry"]["diagnostic"]
-        assert diag["detail_sealed"] is False, name
-        assert 0 in diag["incomplete_detail_reps"], name
-    # 好明细不受影响（可按日复核）
-    d_ok = tmp_path / "ok"
-    d_ok.mkdir()
-    ok_env = _a2_env_forged(base, 0, pairs=good_pairs, agg=good_agg,
-                            retained=2)
-    runner.write_shard(d_ok, "A2-1000", stage=1, rep_lo=0, rep_hi=1,
-                       records={0: ok_env},
-                       resources={"0": _four_field_ok()})
-    res = run_fixed._run_diagnostic(d_ok, "A2-1000",
-                                    runner.gen.SCENARIOS["A2-1000"])
-    assert res["entry"]["diagnostic"]["detail_sealed"] is True
+        if name == "ok":
+            assert diag["detail_sealed"] is True  # 好明细可按日复核
+        else:
+            assert diag["detail_sealed"] is False, name
+            assert 0 in diag["incomplete_detail_reps"], name
 
 
 def test_d2_row_append_idempotent_and_mismatch_named(tmp_path):

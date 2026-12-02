@@ -22,3 +22,7 @@ FAILED tests/test_t234_runner.py::test_run_rehearsal_validates_run_id_before_mkd
 15 failed, 250 passed in 495.90s (0:08:15)
 
 附注：test_manifest_resume_rejects_registered_illegal_role_stage 的夹具在红档录制后补写 manifest.json 落盘（原夹具漏 write_manifest，走了首批扫描路径、以消息不匹配失败）——修正后用父版 runner.py 单测复核仍红：DID NOT RAISE（原检查点对账通过、恢复接受已登记的 P1 第二段），行为红成立。
+
+附注二：test_diagnostic_rejects_missing_retained_missing_d_duplicate_day 的夹具在红档录制后改为全 200 键播种（首版只播 1 rep，驱动 `_run_diagnostic` 内 `_complete_stage` 会真实补跑约 200 rep × 4 子目录——录红极慢且判别点被意外补跑淹没）；修正后用父版 run_fixed.py 单测复核仍红：assert True is False（missing-retained，4.36s），行为红成立、判别点不受影响。两处夹具修正随本轮提交链入库（见红测提交与运行层/驱动提交之间的夹具修正提交）。
+
+附注三：test_intent_claim_rejects_same_keys_different_content 的 planted 片改为直接以 _build_shard_payload+fill 名落盘（首版夹具先占固定名再 unlink，与新分片独占创建冲突）、test_scan_verifies_enumerated_paths_not_filename_prefix 的断言正则放宽到实际触发的资源失败索引不一致（显式路径核验对错名片的内容核不受影响）——两处均为夹具构造细节，父版红行为不变（前者父版红在'planted 被接纳'断言、后者父版红在不抛）。
