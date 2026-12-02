@@ -35,7 +35,11 @@ MODEL_SOURCE = "synthetic:flat-0.05R"      # v2a 夹具 per_cell 的 cost_source
 D1, D2, D3 = "2027-01-04", "2027-01-05", "2027-01-08"
 DAY_ID = "d61c-days-v1:87d9aaf7c6519a54"   # {D1, D2}
 HAND = {D1: [0.05, 0.05, 0.05], D2: [0.07]}
-NUM = math.fsum([0.05, 0.07])              # 手例分子（逐日均值 .05 与 .07 之和）
+# 手例的逐日均值按定义独立复算：D1 的均值是 fsum([.05]*3)/3，binary64 商为 0.05000000000000001
+# （不是精确的 .05）；分子 = fsum(逐日均值) = 0.12000000000000002，商 = 分子/2 = 0.06000000000000001
+M1 = math.fsum([0.05, 0.05, 0.05]) / 3
+M2 = 0.07
+NUM = math.fsum([M1, M2])                  # 手例分子（逐日均值之和）
 
 
 def _bits(x) -> bytes:
@@ -110,8 +114,10 @@ def test_denominator_id_rejects(bad):
 def test_day_equal_cost_hand_example_same_day_signals_share_one_denominator():
     dec = mv.day_equal_weight_cost(HAND)
     assert dec.day_ids == (D1, D2) and dec.denominator == 2
-    assert dec.per_day_means == (0.05, 0.07)
-    assert dec.numerator == NUM and dec.c == NUM / 2
+    assert M1 == 0.05000000000000001 and NUM == 0.12000000000000002
+    assert dec.per_day_means == (M1, M2) == (0.05000000000000001, 0.07)
+    assert _bits(dec.numerator) == _bits(NUM) and _bits(dec.c) == _bits(NUM / 2)
+    assert dec.c == 0.06000000000000001
     assert dec.c == pytest.approx(0.06)
     assert dec.c != 0.055              # 按行平均的 .055 不是这个口径
 
@@ -138,10 +144,13 @@ def test_day_equal_cost_adding_a_signal_changes_only_that_days_mean():
 
 
 def test_day_equal_cost_same_dates_other_intraday_counts_give_other_c():
-    a = mv.day_equal_weight_cost({D1: [0.02, 0.02], D2: [0.10]})
-    b = mv.day_equal_weight_cost({D1: [0.02], D2: [0.10, 0.10]})
+    a = mv.day_equal_weight_cost({D1: [0.02, 0.04], D2: [0.10]})      # D1 均值 .03
+    b = mv.day_equal_weight_cost({D1: [0.02], D2: [0.10, 0.10]})      # D1 均值 .02
     assert mv.denominator_id_for_days(a.day_ids) == mv.denominator_id_for_days(b.day_ids)
-    assert a.c != b.c      # 同一批日期、不同的日内信号：短哈希证明不了日内相同
+    assert a.per_day_means == (0.03, 0.1) and b.per_day_means == (0.02, 0.1)
+    assert _bits(a.c) == _bits(math.fsum([0.03, 0.1]) / 2)
+    assert _bits(b.c) == _bits(math.fsum([0.02, 0.1]) / 2)
+    assert _bits(a.c) != _bits(b.c)      # 同一批日期、不同的日内信号：短哈希证明不了日内相同
 
 
 def test_day_equal_cost_input_order_does_not_matter():
@@ -335,9 +344,11 @@ BATCH = [_opp(D1, 1), _opp(D1, 2), _opp(D1, 3), _opp(D2, 4)]
 
 
 def _day_pricing(c=None, days=(D1, D2), **over):
-    return _pricing(opportunity_id=BATCH[0].opportunity_id,
-                    c_opportunity=NUM / 2 if c is None else c,
-                    denominator_id=mv.denominator_id_for_days(list(days)), **over)
+    kw = dict(opportunity_id=BATCH[0].opportunity_id,
+              c_opportunity=NUM / 2 if c is None else c,
+              denominator_id=mv.denominator_id_for_days(list(days)))
+    kw.update(over)
+    return _pricing(**kw)
 
 
 def test_reconcile_accepts_consistent_batch():
