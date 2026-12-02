@@ -1886,7 +1886,7 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
                       bars, costs, params, base, summary, contract_size,
                       symbol, combos, g0_result, g3_result, data_sha, seed,
                       known_gaps, trial=None, g3_window_models=None,
-                      g3_strategy_cls=None) -> dict:
+                      g3_strategy_cls=None, round_id=None) -> dict:
     """关卡 V3 的评估体（T86 接线；bt gate 的 --gates V3 生产入口）。
 
     T73B（批 3）：fittable（P 线）路径——OOS 重放消费逐窗冻结模型
@@ -2016,6 +2016,38 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
         }
 
     # ---- bar 级分支（[v3].primary_test，冻结 = dsr_v0）
+    # T247 第 2 项（裁决 2026-12-02 合入前置 2 + codex B-3）：reservation
+    # 口径轮的正式 V3 **排除本轮成功行**，再按本轮非 voided 占位数 u 加回
+    # 一次——落双 N 双 DSR，以 +296 列判决（判定列 N_j = n0+296+u、披露列
+    # N_d = n0+74+u，与 B2 编排器 runner 两列同式、同常量来源，三路相等）。
+    # 非轮次卡 / 旧口径轮（legacy_dedup）= 单列，行为逐位不变。
+    n_use = n_raw                        # 判定列（非轮次卡 = 同一列）
+    n_disc = n_raw                       # 披露列
+    primary_disclosure = None
+    if round_id:
+        from mt5quant.research.iterate import round1 as b2proto
+        fams_r = tuple(comp.get("continues_families") or ())
+        comp_x = ledger.primary_composition(fams_r, exclude_round=round_id)
+        u_r = int(ledger.round_n_trials(round_id))
+        n0_r = int(comp_x["n"])
+        n_use = max(2, n0_r + b2proto.PRIOR_EXPOSURE_CONSERVATIVE_N + u_r)
+        n_disc = max(2, n0_r + b2proto.PRIOR_EXPOSURE_N + u_r)
+        comp = {**comp,
+                "n": n0_r,
+                "project_n_dedup_rounds": int(comp_x["project_n_dedup_rounds"]),
+                "lineage_n_dedup": int(comp_x["lineage_n_dedup"]),
+                "lineage_rounds_intersection": int(
+                    comp_x["lineage_rounds_intersection"]),
+                "excluded_round": round_id,
+                "this_round_non_voided_u": u_r,
+                "n_increment_judgment": int(
+                    b2proto.PRIOR_EXPOSURE_CONSERVATIVE_N),
+                "n_increment_disclosure": int(b2proto.PRIOR_EXPOSURE_N),
+                "n_trials_judgment": n_use, "n_trials_disclosure": n_disc,
+                "note": ("reservation 口径轮：起点 = 排除本轮成功行后的八元键"
+                         "并集，按本轮非 voided 占位 u 加回一次——判定列 "
+                         "N_j = n + 296 + u、披露列 N_d = n + 74 + u（codex "
+                         "B-3；判定以 +296 列为准；与 B2 编排器两列同式）")}
     p_line_brier = (g3_result or {}).get("brier_veto") \
         if (g3_strategy_cls is not None or g3_window_models) else None
     oos, oos_source, oos_reason = None, None, None
@@ -2050,8 +2082,12 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
                    "（关卡 v3 bar 级主检验的数据源 = G3 拼接的样本外收益——"
                    "先在同数据上跑 G3）"}
     else:
-        primary = vgate.run_primary_test(oos, n_trials=n_raw, cfg=cfg,
+        primary = vgate.run_primary_test(oos, n_trials=n_use, cfg=cfg,
                                          seed=seed)
+        if round_id:
+            # T247 第 2 项：披露列 DSR（+74 列）与判定列并列落账
+            primary_disclosure = vgate.run_primary_test(oos, n_trials=n_disc,
+                                                        cfg=cfg, seed=seed)
     cost_scale = vgate.v3_veto_cost_scale(spec, bars, costs, params, cfg)
     delay = vgate.v3_veto_delay(spec, bars, costs, params, cfg)
     buyhold = vgate.v3_veto_buyhold(spec, bars, costs, base.trades,
@@ -2065,7 +2101,7 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
             families=tuple(comp.get("continues_families") or ()) or None)
         # T85 冻结 L1：台账试验夏普的经验方差只进诊断（对照锚点语义）
         diagnostics["dsr_empirical_variance"] = vgate.v3_primary_dsr(
-            oos, n_trials=vgate.v3_n_eff(n_raw, cfg),
+            oos, n_trials=vgate.v3_n_eff(n_use, cfg),
             trial_sharpes=diag_sharpes, cfg=cfg)
     diagnostics["g1_sample_line"] = vgate.run_g1(
         base.trades, timeframe=card.timeframe, cfg=cfg)
@@ -2084,7 +2120,7 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
         "mode": "bar",
         "primary": primary,
         "oos_source": oos_source,
-        "n_eff": int(vgate.v3_n_eff(n_raw, cfg)),
+        "n_eff": int(vgate.v3_n_eff(n_use, cfg)),
         "vetoes": {"cost_scale_x15": cost_scale, "delay_1_bar": delay,
                    "buyhold_excess": buyhold},
         "n_composition": comp, "veto": verdict["veto"],
@@ -2096,6 +2132,8 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
                    "delay_1_bar": {"passed": bool(delay["passed"])},
                    "buyhold_excess": {"passed": bool(buyhold["passed"])}},
     }
+    if round_id and primary_disclosure is not None:
+        result["primary_disclosure"] = primary_disclosure
     # T73B 条目 5：P 线专属 Brier 否决并入判决链（fittable 路径恒评——
     # 数据缺失按 fail-closed 否决，不给"没评就过"留缝）
     if p_line_brier is not None or g3_strategy_cls is not None \
@@ -5752,6 +5790,10 @@ def cmd_gate(args) -> int:
             # T86 接线（T85 冻结后）：G0/G3 结果可复用（同一次运行里跑过
             # 就不再重算）；combos 供诊断的参数邻域复用。T73B：fittable
             # 的 OOS 重放逐窗装载冻结模型 + Brier 否决并入判决链。
+            # T247 第 2 项：reservation 口径轮把 round_id 传进 V3——排除
+            # 本轮成功行按非 voided 占位 u 加回（双 N 双 DSR，+296 列判决）。
+            _v3_round_id = (round_ctx or {}).get("round_id") \
+                if resv is not None else None
             _run_recorded("V3", lambda: _v3_gate_evaluate(
                 ledger, card, cfg=cfg, ctx=v3_ctx,
                 cards_dir=Path(args.cards_dir), strategy=strategy, spec=spec,
@@ -5761,7 +5803,8 @@ def cmd_gate(args) -> int:
                 g3_result=results.get("G3"), data_sha=dsha, seed=seed,
                 known_gaps=known_gaps, trial=run_trial,
                 g3_window_models=(_g3_window_models or None),
-                g3_strategy_cls=(_strategy_cls if _fittable_wf else None)))
+                g3_strategy_cls=(_strategy_cls if _fittable_wf else None),
+                round_id=_v3_round_id))
         if "G5" in wanted:
             # H-02：G5 准入绑定当前试验身份（本次基准运行的参数/数据哈希/
             # 成本版本/代码指纹/冻结门槛）；H-03：轮次上限随原子占位复查
@@ -5906,6 +5949,17 @@ def cmd_gate(args) -> int:
                    "口径恰多该值（起点不含本轮的真并集见 B2 编排器的"
                    "primary_n_outside_round，T242 建议④）"
                    if comp.get("lineage_rounds_intersection") else "")
+                + (f"\n- 双 N（reservation 口径轮，T247/codex B-3）：排除"
+                   f"轮次 {comp['excluded_round']} 的成功行后起点 "
+                   f"n={comp['n']}，按本轮非 voided 占位 "
+                   f"u={comp['this_round_non_voided_u']} 加回一次——判定列 "
+                   f"N_j={comp['n_trials_judgment']}"
+                   f"（n+296+u，判定以它为准）、披露列 "
+                   f"N_d={comp['n_trials_disclosure']}（n+74+u，DSR "
+                   "probability="
+                   f"{(v3.get('primary_disclosure') or {}).get('probability')}"
+                   "）"
+                   if comp.get("n_trials_judgment") is not None else "")
                 + "\n")
         print(report)
         if args.out:
