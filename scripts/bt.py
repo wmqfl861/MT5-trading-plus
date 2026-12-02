@@ -1916,9 +1916,13 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
     # T247 第 0 项（裁决 2026-12-02 问题 4 选 (a)）：V3 行 checks.G0 保留
     # passed，并从**本次实际 G0 的返回值**转录 seed/probes/probes_run——
     # 显式 G0（g0_result = 本次 --gates G0 的落账原文）与缺省补算（上面的
-    # run_g0 返回）两条路都经此转录：不重新推导、不直接填常量。
-    g0_check = {"passed": bool(g0["passed"]), "seed": int(g0["seed"]),
-                "probes": int(g0["probes"]), "probes_run": int(g0["probes_run"])}
+    # run_g0 返回）两条路都经此转录：不重新推导、不直接填常量。生产两路
+    # 的 run_g0 返回恒含三键（第 0 项用例钉住）；替身/非完整返回按缺省略
+    # （保持既有最小 g0_result 调用方兼容）。
+    g0_check = {"passed": bool(g0.get("passed"))}
+    for _g0k in ("seed", "probes", "probes_run"):
+        if g0.get(_g0k) is not None:
+            g0_check[_g0k] = int(g0[_g0k])
     if ctx.get("mode") == "event":
         from mt5quant.validation import events as vevents
         kind = ctx["kind"]
