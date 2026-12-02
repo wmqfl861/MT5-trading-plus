@@ -4706,7 +4706,7 @@ def cmd_screen(args) -> int:
                         costs_by_sym[sym], cost_version_by_sym[sym] = build_costs(
                             data_root, sym, args.spread_fraction,
                             args.commission, sessions_sha=sess_sha,
-                            research_mode=research_mode,
+                            research_store=research_mode,
                             # T83/R13-K5：点数模式隔夜费相对价格基准 = 该品种
                             # 研究库序列最后收盘（与 CLI 主路径同一约定——研究
                             # 路径不再按快照时代绝对额对早年价格放大隔夜费）
@@ -5348,7 +5348,7 @@ def cmd_gate(args) -> int:
                         costs_by_sym[sym], cost_version_by_sym[sym] = build_costs(
                             data_root, sym, args.spread_fraction,
                             args.commission, sessions_sha=sess_sha,
-                            research_mode=research_mode,
+                            research_store=research_mode,
                             # T83/R13-K5：与 screen 同一约定——研究库序列最后收盘
                             swap_ref_price=float(
                                 bars_by_sym[sym]["close"].iloc[-1]))
