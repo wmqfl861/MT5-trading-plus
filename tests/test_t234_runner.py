@@ -2126,12 +2126,17 @@ def test_diagnostic_detail_sealed_checks_every_rep(tmp_path):
 
 def test_checkpoint_chain_detects_tampering(tmp_path):
     """bind5（后续批中断）：批中已封片以**前驱哈希链**的检查点留登记依据
-    ——重启按原键续算；链被篡改/断裂即拒。"""
+    ——重启按原键续算；链被篡改/断裂即拒。（绑定十轮适配：发布行改为
+    intent → attest → release 完整认领链——正式写端只从已有 attest 生成
+    release；父版对认领链同样放行，判别点不变。）"""
     from t234 import run_fixed
     out = runner.run_scenario_rep("S-3", 0)
     p1 = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
                             records={0: out},
                             resources={"0": _four_field_ok()})
+    run_fixed._append_intent(tmp_path, "S-3", 1, [0])
+    run_fixed._append_attest(tmp_path, run_fixed._attest_entries(
+        tmp_path, "S-3", 1, [0]))
     run_fixed._append_checkpoint(tmp_path, [
         {"shard": p1.name,
          "sha256": runner.load_shard(p1)["sha256"]}])
@@ -2139,11 +2144,15 @@ def test_checkpoint_chain_detects_tampering(tmp_path):
     p2 = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=1, rep_hi=2,
                             records={1: out2},
                             resources={"1": _four_field_ok()})
+    run_fixed._append_intent(tmp_path, "S-3", 1, [1])
+    run_fixed._append_attest(tmp_path, run_fixed._attest_entries(
+        tmp_path, "S-3", 1, [1]))
     run_fixed._append_checkpoint(tmp_path, [
         {"shard": p2.name,
          "sha256": runner.load_shard(p2)["sha256"]}])
     lines = run_fixed._verify_checkpoint_chain(tmp_path)  # 完整链放行
-    assert [ln["shard"] for ln in lines] == [p1.name, p2.name]
+    assert [ln["shard"] for ln in lines if ln.get("kind") == "release"] \
+        == [p1.name, p2.name]
     # 篡改中间行（改 sha）→ 链断裂即拒
     cp = tmp_path / "checkpoint.jsonl"
     text = cp.read_text(encoding="utf-8").splitlines()
@@ -2269,6 +2278,13 @@ def test_checkpoint_intent_release_and_prev_discrimination(tmp_path):
     adopted = run_fixed._checkpoint_adopted_shards(tmp_path, {})
     assert stray.name not in adopted  # 未登记片不获接纳
     assert p1.name in adopted
+    # 绑定十轮适配：stray 的发布行同样走 intent → attest → release 完整
+    # 认领链（正式写端只从已有 attest 生成 release；父版对认领链放行）
+    run_fixed._append_intent(tmp_path, "S-6", 2, [500])
+    run_fixed._append_attest(tmp_path, [{
+        "shard": stray.name, "sha256": runner.load_shard(stray)["sha256"],
+        "scenario": "S-6", "stage": 2, "keys": [500], "failed_keys": [],
+        "attempt_keys": [500]}])
     run_fixed._append_checkpoint(tmp_path, [
         {"shard": stray.name, "sha256": runner.load_shard(stray)["sha256"]}])
     cp = tmp_path / "checkpoint.jsonl"
@@ -3027,14 +3043,27 @@ def _four_field_failed():
 
 
 def _release_claim(out, path):
-    """测试夹具：为一张在盘片直接登记 release 认领行（绑定八轮·矩阵 21
-    之后，首批对账要求全部在盘片有认领依据；本助手不写 intent/attest，
-    只满足覆盖核，避免遮蔽各行自身的判别点）。"""
+    """测试夹具：为一张在盘片登记**完整认领链** intent → attest → release
+    （绑定十轮起正式写端只从已有 attest 生成 release、链核与已核库存只认
+    有前驱同名同摘要 attest 的发布行——夹具与正式写端同规；attest 行按片
+    内容手工构造，不经过 `_attest_entries`——同组如有 planted 重叠片时枚举
+    会按"拒绝歧义/重叠"拒，夹具须能精确登记指定片）。"""
     from t234 import run_fixed
     path = Path(path)
+    payload = runner.load_shard(path)
+    meta = payload["meta"]
+    sid = meta.get("scenario")
+    stage = meta.get("stage")
+    keys = sorted(run_fixed._shard_attempt_keys(payload))
+    run_fixed._append_intent(out, sid, stage, keys)
+    run_fixed._append_attest(out, [{
+        "shard": path.name, "sha256": payload["sha256"], "scenario": sid,
+        "stage": stage,
+        "keys": sorted(int(k) for k in payload["records"]),
+        "failed_keys": sorted(int(r) for r in meta.get("failed_reps") or []),
+        "attempt_keys": keys}])
     run_fixed._append_checkpoint(out, [{"shard": path.name,
-                                        "sha256": runner.load_shard(path)
-                                        ["sha256"]}])
+                                        "sha256": payload["sha256"]}])
 
 
 def _claim_all_seeded(out):
@@ -3736,3 +3765,349 @@ def test_bind9_final_total_check_names_unapproved_stage2_condition(
     for sid in ("N2-200-b3", "P4", "A2-1000"):  # 全量已核条件不得误伤
         assert sid not in named
     assert res["delivery_complete"] is True  # 旧口径（按片存在）不变
+
+
+# ===========================================================================
+# codex 审核①第十次绑定（对 8460439）——三个必关反例 + 孤立 release 先红
+# ===========================================================================
+
+
+def test_bind10_overlap_partial_attempt_keys_rejected(tmp_path):
+    """bind10 阻断（矩阵 21a，裁决反例一·认领重叠）：同一意图下两张未发布
+    片的完整尝试键**部分重叠**——真片成功 150–198、封存普通失败 199（完整
+    尝试键 {150…199}），fill 返回后、认领枚举前另有一张只报 {199} 成功的
+    片在盘。父版权拒"完整键集相等"，部分重叠时枚举器把两张都列为候选、
+    发布选择器也列出两张；按这些条目组成检查点后链核/采纳核也放行——外来
+    成功记录被认领，被真片封存为失败的 rep 199 计成成功。修后：**同一意图
+    行下认领片的完整尝试键两两不相交**——枚举端拒绝登记（RuntimeError），
+    链核与采纳核对同意图行下重叠的认领行拒绝（一次意图授权只尝试每个
+    rep 一次；互不重叠的多片与后续新意图的原键重试另行钉住）。"""
+    from t234 import run_fixed
+    keys = list(range(150, 200))
+    run_fixed._append_intent(tmp_path, "S-3", 1, keys)
+    legit = {k: runner.run_scenario_rep("S-3", k) for k in range(150, 199)}
+    p_true = runner.write_shard(
+        tmp_path, "S-3", stage=1, rep_lo=150, rep_hi=200, records=legit,
+        resources={**{str(k): _four_field_ok() for k in range(150, 199)},
+                   "199": _four_field_failed()},
+        failed_reps=[199])
+    env199 = runner.run_scenario_rep("S-3", 199)
+    foreign = runner._write_payload(
+        tmp_path / "shard-S-3-stage1-fill-00199-00200-001.json",
+        runner._build_shard_payload("S-3", 1, 199, 200, {199: env199},
+                                    {"199": _four_field_ok()}, []))
+    assert p_true.is_file() and foreign.is_file()  # 两张都在盘、都未发布
+    # 判别点①（父版两张都列为候选——红）：枚举器不得列出部分重叠的两张
+    with pytest.raises(RuntimeError, match="重叠|候选|认领"):
+        run_fixed._attest_entries(tmp_path, "S-3", 1, keys)
+    # 判别点②③（父版放行——红）：按枚举/发布选择器会列出的两条认领行
+    # 组成检查点后，链核与采纳核都必须拒绝同意图行下的重叠认领
+    run_fixed._append_attest(tmp_path, [
+        {"shard": p_true.name, "sha256": runner.load_shard(p_true)["sha256"],
+         "scenario": "S-3", "stage": 1, "keys": list(range(150, 199)),
+         "failed_keys": [199], "attempt_keys": list(range(150, 200))},
+        {"shard": foreign.name,
+         "sha256": runner.load_shard(foreign)["sha256"],
+         "scenario": "S-3", "stage": 1, "keys": [199], "failed_keys": [],
+         "attempt_keys": [199]}])
+    with pytest.raises(RuntimeError, match="重叠|认领|21a"):
+        run_fixed._verify_checkpoint_chain(tmp_path)
+    with pytest.raises(RuntimeError, match="重叠|认领|21a"):
+        run_fixed._checkpoint_adopted_shards(tmp_path, {})
+
+
+def test_bind10_disjoint_multi_shard_and_new_intent_retry_stay_legal(tmp_path):
+    """bind10 配套钉住（矩阵 21a，父版与修后行为一致——非判别红）：①同一
+    意图行下**互不重叠**的合法多片照常一起认领、一起发布、链核/采纳核放行；
+    ②后续**新意图行**下的原键重试合法——旧失败片（已发布）与新成功片各自
+    绑定自己的意图行，一次意图授权只尝试每个 rep 一次的口径不误伤原键
+    续算（方案 §5.4）。"""
+    from t234 import run_fixed
+    envs = {k: runner.run_scenario_rep("S-3", k) for k in (0, 1, 2)}
+    # ① 互不重叠的多片共用同一意图
+    run_fixed._append_intent(tmp_path, "S-3", 1, [0, 1, 2])
+    pa = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                            records={0: envs[0]},
+                            resources={"0": _four_field_ok()})
+    pb = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=1, rep_hi=3,
+                            records={1: envs[1], 2: envs[2]},
+                            resources={"1": _four_field_ok(),
+                                       "2": _four_field_ok()})
+    entries = run_fixed._attest_entries(tmp_path, "S-3", 1, [0, 1, 2])
+    assert [e["shard"] for e in entries] == [pa.name, pb.name]
+    run_fixed._append_attest(tmp_path, entries)
+    run_fixed._append_checkpoint(tmp_path, run_fixed._release_entries_for_intent(
+        tmp_path, "S-3", 1, [0, 1, 2]))
+    run_fixed._verify_checkpoint_chain(tmp_path)
+    assert set(run_fixed._checkpoint_adopted_shards(tmp_path, {})) \
+        == {pa.name, pb.name}
+    # ② 新意图行下的原键重试（独立子目录；旧失败片已发布 → 补算成功片
+    # 认领不歧义）
+    d2 = tmp_path / "retry"
+    d2.mkdir()
+    run_fixed._append_intent(d2, "S-3", 1, [0])
+    fail_payload = runner._build_shard_payload(
+        "S-3", 1, 0, 1, {}, {"0": _four_field_failed()}, [0])
+    pf = runner._write_payload(
+        d2 / "shard-S-3-stage1-fill-00000-00001-001.json", fail_payload)
+    run_fixed._append_attest(d2, run_fixed._attest_entries(d2, "S-3", 1, [0]))
+    run_fixed._append_checkpoint(d2, run_fixed._release_entries_for_intent(
+        d2, "S-3", 1, [0]))
+    run_fixed._append_intent(d2, "S-3", 1, [0])  # 新意图行（重试授权）
+    runner.fill_missing(d2, "S-3", stage=1, missing=[0])
+    run_fixed._append_attest(d2, run_fixed._attest_entries(d2, "S-3", 1, [0]))
+    run_fixed._append_checkpoint(d2, run_fixed._release_entries_for_intent(
+        d2, "S-3", 1, [0]))
+    run_fixed._verify_checkpoint_chain(d2)
+    inv = run_fixed._registered_shard_inventory(d2)
+    assert pf.name in inv and len(inv) == 2
+
+
+def test_bind10_numeric_attempt_indices_checked_before_conversion(tmp_path):
+    """bind10 阻断（矩阵 21a，裁决反例一·片内数值截断）：片内数值型尝试
+    索引先经 int() 截断再与严格整数账本比对——`failed_reps=[-0.75]` 与
+    资源键 `" 0"`（sealed_stop）都经 int() 折算成 rep 0，账本（意图/attest）
+    记整数 0 时链核、未发布片采纳核与阶段清单全部放行，阶段清单报
+    `failed_attempts=[0]`/`stopped_keys=[0]`——伪造出从未发生过的 rep 0
+    尝试。修后：**数值数组在转换前核原值**（failed_reps 逐项严格整数、
+    stop_records rep 严格整数、records 键与资源键规范整数字符串），两个
+    子例各用独立子目录。"""
+    from t234 import run_fixed
+
+    def _resealed(payload):
+        payload.pop("sha256", None)
+        payload["sha256"] = hashlib.sha256(
+            runner._canonical_bytes(payload)).hexdigest()
+        return payload
+
+    # 子例一：failed_reps=[-0.75] + 资源键 "0"（failed 状态，与截断值一致）
+    d1 = tmp_path / "float-failed"
+    d1.mkdir()
+    payload1 = runner._build_shard_payload(
+        "S-3", 1, 0, 1, {}, {"0": _four_field_failed()}, [])
+    payload1["meta"]["failed_reps"] = [-0.75]  # 直接改 meta 后重封自哈希
+    p1 = runner._write_payload(
+        d1 / "shard-S-3-stage1-fill-00000-00001-001.json", _resealed(payload1))
+    run_fixed._append_intent(d1, "S-3", 1, [0])
+    run_fixed._append_attest(d1, [{
+        "shard": p1.name, "sha256": runner.load_shard(p1)["sha256"],
+        "scenario": "S-3", "stage": 1, "keys": [], "failed_keys": [0],
+        "attempt_keys": [0]}])
+    with pytest.raises((ValueError, RuntimeError), match="整数|原值|21a"):
+        runner.stage_inventory(d1, "S-3", 1)  # 不得报 failed_attempts=[0]
+    with pytest.raises(RuntimeError, match="整数|原值|21a"):
+        run_fixed._verify_checkpoint_chain(d1)
+    with pytest.raises(RuntimeError, match="整数|原值|21a"):
+        run_fixed._checkpoint_adopted_shards(d1, {})
+    # 子例二：sealed_stop 资源键 " 0"（别名字符串）+ stop_records rep 0
+    d2 = tmp_path / "alias-resource"
+    d2.mkdir()
+    base2 = runner._build_shard_payload("S-3", 1, 0, 1, {}, {}, [])
+    base2["meta"]["resources"] = {" 0": dict(_four_field_failed(),
+                                             status="sealed_stop",
+                                             reason="deterministic_error")}
+    base2["meta"]["stop_records"] = [{"rep": 0,
+                                      "reason": "deterministic_error",
+                                      "detail": "注入"}]
+    p2 = runner._write_payload(
+        d2 / "shard-S-3-stage1-fill-00000-00001-002.json",
+        _resealed(base2))
+    run_fixed._append_intent(d2, "S-3", 1, [0])
+    run_fixed._append_attest(d2, [{
+        "shard": p2.name, "sha256": runner.load_shard(p2)["sha256"],
+        "scenario": "S-3", "stage": 1, "keys": [], "failed_keys": [],
+        "attempt_keys": [0]}])
+    with pytest.raises((ValueError, RuntimeError), match="整数|规范|原值|21a"):
+        runner.stage_inventory(d2, "S-3", 1)  # 不得报 stopped_keys=[0]
+    with pytest.raises(RuntimeError, match="整数|规范|原值|21a"):
+        run_fixed._verify_checkpoint_chain(d2)
+    with pytest.raises(RuntimeError, match="整数|规范|原值|21a"):
+        run_fixed._checkpoint_adopted_shards(d2, {})
+
+
+def test_bind10_resume_completes_pending_release_after_attest_gap(
+        tmp_path, monkeypatch):
+    """bind10 阻断（矩阵 21a/57-1，裁决反例二）：合法的 attest → release
+    中断不能靠重发原命令恢复——最后一张真片写完 attest 后进程在追加
+    release 前中止；重启时 `_complete_stage` 见 missing=[] 直接返回，
+    release 永远不写，已核库存缺片，批末对同一条合法交付行报「D2 账本
+    来源片不在本次运行已核库存」，同一身份再跑仍无发布机会。修后：恢复
+    核验通过后**幂等补写**待发布的认领（再决定是否补 rep）；第二次恢复
+    不得产生新行（幂等）。"""
+    from t234 import run_fixed
+    commit = "f" * 40
+    monkeypatch.setattr(runner, "run_identity", lambda: commit)
+    sig = runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
+    keys = list(range(50))
+    envs = {k: runner.run_scenario_rep("S-3", k) for k in keys}
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=50,
+                           records=envs,
+                           resources={k: _four_field_ok() for k in keys})
+    run_fixed._append_intent(tmp_path, "S-3", 1, keys)
+    run_fixed._append_attest(tmp_path, run_fixed._attest_entries(
+        tmp_path, "S-3", 1, keys))
+    man = runner.build_manifest(tmp_path, commit=commit, run_id="rid",
+                                signature_sha256=sig)
+    runner.write_manifest(tmp_path, man)
+    lines0 = run_fixed._read_lines(tmp_path, run_fixed.CHECKPOINT_FILE)
+    assert not [ln for ln in lines0 if ln.get("kind") == "release"]
+    # 重启（重发原命令）：恢复核验通过 → 幂等补写待发布 release
+    run_fixed._resume_checkpoint(tmp_path, ["S-3"], "rid", sig)
+    lines = run_fixed._read_lines(tmp_path, run_fixed.CHECKPOINT_FILE)
+    rels = [ln for ln in lines if ln.get("kind") == "release"]
+    assert [ln["shard"] for ln in rels] == [p.name]  # 判别点（父版空——红）
+    run_fixed._verify_checkpoint_chain(tmp_path)  # 补写后链核通过
+    assert p.name in run_fixed._registered_shard_inventory(tmp_path)
+    # 同一身份再跑：幂等（不再产生新行）
+    n_before = len(run_fixed._read_lines(tmp_path, run_fixed.CHECKPOINT_FILE))
+    run_fixed._resume_checkpoint(tmp_path, ["S-3"], "rid", sig)
+    assert len(run_fixed._read_lines(tmp_path, run_fixed.CHECKPOINT_FILE)) \
+        == n_before
+
+
+def test_bind10_same_window_failure_gap_refill_without_ambiguity(
+        tmp_path, monkeypatch):
+    """bind10 阻断（矩阵 21a，裁决反例二·同窗口全失败块）：50 键块全部
+    普通失败、attest 写完后在同一窗口中断，重启按原键补算成功后，旧失败
+    片（attest 已写、release 未写）与新成功片的完整尝试键相同——父版枚举
+    触发「认领歧义」，原键续算被卡死。修后：恢复核验通过后先幂等补发布
+    旧失败片，再补 rep——枚举时它已不在未发布候选里，旧失败片与新成功片
+    的关系 = **先后两条意图行各授权一次尝试**（上条用例钉住幂等性，本条
+    钉住原键补算不再被判歧义，方案 §5.4 的原键续算保住）。"""
+    from t234 import run_fixed
+    commit = "f" * 40
+    real_rep = runner.run_scenario_rep
+    monkeypatch.setattr(runner, "run_identity", lambda: commit)
+
+    def _boom(sid, rep):
+        raise RuntimeError("普通失败（非封存类，注入）")
+
+    run_fixed._append_intent(tmp_path, "S-3", 1, [0])
+    monkeypatch.setattr(runner, "run_scenario_rep", _boom)
+    recs = runner.fill_missing(tmp_path, "S-3", stage=1, missing=[0])
+    assert recs == {}  # 失败片已封存（fill_missing 正常返回）
+    monkeypatch.setattr(runner, "run_scenario_rep", real_rep)
+    pf = next(p for p in tmp_path.glob("shard-S-3-stage1-*.json")
+              if not runner.load_shard(p)["records"])
+    sig = runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
+    run_fixed._append_attest(tmp_path, run_fixed._attest_entries(
+        tmp_path, "S-3", 1, [0]))
+    man = runner.build_manifest(tmp_path, commit=commit, run_id="rid",
+                                signature_sha256=sig)
+    runner.write_manifest(tmp_path, man)
+    # 重启：恢复核验通过 → 补发布旧失败片 → 原键补算成功片
+    run_fixed._resume_checkpoint(tmp_path, ["S-3"], "rid", sig)
+    run_fixed._append_intent(tmp_path, "S-3", 1, [0])  # 新意图行（原键重试）
+    runner.fill_missing(tmp_path, "S-3", stage=1, missing=[0])
+    # 判别点（父版「认领歧义」RuntimeError——红）：旧失败片已补发布，
+    # 补算片照常认领、发布
+    run_fixed._append_attest(tmp_path, run_fixed._attest_entries(
+        tmp_path, "S-3", 1, [0]))
+    run_fixed._append_checkpoint(tmp_path, run_fixed._release_entries_for_intent(
+        tmp_path, "S-3", 1, [0]))
+    run_fixed._verify_checkpoint_chain(tmp_path)
+    inv = run_fixed._registered_shard_inventory(tmp_path)
+    assert pf.name in inv and len(inv) == 2
+
+
+def test_bind10_orphan_release_rejected(tmp_path):
+    """bind10 阻断（矩阵 57-1·G4c 并入运行前关闭）：无前驱匹配 attest 的
+    **孤立 release** 行能给副本登记身份——父版链核与已核库存两处均放行。
+    正式写端只从已有 attest 生成 release；链核须核对每条 release 的前驱
+    同名、同摘要 attest 存在且相符，否则拒；已核库存（D2 读端来源归属的
+    依据）同样只认有认领依据的发布行。正例（独立子目录）：attest →
+    release 的合法链照常放行。"""
+    from t234 import run_fixed
+    legit = runner.run_scenario_rep("S-3", 0)
+    p = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                           records={0: legit},
+                           resources={"0": _four_field_ok()})
+    run_fixed._append_checkpoint(tmp_path, [
+        {"shard": p.name, "sha256": runner.load_shard(p)["sha256"]}])
+    # 判别点①②③（父版放行——红）：链核、已核库存、首批对账三处都须拒
+    with pytest.raises(RuntimeError, match="孤立|attest|登记"):
+        run_fixed._verify_checkpoint_chain(tmp_path)
+    with pytest.raises(RuntimeError, match="孤立|attest|登记"):
+        run_fixed._registered_shard_inventory(tmp_path)
+    with pytest.raises(RuntimeError, match="孤立|attest|登记"):
+        run_fixed._scan_run_directory(tmp_path)
+    # 正例（独立子目录）：合法认领链不受影响
+    d2 = tmp_path / "legit"
+    d2.mkdir()
+    p2 = runner.write_shard(d2, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                            records={0: legit},
+                            resources={"0": _four_field_ok()})
+    run_fixed._append_intent(d2, "S-3", 1, [0])
+    run_fixed._append_attest(d2, run_fixed._attest_entries(d2, "S-3", 1, [0]))
+    run_fixed._append_checkpoint(d2, run_fixed._release_entries_for_intent(
+        d2, "S-3", 1, [0]))
+    run_fixed._verify_checkpoint_chain(d2)
+    assert p2.name in run_fixed._registered_shard_inventory(d2)
+    run_fixed._scan_run_directory(d2)
+
+
+def test_bind10_d2_row_must_list_all_registered_sources(tmp_path):
+    """bind10 阻断（矩阵 57-1/57-2，裁决反例三）：D2 行能漏列已登记的
+    第二段改变全域主张——N2-200-b3 首段 500 键完整且 PASS，第二段只有一次
+    未经批准的普通失败、零成功键（两段都有匹配的 intent/attest/release，
+    链核与目录扫描通过）。给重算函数全部登记片得 `False, PASS, n_keys=
+    500`；仅在 D2 行的 source 中省去第二段片并重封行哈希，逐行核验接受
+    `True, PASS`——`d2_claim_ok` 由 False 变 True。修后：读端**独立取得
+    该条件的已核来源**并核「行里列全了」——漏列任一在盘片（含零成功键的
+    片）即拒。对照（独立子目录）：行列全两段、三结论 (False, PASS,
+    allowed) 照常读回（合法写路径不误伤）。"""
+    from t234 import run_fixed
+    d2_neg = sorted(run_fixed._d2_expected_conditions(1))
+    assert len(d2_neg) == 11
+
+    def _seed_all(d):
+        for sid in d2_neg:
+            spec = runner.gen.SCENARIOS[sid]
+            run_fixed._seed_stage(
+                d, sid, 1, runner.rep_range(sid, 1),
+                lambda s, r, sp=spec: run_fixed._forge_neg_env(s, r, h=sp.h))
+        runner._write_payload(
+            d / "shard-N2-200-b3-stage2-fill-00500-00501-001.json",
+            runner._build_shard_payload(
+                "N2-200-b3", 2, 500, 501, {},
+                {"500": _four_field_failed()}, [500]))
+        _claim_all_seeded(d)  # 两段都有 intent → attest → release
+
+    d = tmp_path / "omit-stage2"
+    d.mkdir()
+    _seed_all(d)
+    # 两态基线：给全部登记片 → (False, PASS, n_keys=500)
+    paths_all = (runner.list_shards(d, "N2-200-b3", 1)
+                 + runner.list_shards(d, "N2-200-b3", 2))
+    got = run_fixed._recompute_condition_conclusion(d, "N2-200-b3", paths_all)
+    assert (got["complete"], got["verdict"], got["n_keys"]) \
+        == (False, "PASS", 500)
+    # 攻击：仅在 N2-200-b3 行的 source 省去第二段片，重封行哈希
+    rows = {}
+    for sid in d2_neg:
+        row = {"complete": True, "verdict": "PASS", "signout": "allowed"}
+        if sid != "N2-200-b3":
+            row["source"] = run_fixed._d2_row_sources(d, sid)
+        rows[sid] = row
+    s1 = runner.list_shards(d, "N2-200-b3", 1)[0]
+    rows["N2-200-b3"]["source"] = {s1.name: runner.load_shard(s1)["sha256"]}
+    body = {"batch": 1, "rows": rows}
+    line = dict(body, line_sha256=hashlib.sha256(
+        run_fixed._canonical_line(body)).hexdigest())
+    with open(d / run_fixed.D2_ROWS_FILE, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(line, ensure_ascii=False, sort_keys=True) + "\n")
+    # 判别点（父版逐行核验接受 True/PASS——红）：读端必须核「行里列全了」
+    with pytest.raises(RuntimeError, match="来源|列全|遗漏|登记"):
+        run_fixed._load_d2_rows(d)
+    # 对照（独立子目录）：行列全两段、三结论取 (False, PASS, allowed)
+    d2c = tmp_path / "full-sources"
+    d2c.mkdir()
+    _seed_all(d2c)
+    rows_full = {sid: {"complete": True, "verdict": "PASS",
+                       "signout": "allowed"} for sid in d2_neg}
+    rows_full["N2-200-b3"] = {"complete": False, "verdict": "PASS",
+                              "signout": "allowed"}
+    run_fixed._append_d2_rows(d2c, 1, rows_full)  # source 由写端全量绑定
+    merged = run_fixed._load_d2_rows(d2c)
+    assert merged["N2-200-b3"]["complete"] is False
+    assert merged["N2-200-b3"]["verdict"] == "PASS"
