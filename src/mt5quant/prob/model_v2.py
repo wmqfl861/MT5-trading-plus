@@ -72,6 +72,13 @@ from mt5quant.prob.decision_v2 import (
     _require_int as _int_raw,
     _require_str as _str_raw,
 )
+from mt5quant.prob.opportunity_id import (
+    OpportunityIdError,
+    bridge_legacy_to_v1,
+    classify_opportunity_id,
+    legacy_ids_for,
+    verify_legacy_opp,
+)
 
 # --------------------------------------------------------------- 冻结常量
 
@@ -1130,6 +1137,106 @@ def trade_key_from_dict(d: dict) -> TradeKey:
 # --------------------------------------------------------------- 机会层
 
 
+def _validate_opportunity_fields(opp) -> None:
+    """机会层 14 字段的结构校验（`Opportunity` 与 `LegacyOpportunity` 共用；
+    `opportunity_id` 的格式核验不在此——两类各自做）。"""
+    if not isinstance(opp.trade_key, TradeKey):
+        raise TypeError(
+            f"trade_key 须为 TradeKey，收到 {type(opp.trade_key).__name__}")
+    signal = _instant(opp.signal_bar_open_utc, "signal_bar_open_utc")
+    object.__setattr__(opp, "signal_bar_open_utc", signal)
+    decision = _instant(opp.decision_utc, "decision_utc")
+    object.__setattr__(opp, "decision_utc", decision)
+    day = _require_str(opp.day_id, "day_id")
+    try:
+        datetime.strptime(day, "%Y-%m-%d")
+    except ValueError:
+        raise _err(f"day_id 须为 'YYYY-MM-DD'，收到 {day!r}") from None
+    if day != signal[:10]:
+        raise _err(
+            f"day_id ({day!r}) 必须取触发信号根的 UTC 开盘日 "
+            f"（signal_bar_open_utc={signal!r} 的日期部分）——不是决策时点"
+            "的日（裁决②四层表）")
+    if decision != opp.trade_key.timepoint_utc:
+        raise _err(
+            f"decision_utc ({decision!r}) 必须等于 trade_key.timepoint_utc "
+            f"({opp.trade_key.timepoint_utc!r})——同一时刻的两个名字"
+            "（名字映射已冻结）")
+    if _require_str(opp.symbol, "symbol") != opp.trade_key.symbol:
+        raise _err("symbol 与 trade_key.symbol 不一致")
+    if _require_str(opp.card_version, "card_version") \
+            != opp.trade_key.card_version:
+        raise _err("card_version 与 trade_key.card_version 不一致")
+    if _require_str(opp.entry_kind, "entry_kind") \
+            != opp.trade_key.entry_kind:
+        raise _err("entry_kind 与 trade_key.entry_kind 不一致")
+    if _require_str(opp.entry_policy_hash, "entry_policy_hash") \
+            != opp.trade_key.entry_policy_hash:
+        raise _err("entry_policy_hash 与 trade_key.entry_policy_hash 不一致")
+    _require_str(opp.situation, "situation")
+    _require_str(opp.action, "action")
+    if not isinstance(opp.target_cell, dict):
+        raise _err("target_cell 须为 dict")
+    _keys(opp.target_cell, ("situation", "action", "features"),
+          "target_cell")
+    if _require_str(opp.target_cell["situation"],
+                    "target_cell.situation") != opp.situation \
+            or _require_str(opp.target_cell["action"],
+                            "target_cell.action") != opp.action:
+        raise _err("target_cell 的局面/动作必须与本层 situation/action 一致")
+    feats = opp.target_cell["features"]
+    if not isinstance(feats, dict):
+        raise _err("target_cell.features 须为 dict")
+    for g, v in feats.items():
+        if not isinstance(v, str) or not v:
+            raise _err(f"target_cell.features[{g!r}] 须为非空字符串")
+        if v == "na":
+            raise _err("target_cell.features 含 'na'——特征不可得是时点级"
+                       "事实（A0_feature_unavailable），不落格")
+    if not isinstance(opp.planned, bool):
+        raise _err(f"planned 须为 bool，收到 {opp.planned!r}")
+    if opp.exclusion_reason is not None \
+            and opp.exclusion_reason not in EXCLUSION_REASONS:
+        raise _err(
+            f"exclusion_reason 只允许决策时已知的机械失格 "
+            f"{EXCLUSION_REASONS} 或 null，收到 {opp.exclusion_reason!r}"
+            "——定价判定/时点级判定不是机会层排除")
+
+
+def _opportunity_payload(opp) -> dict:
+    """机会层 14 键的 dict（`Opportunity` 与 `LegacyOpportunity` 共用）。"""
+    return {"opportunity_id": opp.opportunity_id,
+            "day_id": opp.day_id,
+            "signal_bar_open_utc": opp.signal_bar_open_utc,
+            "decision_utc": opp.decision_utc,
+            "symbol": opp.symbol,
+            "card_version": opp.card_version,
+            "trade_key": trade_key_to_dict(opp.trade_key),
+            "situation": opp.situation,
+            "action": opp.action,
+            "target_cell": {"situation": opp.target_cell["situation"],
+                            "action": opp.target_cell["action"],
+                            "features": dict(opp.target_cell["features"])},
+            "entry_kind": opp.entry_kind,
+            "entry_policy_hash": opp.entry_policy_hash,
+            "planned": opp.planned,
+            "exclusion_reason": opp.exclusion_reason}
+
+
+def _opportunity_from_dict(cls, d: dict):
+    """机会层 dict → `cls`（14 键冻结；`trade_key` 走全量校验）。"""
+    if not isinstance(d, dict):
+        raise TypeError(f"须为 dict，收到 {type(d).__name__}")
+    _keys(d, ("opportunity_id", "day_id", "signal_bar_open_utc",
+              "decision_utc", "symbol", "card_version", "trade_key",
+              "situation", "action", "target_cell", "entry_kind",
+              "entry_policy_hash", "planned", "exclusion_reason"),
+          "opportunity")
+    payload = dict(d)
+    payload["trade_key"] = trade_key_from_dict(d["trade_key"])
+    return cls(**payload)
+
+
 @dataclass(frozen=True)
 class Opportunity:
     """决策时已知的机会（第六份裁决②四层表第一层；冻结字段 14 项）。
@@ -1164,98 +1271,137 @@ class Opportunity:
 
     def __post_init__(self):
         _require_str(self.opportunity_id, "opportunity_id")
-        if not isinstance(self.trade_key, TradeKey):
-            raise TypeError(
-                f"trade_key 须为 TradeKey，收到 {type(self.trade_key).__name__}")
-        signal = _instant(self.signal_bar_open_utc, "signal_bar_open_utc")
-        object.__setattr__(self, "signal_bar_open_utc", signal)
-        decision = _instant(self.decision_utc, "decision_utc")
-        object.__setattr__(self, "decision_utc", decision)
-        day = _require_str(self.day_id, "day_id")
-        try:
-            datetime.strptime(day, "%Y-%m-%d")
-        except ValueError:
-            raise _err(f"day_id 须为 'YYYY-MM-DD'，收到 {day!r}") from None
-        if day != signal[:10]:
-            raise _err(
-                f"day_id ({day!r}) 必须取触发信号根的 UTC 开盘日 "
-                f"（signal_bar_open_utc={signal!r} 的日期部分）——不是决策时点"
-                "的日（裁决②四层表）")
-        if decision != self.trade_key.timepoint_utc:
-            raise _err(
-                f"decision_utc ({decision!r}) 必须等于 trade_key.timepoint_utc "
-                f"({self.trade_key.timepoint_utc!r})——同一时刻的两个名字"
-                "（名字映射已冻结）")
-        if _require_str(self.symbol, "symbol") != self.trade_key.symbol:
-            raise _err("symbol 与 trade_key.symbol 不一致")
-        if _require_str(self.card_version, "card_version") \
-                != self.trade_key.card_version:
-            raise _err("card_version 与 trade_key.card_version 不一致")
-        if _require_str(self.entry_kind, "entry_kind") \
-                != self.trade_key.entry_kind:
-            raise _err("entry_kind 与 trade_key.entry_kind 不一致")
-        if _require_str(self.entry_policy_hash, "entry_policy_hash") \
-                != self.trade_key.entry_policy_hash:
-            raise _err("entry_policy_hash 与 trade_key.entry_policy_hash 不一致")
-        _require_str(self.situation, "situation")
-        _require_str(self.action, "action")
-        if not isinstance(self.target_cell, dict):
-            raise _err("target_cell 须为 dict")
-        _keys(self.target_cell, ("situation", "action", "features"),
-              "target_cell")
-        if _require_str(self.target_cell["situation"],
-                        "target_cell.situation") != self.situation \
-                or _require_str(self.target_cell["action"],
-                                "target_cell.action") != self.action:
-            raise _err("target_cell 的局面/动作必须与本层 situation/action 一致")
-        feats = self.target_cell["features"]
-        if not isinstance(feats, dict):
-            raise _err("target_cell.features 须为 dict")
-        for g, v in feats.items():
-            if not isinstance(v, str) or not v:
-                raise _err(f"target_cell.features[{g!r}] 须为非空字符串")
-            if v == "na":
-                raise _err("target_cell.features 含 'na'——特征不可得是时点级"
-                           "事实（A0_feature_unavailable），不落格")
-        if not isinstance(self.planned, bool):
-            raise _err(f"planned 须为 bool，收到 {self.planned!r}")
-        if self.exclusion_reason is not None \
-                and self.exclusion_reason not in EXCLUSION_REASONS:
-            raise _err(
-                f"exclusion_reason 只允许决策时已知的机械失格 "
-                f"{EXCLUSION_REASONS} 或 null，收到 {self.exclusion_reason!r}"
-                "——定价判定/时点级判定不是机会层排除")
+        _validate_opportunity_fields(self)
 
     def to_dict(self) -> dict:
-        return {"opportunity_id": self.opportunity_id,
-                "day_id": self.day_id,
-                "signal_bar_open_utc": self.signal_bar_open_utc,
-                "decision_utc": self.decision_utc,
-                "symbol": self.symbol,
-                "card_version": self.card_version,
-                "trade_key": trade_key_to_dict(self.trade_key),
-                "situation": self.situation,
-                "action": self.action,
-                "target_cell": {"situation": self.target_cell["situation"],
-                                "action": self.target_cell["action"],
-                                "features": dict(self.target_cell["features"])},
-                "entry_kind": self.entry_kind,
-                "entry_policy_hash": self.entry_policy_hash,
-                "planned": self.planned,
-                "exclusion_reason": self.exclusion_reason}
+        return _opportunity_payload(self)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Opportunity":
-        if not isinstance(d, dict):
-            raise TypeError(f"须为 dict，收到 {type(d).__name__}")
-        _keys(d, ("opportunity_id", "day_id", "signal_bar_open_utc",
-                  "decision_utc", "symbol", "card_version", "trade_key",
-                  "situation", "action", "target_cell", "entry_kind",
-                  "entry_policy_hash", "planned", "exclusion_reason"),
-              "opportunity")
-        payload = dict(d)
-        payload["trade_key"] = trade_key_from_dict(d["trade_key"])
-        return cls(**payload)
+        return _opportunity_from_dict(cls, d)
+
+
+# ------------------------------------------------- 旧报告读入口与跨版联结
+
+
+@dataclass(frozen=True)
+class LegacyOpportunity:
+    """切换前的机会记录（旧可读机会串）在历史读入口的展示视图（D127 第一批⑤）。
+
+    字段与 `Opportunity` 相同（14 项、同一套字段校验），但 `opportunity_id` 是
+    主线旧写端的已知旧记录格式 `opp:{卡版本}:{时点}:{动作}`（或更早的非 `opp:`
+    旧串），原串保留、不规范化。已知旧记录格式还须与完整键原样重建核对
+    （卡版本与时点取 `trade_key`，动作取本记录 `action`）。本类只用于读旧报告
+    ——新写入口只收 `Opportunity`（v1 机会 ID）。
+    """
+
+    opportunity_id: str
+    day_id: str
+    signal_bar_open_utc: str
+    decision_utc: str
+    symbol: str
+    card_version: str
+    trade_key: TradeKey
+    situation: str
+    action: str
+    target_cell: dict
+    entry_kind: str
+    entry_policy_hash: str
+    planned: bool
+    exclusion_reason: str | None
+
+    def __post_init__(self):
+        _require_str(self.opportunity_id, "opportunity_id")
+        try:
+            kind, _ = classify_opportunity_id(self.opportunity_id)
+            if kind != "legacy":
+                raise OpportunityIdError(
+                    "LegacyOpportunity 只收旧可读串，收到 v1 机会 ID "
+                    f"{self.opportunity_id!r}")
+            _validate_opportunity_fields(self)
+            if self.opportunity_id[:4] == "opp:":
+                verify_legacy_opp(self.opportunity_id,
+                                  trade_key_to_dict(self.trade_key),
+                                  action=self.action)
+        except OpportunityIdError as e:
+            raise _err(str(e)) from e
+
+    def to_dict(self) -> dict:
+        return _opportunity_payload(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "LegacyOpportunity":
+        return _opportunity_from_dict(cls, d)
+
+
+def opportunity_from_report(d: dict) -> "Opportunity | LegacyOpportunity | dict":
+    """历史报告读入口（单条机会记录；D127 第一批⑤）。
+
+    - v1 机会 ID → 严格 `Opportunity`（新写入口的同一套校验）；
+    - 旧可读串且记录带完整 15 字段键 → `LegacyOpportunity`（已知旧记录格式另做
+      原样重建核对）——可建桥、可跨版联结；
+    - 旧可读串但记录缺完整键 → 记录的展示副本（普通 dict，原字段照录、不做
+      结构校验）——仍可展示，但不能联结；
+    - 以 `opp:` 开头却不合任一已知格式的串 → 拒绝（不降级为旧串）。
+    """
+    if not isinstance(d, dict):
+        raise TypeError(f"须为 dict，收到 {type(d).__name__}")
+    try:
+        kind, _ = classify_opportunity_id(d.get("opportunity_id"))
+    except (OpportunityIdError, TypeError) as e:
+        raise _err(str(e)) from e
+    if kind == "v1":
+        return Opportunity.from_dict(d)
+    try:
+        trade_key_from_dict(d.get("trade_key"))
+    except (ValueError, TypeError):
+        return dict(d)
+    return LegacyOpportunity.from_dict(d)
+
+
+def opportunities_from_run_report(report) -> list:
+    """整份运行报告的读入口：`run_to_jsonable` 的 dict，或其规范 JSON 的
+    字节/文本；返回逐条 `opportunity_from_report` 的结果列表。"""
+    if isinstance(report, (bytes, bytearray)):
+        obj = json.loads(_decode_utf8(bytes(report)))
+    elif isinstance(report, str):
+        obj = json.loads(_decode_utf8(report.encode("utf-8")))
+    elif isinstance(report, dict):
+        obj = report
+    else:
+        raise TypeError(f"须为 dict / JSON 字节或文本，收到 {type(report).__name__}")
+    if "opportunities" not in obj or not isinstance(obj["opportunities"], list):
+        raise _err("运行报告缺 opportunities 列表")
+    return [opportunity_from_report(item) for item in obj["opportunities"]]
+
+
+def bridge_legacy_opportunities(records) -> dict:
+    """从读入口得到的旧机会记录建桥：旧串 → v1 机会 ID（D127 第一批⑤）。
+
+    只有带完整 15 字段键的 `LegacyOpportunity` 能建桥；缺完整键的旧记录只能
+    展示。同一旧串绑定两个不同完整键即拒绝歧义。
+    """
+    pairs = []
+    for rec in records:
+        if not isinstance(rec, LegacyOpportunity):
+            raise _err("建桥只收带完整键的 LegacyOpportunity"
+                       "（缺完整键的旧记录只能展示，不能联结）")
+        pairs.append((rec.opportunity_id, trade_key_to_dict(rec.trade_key)))
+    try:
+        return bridge_legacy_to_v1(pairs)
+    except OpportunityIdError as e:
+        raise _err(str(e)) from e
+
+
+def legacy_ids_for_opportunity(bridge, opportunity: Opportunity) -> tuple:
+    """新写入口的 `Opportunity` 经完整键在桥上找到的旧串（按桥的序）；不在
+    桥上即拒。"""
+    if not isinstance(opportunity, Opportunity):
+        raise TypeError(f"须为 Opportunity，收到 {type(opportunity).__name__}")
+    try:
+        return legacy_ids_for(bridge, trade_key_to_dict(opportunity.trade_key))
+    except OpportunityIdError as e:
+        raise _err(str(e)) from e
 
 
 # --------------------------------------------------------------- 标签层
