@@ -1,0 +1,129 @@
+D127 生产端第二批② 父版红：在红测提交（实现未改）上跑 tests/test_prob_d61_whitelist.py——_validate_d61 尚无版本核、四键白名单与 8 字节位等比较
+
+```
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 45s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 90s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 135s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 180s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 225s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 270s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 315s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 360s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 405s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 450s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 495s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 540s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 585s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 630s)...
+..F.........FFFFFFFFFFF....FFFF............FFFFFFFF................FFFFF [ 92%]
+FFFFF.                                                                   [100%]
+================================== FAILURES ===================================
+E   AssertionError: assert () == ('v2a-k1',)
+      
+      Right contains one more item: 'v2a-k1'
+      Use -v to get more diff
+<工作树>/tests/test_prob_d61_whitelist.py:180: AssertionError: assert () == ('v2a-k1',)
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:235: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:247: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:262: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:262: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:262: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:262: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:262: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:262: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:262: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:262: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:277: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:297: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:297: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:297: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:297: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:297: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:297: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:297: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:297: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:297: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:297: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:297: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:297: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:317: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:317: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:317: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:328: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:347: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:361: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:368: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:378: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:378: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_d61_whitelist.py:378: Failed: DID NOT RAISE ModelSchemaError
+=========================== short test summary info ===========================
+FAILED tests/test_prob_d61_whitelist.py::test_whitelist_constants_are_exposed
+FAILED tests/test_prob_d61_whitelist.py::test_hand_example_with_dyadic_values_both_forms
+FAILED tests/test_prob_d61_whitelist.py::test_codex_hand_example_must_take_direct_store
+FAILED tests/test_prob_d61_whitelist.py::test_version_must_be_exactly_v2a_k1_even_with_lower_only[v2a-1]
+FAILED tests/test_prob_d61_whitelist.py::test_version_must_be_exactly_v2a_k1_even_with_lower_only[v2a-k2]
+FAILED tests/test_prob_d61_whitelist.py::test_version_must_be_exactly_v2a_k1_even_with_lower_only[v2a-k1 ]
+FAILED tests/test_prob_d61_whitelist.py::test_version_must_be_exactly_v2a_k1_even_with_lower_only[ v2a-k1]
+FAILED tests/test_prob_d61_whitelist.py::test_version_must_be_exactly_v2a_k1_even_with_lower_only[V2A-K1]
+FAILED tests/test_prob_d61_whitelist.py::test_version_must_be_exactly_v2a_k1_even_with_lower_only[v2a]
+FAILED tests/test_prob_d61_whitelist.py::test_version_must_be_exactly_v2a_k1_even_with_lower_only[v2a-k1/n]
+FAILED tests/test_prob_d61_whitelist.py::test_version_must_be_exactly_v2a_k1_even_with_lower_only[wald-v1]
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_key_set_must_be_exact - ...
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_values_must_be_finite_binary64[0.5-center]
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_values_must_be_finite_binary64[0.5-mean_w]
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_values_must_be_finite_binary64[0.5-guard]
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_values_must_be_finite_binary64[0.5-radius]
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_values_must_be_finite_binary64[9007199254740993-center]
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_values_must_be_finite_binary64[9007199254740993-mean_w]
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_values_must_be_finite_binary64[9007199254740993-guard]
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_values_must_be_finite_binary64[9007199254740993-radius]
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_values_must_be_finite_binary64[-9007199254740993-center]
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_values_must_be_finite_binary64[-9007199254740993-mean_w]
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_values_must_be_finite_binary64[-9007199254740993-guard]
+FAILED tests/test_prob_d61_whitelist.py::test_frozen_values_must_be_finite_binary64[-9007199254740993-radius]
+FAILED tests/test_prob_d61_whitelist.py::test_radius_must_be_strictly_positive[0.0]
+FAILED tests/test_prob_d61_whitelist.py::test_radius_must_be_strictly_positive[-0.0]
+FAILED tests/test_prob_d61_whitelist.py::test_radius_must_be_strictly_positive[-0.5]
+FAILED tests/test_prob_d61_whitelist.py::test_one_ulp_differences_are_rejected
+FAILED tests/test_prob_d61_whitelist.py::test_signed_zero_is_compared_by_bits
+FAILED tests/test_prob_d61_whitelist.py::test_lower_only_must_lie_inside_the_support
+FAILED tests/test_prob_d61_whitelist.py::test_support_comes_from_the_model_not_a_hardcoded_constant
+FAILED tests/test_prob_d61_whitelist.py::test_global_lower_endpoint_must_be_exact_binary64[-9007199254740993]
+FAILED tests/test_prob_d61_whitelist.py::test_global_lower_endpoint_must_be_exact_binary64[-9007199254740995]
+FAILED tests/test_prob_d61_whitelist.py::test_global_lower_endpoint_must_be_exact_binary64[-10000000000000000000000000000000000000000]
+34 failed, 44 passed in 4.45s
+```

@@ -156,10 +156,11 @@ def _v2a_per_cell(**over) -> dict:
                     se_win=0.03, se_loss=0.03,
                     r_win=1.95, r_loss=-1.05, r_time=0.10,
                     cost_source="synthetic:flat-0.05R"),
-        d61=d61_bound(version="v2a-1", selected_layer="cell",
+        # D127 白名单：d61 版本须为 v2a-k1；这里用直存写法（四键写法见
+        # tests/test_prob_d61_whitelist.py）。
+        d61=d61_bound(version="v2a-k1", selected_layer="cell",
                       planned_days=200, visible_days=190,
-                      lower_gross=0.51,
-                      frozen={"center": 0.51125, "guard": 0.120028986},
+                      lower_gross=0.51, frozen=None,
                       cost_source="synthetic:flat-0.05R"),
     )
     base.update(over)
@@ -454,13 +455,12 @@ def test_v2a_block_restores_d61_lower_and_frozen():
     model = _model_v2a()
     entry = model["estimator"]["per_cell"][0]
     d40, d61 = entry["d40"], entry["d61"]
-    assert d40["version"] == "v2a-1" and d61["version"] == "v2a-1"
+    assert d40["version"] == "v2a-1" and d61["version"] == "v2a-k1"
     assert d40["selected_layer"] == "cell"
     assert d61["selected_layer"] == "cell"
     assert d40["planned_days"] == 200 and d40["visible_days"] == 190
     assert d61["planned_days"] == 200 and d61["visible_days"] == 190
-    assert d61["lower_gross"] == 0.51
-    assert d61["frozen"] == {"center": 0.51125, "guard": 0.120028986}
+    assert d61["lower_gross"] == 0.51 and d61["frozen"] is None   # 直存写法
     assert d40["cost_unit"] == "R" and d61["cost_unit"] == "R"
     assert d40["cost_source"] == d61["cost_source"] == "synthetic:flat-0.05R"
     sup = model["support"]

@@ -53,8 +53,10 @@ import hashlib
 import json
 import math
 import re
+import struct
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from fractions import Fraction
 from pathlib import Path
 
 from mt5quant.prob.artifact import (
@@ -129,6 +131,14 @@ EXCLUSION_REASONS: tuple[str, ...] = ("A0_catalog_excluded",)
 #: 计价层的加权口径（§5.1：row=按行平均、day=T236-a K10 的按日加权）。
 WEIGHTINGS: tuple[str, str] = ("row", "day")
 
+#: D61 核版本白名单（D127）：`v2a-k1` 绑定现核的 ln 900 半径；改核须另立版本、
+#: 种子基与独审，其余名称在另签前一律拒绝（只存 `lower_gross` 也须核版本）。
+D61_VERSIONS: tuple[str, ...] = ("v2a-k1",)
+
+#: `d61.frozen` 白名单键集（v2a-k1）：四项均以 R 为单位、全必填、无条件键；
+#: `created_utc` 只进旁置 manifest。
+D61_FROZEN_KEYS: tuple[str, ...] = ("center", "mean_w", "guard", "radius")
+
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _P_SUM_TOL = 1e-9
 #: wald D40 行 ↔ prob_table 对应格的八个浮点字段的相对容差（裁决第 5 项，
@@ -188,6 +198,37 @@ def _opt_num(v, name: str) -> float | None:
 
 def _opt_int(v, name: str, *, minimum=None) -> int | None:
     return None if v is None else _require_int(v, name, minimum=minimum)
+
+
+def _require_binary64(value, name: str) -> float:
+    """有限 binary64 数（D127 白名单口径）：bool、字符串、null、容器、NaN/Inf 拒；
+    整数须能**无损**转为有限 binary64（转换溢出或有损均拒），按该数接收。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _err(f"{name} 须为有限 binary64 数（拒 bool/字符串/null/容器），"
+                   f"收到 {value!r}")
+    try:
+        result = float(value)
+    except (OverflowError, ValueError) as e:
+        raise _err(f"{name} 的整数无法转为有限 binary64（溢出），"
+                   f"收到 {value!r}") from e
+    if not math.isfinite(result):
+        raise _err(f"{name} 须为有限 binary64 数，收到 {value!r}")
+    if type(value) is int and Fraction(result) != value:
+        raise _err(f"{name} 的整数须能无损转为 binary64，收到 {value!r}")
+    return result
+
+
+def _down64(exact: Fraction) -> float:
+    """`down64`：不大于精确值 `exact` 的最大 binary64（只在表达式出口执行一次）。"""
+    result = float(exact)
+    if Fraction(result) > exact:
+        result = math.nextafter(result, -math.inf)
+    return result
+
+
+def _same_binary64(x: float, y: float) -> bool:
+    """8 字节位等（`+0.0` 与 `-0.0` 不相同）。"""
+    return struct.pack(">d", x) == struct.pack(">d", y)
 
 
 def _hex64(v, name: str) -> str:
@@ -502,7 +543,23 @@ def _validate_d40(d40: dict, estimator_name: str,
 
 
 def _validate_d61(d61: dict, estimator_name: str,
-                  where: str = "estimator.per_cell[].d61") -> None:
+                  where: str = "estimator.per_cell[].d61",
+                  *, support: dict | None = None) -> None:
+    """D61 毛下界的冻结落点（裁决④ + D127 白名单 `v2a-k1`）。
+
+    wald-v1：七个 D61 专属字段显式全空（wald 无单独毛下界）。v2a：先核
+    `version` 精确等于已签准的核版本（只存 `lower_gross` 也须核）；`frozen`
+    非 `null` 时键集恰为 `D61_FROZEN_KEYS`、四项都是有限 binary64；把
+    `validate_model_v2` 传入的已核过的支持契约里 `a = min(bounds[o][0])`
+    （须可精确表示为有限 binary64，不写死常数）与四键按**精确二进制值**转为
+    有理数，复得 `L = down64(max(a, center - abs(center - mean_w) - radius))`、
+    `G = down64(max(a, mean_w - radius))`；`frozen.guard` 与 `G`、在场时的
+    `lower_gross` 与 `L` 做 8 字节位等比较（差一 ulp、零的符号位不同均拒；
+    另一路径合格也不忽略随附的坏值）。三种合法写法：直存（只有
+    `lower_gross`，接受核实际返回的有限下界，须落在 `[a, max(b_o)]`，不要求
+    装载端持有计划行、补四键或再跑估计器）、仅四键、双写（两路全核）；
+    两者皆 `null` 即拒。核没有中心时用 `frozen=null`、`lower_gross=a`。
+    """
     _keys(d61, ("version", "selected_layer", "n_rows", "planned_days",
                 "visible_days", "lower_gross", "frozen", "cost_unit",
                 "cost_source"), where)
@@ -521,7 +578,14 @@ def _validate_d61(d61: dict, estimator_name: str,
                     f"D61 毛下界；净下界由 d40 行与成本复算），"
                     f"收到 {d61[f]!r}")
         return
-    _require_str(d61["version"], f"{where}.version")
+
+    # —— v2a：先核版本（只存 lower_gross 也须核），再分派数值路径 ——
+    version = _require_str(d61["version"], f"{where}.version")
+    if version not in D61_VERSIONS:
+        raise _err(
+            f"{where}.version 须精确等于已签准的 D61 核版本 {D61_VERSIONS[0]!r}"
+            f"（D127：k1 绑定现核的 ln 900 半径；其余名称在另签前拒绝），"
+            f"收到 {version!r}")
     if d61["selected_layer"] not in LAYERS:
         raise _err(f"{where}.selected_layer 须为 {LAYERS} 之一，"
                    f"收到 {d61['selected_layer']!r}")
@@ -529,22 +593,60 @@ def _validate_d61(d61: dict, estimator_name: str,
         raise _err(f"{where}：v2a 按计划/可见日数计，n_rows 须为 null")
     _int_at(d61, "planned_days", where, minimum=1)
     _int_at(d61, "visible_days", where, minimum=0)
-    lower = _opt_num(d61["lower_gross"], f"{where}.lower_gross")
+    if not isinstance(support, dict) or not isinstance(support.get("bounds"), dict):
+        raise _err(f"{where}：v2a 的 D61 校验需要已核过的支持契约"
+                   "（validate_model_v2 传入 support.bounds）")
+    bounds = support["bounds"]
+    # a = min(bounds[o][0])：先按原值取最小（int/float 的精确比较），再要求它可精确
+    # 表示为有限 binary64（核的输入要求；有损整数在此拒）；不得在校验器里写死常数。
+    a_raw = min(bounds[o][0] for o in OUTCOMES_V2)
+    try:
+        a_float = _require_binary64(a_raw, "全局支持下端 a（support.bounds 下端的最小值）")
+    except ModelSchemaError as e:
+        raise _err("全局支持下端 a 须可精确表示为有限 binary64（核的输入要求）："
+                   f"{e}") from e
+    a = Fraction(a_float)
+    b_max = Fraction(_require_finite(max(bounds[o][1] for o in OUTCOMES_V2),
+                                     "support.bounds 上端的最大值"))
+    lower = (None if d61["lower_gross"] is None
+             else _require_binary64(d61["lower_gross"], f"{where}.lower_gross"))
     frozen = d61["frozen"]
-    if frozen is not None:
-        if not isinstance(frozen, dict) or not frozen:
-            raise _err(f"{where}.frozen 须为非空 dict 或 null（冻结重算量）")
-        for k, v in frozen.items():
-            _require_str(k, f"{where}.frozen 键")
-            if isinstance(v, bool) or not isinstance(v, (int, float, str)) \
-                    or (isinstance(v, (int, float))
-                        and not math.isfinite(v)):
-                raise _err(
-                    f"{where}.frozen[{k!r}] 须为有限数或字符串，收到 {v!r}")
     if lower is None and frozen is None:
         raise _err(
-            f"{where}：v2a 须存'所用下界或可复算它的冻结量'——lower_gross 与 "
-            "frozen 至少一项非 null（裁决④）")
+            f"{where}：v2a 的 lower_gross 与 frozen 不得同时为 null（三种合法写法："
+            "直存 / 仅四键 / 双写；D127）")
+    if frozen is None:
+        # 直存路径：接受核实际返回的有限下界。
+        if not a <= Fraction(lower) <= b_max:
+            raise _err(
+                f"{where}.lower_gross ({lower!r}) 须落在 [全局支持下端 a, 最大上端] "
+                f"[{a_float!r}, {float(b_max)!r}] 内")
+        return
+    if not isinstance(frozen, dict):
+        raise _err(f"{where}.frozen 须为键集恰为 {D61_FROZEN_KEYS} 的 JSON 对象，"
+                   f"或 null（直存），收到 {type(frozen).__name__}")
+    _keys(frozen, D61_FROZEN_KEYS, f"{where}.frozen")
+    nums = {k: _require_binary64(frozen[k], f"{where}.frozen[{k!r}]")
+            for k in D61_FROZEN_KEYS}
+    if not nums["radius"] > 0.0:
+        raise _err(f"{where}.frozen.radius 须 > 0（有目标计划日且支持区间严格递增），"
+                   f"收到 {nums['radius']!r}")
+    center = Fraction(nums["center"])
+    mean_w = Fraction(nums["mean_w"])
+    radius = Fraction(nums["radius"])
+    # 按精确二进制值转有理数后计算；down64 只在各表达式出口执行一次。
+    lower_exact = _down64(max(a, center - abs(center - mean_w) - radius))
+    guard_exact = _down64(max(a, mean_w - radius))
+    if not _same_binary64(nums["guard"], guard_exact):
+        raise _err(
+            f"{where}.frozen.guard ({nums['guard']!r}) 与按四键复得的保护下界 "
+            f"({guard_exact!r}) 8 字节不同（差一 ulp 或零的符号位不同即拒）")
+    if lower is not None and not _same_binary64(lower, lower_exact):
+        raise _err(
+            f"{where}.lower_gross ({lower!r}) 与按四键复得的毛下界 "
+            f"({lower_exact!r}) 8 字节不同（核下界与导出半径的复得值不一致时"
+            "应直存、不写四键）")
+
 
 
 def _validate_cost(cost: dict) -> None:
@@ -632,6 +734,7 @@ def validate_model_v2(model) -> None:
     - 六块逐块校验 + 交叉核对：per_cell ⊆ cost.per_pair 且成本来源一致、
       cost.weighting == estimator.unit、support 块与 estimator.support 一致、
       wald 的 D40 行与 prob_table 对应格逐值一致、回退层照 lookup 语义核对、
+      v2a 的 D61 块按白名单 `v2a-k1` 核版本、四键/直存与 8 字节位等（D127）、
       全部 (局面, 动作) ⊆ catalog.allowed、v2 无 na 格。
     """
     if not isinstance(model, dict):
@@ -777,7 +880,7 @@ def validate_model_v2(model) -> None:
         if pair_entry is None:
             raise _err(f"{where} 的成本对 {pair!r} 不在 cost.per_pair 内")
         _validate_d40(entry["d40"], name, f"{where}.d40")
-        _validate_d61(entry["d61"], name, f"{where}.d61")
+        _validate_d61(entry["d61"], name, f"{where}.d61", support=support_block)
         for sub in ("d40", "d61"):
             if entry[sub]["cost_source"] != pair_entry["source"]:
                 raise _err(
