@@ -943,3 +943,32 @@ release（G4c 并入 57-1）** 本轮全部闭合。提交链：红测前置 `01
   `<生产根>`）、未连接任何终端、未推送/合并/改 git 配置；主工作区只读；
   仓库文件不含本机绝对路径；**未结束任何非自己启动的直接子进程**（进程层
   面只做只读查询）。
+
+## 14. 绑定十一次（2026-12-02/03，对 `6ec76ee`）：第十一次绑定两项阻断红→绿、哈希刷新与实现者自评
+
+裁决：codex 第十一次绑定（只读主工作区 `docs/reviews/2026-12-02-t234-audit1-
+bind11-codex-ruling.md`）——不签 `6ec76ee`，阻断两项：①有 manifest 的恢复
+在原 manifest 对账拒绝之前已追加 release；②D2「应列全集」仍来自文件名前缀，
+已登记、非前缀名的第二段片可被漏列并改变全域主张。本轮只做这两项（各带父
+版行为红测）；另有主会话补充指令一项：CI #669 hygiene 红修复（§13 一处本机
+绝对路径改 `<生产根>` 占位，独立小提交先于红测入库）。
+
+### 哈希刷新（哈希对象 = **Git blob 原始字节**；`git show <提交>:<路径>` +
+`git hash-object --stdin` 复算，只有驱动变）
+
+| 对象 | 字节 | Git blob ID | 原始字节 SHA-256 | 对照上一轮（`6ec76ee`） |
+| --- | ---: | --- | --- | --- |
+| **驱动 `run_fixed.py`** @驱动收口 `53a6010` | **115,043** | `6fc811f57a990a24247e428fe05c8e7df73f5501` | `7118c9a5ccb860944ecb828a74c10d10734b8fb36808a94adfd594885ba22b89` | 110,620 B / `8fc1598f…` / `6fc048ed…`——本轮刷新（+4,423 B） |
+| `runner.py` | 95,563 | `44096e20acc2d0913c375761a6fb036d0d0548b9` | `26c3422f191ed321c1e7e582a7d95878fa38296d0da6a33e45c8d66a99e186e1` | 不变 |
+| `calendar.py` | 8,715 | `f0d1d047d21ea654e41f9047a25883f3381f370f` | `61fcfe20f510f79e6fc5dd629b2ced8aabe9810189d8861d14508de9a6978b02` | 不变 |
+| `generator.py` | 23,382 | `84c6ec62624797c5512d420068fdfa3332c20da6` | `d7b95d209fdd74358e845ca6f7c259c9315efbc6d6e0c4bf2610c757e802873d` | 不变 |
+| `matcher.py` | 13,874 | `b699d01d0bb7a21911c04f24c17af9b1094e0f18` | `b18a48181dac4f27dcc7be07941caba525a095742db105bfd762ed644b0bb30c` | 不变 |
+| `stats.py` | 20,827 | `afb8481d7fbe8ef6fee7564be48b4ae4f655e66e` | `fbf85325d7b1e1d4cf3e985e7a0d13eb1850190c71becabaa4b3eb31fca65e1f` | 不变 |
+| `gates.py` | 20,162 | `d9c252cdd5dfc007abbfad02bf6cb4bc9d154efb` | `61c6c40dfabdcfdefdfac3145aeb991441dc63c501b7d69dac4a92d038a227f9` | 不变 |
+
+签件 v2（`9c951724…`，12,715 B，SHA `04383524…`）、方案 v4（`1faea242…`，
+104,905 B，SHA `5fce6fad…`）、Holm 宿主 `prob_mode.py`（`49520a8e…`，25,211 B，
+SHA `30da71bd…`）不变；T217 钉死五文件 blob 与本地 `main` 逐一相同。本轮
+改动仅 `scripts/research/t234/run_fixed.py`（驱动）与
+`tests/test_t234_runner.py`（红测）——`runner.py`/`gates.py` 及其余四模块
+零改动。
