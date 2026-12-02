@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import json
 import math
 import os
 import time as _time
@@ -287,13 +288,16 @@ class Decision:
     tp: float | None
     bars_used: int                  # 实际喂给策略的窗口根数
                                     # （= min(compute_window_bars, 已收盘根数)，T25）
+    v2_run_sha256: str | None = None  # T237-5 第二段：v2 决策运行记录
+                                    # （run_to_jsonable 的规范 JSON）的 SHA-256；
+                                    # None = 非 v2 策略（v1 心跳字节不变）
 
     def to_dict(self) -> dict:
-        """心跳/日志用的 JSON 兼容视图。"""
+        """心跳/日志用的 JSON 兼容视图（`v2_run_sha256` 只在 v2 策略上出现）。"""
 
         def _iso(v):
             return v.isoformat() if isinstance(v, datetime) else v
-        return {
+        out = {
             "decision_id": self.decision_id,
             "decided_at": _iso(self.decided_at),
             "bar_time": _iso(self.bar_time),
@@ -310,6 +314,19 @@ class Decision:
             "tp": self.tp,
             "bars_used": self.bars_used,
         }
+        if self.v2_run_sha256 is not None:
+            out["v2_run_sha256"] = self.v2_run_sha256
+        return out
+
+
+def _v2_run_sha256(run) -> str:
+    """v2 决策运行记录的 SHA-256（T237-5 第二段）：`run_to_jsonable(run)` 的规范
+    JSON（键排序、非 ASCII 原样、无冗余空白）——与研究侧重放同一口径，逐字节可比。"""
+    from mt5quant.strategies.library.prob.level_decision_v2 import run_to_jsonable
+
+    payload = json.dumps(run_to_jsonable(run), sort_keys=True, ensure_ascii=False,
+                         separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 class SignalRunner:
@@ -377,6 +394,8 @@ class SignalRunner:
         self.last_gap_skip: RolloverGap | None = None
         # 加载器认不认 close_time（T220：把运行器选定的网格 B 交给取数源）
         self._loader_takes_close_time = _accepts_keyword(bars_loader, "close_time")
+        # T237-5 第二段：最近一次决策所用 v2 运行记录的哈希（非 v2 策略恒 None）
+        self._last_run_sha256: str | None = None
 
     # ---- 触发网格 ----
 
@@ -480,14 +499,23 @@ class SignalRunner:
             volume_lots=cfg.volume_lots,
             quote_bid=bid, quote_ask=ask,
             atr=atr, sl_atr=k_sl, tp_atr=k_tp, sl=sl, tp=tp,
-            bars_used=len(window))
+            bars_used=len(window), v2_run_sha256=self._last_run_sha256)
         self._last_close = close_time
         return decision
 
     # ---- 内部 ----
 
     def _generate(self, window: pd.DataFrame) -> pd.Series:
-        sig = self.strategy.generate_signals(window, self._params)
+        run_v2 = getattr(self.strategy, "generate_signals_v2", None)
+        if callable(run_v2):
+            # T237-5 第二段：v2 策略经 generate_signals_v2 取同一次决策运行——
+            # 信号与运行记录哈希出自同一次计算，不另跑一遍
+            run = run_v2(window, self._params)
+            self._last_run_sha256 = _v2_run_sha256(run)
+            sig = run.signals
+        else:
+            self._last_run_sha256 = None
+            sig = self.strategy.generate_signals(window, self._params)
         if not isinstance(sig, pd.Series):
             raise ValueError("generate_signals 必须返回 pd.Series")
         if len(sig) != len(window) or not sig.index.equals(window.index):
@@ -713,7 +741,7 @@ def write_heartbeat(path: str, *, config, decision: Decision | None = None,
       magic / risk_check_enabled / dry_run / last_decision / last_error；
     - 判活：ts（或 updated_at_utc）距今超过阈值（monitor 默认 120s）→ 告警；
     - last_decision：最近一次决策（decision_id/bar_close_time/signal/
-      volume_lots 等，null = 尚无决策）；
+      volume_lots 等，null = 尚无决策；v2 策略另带 v2_run_sha256）；
     - last_error：最近一轮异常或风控拒绝原因（null = 正常）；
     - dry_run=true 表示未下单（离线干跑或只打印决策）；
     - now：显式时间戳（测试注入模拟时钟）；缺省用真实墙钟。
