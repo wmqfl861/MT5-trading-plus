@@ -571,6 +571,20 @@ FAILURE_CONVENTION = ("失败的 rep 永不写入分片的 records；失败集�
                       "改用实际字段）")
 
 
+def _sealed_failed_strict(failed_reps: list | None) -> list:
+    """写端 failed_reps 的**转换前原值核**（绑定十轮·矩阵 21a）：逐项必须
+    是 int 且不是 bool——float -0.75、字符串 "0"、布尔一类不再经 int()
+    截断/折算落盘（读端 `_strict_attempt_indices` 同一口径）。"""
+    out: list = []
+    for r in (failed_reps or []):
+        if isinstance(r, bool) or not isinstance(r, int):
+            raise ValueError(
+                f"write_shard：封存失败索引 {r!r} 不是严格整数——数值数组"
+                "转换前核原值，不经 int() 折算（绑定十轮·矩阵 21a）")
+        out.append(r)
+    return out
+
+
 def _build_shard_payload(scenario_id: str, stage: int, rep_lo: int,
                          rep_hi: int, records: dict,
                          resources: dict | None,
@@ -630,8 +644,12 @@ def _build_shard_payload(scenario_id: str, stage: int, rep_lo: int,
                         # 审核①三轮：真实失败索引（有则封存；失败的 rep 永不
                         # 写入 records）+ 每片资源记录（墙钟/峰值内存/输出
                         # 字节/状态）+ 失败约定；A3（绑定二轮）：资源键统一
-                        # 字符串化后再算自哈希 + schema 标记区分新旧分片
-                        "failed_reps": sorted(int(r) for r in (failed_reps or [])),
+                        # 字符串化后再算自哈希 + schema 标记区分新旧分片；
+                        # 绑定十轮（矩阵 21a）：写端同样**转换前核原值**——
+                        # failed_reps 逐项严格整数，float -0.75 一类不再经
+                        # int() 截断成别的 rep 落盘
+                        "failed_reps": sorted(_sealed_failed_strict(
+                            failed_reps)),
                         "resources": dict(resources),
                         "resources_schema": 1,
                         "failure_convention": FAILURE_CONVENTION,
@@ -1344,6 +1362,55 @@ def _schema_check_shard(name: str, meta: dict, resources: dict,
     return stop_keys_meta
 
 
+def _strict_attempt_indices(name: str, payload: dict) -> None:
+    """分片 meta 数值尝试索引的**转换前原值核**（绑定十轮·矩阵 21a）：父版
+    `failed_reps=[-0.75]`、sealed_stop 资源键 `" 0"` 一类经 `int()` 截断/
+    别名归一成 rep 0 后与严格整数账本比对通过，阶段清单报
+    `failed_attempts=[0]`/`stopped_keys=[0]`——伪造出从未发生过的尝试。
+    修后：records 键与资源键须为**规范整数字符串**（`str(int(s)) == s`，
+    空格/加号/前导零别名拒）、`failed_reps` 逐项与 `stop_records` 的 rep
+    须为**严格整数**（布尔/浮点/字符串拒）——任何非原值整数在 int() 折算
+    **之前**即拒。正式写端（`_build_shard_payload`/fill_missing）只产出
+    规范形态，合法分片不受影响。"""
+    meta = payload["meta"]
+    for k_str in payload["records"]:
+        try:
+            ik = int(k_str)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"分片 {name}：记录键 {k_str!r} 不是整数 rep——数值键转换"
+                "前核原值（绑定十轮·矩阵 21a）") from exc
+        if str(ik) != k_str:
+            raise ValueError(
+                f"分片 {name}：记录键 {k_str!r} 不是规范整数字符串"
+                f"（应为 {str(ik)!r}）——别名键经 int() 会折算成别的 rep"
+                "（绑定十轮·矩阵 21a）")
+    for r in meta.get("failed_reps") or []:
+        if isinstance(r, bool) or not isinstance(r, int):
+            raise ValueError(
+                f"分片 {name}：封存失败索引 {r!r} 不是严格整数——数值数组"
+                "转换前核原值，不经 int() 折算（绑定十轮·矩阵 21a）")
+    for s in meta.get("stop_records") or []:
+        rep = s.get("rep") if isinstance(s, dict) else None
+        if rep is not None and (isinstance(rep, bool)
+                                or not isinstance(rep, int)):
+            raise ValueError(
+                f"分片 {name}：停止记录 rep {rep!r} 不是严格整数——数值"
+                "数组转换前核原值，不经 int() 折算（绑定十轮·矩阵 21a）")
+    for rk in (meta.get("resources") or {}):
+        try:
+            ik = int(rk)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"分片 {name}：资源键 {rk!r} 不是整数 rep——数值键转换前"
+                "核原值（绑定十轮·矩阵 21a）") from exc
+        if str(ik) != rk:
+            raise ValueError(
+                f"分片 {name}：资源键 {rk!r} 不是规范整数字符串"
+                f"（应为 {str(ik)!r}）——别名键经 int() 会折算成别的 rep"
+                "（绑定十轮·矩阵 21a）")
+
+
 def shard_inventory(out_dir: Path | None) -> dict:
     """各分片清单（§5.3；审核①四轮第 3 项修正）：每片回答"**哪次尝试**的
     键、封存失败与资源"——含一致性核对（status="failed" 的索引 == 封存的
@@ -1370,6 +1437,8 @@ def shard_inventory(out_dir: Path | None) -> dict:
                     raise ProtocolMismatchError(
                         f"分片 {path.name}：协议与当前运行身份不一致"
                         "（另立运行身份）")
+                # 绑定十轮（矩阵 21a）：数值尝试索引转换前核原值
+                _strict_attempt_indices(path.name, payload)
                 resources = meta.get("resources", {})
                 keys = sorted(int(r) for r in payload["records"])
                 sealed_failed = sorted(int(r) for r in meta.get("failed_reps", []))
@@ -1445,6 +1514,9 @@ def stage_inventory(out_dir: Path | None, scenario_id: str, stage: int,
         if meta.get("protocol") != current_protocol:
             raise ProtocolMismatchError(
                 f"分片 {path.name}：协议与当前运行身份不一致")
+        # 绑定十轮（矩阵 21a）：数值尝试索引转换前核原值——failed_reps/
+        # stop_records rep 严格整数、records 键与资源键规范整数字符串
+        _strict_attempt_indices(path.name, payload)
         # 绑定七轮（矩阵 44）：逐 rep **重算指纹**——`_verify_fingerprints`
         # 的那套核验在改写扫描里不得缺席
         fps = meta.get("rep_fingerprints") or {}
