@@ -1,5 +1,7 @@
 # 2026-12-01 · 裁决：PaperSoak 重启被候选启动器拒绝后的恢复方式——**选 (3)：保持停机并原位保留 `data-paper`，按 D118 补齐能处理旧登记的恢复路径，再以新候选从原目录启动并重新跑满一个完整交易日**（codex，`gpt-6.2-astra`，reasoning max）
 
+> **勘误（2026-12-02，主会话按 codex 归因裁决补记）**：本文里"发起者未定位 / 归因待核 / 发起者未定位"一类的现行结论已被 `docs/reviews/2026-12-02-incident-attribution-codex-ruling.md` 更正——四次中止按"主会话派出的 T234 子代理清理自认为残留的 pytest 时按 PID 误杀交易角色"归因（12-02 02:34 第四次由审计窗证实；12-01 三次高置信、同一机制）。原文保留当时的取证状态，不作改动；现场与证据链见 `docs/ops/phase-f-log.md` 12-02 条 §57–§59。
+
 - **触发**：按事故处置裁决执行到步骤 2 时，20:24 UTC 的 PaperSoak 重启被候选 `4a270f5` 的 `demo_run.ps1` 拒绝（`verified-tree-required: legacy entries cannot authorize stop/replacement; retain registry and migrate verified identity`）：没带 `-DeploymentSha` 时登记里有条目就拒，而 PaperSoak 拒收 `-DeploymentSha`。主会话停在恢复步骤并送 codex。
 - **方式**：`codex exec`，只读（仅依据 brief 所引代码）。下面是裁决原文（本机路径已去掉），之后是主会话按裁决做的事。
 - **关系**：续 `docs/reviews/2026-12-01-incident-external-termination-codex-ruling.md`。
