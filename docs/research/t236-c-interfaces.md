@@ -1,0 +1,257 @@
+# T236-c 接口规格：稀疏格计划行、机会 ID 联结规则与 `d61.frozen` 按版本白名单（2026-12-02 并行开工裁决；2026-12-03 交付）
+
+- **性质**：P 线 T236-c 的**产品接口规格 + 参考实现**。参考实现 `scripts/research/t236/sparse.py`（纯标准库、不 import `mt5quant`、不读行情、不连终端、不联网）；定点测试 `tests/test_t236_sparse.py`（32 例，父版红 → 实现绿）。`src/mt5quant/prob/` 受 D45 约束，**本任务未改它**——生产端落点全部写在 §6「待主会话落实」清单里，由主会话在规格审通过后独占落实。
+- **依据**：codex 2026-12-02 并行开工裁决（T236-c 行、T237-5 延后原因与放行边界、其余暂缓项）；12-01 T237 待定问题裁决第 1–13 项（尤其第 2、4、7、9、12 项）；第六份裁决四层表（T236-c/T237-3 共用字段）；T237 规格 §3.2（trade_key）、§3.5（待入场）、§5.1（模型怎么标）；T236-a 方案 v3 §2.1–§2.2（K1/K7/K10）、§5（S2/S3）、§6.1（P1–P5）、§8.1（步骤 c）；U3 登记文件 §1.2（合成域支持契约）；`decision_v2.py`/`model_v2.py`/`d61_v2a.py`/`artifact.py`（main `b742ef1` 只读读码）。
+- **标注**：【规则】裁决/蓝图/方案原文；【记录】已有评审或登记材料的陈述；【读码结论】读 main 代码所得，未运行；【提案】本稿建议，待 codex 签；【已验证】本任务在参考实现上实际跑过的断言（30 例定点测试）。
+- **验收口径**（裁决原文）：验 `N∈{1,2,99,100}×H` 边界；按信号根 UTC 开盘日事前建计划行，核日期到 ordinal、缺失语义、毛 R、同机会日等权成本分子分母；四层字段与 T237 对齐，冻结机会 ID 联结规则及按版本的 `d61.frozen` 白名单；做独立规格审。D118 不适用。
+
+## 0. 基线绑定与起点【记录】
+
+开工时（2026-12-03）`git rev-parse main:<路径>` 核对：
+
+| 绑定 | 值 | 结果 |
+| --- | --- | --- |
+| 起点 main | `b742ef1fb832bf705309ad4a908b4fc7d2e278f0` | 与任务书「`b742ef1` 或其后」相符 |
+| T236-a 勘误正文 v3 blob（`docs/research/d61-v2-t236a-plan-2026-12-01.md`） | `15c38f2adc2e78b3c2008226fc3a9e343e45a963` | 与绑定 `15c38f2a…` 相符 |
+| U3 两栏登记 blob（`docs/research/d61-v2-u3-product-registration-2026-12-01.md`） | `e0859168596a09897332e6fbe592f33b3061fd7e` | 与绑定 `e0859168…` 相符 |
+
+工作树 `t236c-sparse`（独立 worktree，从 main `b742ef1` 建），分支 `t236c-sparse`；主工作区只读。提交清单见 §8。
+
+## 1. 参考实现的公共词表（与 main 现状逐一对表）【读码结论 + 已验证】
+
+| 词表 | 参考实现常量 | main 现状 | 一致性 |
+| --- | --- | --- | --- |
+| 局面/动作/特征 | `PLAN_SITUATIONS=("S1","S2")`、`PLAN_ACTIONS=("A1","A2")`、`PLAN_FEATURES=("f0","f1","na")` | `d61_v2a` 的生成域（`_QUERY_PAIRS` ⊆ S1/S2×A1/A2；特征 f0/f1/na） | 照录；目录扩展须另立版本 |
+| 结局 | `OUTCOMES=("win","loss","time")` | `model_v2.OUTCOMES_V2` 同值同序 | 一致 |
+| 入场种类 | `ENTRY_KINDS=("market_next_open","pending")` | `decision_v2.ENTRY_KINDS` 同值同序 | 一致 |
+| 机会层排除码 | （文档引用）`null ∪ {"A0_catalog_excluded"}` | `model_v2.EXCLUSION_REASONS` | 一致（裁决第 1 项维持） |
+| 时点级原因码/优先序 | （文档引用，不另立） | `decision_v2.REASON_VOCABULARY`、`FINAL_REASON_PRIORITY` | 一致（第六份裁决①） |
+| 回退层阈值 | `CELL_PARENT_MIN_VISIBLE_DAYS=100` | T236-a §2.1 冻结量（cell/parent 各 100 可见日）；`d61_v2a.estimate_v2a` 选层 | 一致 |
+| 合成域支持契约 | `DEFAULT_SUPPORT`：win `[0,4]`、loss `[−2,0]`、time `[−1,1]` | U3 登记 §1.2（生成器支持）、核的闭区间核验 | 一致；真实支持集归 S4 另签 |
+| 计划行缺失原因 | `MISSING_REASONS=("purge","end_of_data","followup_incomplete")` | `model_v2.MISSING_REASONS=("purge","followup_incomplete")` | **分歧点 D-1**（§5.5 单列）：`end_of_data` 是 T236-a §6.1 P3 的行生产侧缺失原因，标签层词表现没有它——扩词表还是映射为 `purge`，归 §6 清单第 4 项 |
+
+## 2. 稀疏格计划行接口（参考实现 `sparse.py`）
+
+### 2.1 条件网格与边界【已验证】
+
+- `SPARSE_PLANNED_DAYS=(1,2,99,100)` × `HETERO_PARAMS=("hom",200,40,4)` → `sparse_conditions()` 给出 16 个条件的确定性清单（两次调用逐项相等，可作矩阵行清单）。`validate_sparse_planned_days` 只收 1/2/99/100（0、3、98、101、−1、bool 全拒）；`validate_hetero` 只收 hom/200/40/4（`"HOM"`、50、`"4"`、bool 全拒）。
+- `build_condition_book(cond, start_day_id=…)`：自起始日连续日历日、每日一个触发，**构造保证目标格恰有 N 个不同计划日**（U2-fix 同法：由构造保证，不靠随机平分）。合成条件不做真实交易日历过滤（无周末剔除）；真实数据的逐日资格（≥20 根 H1 等）归计数入口，不归本接口。
+- N=99/100 正好骑在回退层阈值上：100 个可见日 → `cell`；99 个 → `parent`（若父层 ≥100）否则 `action`；池可见 0 → `none`（§2.4）。
+
+### 2.2 事前建计划行与日期到 ordinal【规则（P1/P2）+ 已验证】
+
+- `PlanBook.register(signal_bar_open_utc, *, situation, action, feature)` 只收**触发事实**——签名里没有结局的落点，计划行在知道任何结局之前确定（T236-a §6.1 P1：名单先于结局；每个被白名单放行、进入标签流程的触发一行）。
+- **`day_id` 唯一来源是触发信号根的 UTC 开盘日期**：`utc_open_date()` 解析（tz-aware datetime 或带偏移 RFC 3339，naive 拒）→ UTC → 该日 `YYYY-MM-DD`；`day_ordinal()` 固定 `date.fromisoformat(day_id).toordinal()`、`date_from_ordinal()` 固定 `date.fromordinal(i).isoformat()`——外部串与核内整数的**唯一**转换（12-01 裁决第 12 项；所有局面、动作共用，禁止各格各自从零编号）。手例（裁决原文）：`2026-12-02T03:00:00+05:00` → 外部 `2026-12-01`、核内 `739951`（测试 `test_utc_open_date_and_ordinal_hand_example_from_ruling`）。
+- `validate_day_id` 只收严格 `YYYY-MM-DD`（`fromisoformat` 在 3.11+ 也收 `20261201` 与带时刻的串——经 `isoformat()` 往返不一致即拒）。
+- `signal_event_crosses_utc_day(signal, event)` 认出信号根与后续决策/成交跨 UTC 日的情形（裁决第 12 项的误取日期回归探测）：`2026-12-01T23:00:00Z` 的信号根 + `2026-12-02T00:30:00Z` 的决策 → True，而 day_id 仍取信号根日（测试 `test_day_id_follows_signal_root_not_later_events`）。
+
+### 2.3 缺失语义（三条各怎么记）【规则（P3/裁决③）+ 已验证】
+
+| 情形 | 记法 | 依据 |
+| --- | --- | --- |
+| 计划行有、结局无（purge / 观察段尽头 / 随访未完，或根本无结算到达） | 行保留、`finalize()` 里 (outcome, gross_r) = (None, None)；该日计入计划日数、不计入可见日数；显式缺失用 `settle_missing(row_id, reason)`，原因词表见 §1 的分歧点 D-1 | P3「保留缺失标记、跨界价格不读」；不删行（K23 不丢行） |
+| 结局有、计划行无 | `settle` 对越界 row_id 抛 IndexError（不得入样本、不得事后建行）；`audit_settlement_keys_against_plan(book, keys)` 对外来结算键逐个核对，返回**没有**对应计划行的键（原样保留），审计本身不产生行 | P1 名单先于结局；裁决第 7 项「训练分母不能从 enter 记录倒推」 |
+| 同日多信号 | 各记一行（同格同日多触发合法、异格同日各占一行），日只计**一个**计划日（`counts()` 照录核 `_aggregate` 口径：planned_days=不同日数、visible_days=有可见行的日数、missing 按行计、outcome_counts 按 win/loss/time 序）；同（局面, 动作, 计划日）特征冲突即拒（照录核的聚合前置） | P2「跨局面、跨动作共用 day_id，同日先聚合」 |
+
+结算一次一件：`settle` 与 `settle_missing` 互斥，重复结算、词表外结局、非有限毛 R、缺失行再结算全拒（测试 `test_settlement_validation_and_single_use`）。
+
+### 2.4 毛 R 与支持契约【规则（S2/S3）+ 已验证】
+
+- `gross_r_exact(profit, initial_risk)`：毛 R = 扣费前毛利（账户货币）÷ 初始风险金额；风险金额须 > 0、有限。
+- `gross_r_from_engine_trade(gross, slippage_cost, spread_cost, commission, swap, initial_risk)`（S3 对账式）：`扣费前毛利 = gross + slippage_cost + spread_cost`（引擎 `Trade.gross` 已含点差与滑点）、`引擎净额 = gross − commission + swap`；各除以初始风险金额。手例：gross −90、滑点 −5、点差 −5、佣金 10、swap 2、风险 100 → 毛 R = **−1.0R**、净 R = **−0.98R**（测试 `test_gross_r_reconciliation_hand_example`）。止损越幅损失属毛收益负向部分、成本只扣一次（S3 原文口径）。
+- `check_support(outcome, gross_r, support)`：可见收益须在结局的**闭区间** [a_o, b_o] 内；越界即停（ValueError 带原值、不裁剪——照录核 `_validate` 现状）。默认合成域契约 `DEFAULT_SUPPORT`（U3 登记 §1.2；全局下端 a=−2R）；真实支持集须由产品执行与成本责任方给出可审硬约束（S4），给不出则核限于合成域、产品接线继续受阻（S5）。
+
+### 2.5 同机会日等权成本分子分母【规则（裁决第 4 项）+ 已验证】
+
+- `day_equal_weight_cost({day_id: [该日各信号成本]})` → `DayEqualCost(numerator, denominator, c, day_ids, per_day_means)`：
+  - **分子** = 同一机会集合内、按日内规则得到的**逐日平均成本之和**（R）：每个 UTC 日贡献该日各信号成本的平均值；
+  - **分母** = 参与日等权平均的 UTC 日数（正整数）；
+  - `c = numerator / denominator` 可复算；`n`（样本数含义）留在计价层。
+  - **同一机会日内的信号共享同一份分母**——手例：D1 三信号各 .05R + D2 一信号 .07R → numerator=.12R、denominator=2、c=.06R；按行平均的 .055R 是错误口径，接口不出它（测试 `test_day_equal_weight_cost_numerator_denominator_hand_example`）。单日多信号加信号不改分母只改该日均值。
+  - 空映射、空日、负成本、非有限数、bool、非严格日期键全拒。
+- `denominator_id_for_days(day_ids)` → `"d61c-days-v1:" + SHA-256(排序去重日清单的规范 JSON) 前 16 位`：计价层 `denominator_id` 由**确切的机会日集合**复算对上（裁决第 4 项「T236-c 要把机会集合与计价层 denominator_id 对上」）；集合同序不敏感、增删一日即变。逐桶分子分母（点差 p90、滑点、佣金各自 K11）由调用方按同一函数分桶复算，`source` 追到桶。
+- 本接口只签口径；产品日权产数归 T236-g（裁决第 4 项末句）。
+
+## 3. 机会 ID：`opp:tk-v1:<SHA-256>` 联结规则【规则（裁决第 9 项）+ 已验证】
+
+### 3.1 规范化规则（逐字写死）
+
+输入必须**恰为 15 个具名字段**（`decision_v2.TradeKey` 的字段）：`symbol, card_version, timepoint_utc, side, entry_kind, entry_rule_hash, entry_policy_hash, atr_ref_bar_time, sl_rule, tp_rule, horizon_bars, expiry_rule, cancel_rule, gap_rule, reentry_rule`。
+
+| 条目 | 规则 |
+| --- | --- |
+| 字段顺序 | 身份序 = 上列字段序；**编码序 = 规范 JSON 的字节序**（`json.dumps(sort_keys=True)`），编码之外不引入别的顺序 |
+| 类型 | `symbol/card_version/entry_kind/entry_rule_hash/entry_policy_hash/expiry_rule/cancel_rule/gap_rule/reentry_rule` 非空 str；`side` 整数 ±1（bool 拒）；`horizon_bars` 整数 ≥ 1（bool 拒）；`sl_rule/tp_rule` 非空 str 或有限数（bool 拒） |
+| 缺失值编码 | **没有**——15 字段必填，缺字段、多字段、`None` 值一律拒绝（fail-closed） |
+| 时间字段 | `timepoint_utc`、`atr_ref_bar_time` 解析后统一 UTC：`'YYYY-MM-DDTHH:MM:SS[.ffffff]Z'`（有亚秒才带小数节；naive、无偏移、解析失败拒）——同一时刻的异写法同键 |
+| 数值规则 | 数值型 `sl_rule/tp_rule` 归一为 float 且**正负零统一写 `0.0`**（裁决第 9 项：与已有键相等语义一致；int 归一为 float，故 `tp_rule=2` 与 `2.0` 同键） |
+| UTF-8 / 分隔符 | `json.dumps(canon, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")`——即 `artifact._canonical_bytes` 同一规范化（裁决第 9 项指定的编码规则；非 ASCII 原样 UTF-8，不转 `\uXXXX`） |
+| 哈希与格式 | `opp:tk-v1:` + SHA-256 十六进制**小写** 64 位；`side` 等整数按 JSON 整数编码，浮点按 `repr` 最短表示 |
+
+### 3.2 手算测试向量（独立可复算）
+
+向量 1（全 ASCII；`tests/test_t236_sparse.py::test_opportunity_id_v1_hand_vector` 钉死串与哈希）：
+
+```
+输入（15 字段）：
+symbol=XAUUSD  card_version=P001-v1  timepoint_utc=2026-12-01T13:00:00Z
+side=1  entry_kind=market_next_open
+entry_rule_hash=er:v1:market_next_open  entry_policy_hash=ep:h-0001
+atr_ref_bar_time=2026-12-01T12:00:00Z  sl_rule=1.0  tp_rule=2.0
+horizon_bars=24  expiry_rule=signal_flat_at_k  cancel_rule=none
+gap_rule=skip_gap_open  reentry_rule=after_signal_change
+
+规范化后的编码串（逐字节）：
+{"atr_ref_bar_time":"2026-12-01T12:00:00Z","cancel_rule":"none","card_version":"P001-v1","entry_kind":"market_next_open","entry_policy_hash":"ep:h-0001","entry_rule_hash":"er:v1:market_next_open","expiry_rule":"signal_flat_at_k","gap_rule":"skip_gap_open","horizon_bars":24,"reentry_rule":"after_signal_change","side":1,"sl_rule":1.0,"symbol":"XAUUSD","timepoint_utc":"2026-12-01T13:00:00Z","tp_rule":2.0}
+
+SHA-256 = 118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
+机会 ID = opp:tk-v1:118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
+```
+
+向量 2（非 ASCII；只把 `entry_rule_hash` 换成 `er:v1:待入场-回踩0.25ATR`，钉 `ensure_ascii=False` 的 UTF-8 编码——若实现改成 `ensure_ascii=True` 此哈希即失配）：SHA-256 = `dad6e5b49c427bc28be1d07244da7e700390d1e1bff5485e3f287091a808e925`，机会 ID = `opp:tk-v1:dad6e5b4…`（串见测试文件 `CANON_UNICODE`）。两组向量可用任何 SHA-256 工具独立复算。
+
+等价类（同一 ID）：键插入序任意；`tp_rule` int/float 同值；带偏移时间串与 aware datetime 折叠；`sl_rule` 的 `+0.0/−0.0/int 0` 同键（且 ≠ `1.0` 键）。异键类（不同 ID）：任一字段取值不同（含 `horizon_bars` 差一）、`symbol`/`entry_policy_hash`/等待规则变化（裁决第 9 项「同键换代表仍得同 ID，品种、入场政策或等待规则变化则得不同 ID」）。
+
+### 3.3 生产端与读端一致；旧串处置；跨版联结
+
+- **同一函数既产又核**：`opportunity_id_v1(fields)` 生产；`verify_opportunity_id(opp_id, fields)` 与生产端走同一规范化、同一哈希再比对——格式不合法或与完整键不符即拒（裁决第 9 项「机会构造时核 ID 与完整键相符，标签和计价引用同一 ID」）。现状缺口【读码结论】：`model_v2.Opportunity.__post_init__` 目前只核 `opportunity_id` 非空——格式与完整键核验是 §6 清单第 1 项。
+- **旧报告仍可读**：`classify_opportunity_id(s)` 把**任何非 `opp:` 前缀**的字符串判为 `("legacy", 原样保留)`——旧可读机会串原样保留、不混入 v1 键空间；`opp:` 前缀（任何大小写变体）进严格解析，`opp:tk-v1:<64 小写 hex>` 才是 v1，其余（错版本、短哈希、非 hex、大写哈希、大写前缀）一律拒绝——防伪造前缀变体混进 legacy。
+- **跨版联结凭完整键**：`bridge_legacy_to_v1([(旧可读串, 完整 15 字段)])` 从携带完整键的旧记录建桥（单凭旧字符串无法可靠转换——裁决第 9 项原文）；`join_by_full_key(bridge, fields)` 只接受完整 15 字段键，字段子集/超集一律拒绝（不凭前缀或可读片段联结）；同一旧 ID 绑两个不同完整键 → 桥拒绝。完整键元组 `full_key_tuple(fields)` = 规范化后 15 值按字段序。
+
+## 4. `d61.frozen` 按版本白名单【提案，待 codex 签（裁决第 2 项落点）】
+
+裁决第 2 项：「具体键集由 T236-c 提案、Codex 签。T236-c 首版字段清单须按 `d61.version` 列出必填键、条件键、类型、单位、空值条件，并说明仅凭这些量怎样复得核实际采用的毛下界。最迟在 T236-c/K16 独立签出前冻结，并由主会话写入 `_validate_d61`。额外键和缺失的必填键均拒绝，`created_utc` 只进旁置 manifest。直接保存 `lower_gross` 仍合法。若同时提供冻结量，两条路径须复得同一个按核规则定向舍入的下界。现有合成例里的 `center/guard` 不能自行升格为正式键集。」据此提案：
+
+| 项 | 提案值 |
+| --- | --- |
+| 版本键 | `d61.version = "v2a-k1"`——现核（`ln 900` 版本；公式与数值链的 Spec/Quality PASS 绑定固定提交 `0626dd7`，方案 §1 不变的冻结量）。**白名单外版本一律拒绝**（fail-closed，签出前不开放）；改核（如 `ln(100·n_cell)`）按 K16 另立版本（`v2a-k2`…）并另立白名单条目、另审 |
+| 必填键（恰四个，无条件键） | `center`（中心，R）、`mean_w`（可见日毛均值，R）、`guard`（保护下界，R）、`radius`（半径，R——核的向上封装 binary64 值）。单位一律 R；无空值条件（四键全必填） |
+| 类型 | 每个值须为**有限 binary64 数**；bool、字符串、嵌套 dict、NaN/Inf 拒（现 `_validate_d61` 允许字符串值——白名单将其收紧为数值键，这是对裁决第 2 项「按类型列」的落实） |
+| 复算 | `lower = max(a, center − |center − mean_w| − radius)`、`guard = max(a, mean_w − radius)`；`a` 是支持契约的全局下端（来自支持块，不在 frozen 里）。核口径 = 内部精确有理数算术、出口一次 binary64 **向下**定向舍入（`recompute_lower_guard_from_frozen`） |
+| 双路径一致性 | 同时供 `lower_gross` 与 `frozen` 时，两条路径必须复得**逐位相等**的定向下界（差一 ulp 即拒）；frozen 内存着的 `guard` 也必须与复算值位等（内部自洽锚）。给不出位等保证的生产者**只存 `lower_gross`**（裁决明示合法） |
+| 拒绝面 | 额外键、缺失键、非法类型、非有限数、空 dict、白名单外版本全部拒绝；`created_utc` 不在键集（它只进旁置 manifest——裁决第 2/4 项与规格 §2.3） |
+| 与「center/guard 不自行升格」的关系 | 现合成例的 `{"center":…, "guard":…}`（`tests/test_prob_model_v2.py:161`）**不**因本提案自动合法：键集从两键变四键、加位等一致性核，且整体是待签提案；核返回的 float 标为诊断值的现状由白名单+位等核收紧 |
+
+测试读数：精确手例 center=mean_w=.75、radius=.25、a=−2.0 → lower=guard=**.5**（binary64 精确可表）位等通过，`nextafter(.5)` 的 `lower_gross` 拒；U2-fix D=400 的九位显示值（meanW=center=.51125、radius=.553270065）复算量级 ≈ −.042020065（|差| ≤ 1e-9），但拿显示值当冻结 `guard` 过不了位等核——印证方案 §3.2「九位值是显示值，不能拿显示小数直接判逐位相等」的警告（测试 `test_frozen_recompute_d400_display_sanity_and_display_rejection`）。
+
+## 5. 四层字段与 T237 对齐
+
+四层框架照第六份裁决（round-6）第二部分的共用字段表；逐字段的名字、类型、来源与 consumer 列在 §5.1–§5.4。字段定义与 T237-2 决策适配器的字段现状（main `b742ef1` 的 `decision_v2.py`；`cf061b4` 是 12-02 的 **T237-4 合并提交**，机会层 `Opportunity`/`LabelRecord`/`PricingRecord` 与 trade_key 对齐经该提交及后续修订落到 main）一致；差异点单列 §5.5。
+
+### 5.1 第一层：决策时已知的机会（`model_v2.Opportunity`，冻结 14 项）【读码结论 + 本稿补充】
+
+| 字段 | 类型 | 来源 | consumer |
+| --- | --- | --- | --- |
+| `opportunity_id` | str，`opp:tk-v1:<64 小写 hex>`（§3 冻结） | 机会构造（白名单放行、进标签流程的触发），产与核同一函数（§3.3） | 标签层/计价层联结键；T237-5 装载重放一致性；T236-d |
+| `day_id` | str `YYYY-MM-DD`（触发信号根 UTC 开盘日；核内整数 ordinal 由行生产适配器转，§2.2） | 机会构造 | 计划行/日内聚合（核按全局 day_id）；跨局面动作共用 |
+| `signal_bar_open_utc` | str（规范化 Z 串） | 信号根 | 仅机会层携带（`TradeKey` 无落点）；`day_id` 唯一来源 |
+| `decision_utc` | str（规范化 Z 串）＝`trade_key.timepoint_utc` | 适配器时点 | 与键字段同一时刻两个名字（构造强制相等） |
+| `symbol` / `card_version` | str | 卡 | 适配器键字段同名直对 |
+| `trade_key` | `TradeKey` 15 字段可哈希元组 | `decision_v2.trade_key()` | 别名折叠、机会 ID（§3）、标签/计价引用 |
+| `situation` / `action` | str 词表 | 策略触发 | D40 查表行、候选行 |
+| `target_cell` | dict `{situation, action, features}`（features 值非空 str、禁 `na`） | 查表处 | 模型层 target_cell 对应 |
+| `entry_kind` | `market_next_open` ｜ `pending` | 卡/目录 | 适配器键字段；待入场质量走 §5.3 |
+| `entry_policy_hash` | str（有效政策哈希） | 卡 | 适配器键字段（裁决①） |
+| `planned` | bool | 机会构造（事前） | 计划行登记（P1） |
+| `exclusion_reason` | `null` ∪ `{"A0_catalog_excluded"}` | 目录过滤 | 只旁注（裁决第 1 项维持） |
+
+### 5.2 第二层：事后标签与可见性（`model_v2.LabelRecord`，冻结 11 项）【读码结论】
+
+| 字段 | 类型 | 来源 | consumer |
+| --- | --- | --- | --- |
+| `opportunity_id` | str（§3） | 标签器照录 | 与机会层联结（`link_records` 位等核对） |
+| `followup_cutoff_utc` | str（规范化 Z 串） | 随访窗 | 缺失判定 |
+| `fill_status` | `filled/confirmed_nofill/unknown` | 标签器（e′） | 未成交质量（§5.3）；确认未成交不得编码成 `time` 或缺失 |
+| `fill_time_utc` | str或null（`filled` 必有；其余禁） | 标签器 | **实际成交根 e′ 只进本层**（键与机会层无落点） |
+| `fill_visible` / `payoff_visible` | bool（`fill_visible == (status != "unknown")`） | 标签器 | 可见性记账；unknown 时 payoff_visible 必 False |
+| `missing_reason` | `null` ∪ `{"purge","followup_incomplete"}` | 标签器 | 缺失语义（分歧点 D-1 见 §5.5） |
+| `outcome_if_filled` | `null` ∪ `{"win","loss","time"}`（unknown 时必 null） | 标签器 | 条件结局；确认未成交无费→三收益零、有费据实 |
+| `gross_r` / `cost_r` / `net_r` | float或null（成组；未观察完留缺失） | 标签器 | 毛 R 对账（§2.4 S3）；费用只扣一次 |
+
+### 5.3 第三层：机会计价与成本（`model_v2.PricingRecord`，冻结 17 项）【读码结论 + 裁决第 4 项】
+
+| 字段 | 类型 | 来源 | consumer |
+| --- | --- | --- | --- |
+| `opportunity_id` | str（§3） | 计价侧照录 | 联结键 |
+| `p_fill` / `p_nofill` | float或null（成对；各自 ∈[0,1] 非布尔有限；`p_nofill=1−p_fill` 容差 1e-9） | 待入场估计对象（T236-c 签、T236-g 产数） | 未成交质量单列、可与成交对账 |
+| `p_fill_lower` | float或null（如有时配 `p_fill`） | 同上 | 两个边际下界的行级旁注来源 |
+| `p_win_cond/p_loss_cond/p_time_cond` + `cond_denominator` | 三 float 成组（和 1，容差）+ 正整数分母 | 同上 | 条件三结局与 `p_fill` 对账 |
+| `lower_net_uncond` | float或null | 下界提供者 | 适配器**唯一**消费的下界（裁决③；不算乘积） |
+| `c_opportunity` | float ≥ 0 | 同上（与下界同一机会分母） | 门上成本（`ActionQuote.c_j` 的待入场取值） |
+| `denominator_id` | str | **本稿 §2.5 的 `d61c-days-v1:<16hex>`** | 机会集合 ↔ 成本分母可复算对上 |
+| `weighting` | `"row"` ∪ `"day"` | 计价侧 | `weighting=="day"` 时 `cost.per_pair` 必填 `numerator/denominator`（§2.5；裁决第 4 项——`_validate_cost` 尚未收这两个键，§6 清单第 3 项） |
+| `n_planned/n_visible/n_missing/n_filled/n_confirmed_nofill` | 五整数成组；`n_planned=n_visible+n_missing`、`n_filled+n_confirmed_nofill≤n_visible` | 计价侧 | 计划/可见/缺失、成交/确认未成交守恒 |
+
+### 5.4 第四层：模型可复算性（`model_v2` 的 `estimator.per_cell[].d40/d61` 与 `cost` 块）【读码结论】
+
+| 字段组 | 内容 | 与 T236-c 的接口 |
+| --- | --- | --- |
+| D40 | `version, target_cell, selected_layer, planned_days/visible_days（v2a）或 n_rows（wald）, p_win/p_loss/p_time, se_win/se_loss, r_win/r_loss/r_time, cost_unit, cost_source` | `selected_layer` 照核 lookup 语义（§2.4 阈值）；wald 八浮点容差核（裁决第 5 项）；v2a 按计划/可见日数 |
+| D61 | `version, selected_layer, n_rows, planned_days, visible_days, lower_gross, frozen, cost_unit, cost_source` | `frozen` 按版本白名单（§4 提案）；wald 路径全空显式 null |
+| cost | `unit="R", weighting ∈ {row,day}, per_pair{"局面|动作": {c, n, source}}` | `weighting=="day"` 时 per_pair 必填 `numerator/denominator`（§2.5 口径）；`source` 追到点差/滑点/佣金桶的分子分母（K11） |
+| support | `estimator.support`（三结局 `[a_o,b_o]` 与来源哈希） | §2.4 的支持契约进模型哈希（S2）；越界即停 |
+
+### 5.5 与 T237-2/cf061b4 的差异点单列
+
+| 编号 | 差异 | 处置 |
+| --- | --- | --- |
+| D-1 | 行生产侧缺失原因词表 `{purge, end_of_data, followup_incomplete}`（本稿 §1；P3 原文点名 end_of_data）vs 标签层 `model_v2.MISSING_REASONS={purge, followup_incomplete}` | 提案：标签层扩 `end_of_data`（保持 P3 的区分：观察段尽头 ≠ purge）；不扩则行生产适配器把 `end_of_data` 映射为 `purge` 入标签层。归主会话落实清单第 4 项，随规格审定 |
+| D-2 | `cf061b4` 是 T237-4 合并提交而非 T237-2 本体（任务书用语）；适配器字段现状以 main `b742ef1` 的 `decision_v2.py`/`model_v2.py` 为准 | 本稿已按 main 现状对齐；无字段级冲突 |
+| D-3 | `ActionQuote.pending_marginals` 是适配器侧旁注，计价层没有落点（只有两边际的候选记 `A0_pending_unpriced`） | 保持：适配器永不读它做算术（裁决③）；计价层不加字段 |
+| D-4 | 适配器侧 `ny_hour`/`weekday` 是时点元数据，不在四层冻结字段内 | 保持（时点表层，非机会层）；本稿不新增 |
+| D-5 | `TradeKey` 结构上没有 `signal_bar_open_utc` 落点（名字分歧②已在 main 冻结：由机会层携带） | 保持；本稿未改键结构 |
+| D-6 | 核的 `d61_v2a.PlanRow` 只收 S1/S2×A1/A2×f0/f1/na 且 `day_id` 是非负整数 ordinal | 参考实现照录该生成域；`day_id` 串↔整数的唯一转换归行生产适配器（§2.2、§6 第 4 项） |
+
+## 6. 生产端落点：待主会话落实清单（D45——本任务未改 `src/`）
+
+1. **机会 ID 生产端与读端统一**（裁决：T237-5 正式接入 `live_runner.py` 前必须完成）：把 §3 的规范化/生产/核验落进 `src/mt5quant/prob/`（新函数或 `decision_v2`/`model_v2` 内；建议直接采纳 `sparse.py` 的 `canonical_trade_key_fields/opportunity_id_v1/verify_opportunity_id/classify_opportunity_id/bridge_legacy_to_v1/join_by_full_key`，或在 `model_v2` 里用 `trade_key_to_dict()` + `artifact._canonical_bytes` 复算同一字节）；`Opportunity.__post_init__` 加「ID 格式 + 与完整键相符」核验（现只核非空）；标签/计价引用同一 ID 的 `link_records` 已在，无需改。
+2. **`_validate_d61` 白名单收紧**（裁决第 2 项「由主会话写入 `_validate_d61`」）：按 §4 提案（codex 签后）把 `frozen` 从「任意字符串键、有限数或字符串值」收紧为按版本键集 + 全数值 + 双路径位等一致性；注意与 wald 全空路径不冲突。
+3. **日权成本分子分母**（裁决第 4 项）：`_validate_cost`/`cost_pair` 在 `weighting=="day"` 时对每个 `cost.per_pair` 必填 `numerator/denominator`（正整数），`c=numerator/denominator` 可复算，禁 `c*n` 补造；`PricingRecord.denominator_id` 按 §2.5 的 `d61c-days-v1:<16hex>` 命名核对（现为自由 str）。
+4. **行生产适配器**（T236-a §8.1 步骤 c 的产品接口）：`day_id`（YYYY-MM-DD）→ `d61_v2a.PlanRow.day_id`（ordinal）的唯一转换 + 跨 UTC 日探测（§2.2 语义）；缺失原因词表按 D-1 的裁定（扩 `end_of_data` 或映射）；把 `PlanBook` 的核形行（§2.3）接到 `estimate_v2a` 的入参。
+5. **旧报告读端**：按原格式读（legacy 串原样保留）；跨版联结走完整键桥（§3.3）；T237-5 接线前生产端与读端统一（裁决原文）。
+6. **钉死文件**：T217 钉死五文件（`level_decision.py`、`tables.py`、`decision.py`、`candidates.py`、`prob_mode.py`）一个字节不动；`decision_v2.py`/`model_v2.py` 不在钉死清单但受 D45——均由主会话独占。
+
+## 7. 验收对照（用例名与读数）
+
+| 验收条 | 用例（`tests/test_t236_sparse.py`） | 读数 |
+| --- | --- | --- |
+| `N∈{1,2,99,100}×H` 边界 | `test_sparse_conditions_grid_is_exactly_n_times_h`；`test_sparse_planned_days_rejects_non_boundary_values`；`test_hetero_param_rejects_unknown_values`；`test_condition_book_constructs_exactly_n_distinct_planned_days` | 16 条件确定性清单；N∈{0,3,98,101,−1,True} 拒；H∈{"HOM",50,"4",True,None} 拒；N=1/2/99/100 各构造恰 N 个不同计划日 |
+| 日期到 ordinal | `test_utc_open_date_and_ordinal_hand_example_from_ruling`；`test_utc_open_date_rejects_naive_and_malformed`；`test_day_id_follows_signal_root_not_later_events` | `2026-12-02T03:00:00+05:00`→`2026-12-01`→`739951`（裁决手例）；naive/越界/宽松格式拒；跨 UTC 日探测 True/False 且 day_id 取信号根日 |
+| 事前建计划行+缺失语义 | `test_plan_rows_persist_without_settlement_as_missing`；`test_settlement_without_plan_row_rejected_and_audited`；`test_settlement_validation_and_single_use`；`test_same_day_multiple_signals_share_one_planned_day`；`test_conflicting_feature_same_cell_day_rejected` | 未结算行 (None,None) 不删行（planned=2, visible=0, missing=2）；越界 row_id 抛、审计认出无计划行键且不建行；同日两行一日、A1 格 outcome_counts=(1,0,1)；同格同日异特征拒 |
+| 毛 R | `test_gross_r_reconciliation_hand_example`；`test_gross_r_rejects_bad_risk_and_nonfinite`；`test_visible_gross_r_support_boundary_inclusive_stop_no_clip` | (−90−5−5)/100=−1.0R、(−90−10+2)/100=−0.98R；风险 ≤0/非有限拒；支持闭区间端点过、越界停且带原值 |
+| 同机会日等权成本 | `test_day_equal_weight_cost_numerator_denominator_hand_example`；`test_day_equal_weight_cost_single_day_and_day_mean`；`test_day_equal_weight_cost_rejects_empty_and_bad_values`；`test_denominator_id_binds_exact_day_set` | numerator=.12R/denominator=2/c=.06R（行权 .055R 被证不同）；单日分母=1；空/负/坏键拒；denominator_id 绑定确切日集合 |
+| 机会 ID | `test_opportunity_id_v1_hand_vector`；`test_opportunity_id_normalization_equivalences`；`test_opportunity_id_rejects_incomplete_or_illtyped_fields`；`test_verify_same_function_produces_and_checks`；`test_legacy_readable_string_identified_and_preserved`；`test_malformed_opp_prefixed_strings_rejected`；`test_cross_version_join_requires_complete_key` | §3.2 两组手算向量；等价类同 ID、±0 同键；缺/多/坏类型/naive/词表外拒；同函数核验过/扰动拒；legacy 原样保留；opp: 畸形全拒；字段子集联结拒 |
+| `d61.frozen` 白名单 | `test_frozen_whitelist_accepts_v2a_k1_required_keys`；`test_frozen_whitelist_rejects_illegal_entries`；`test_frozen_recompute_exact_hand_vector_bit_equality`；`test_frozen_recompute_d400_display_sanity_and_display_rejection` | v2a-k1 四必填键过；额外/缺失/字符串/bool/dict/NaN/Inf/空/坏版本拒；.75/.75/.25/a=−2→.5 位等、差一 ulp 拒；D=400 显示值量级对、位等门拒 |
+| 回退层骑边（稀疏格语义） | `test_expected_layer_boundary_99_vs_100_and_none`；`test_expected_layer_missing_day_drops_cell_to_parent` | 99 个可见计划日→`action`、100 个→`cell`、池可见 0→`none`；缺一日（purge）把 f0 从 100 压到 99 让位父层（f0∪f1=249 可见日 ≥100），f1 格自身 150 可见日仍 `cell` |
+
+## 8. 提交与哈希表
+
+提交清单（分支 `t236c-sparse`；起点 main `b742ef1`）：
+
+| 提交 | 内容 |
+| --- | --- |
+| `41b348e` | tests/test_t236_sparse.py（32 例）+ docs/reviews/probes/2026-12-02-t236c-parent-red.txt（父版红证据；本机路径换占位写法） |
+| `48d9568` | scripts/research/t236/sparse.py（参考实现） |
+| 本文档提交 | docs/research/t236-c-interfaces.md |
+| 回填提交 | 本文档自身行的 blob/字节 SHA-256 回填（自引用不可能在提交前钉住；照 `dfd0a98`「先提交 JSON 再回填自身 SHA」先例，机械提交一次） |
+
+哈希表（blob 从 `git rev-parse <提交>:<路径>`、原始字节 SHA-256 从 `git show <提交>:<路径>` 的字节算）：
+
+| 文件 | 提交 | blob（git） | 字节数 | 原始字节 SHA-256 |
+| --- | --- | --- | --- | --- |
+| `tests/test_t236_sparse.py` | `41b348e` | `0d51d6e3b754d80831eb2595966dfe1bd1ce2b99` | 29,834 | `568c814a9aa78fbb906eeec41e3c67c4e73fb9621f22c3eee843eed7118a3cd0` |
+| `scripts/research/t236/sparse.py` | `48d9568` | `fb6fa7e5ae911421f782fe552684269579456f42` | 38,470 | `a190d50c91142798779b80e5669129cede945a08769cc3a8b69aab95e2ac34b6` |
+| `docs/research/t236-c-interfaces.md` | 本文档提交 | 待回填（见上） | — | 待回填 |
+
+测试计数与用时（互斥包装前台串行；终态复跑）：父版红——`1 error in 0.72s`（整文件收集失败，`FileNotFoundError`，无等锁）；实现绿——`32 passed in 0.63s`（等锁 225 秒后获锁）；守卫四套件同跑（终态 32 例版）——`81 passed, 3 skipped in 17.37s`（skip = 本机无 ruff 的 T217 三项与 real_terminal_probe 标记项；`MT5_STRICT_DEPS` 下不跳）。D126 AST 近似（stdlib，覆盖函数内导入、`as _` 不豁免、`__future__` 豁免）对两个新 .py：E9/F401/F821/F841 全干净。
+
+## 9. 本稿没有做的事与可能仍有争议
+
+**没有做**：没有改 `src/`、`config/`、蓝图、STATUS、任何既有文件；没有读真实 tick、行情、锁箱、留出段、生产台账；没有连终端、`import MetaTrader5`、联网、`pip install`；没有推送、合并、改 git 配置；T236-b/T234/H 线在制文件与 T217 钉死五文件未触碰。D118 不适用（未触任何 `scripts/live_*.py`、`src/mt5live`、`src/mt5gw` 路径）。
+
+**可能仍有争议**：
+1. D-1（缺失原因词表 `end_of_data` 的标签层落点）——§5.5，提案已给，须裁定；
+2. §4 白名单整体是**提案**——键集、位等一致性门、`v2a-k1` 版本命名都待 codex 签；签前 `_validate_d61` 不动；
+3. 机会 ID 的 `ensure_ascii=False`（非 ASCII 原样 UTF-8）虽是裁决指定的 `artifact._canonical_bytes` 语义，但旧可读串若含非 ASCII 字节，桥的旧 ID 侧不做任何规范化——原样保留是否足够，规格审可再核；
+4. `denominator_id` 命名（`d61c-days-v1:<16hex>`）是本稿提案，裁决只要求「可对上」；主会话落实时可改命名规则，只要保持「由确切机会日集合复算」；
+5. 合成条件不做周末过滤（§2.1）——若稀疏格条件要求周一至周五日历，属生成器（T236-b）侧的日历成分，本接口的 `build_condition_book` 需按其裁定加过滤参数。
