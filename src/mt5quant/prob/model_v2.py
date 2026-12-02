@@ -53,8 +53,10 @@ import hashlib
 import json
 import math
 import re
+import struct
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from fractions import Fraction
 from pathlib import Path
 
 from mt5quant.prob.artifact import (
@@ -71,6 +73,14 @@ from mt5quant.prob.decision_v2 import (
     _require_finite as _finite_raw,
     _require_int as _int_raw,
     _require_str as _str_raw,
+)
+from mt5quant.prob.opportunity_id import (
+    OpportunityIdError,
+    bridge_legacy_to_v1,
+    classify_opportunity_id,
+    legacy_ids_for,
+    verify_legacy_opp,
+    verify_opportunity_id,
 )
 
 # --------------------------------------------------------------- 冻结常量
@@ -111,7 +121,10 @@ COST_UNIT_V2 = "R"
 
 #: 标签层词表（第六份裁决②四层表"事后标签与可见性"的冻结取值域）。
 FILL_STATUSES: tuple[str, str, str] = ("filled", "confirmed_nofill", "unknown")
-MISSING_REASONS: tuple[str, str] = ("purge", "followup_incomplete")
+#: 缺失原因（D127 D-1 扩入 `end_of_data`：观察段尽头——成交状态未知、或已知成交
+#: 但退出被截尾，都写它；计划行保留，结局与收益留空）。
+MISSING_REASONS: tuple[str, str, str] = ("purge", "end_of_data",
+                                        "followup_incomplete")
 
 #: 机会层 `exclusion_reason` 的冻结取值域：只有**决策时已知**的机械失格可记
 #: 排除（裁决②四层表）。目录外候选是唯一这样的码；`A0_ev_below` 等定价判定、
@@ -120,6 +133,14 @@ EXCLUSION_REASONS: tuple[str, ...] = ("A0_catalog_excluded",)
 
 #: 计价层的加权口径（§5.1：row=按行平均、day=T236-a K10 的按日加权）。
 WEIGHTINGS: tuple[str, str] = ("row", "day")
+
+#: D61 核版本白名单（D127）：`v2a-k1` 绑定现核的 ln 900 半径；改核须另立版本、
+#: 种子基与独审，其余名称在另签前一律拒绝（只存 `lower_gross` 也须核版本）。
+D61_VERSIONS: tuple[str, ...] = ("v2a-k1",)
+
+#: `d61.frozen` 白名单键集（v2a-k1）：四项均以 R 为单位、全必填、无条件键；
+#: `created_utc` 只进旁置 manifest。
+D61_FROZEN_KEYS: tuple[str, ...] = ("center", "mean_w", "guard", "radius")
 
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _P_SUM_TOL = 1e-9
@@ -180,6 +201,37 @@ def _opt_num(v, name: str) -> float | None:
 
 def _opt_int(v, name: str, *, minimum=None) -> int | None:
     return None if v is None else _require_int(v, name, minimum=minimum)
+
+
+def _require_binary64(value, name: str) -> float:
+    """有限 binary64 数（D127 白名单口径）：bool、字符串、null、容器、NaN/Inf 拒；
+    整数须能**无损**转为有限 binary64（转换溢出或有损均拒），按该数接收。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _err(f"{name} 须为有限 binary64 数（拒 bool/字符串/null/容器），"
+                   f"收到 {value!r}")
+    try:
+        result = float(value)
+    except (OverflowError, ValueError) as e:
+        raise _err(f"{name} 的整数无法转为有限 binary64（溢出），"
+                   f"收到 {value!r}") from e
+    if not math.isfinite(result):
+        raise _err(f"{name} 须为有限 binary64 数，收到 {value!r}")
+    if type(value) is int and Fraction(result) != value:
+        raise _err(f"{name} 的整数须能无损转为 binary64，收到 {value!r}")
+    return result
+
+
+def _down64(exact: Fraction) -> float:
+    """`down64`：不大于精确值 `exact` 的最大 binary64（只在表达式出口执行一次）。"""
+    result = float(exact)
+    if Fraction(result) > exact:
+        result = math.nextafter(result, -math.inf)
+    return result
+
+
+def _same_binary64(x: float, y: float) -> bool:
+    """8 字节位等（`+0.0` 与 `-0.0` 不相同）。"""
+    return struct.pack(">d", x) == struct.pack(">d", y)
 
 
 def _hex64(v, name: str) -> str:
@@ -494,7 +546,23 @@ def _validate_d40(d40: dict, estimator_name: str,
 
 
 def _validate_d61(d61: dict, estimator_name: str,
-                  where: str = "estimator.per_cell[].d61") -> None:
+                  where: str = "estimator.per_cell[].d61",
+                  *, support: dict | None = None) -> None:
+    """D61 毛下界的冻结落点（裁决④ + D127 白名单 `v2a-k1`）。
+
+    wald-v1：七个 D61 专属字段显式全空（wald 无单独毛下界）。v2a：先核
+    `version` 精确等于已签准的核版本（只存 `lower_gross` 也须核）；`frozen`
+    非 `null` 时键集恰为 `D61_FROZEN_KEYS`、四项都是有限 binary64；把
+    `validate_model_v2` 传入的已核过的支持契约里 `a = min(bounds[o][0])`
+    （须可精确表示为有限 binary64，不写死常数）与四键按**精确二进制值**转为
+    有理数，复得 `L = down64(max(a, center - abs(center - mean_w) - radius))`、
+    `G = down64(max(a, mean_w - radius))`；`frozen.guard` 与 `G`、在场时的
+    `lower_gross` 与 `L` 做 8 字节位等比较（差一 ulp、零的符号位不同均拒；
+    另一路径合格也不忽略随附的坏值）。三种合法写法：直存（只有
+    `lower_gross`，接受核实际返回的有限下界，须落在 `[a, max(b_o)]`，不要求
+    装载端持有计划行、补四键或再跑估计器）、仅四键、双写（两路全核）；
+    两者皆 `null` 即拒。核没有中心时用 `frozen=null`、`lower_gross=a`。
+    """
     _keys(d61, ("version", "selected_layer", "n_rows", "planned_days",
                 "visible_days", "lower_gross", "frozen", "cost_unit",
                 "cost_source"), where)
@@ -513,7 +581,14 @@ def _validate_d61(d61: dict, estimator_name: str,
                     f"D61 毛下界；净下界由 d40 行与成本复算），"
                     f"收到 {d61[f]!r}")
         return
-    _require_str(d61["version"], f"{where}.version")
+
+    # —— v2a：先核版本（只存 lower_gross 也须核），再分派数值路径 ——
+    version = _require_str(d61["version"], f"{where}.version")
+    if version not in D61_VERSIONS:
+        raise _err(
+            f"{where}.version 须精确等于已签准的 D61 核版本 {D61_VERSIONS[0]!r}"
+            f"（D127：k1 绑定现核的 ln 900 半径；其余名称在另签前拒绝），"
+            f"收到 {version!r}")
     if d61["selected_layer"] not in LAYERS:
         raise _err(f"{where}.selected_layer 须为 {LAYERS} 之一，"
                    f"收到 {d61['selected_layer']!r}")
@@ -521,22 +596,60 @@ def _validate_d61(d61: dict, estimator_name: str,
         raise _err(f"{where}：v2a 按计划/可见日数计，n_rows 须为 null")
     _int_at(d61, "planned_days", where, minimum=1)
     _int_at(d61, "visible_days", where, minimum=0)
-    lower = _opt_num(d61["lower_gross"], f"{where}.lower_gross")
+    if not isinstance(support, dict) or not isinstance(support.get("bounds"), dict):
+        raise _err(f"{where}：v2a 的 D61 校验需要已核过的支持契约"
+                   "（validate_model_v2 传入 support.bounds）")
+    bounds = support["bounds"]
+    # a = min(bounds[o][0])：先按原值取最小（int/float 的精确比较），再要求它可精确
+    # 表示为有限 binary64（核的输入要求；有损整数在此拒）；不得在校验器里写死常数。
+    a_raw = min(bounds[o][0] for o in OUTCOMES_V2)
+    try:
+        a_float = _require_binary64(a_raw, "全局支持下端 a（support.bounds 下端的最小值）")
+    except ModelSchemaError as e:
+        raise _err("全局支持下端 a 须可精确表示为有限 binary64（核的输入要求）："
+                   f"{e}") from e
+    a = Fraction(a_float)
+    b_max = Fraction(_require_finite(max(bounds[o][1] for o in OUTCOMES_V2),
+                                     "support.bounds 上端的最大值"))
+    lower = (None if d61["lower_gross"] is None
+             else _require_binary64(d61["lower_gross"], f"{where}.lower_gross"))
     frozen = d61["frozen"]
-    if frozen is not None:
-        if not isinstance(frozen, dict) or not frozen:
-            raise _err(f"{where}.frozen 须为非空 dict 或 null（冻结重算量）")
-        for k, v in frozen.items():
-            _require_str(k, f"{where}.frozen 键")
-            if isinstance(v, bool) or not isinstance(v, (int, float, str)) \
-                    or (isinstance(v, (int, float))
-                        and not math.isfinite(v)):
-                raise _err(
-                    f"{where}.frozen[{k!r}] 须为有限数或字符串，收到 {v!r}")
     if lower is None and frozen is None:
         raise _err(
-            f"{where}：v2a 须存'所用下界或可复算它的冻结量'——lower_gross 与 "
-            "frozen 至少一项非 null（裁决④）")
+            f"{where}：v2a 的 lower_gross 与 frozen 不得同时为 null（三种合法写法："
+            "直存 / 仅四键 / 双写；D127）")
+    if frozen is None:
+        # 直存路径：接受核实际返回的有限下界。
+        if not a <= Fraction(lower) <= b_max:
+            raise _err(
+                f"{where}.lower_gross ({lower!r}) 须落在 [全局支持下端 a, 最大上端] "
+                f"[{a_float!r}, {float(b_max)!r}] 内")
+        return
+    if not isinstance(frozen, dict):
+        raise _err(f"{where}.frozen 须为键集恰为 {D61_FROZEN_KEYS} 的 JSON 对象，"
+                   f"或 null（直存），收到 {type(frozen).__name__}")
+    _keys(frozen, D61_FROZEN_KEYS, f"{where}.frozen")
+    nums = {k: _require_binary64(frozen[k], f"{where}.frozen[{k!r}]")
+            for k in D61_FROZEN_KEYS}
+    if not nums["radius"] > 0.0:
+        raise _err(f"{where}.frozen.radius 须 > 0（有目标计划日且支持区间严格递增），"
+                   f"收到 {nums['radius']!r}")
+    center = Fraction(nums["center"])
+    mean_w = Fraction(nums["mean_w"])
+    radius = Fraction(nums["radius"])
+    # 按精确二进制值转有理数后计算；down64 只在各表达式出口执行一次。
+    lower_exact = _down64(max(a, center - abs(center - mean_w) - radius))
+    guard_exact = _down64(max(a, mean_w - radius))
+    if not _same_binary64(nums["guard"], guard_exact):
+        raise _err(
+            f"{where}.frozen.guard ({nums['guard']!r}) 与按四键复得的保护下界 "
+            f"({guard_exact!r}) 8 字节不同（差一 ulp 或零的符号位不同即拒）")
+    if lower is not None and not _same_binary64(lower, lower_exact):
+        raise _err(
+            f"{where}.lower_gross ({lower!r}) 与按四键复得的毛下界 "
+            f"({lower_exact!r}) 8 字节不同（核下界与导出半径的复得值不一致时"
+            "应直存、不写四键）")
+
 
 
 def _validate_cost(cost: dict) -> None:
@@ -624,6 +737,7 @@ def validate_model_v2(model) -> None:
     - 六块逐块校验 + 交叉核对：per_cell ⊆ cost.per_pair 且成本来源一致、
       cost.weighting == estimator.unit、support 块与 estimator.support 一致、
       wald 的 D40 行与 prob_table 对应格逐值一致、回退层照 lookup 语义核对、
+      v2a 的 D61 块按白名单 `v2a-k1` 核版本、四键/直存与 8 字节位等（D127）、
       全部 (局面, 动作) ⊆ catalog.allowed、v2 无 na 格。
     """
     if not isinstance(model, dict):
@@ -769,7 +883,7 @@ def validate_model_v2(model) -> None:
         if pair_entry is None:
             raise _err(f"{where} 的成本对 {pair!r} 不在 cost.per_pair 内")
         _validate_d40(entry["d40"], name, f"{where}.d40")
-        _validate_d61(entry["d61"], name, f"{where}.d61")
+        _validate_d61(entry["d61"], name, f"{where}.d61", support=support_block)
         for sub in ("d40", "d61"):
             if entry[sub]["cost_source"] != pair_entry["source"]:
                 raise _err(
@@ -1130,6 +1244,106 @@ def trade_key_from_dict(d: dict) -> TradeKey:
 # --------------------------------------------------------------- 机会层
 
 
+def _validate_opportunity_fields(opp) -> None:
+    """机会层 14 字段的结构校验（`Opportunity` 与 `LegacyOpportunity` 共用；
+    `opportunity_id` 的格式核验不在此——两类各自做）。"""
+    if not isinstance(opp.trade_key, TradeKey):
+        raise TypeError(
+            f"trade_key 须为 TradeKey，收到 {type(opp.trade_key).__name__}")
+    signal = _instant(opp.signal_bar_open_utc, "signal_bar_open_utc")
+    object.__setattr__(opp, "signal_bar_open_utc", signal)
+    decision = _instant(opp.decision_utc, "decision_utc")
+    object.__setattr__(opp, "decision_utc", decision)
+    day = _require_str(opp.day_id, "day_id")
+    try:
+        datetime.strptime(day, "%Y-%m-%d")
+    except ValueError:
+        raise _err(f"day_id 须为 'YYYY-MM-DD'，收到 {day!r}") from None
+    if day != signal[:10]:
+        raise _err(
+            f"day_id ({day!r}) 必须取触发信号根的 UTC 开盘日 "
+            f"（signal_bar_open_utc={signal!r} 的日期部分）——不是决策时点"
+            "的日（裁决②四层表）")
+    if decision != opp.trade_key.timepoint_utc:
+        raise _err(
+            f"decision_utc ({decision!r}) 必须等于 trade_key.timepoint_utc "
+            f"({opp.trade_key.timepoint_utc!r})——同一时刻的两个名字"
+            "（名字映射已冻结）")
+    if _require_str(opp.symbol, "symbol") != opp.trade_key.symbol:
+        raise _err("symbol 与 trade_key.symbol 不一致")
+    if _require_str(opp.card_version, "card_version") \
+            != opp.trade_key.card_version:
+        raise _err("card_version 与 trade_key.card_version 不一致")
+    if _require_str(opp.entry_kind, "entry_kind") \
+            != opp.trade_key.entry_kind:
+        raise _err("entry_kind 与 trade_key.entry_kind 不一致")
+    if _require_str(opp.entry_policy_hash, "entry_policy_hash") \
+            != opp.trade_key.entry_policy_hash:
+        raise _err("entry_policy_hash 与 trade_key.entry_policy_hash 不一致")
+    _require_str(opp.situation, "situation")
+    _require_str(opp.action, "action")
+    if not isinstance(opp.target_cell, dict):
+        raise _err("target_cell 须为 dict")
+    _keys(opp.target_cell, ("situation", "action", "features"),
+          "target_cell")
+    if _require_str(opp.target_cell["situation"],
+                    "target_cell.situation") != opp.situation \
+            or _require_str(opp.target_cell["action"],
+                            "target_cell.action") != opp.action:
+        raise _err("target_cell 的局面/动作必须与本层 situation/action 一致")
+    feats = opp.target_cell["features"]
+    if not isinstance(feats, dict):
+        raise _err("target_cell.features 须为 dict")
+    for g, v in feats.items():
+        if not isinstance(v, str) or not v:
+            raise _err(f"target_cell.features[{g!r}] 须为非空字符串")
+        if v == "na":
+            raise _err("target_cell.features 含 'na'——特征不可得是时点级"
+                       "事实（A0_feature_unavailable），不落格")
+    if not isinstance(opp.planned, bool):
+        raise _err(f"planned 须为 bool，收到 {opp.planned!r}")
+    if opp.exclusion_reason is not None \
+            and opp.exclusion_reason not in EXCLUSION_REASONS:
+        raise _err(
+            f"exclusion_reason 只允许决策时已知的机械失格 "
+            f"{EXCLUSION_REASONS} 或 null，收到 {opp.exclusion_reason!r}"
+            "——定价判定/时点级判定不是机会层排除")
+
+
+def _opportunity_payload(opp) -> dict:
+    """机会层 14 键的 dict（`Opportunity` 与 `LegacyOpportunity` 共用）。"""
+    return {"opportunity_id": opp.opportunity_id,
+            "day_id": opp.day_id,
+            "signal_bar_open_utc": opp.signal_bar_open_utc,
+            "decision_utc": opp.decision_utc,
+            "symbol": opp.symbol,
+            "card_version": opp.card_version,
+            "trade_key": trade_key_to_dict(opp.trade_key),
+            "situation": opp.situation,
+            "action": opp.action,
+            "target_cell": {"situation": opp.target_cell["situation"],
+                            "action": opp.target_cell["action"],
+                            "features": dict(opp.target_cell["features"])},
+            "entry_kind": opp.entry_kind,
+            "entry_policy_hash": opp.entry_policy_hash,
+            "planned": opp.planned,
+            "exclusion_reason": opp.exclusion_reason}
+
+
+def _opportunity_from_dict(cls, d: dict):
+    """机会层 dict → `cls`（14 键冻结；`trade_key` 走全量校验）。"""
+    if not isinstance(d, dict):
+        raise TypeError(f"须为 dict，收到 {type(d).__name__}")
+    _keys(d, ("opportunity_id", "day_id", "signal_bar_open_utc",
+              "decision_utc", "symbol", "card_version", "trade_key",
+              "situation", "action", "target_cell", "entry_kind",
+              "entry_policy_hash", "planned", "exclusion_reason"),
+          "opportunity")
+    payload = dict(d)
+    payload["trade_key"] = trade_key_from_dict(d["trade_key"])
+    return cls(**payload)
+
+
 @dataclass(frozen=True)
 class Opportunity:
     """决策时已知的机会（第六份裁决②四层表第一层；冻结字段 14 项）。
@@ -1143,6 +1357,9 @@ class Opportunity:
       （T237-2 留下的名字分歧②就此冻结）。
     - 等待期限、取消规则和 K 由版本化键（`trade_key` 的键内字段）给出。
     - `exclusion_reason` 只允许决策时已知的机械失格（`EXCLUSION_REASONS`）。
+    - `opportunity_id` 只收 v1 机会 ID（`opp:tk-v1:<64 位小写十六进制>`：完整 15
+      字段键规范化后的规范 JSON 做 SHA-256；构造时与 `trade_key` 复算核对，D127
+      第一批①）。旧可读串只在 `LegacyOpportunity`（历史读入口）出现。
     - 实际成交根 `e′` 在本层**没有落点**（只进 `LabelRecord`）。
     统计对象（机会分母、日内聚合）归 T236-c 签；本层只定字段与校验。
     """
@@ -1164,98 +1381,142 @@ class Opportunity:
 
     def __post_init__(self):
         _require_str(self.opportunity_id, "opportunity_id")
-        if not isinstance(self.trade_key, TradeKey):
-            raise TypeError(
-                f"trade_key 须为 TradeKey，收到 {type(self.trade_key).__name__}")
-        signal = _instant(self.signal_bar_open_utc, "signal_bar_open_utc")
-        object.__setattr__(self, "signal_bar_open_utc", signal)
-        decision = _instant(self.decision_utc, "decision_utc")
-        object.__setattr__(self, "decision_utc", decision)
-        day = _require_str(self.day_id, "day_id")
+        _validate_opportunity_fields(self)
         try:
-            datetime.strptime(day, "%Y-%m-%d")
-        except ValueError:
-            raise _err(f"day_id 须为 'YYYY-MM-DD'，收到 {day!r}") from None
-        if day != signal[:10]:
-            raise _err(
-                f"day_id ({day!r}) 必须取触发信号根的 UTC 开盘日 "
-                f"（signal_bar_open_utc={signal!r} 的日期部分）——不是决策时点"
-                "的日（裁决②四层表）")
-        if decision != self.trade_key.timepoint_utc:
-            raise _err(
-                f"decision_utc ({decision!r}) 必须等于 trade_key.timepoint_utc "
-                f"({self.trade_key.timepoint_utc!r})——同一时刻的两个名字"
-                "（名字映射已冻结）")
-        if _require_str(self.symbol, "symbol") != self.trade_key.symbol:
-            raise _err("symbol 与 trade_key.symbol 不一致")
-        if _require_str(self.card_version, "card_version") \
-                != self.trade_key.card_version:
-            raise _err("card_version 与 trade_key.card_version 不一致")
-        if _require_str(self.entry_kind, "entry_kind") \
-                != self.trade_key.entry_kind:
-            raise _err("entry_kind 与 trade_key.entry_kind 不一致")
-        if _require_str(self.entry_policy_hash, "entry_policy_hash") \
-                != self.trade_key.entry_policy_hash:
-            raise _err("entry_policy_hash 与 trade_key.entry_policy_hash 不一致")
-        _require_str(self.situation, "situation")
-        _require_str(self.action, "action")
-        if not isinstance(self.target_cell, dict):
-            raise _err("target_cell 须为 dict")
-        _keys(self.target_cell, ("situation", "action", "features"),
-              "target_cell")
-        if _require_str(self.target_cell["situation"],
-                        "target_cell.situation") != self.situation \
-                or _require_str(self.target_cell["action"],
-                                "target_cell.action") != self.action:
-            raise _err("target_cell 的局面/动作必须与本层 situation/action 一致")
-        feats = self.target_cell["features"]
-        if not isinstance(feats, dict):
-            raise _err("target_cell.features 须为 dict")
-        for g, v in feats.items():
-            if not isinstance(v, str) or not v:
-                raise _err(f"target_cell.features[{g!r}] 须为非空字符串")
-            if v == "na":
-                raise _err("target_cell.features 含 'na'——特征不可得是时点级"
-                           "事实（A0_feature_unavailable），不落格")
-        if not isinstance(self.planned, bool):
-            raise _err(f"planned 须为 bool，收到 {self.planned!r}")
-        if self.exclusion_reason is not None \
-                and self.exclusion_reason not in EXCLUSION_REASONS:
-            raise _err(
-                f"exclusion_reason 只允许决策时已知的机械失格 "
-                f"{EXCLUSION_REASONS} 或 null，收到 {self.exclusion_reason!r}"
-                "——定价判定/时点级判定不是机会层排除")
+            verify_opportunity_id(self.opportunity_id,
+                                  trade_key_to_dict(self.trade_key))
+        except OpportunityIdError as e:
+            raise _err(str(e)) from e
 
     def to_dict(self) -> dict:
-        return {"opportunity_id": self.opportunity_id,
-                "day_id": self.day_id,
-                "signal_bar_open_utc": self.signal_bar_open_utc,
-                "decision_utc": self.decision_utc,
-                "symbol": self.symbol,
-                "card_version": self.card_version,
-                "trade_key": trade_key_to_dict(self.trade_key),
-                "situation": self.situation,
-                "action": self.action,
-                "target_cell": {"situation": self.target_cell["situation"],
-                                "action": self.target_cell["action"],
-                                "features": dict(self.target_cell["features"])},
-                "entry_kind": self.entry_kind,
-                "entry_policy_hash": self.entry_policy_hash,
-                "planned": self.planned,
-                "exclusion_reason": self.exclusion_reason}
+        return _opportunity_payload(self)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Opportunity":
-        if not isinstance(d, dict):
-            raise TypeError(f"须为 dict，收到 {type(d).__name__}")
-        _keys(d, ("opportunity_id", "day_id", "signal_bar_open_utc",
-                  "decision_utc", "symbol", "card_version", "trade_key",
-                  "situation", "action", "target_cell", "entry_kind",
-                  "entry_policy_hash", "planned", "exclusion_reason"),
-              "opportunity")
-        payload = dict(d)
-        payload["trade_key"] = trade_key_from_dict(d["trade_key"])
-        return cls(**payload)
+        return _opportunity_from_dict(cls, d)
+
+
+# ------------------------------------------------- 旧报告读入口与跨版联结
+
+
+@dataclass(frozen=True)
+class LegacyOpportunity:
+    """切换前的机会记录（旧可读机会串）在历史读入口的展示视图（D127 第一批⑤）。
+
+    字段与 `Opportunity` 相同（14 项、同一套字段校验），但 `opportunity_id` 是
+    主线旧写端的已知旧记录格式 `opp:{卡版本}:{时点}:{动作}`（或更早的非 `opp:`
+    旧串），原串保留、不规范化。已知旧记录格式还须与完整键原样重建核对
+    （卡版本与时点取 `trade_key`，动作取本记录 `action`）。本类只用于读旧报告
+    ——新写入口只收 `Opportunity`（v1 机会 ID）。
+    """
+
+    opportunity_id: str
+    day_id: str
+    signal_bar_open_utc: str
+    decision_utc: str
+    symbol: str
+    card_version: str
+    trade_key: TradeKey
+    situation: str
+    action: str
+    target_cell: dict
+    entry_kind: str
+    entry_policy_hash: str
+    planned: bool
+    exclusion_reason: str | None
+
+    def __post_init__(self):
+        _require_str(self.opportunity_id, "opportunity_id")
+        try:
+            kind, _ = classify_opportunity_id(self.opportunity_id)
+            if kind != "legacy":
+                raise OpportunityIdError(
+                    "LegacyOpportunity 只收旧可读串，收到 v1 机会 ID "
+                    f"{self.opportunity_id!r}")
+            _validate_opportunity_fields(self)
+            if self.opportunity_id[:4] == "opp:":
+                verify_legacy_opp(self.opportunity_id,
+                                  trade_key_to_dict(self.trade_key),
+                                  action=self.action)
+        except OpportunityIdError as e:
+            raise _err(str(e)) from e
+
+    def to_dict(self) -> dict:
+        return _opportunity_payload(self)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "LegacyOpportunity":
+        return _opportunity_from_dict(cls, d)
+
+
+def opportunity_from_report(d: dict) -> "Opportunity | LegacyOpportunity | dict":
+    """历史报告读入口（单条机会记录；D127 第一批⑤）。
+
+    - v1 机会 ID → 严格 `Opportunity`（新写入口的同一套校验）；
+    - 旧可读串且记录带完整 15 字段键 → `LegacyOpportunity`（已知旧记录格式另做
+      原样重建核对）——可建桥、可跨版联结；
+    - 旧可读串但记录缺完整键 → 记录的展示副本（普通 dict，原字段照录、不做
+      结构校验）——仍可展示，但不能联结；
+    - 以 `opp:` 开头却不合任一已知格式的串 → 拒绝（不降级为旧串）。
+    """
+    if not isinstance(d, dict):
+        raise TypeError(f"须为 dict，收到 {type(d).__name__}")
+    try:
+        kind, _ = classify_opportunity_id(d.get("opportunity_id"))
+    except (OpportunityIdError, TypeError) as e:
+        raise _err(str(e)) from e
+    if kind == "v1":
+        return Opportunity.from_dict(d)
+    try:
+        trade_key_from_dict(d.get("trade_key"))
+    except (ValueError, TypeError):
+        return dict(d)
+    return LegacyOpportunity.from_dict(d)
+
+
+def opportunities_from_run_report(report) -> list:
+    """整份运行报告的读入口：`run_to_jsonable` 的 dict，或其规范 JSON 的
+    字节/文本；返回逐条 `opportunity_from_report` 的结果列表。"""
+    if isinstance(report, (bytes, bytearray)):
+        obj = json.loads(_decode_utf8(bytes(report)))
+    elif isinstance(report, str):
+        obj = json.loads(_decode_utf8(report.encode("utf-8")))
+    elif isinstance(report, dict):
+        obj = report
+    else:
+        raise TypeError(f"须为 dict / JSON 字节或文本，收到 {type(report).__name__}")
+    if "opportunities" not in obj or not isinstance(obj["opportunities"], list):
+        raise _err("运行报告缺 opportunities 列表")
+    return [opportunity_from_report(item) for item in obj["opportunities"]]
+
+
+def bridge_legacy_opportunities(records) -> dict:
+    """从读入口得到的旧机会记录建桥：旧串 → v1 机会 ID（D127 第一批⑤）。
+
+    只有带完整 15 字段键的 `LegacyOpportunity` 能建桥；缺完整键的旧记录只能
+    展示。同一旧串绑定两个不同完整键即拒绝歧义。
+    """
+    pairs = []
+    for rec in records:
+        if not isinstance(rec, LegacyOpportunity):
+            raise _err("建桥只收带完整键的 LegacyOpportunity"
+                       "（缺完整键的旧记录只能展示，不能联结）")
+        pairs.append((rec.opportunity_id, trade_key_to_dict(rec.trade_key)))
+    try:
+        return bridge_legacy_to_v1(pairs)
+    except OpportunityIdError as e:
+        raise _err(str(e)) from e
+
+
+def legacy_ids_for_opportunity(bridge, opportunity: Opportunity) -> tuple:
+    """新写入口的 `Opportunity` 经完整键在桥上找到的旧串（按桥的序）；不在
+    桥上即拒。"""
+    if not isinstance(opportunity, Opportunity):
+        raise TypeError(f"须为 Opportunity，收到 {type(opportunity).__name__}")
+    try:
+        return legacy_ids_for(bridge, trade_key_to_dict(opportunity.trade_key))
+    except OpportunityIdError as e:
+        raise _err(str(e)) from e
 
 
 # --------------------------------------------------------------- 标签层
@@ -1269,8 +1530,8 @@ class LabelRecord:
     - 确认未成交且无费 → `gross_r = cost_r = net_r = 0`；有实际费用则据实计费
       （gross 仍为 0，net = −cost）。确认未成交**不得**编码成 `time`
       （污染到期率）也**不得**编码成缺失（污染缺失率）——两处显式拒绝。
-    - purge 或未观察完 → 三项收益留缺失（None），`missing_reason` 必填
-      （词表 `MISSING_REASONS`）。
+    - purge、观察段尽头（`end_of_data`）或未观察完 → 三项收益留缺失（None），
+      `missing_reason` 必填（词表 `MISSING_REASONS`；D127 D-1）。
     - 已知成交但退出被截尾 → 合法形态"成交可见、收益缺失"。
     - 实际成交根 `e′` 的落点是本层 `fill_time_utc`——机会层与计价层都没有它。
     """
@@ -1323,7 +1584,8 @@ class LabelRecord:
             raise _err("成交与收益都可见时不得带 missing_reason")
         if not fully_visible and self.missing_reason is None:
             raise _err("未观察完（成交或收益缺失）必须写 missing_reason"
-                       "（purge 或随访未完留缺失——裁决③）")
+                       "（purge、观察段尽头 end_of_data 或随访未完留缺失"
+                       "——裁决③、D127 D-1）")
         if self.outcome_if_filled is not None \
                 and self.outcome_if_filled not in OUTCOMES_V2:
             raise _err(f"outcome_if_filled 须为 {OUTCOMES_V2} 之一或 null，"
@@ -1510,7 +1772,7 @@ class PricingRecord:
             if planned != visible + missing:
                 raise _err(
                     f"n_planned ({planned}) 必须 = n_visible + n_missing "
-                    f"({visible} + {missing})——purge/未观察完留缺失，"
+                    f"({visible} + {missing})——purge/观察段尽头/未观察完留缺失，"
                     "不删计划")
             if filled + nofill > visible:
                 raise _err(

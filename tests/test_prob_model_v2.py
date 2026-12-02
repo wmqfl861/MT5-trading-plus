@@ -72,6 +72,7 @@ from mt5quant.prob.model_v2 import (
     validate_pricing_record,
     timepoint_utc_to_decision_utc,
 )
+from mt5quant.prob.opportunity_id import opportunity_id_v1
 
 FIXED_INSTANT = "2026-12-01T00:00:00Z"
 HEX40 = "aa"
@@ -155,10 +156,11 @@ def _v2a_per_cell(**over) -> dict:
                     se_win=0.03, se_loss=0.03,
                     r_win=1.95, r_loss=-1.05, r_time=0.10,
                     cost_source="synthetic:flat-0.05R"),
-        d61=d61_bound(version="v2a-1", selected_layer="cell",
+        # D127 白名单：d61 版本须为 v2a-k1；这里用直存写法（四键写法见
+        # tests/test_prob_d61_whitelist.py）。
+        d61=d61_bound(version="v2a-k1", selected_layer="cell",
                       planned_days=200, visible_days=190,
-                      lower_gross=0.51,
-                      frozen={"center": 0.51125, "guard": 0.120028986},
+                      lower_gross=0.51, frozen=None,
                       cost_source="synthetic:flat-0.05R"),
     )
     base.update(over)
@@ -265,7 +267,6 @@ def _tk(**over) -> TradeKey:
 
 def _opportunity(**over) -> Opportunity:
     base = dict(
-        opportunity_id="opp-0001",
         day_id="2026-12-01",
         signal_bar_open_utc="2026-12-01T12:00:00Z",
         decision_utc="2026-12-01T13:00:00Z",
@@ -283,6 +284,8 @@ def _opportunity(**over) -> Opportunity:
         exclusion_reason=None,
     )
     base.update(over)
+    # 新写入口只收 v1 机会 ID（D127 第一批①）：默认 ID 由有效完整键算出。
+    base.setdefault("opportunity_id", opportunity_id_v1(base["trade_key"]))
     return Opportunity(**base)
 
 
@@ -452,13 +455,12 @@ def test_v2a_block_restores_d61_lower_and_frozen():
     model = _model_v2a()
     entry = model["estimator"]["per_cell"][0]
     d40, d61 = entry["d40"], entry["d61"]
-    assert d40["version"] == "v2a-1" and d61["version"] == "v2a-1"
+    assert d40["version"] == "v2a-1" and d61["version"] == "v2a-k1"
     assert d40["selected_layer"] == "cell"
     assert d61["selected_layer"] == "cell"
     assert d40["planned_days"] == 200 and d40["visible_days"] == 190
     assert d61["planned_days"] == 200 and d61["visible_days"] == 190
-    assert d61["lower_gross"] == 0.51
-    assert d61["frozen"] == {"center": 0.51125, "guard": 0.120028986}
+    assert d61["lower_gross"] == 0.51 and d61["frozen"] is None   # 直存写法
     assert d40["cost_unit"] == "R" and d61["cost_unit"] == "R"
     assert d40["cost_source"] == d61["cost_source"] == "synthetic:flat-0.05R"
     sup = model["support"]
@@ -1164,7 +1166,7 @@ def test_label_net_identity_and_missing_reason_rules():
                  outcome_if_filled=None, gross_r=None, cost_r=None,
                  net_r=None)
     validate_label_record(lab.to_dict())
-    assert set(MISSING_REASONS) == {"purge", "followup_incomplete"}
+    assert set(MISSING_REASONS) == {"purge", "end_of_data", "followup_incomplete"}
     assert set(FILL_STATUSES) == {"filled", "confirmed_nofill", "unknown"}
     with pytest.raises(ModelSchemaError):
         _label(fill_status="unknown", payoff_visible=True,
@@ -1269,7 +1271,9 @@ def test_pricing_integer_counts_invariants():
 
 
 def test_link_records_by_opportunity_id():
-    opp, lab, pr = _opportunity(), _label(), _pricing()
+    opp = _opportunity()
+    lab = _label(opportunity_id=opp.opportunity_id)
+    pr = _pricing(opportunity_id=opp.opportunity_id)
     link_records(opp, label=lab, pricing=pr)
     with pytest.raises(ModelSchemaError):
         link_records(opp, label=_label(opportunity_id="opp-9999"))

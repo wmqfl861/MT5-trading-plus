@@ -1,0 +1,75 @@
+D127 生产端第一批 父版红：在 W1（两个红测提交 3a97c8b、W1 都在、实现未改）的树上合跑 tests/test_prob_opportunity_report.py 与 tests/test_opp_id_writer_switch.py——真实写端仍写主线旧串、Opportunity 尚未核 ID
+
+```
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 45s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 90s)...
+........F.....FFFFFFFFF.F..F.F.FF...F.F                                  [100%]
+================================== FAILURES ===================================
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_opportunity_report.py:86: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_opportunity_report.py:152: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_opportunity_report.py:152: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_opportunity_report.py:152: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_opportunity_report.py:152: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_opportunity_report.py:152: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_opportunity_report.py:152: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_opportunity_report.py:152: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_opportunity_report.py:152: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_opportunity_report.py:152: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_opportunity_report.py:160: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_opportunity_report.py:179: Failed: DID NOT RAISE ModelSchemaError
+E   AssertionError: assert 'legacy' == 'v1'
+      
+      - v1
+      + legacy
+<工作树>/tests/test_opp_id_writer_switch.py:72: AssertionError: assert 'legacy' == 'v1'
+E   AssertionError: assert 'opportunity_id_v1(' in '    def _build_opportunity(self, quote: ActionQuote, bars, i,/n                           snap: FeatureSnapshot) -> O.../n            entry_policy_hash=tk.entry_policy_hash,/n            planned=True,/n            exclusion_reason=None)/n'
+<工作树>/tests/test_opp_id_writer_switch.py:84: AssertionError: assert 'opportunity_id_v1(' in '    def _build_opportunity(self, quote: ActionQuote, bars, i,/n                           snap: FeatureSnapshot) -> O.../n            entry_policy_hash=tk.entry_policy_hash,/n            planned=True,/n            exclusion_reason=None)/n'
+E   AssertionError: assert {'opp:tk-v1:1...b46b152fd10a'} == {'opp:P900-v1...16:00:00Z:A3'}
+      
+      Extra items in the left set:
+      'opp:tk-v1:48ec4864d9fa6af3db72b511357f6c154148bb83b9d94a6c566ff190fd3361b0'
+      'opp:tk-v1:bdb894d80e94fa761bf0944d188422aab4b83bf5add3efe458a855a91bef2352'
+      'opp:tk-v1:1c9e5822464275c4c41f6b92f07046b01dbce7bc54cf15316cc585a770cb8388'
+      'opp:tk-v1:d1b559961b3f7fdbed01077abc6abf323535d2ad3dea4ad1c7e5b46b152fd10a'
+      Extra items in the right set:...
+      
+      ...Full output truncated (5 lines hidden), use '-vv' to show
+<工作树>/tests/test_opp_id_writer_switch.py:98: AssertionError: assert {'opp:tk-v1:1...b46b152fd10a'} == {'opp:P900-v1...16:00:00Z:A3'}
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_opp_id_writer_switch.py:142: Failed: DID NOT RAISE ModelSchemaError
+E   assert False
+     +  where False = all(<generator object test_report_written_with_v1_ids_reads_back_equal.<locals>.<genexpr> at 0x00000255C194F370>)
+<工作树>/tests/test_opp_id_writer_switch.py:163: assert False
+=========================== short test summary info ===========================
+FAILED tests/test_prob_opportunity_report.py::test_old_record_must_match_known_template_and_full_key[override6]
+FAILED tests/test_prob_opportunity_report.py::test_strict_opportunity_rejects_every_non_v1_id[opp:P001-v1:2026-12-01T13:00:00Z:A1]
+FAILED tests/test_prob_opportunity_report.py::test_strict_opportunity_rejects_every_non_v1_id[opp-0001]
+FAILED tests/test_prob_opportunity_report.py::test_strict_opportunity_rejects_every_non_v1_id[opp:tk-v1:0000000000000000000000000000000000000000000000000000000000000000]
+FAILED tests/test_prob_opportunity_report.py::test_strict_opportunity_rejects_every_non_v1_id[opp:tk-v1:118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df57]
+FAILED tests/test_prob_opportunity_report.py::test_strict_opportunity_rejects_every_non_v1_id[opp:tk-v1:118FB15CB245820F1ECFAE9CC02BDA2281C60CD86E387F1A8C32E712F14DF571]
+FAILED tests/test_prob_opportunity_report.py::test_strict_opportunity_rejects_every_non_v1_id[opp:tk-v1:118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571/n]
+FAILED tests/test_prob_opportunity_report.py::test_strict_opportunity_rejects_every_non_v1_id[OPP:tk-v1:118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571]
+FAILED tests/test_prob_opportunity_report.py::test_strict_opportunity_rejects_every_non_v1_id[opp:tk-v2:0000000000000000000000000000000000000000000000000000000000000000]
+FAILED tests/test_prob_opportunity_report.py::test_strict_opportunity_rejects_every_non_v1_id[opp:]
+FAILED tests/test_prob_opportunity_report.py::test_strict_opportunity_rejects_v1_id_of_another_key
+FAILED tests/test_prob_opportunity_report.py::test_read_entry_rejects_v1_id_that_does_not_match_the_key
+FAILED tests/test_opp_id_writer_switch.py::test_real_writer_emits_v1_ids_bound_to_the_full_key
+FAILED tests/test_opp_id_writer_switch.py::test_real_writer_source_calls_the_shared_producer
+FAILED tests/test_opp_id_writer_switch.py::test_acceptance_old_report_bridges_to_new_output
+FAILED tests/test_opp_id_writer_switch.py::test_old_report_with_a_forged_v1_id_is_rejected
+FAILED tests/test_opp_id_writer_switch.py::test_report_written_with_v1_ids_reads_back_equal
+17 failed, 22 passed in 3.15s
+```

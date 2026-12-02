@@ -1,0 +1,106 @@
+T261 + T262 父版红档（2026-12-02/03 采集；D118 路径）
+====================================================================
+- 被测基线（父提交）：分支 t259-b2-cost-gates-m 顶 fee96e1（= 本分支
+  t261-b2-cost-identity 的起点；开工时 HEAD=fee96e1、git status --porcelain 为空）。
+- 采集方式：工作树 <工作树>；pytest 全部经互斥包装 <互斥包装> 前台串行、
+  -p no:cacheprovider。采集红档时源代码（src/ scripts/）处于父提交原状
+  （实现改动先 git stash，采集后恢复）——红 = 父代码 + 本批红测。
+- 红测文件：tests/test_b2_cost_identity.py（新增 16 条）、
+  tests/test_b2_cost_assembly.py（删 xfail(strict=True) 红钉并改写为
+  T261-⑤ 落点 + 新增正式入口拒零端到端与禁入并集 M5 端到端）。
+
+一、xfail 真红（--runxfail 展示父提交上原 T257 红钉的实际断言失败）
+--------------------------------------------------------------------
+命令：<venv> <互斥包装> tests/test_b2_cost_assembly.py --runxfail -p no:cacheprovider -q
+读数：1 failed, 7 passed in 3.35s
+FAILED tests/test_b2_cost_assembly.py::test_mainline_zero_costs_should_keep_thin_hour_entry_ban
+    >   assert THIN_HOUR in banned and MISSING_HOUR in banned   # 实测恒空 → 红
+    E   assert (3 in frozenset())
+（机理：--costs zero 的 ZeroCosts 无 spread 属性 → entry_policy_for 不并
+缺桶/薄桶小时——禁入集恒空；2026-12-02 裁决⑤把该红钉落实为正式 B2 入口
+拒零 + 合法 B2 模式的薄桶∪缺桶∪sessions 禁入窗并集。）
+
+二、全量父版红（父代码 + 本批测试；实现 stash 后采集）
+--------------------------------------------------------------------
+命令：<venv> <互斥包装> tests/test_b2_cost_identity.py tests/test_b2_cost_assembly.py -p no:cacheprovider -q --tb=short
+读数：12 failed, 14 passed in 384.79s（26 条 = identity 16 + assembly 10）
+逐条首失败断言（判别红；非收集错误、非夹具错）：
+ 1. TestT261NegativeP90::test_negative_valid_bucket_p90_refuses_assembly
+    Failed: DID NOT RAISE SpreadInputError
+    ——父版 B2 共用装配接受有效桶 p90=-2e-5（评审非阻断观察①：不拒负 p90）。
+ 2. TestT261NegativeP90::test_negative_p90_prescreen_rejects_with_zero_writes
+    assert 2 == 1
+    ——父版预筛（--b2-freeze）遇负 p90 照常签出 waiting_data 并写预筛 JSON、
+    追加 candidate_checks（非本批要求的拒装、零写入）。
+ 3. TestT261ExplicitCostParams::test_b2_gate_explicit_commission_rejected
+    assert 0 == 1
+    ——父版 gate --b2 --commission 5.0 照常运行并写 runs 行（显式非零佣金被
+    三零装配静默归零；评审非阻断观察②）。
+ 4. TestT261ExplicitCostParams::test_b2_prescreen_explicit_commission_rejected
+    assert 2 == 1
+    ——父版预筛遇显式非零 --commission 照常签出（静默归零）。
+ 5. TestT261AskLegProof::test_ask_leg_proof_passes_on_real_fills
+ 6. TestT261AskLegProof::test_ask_leg_proof_rejects_zeroed_and_falsified_fills
+ 7. TestT261AskLegProof::test_ask_leg_proof_silent_when_no_fills
+    ImportError: cannot import name 'assert_ask_leg_spread_charged' from
+    'mt5quant.research.iterate.b2_entry'
+    ——能力缺失型红：T261-① 的 Ask 腿逐笔复算证明不存在（能定位）。
+ 8. TestT261ReusePath::test_b2_reuse_path_rejects_costs_zero_before_reserve
+    assert 0 == 1
+    ——父版复用路径（R247 形态）接受 --costs zero：沿用编排器占位、真跑
+    零成本基准并写 runs 行（runs 列记编排器 spread-only 身份而 metrics 记
+    zero-v0——T247 未做点 2 / T257 矩阵四.5 的形态在父提交复现）。
+ 9. TestT261ReusePath::test_b2_reuse_wrong_snapshot_rejected_before_reserve
+    assert 0 == 1
+    ——父版错冻结件（换一份自洽快照）→ trial_key 全量重算不一致 → 退回
+    新占位继续跑并写 runs 行（非本批要求的「占位用量不变、runs/gates 无
+    新增行」硬拒绝）。
+10. TestT262ReuseFrame::test_b2_reuse_sparse_prefix_library_7_to_7
+    assert '沿用编排器占位' in out
+    ——父版打印「— B2 跨入口身份不一致（T247）：…（data_sha256（现算 … ≠
+    身份 …））」：含 2014–2016 稀疏前缀的库上复用核对被帧口径误拒（gate 按
+    装载帧 41,148 根现算、编排器身份按资格起点后帧 40,365 根——T257 附带
+    发现 9 的现状），退回新占位（7→8）、gate runs 行 data_first 记 2014。
+11. TestT262ReuseFrame::test_b2_reuse_2019_library_frame_is_dev_view_end_independent
+    assert '沿用编排器占位' in out2（第二段断言）
+    ——父版换 --end 截止点（2023-10-23→2023-10-20）后复用被拒：复用核对
+    的数据摘要随 gate 装载帧变化（帧口径未钉在编排器开发视图）。
+12. tests/test_b2_cost_assembly.py::test_b2_gate_rejects_costs_zero_formal_entry
+    assert 0 == 1
+    ——父版显式 --b2 的正式 gate 接受 --costs zero：真跑零成本基准并写
+    runs/gates（T257 红钉 xfail 的正式入口落点；captured stdout 显示
+    「run#1 … -> 净利 0.00 交易 1 笔 / G0 ✓ 通过」）。
+
+父版绿（对照组，同批 14 passed；修后预期不变的钉测与既有绿）：
+    - tests/test_b2_cost_assembly.py 原 7 条装配层绿 + 改写后的
+      test_mainline_zero_costs_should_keep_thin_hour_entry_ban（T261-⑤ 落点
+      形态：合法 B2 装配的禁入并集薄桶/缺桶在列、ZeroCosts 无 spread 属性）
+      + test_b2_entry_ban_union_thin_missing_and_sessions_window（合法 B2
+      模式的并集在装配层成立——父版 T260-② 已并缺桶∪薄桶、sessions 窗由
+      政策本身生效；⑤ 的红在「拒零」，见第 12 条）；
+    - tests/test_b2_cost_identity.py 的 test_b2_gate_wrong_slippage_rejected_zero_writes
+      （T260-③ 已拒显式非零滑点——零写入钉测，父版即绿）、
+      test_b2_gate_zero_commission_still_passes（显式 0 与缺省同口径）、
+      TestT262ReuseFrame 三条反向检出（改合格窗内一根价格 / 改一处有效缺口 /
+      改实际截止点——父版即可检出实质差异、不沿用旧键：按现有规则走新占位）。
+
+三、采集事故与重采（如实记录）
+--------------------------------------------------------------------
+- 第一次采集（实现改动已在工作树、且采集期间并发编辑了源文件）得到
+  16 failed, 10 passed——其中 test_b2_reuse_2019… 的失败首因是
+  code_fingerprint（对覆盖文件逐个 git hash-object、按调用时点读工作区
+  内容）在运行中被源文件编辑改变（注册 676801a7edf8… ≠ 现算 bbac5a233fc0…），
+  另有 3 条夹具错（占位阶段推进 started→completed 不在允许方向、union 用例
+  缺函数内 pandas 导入）——均属采集污染/夹具错、非父版行为红。该次读数
+  作废；修复夹具、源文件 stash 后重采如上（12 failed, 14 passed，逐条均为
+  判别红）。教训：红档采集期间不得改动 src/scripts；占位阶段推进须按
+  started→reached_primary→completed 方向。
+
+四、边界
+--------------------------------------------------------------------
+- 全部合成输入（pytest tmp_path / 合成研究库 / 临时正式样式台账）；未读真实
+  tick、行情、锁箱、留出段、生产台账；未访问 mt5-prod；未连终端；
+  未 import MetaTrader5；未运行 download_ticks.py；未联网；未 pip install；
+  未结束任何非本任务子进程（D124）；pytest 只经互斥包装前台串行（D125）。
+- 本档内本机绝对路径已按仓库卫生要求替换为占位符
+  （<工作树> / <venv> / <互斥包装> / <TEMP>）。
