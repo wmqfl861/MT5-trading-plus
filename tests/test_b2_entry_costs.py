@@ -364,7 +364,6 @@ class TestT259AllZeroSpread:
             self, tmp_path, capsys):
         """C910 08/08 基准声明小时的有效 p90 为零（其余小时非零）→ 零来回
         成本在算倍数之前报输入异常；零写入。"""
-        from mt5quant.research.iterate.b2_entry import assemble_b2_costs as _
         payload, wm = _uniform_payload(valid_p90=4.0e-5, zero_hour=8)
         store = _prescreen_root(tmp_path, payload=payload, watermarks=wm)
         freeze = _write_freeze_file(tmp_path, store)
