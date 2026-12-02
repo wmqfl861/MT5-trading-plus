@@ -115,8 +115,8 @@ SHA-256 = 118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
 ### 3.3 生产端与读端一致；旧串处置；跨版联结
 
 - **同一函数既产又核**：`opportunity_id_v1(fields)` 生产；`verify_opportunity_id(opp_id, fields)` 与生产端走同一规范化、同一哈希再比对——格式不合法或与完整键不符即拒（裁决第 9 项「机会构造时核 ID 与完整键相符，标签和计价引用同一 ID」）。现状缺口【读码结论】：`model_v2.Opportunity.__post_init__` 目前只核 `opportunity_id` 非空——格式与完整键核验是 §6 清单第 1 项。
-- **旧报告仍可读**：`classify_opportunity_id(s)` 把**任何非 `opp:` 前缀**的字符串判为 `("legacy", 原样保留)`——旧可读机会串原样保留、不混入 v1 键空间；`opp:` 前缀（任何大小写变体）进严格解析，`opp:tk-v1:<64 小写 hex>` 才是 v1，其余（错版本、短哈希、非 hex、大写哈希、大写前缀）一律拒绝——防伪造前缀变体混进 legacy。
-- **跨版联结凭完整键**：`bridge_legacy_to_v1([(旧可读串, 完整 15 字段)])` 从携带完整键的旧记录建桥（单凭旧字符串无法可靠转换——裁决第 9 项原文）；`join_by_full_key(bridge, fields)` 只接受完整 15 字段键，字段子集/超集一律拒绝（不凭前缀或可读片段联结）；同一旧 ID 绑两个不同完整键 → 桥拒绝。完整键元组 `full_key_tuple(fields)` = 规范化后 15 值按字段序。
+- **旧报告仍可读**：`classify_opportunity_id(s)` 把**任何非 `opp:` 前缀**的字符串判为 `("legacy", 原样保留)`——旧可读机会串原样保留、不混入 v1 键空间；`opp:` 前缀（任何大小写变体）进严格解析，`opp:tk-v1:<64 小写 hex>` 才是 v1，其余（错版本、短哈希、非 hex、大写哈希、大写前缀）一律拒绝——防伪造前缀变体混进 legacy。哈希段按 `re.fullmatch` **整段精确匹配**（审后修正 N1）：合法哈希段之后的任何尾随字符（换行、回车、空格、制表）都落进同一畸形拒绝分支——「其余一律拒绝」含尾随空白，在此闭环。
+- **跨版联结凭完整键**：`bridge_legacy_to_v1([(旧可读串, 完整 15 字段)])` 从携带完整键的旧记录建桥（单凭旧字符串无法可靠转换——裁决第 9 项原文）；`join_by_full_key(bridge, fields)` 只接受完整 15 字段键，字段子集/超集一律拒绝（不凭前缀或可读片段联结）；同一旧 ID 绑两个不同完整键 → 桥拒绝。桥的旧 ID 侧另有最低格式闸（审后修正 N2）：空串/纯空白旧 ID 一律拒绝（同型 ValueError）；非空白的带空白旧串原样保留、不规范化（裁决第 9 项）。完整键元组 `full_key_tuple(fields)` = 规范化后 15 值按字段序。
 
 ## 4. `d61.frozen` 按版本白名单【提案，待 codex 签（裁决第 2 项落点）】
 
@@ -234,6 +234,8 @@ SHA-256 = 118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
 | `48d9568` | scripts/research/t236/sparse.py（参考实现） |
 | 本文档提交 | docs/research/t236-c-interfaces.md（`1a99830`） |
 | 回填提交 | 本文档自身行的 blob/字节 SHA-256 回填（自引用不可能在提交前钉住；照 `dfd0a98`「先提交 JSON 再回填自身 SHA」先例，机械提交一次） |
+| `3c9909a` | tests/test_t236_sparse.py 追加两例审后红测（规格审 §6 N1：classify 拒尾随空白；N2：建桥拒空串/纯空白旧 ID）；`sparse.py` 未改，供父版红测 |
+| 提交 2（本提交） | scripts/research/t236/sparse.py 修 N1/N2（哈希段 `re.fullmatch` 整段精确匹配；建桥旧 ID 侧拒空串/纯空白）+ 本文档随迁（§3.3、§8、§10 审后修正小节）+ docs/reviews/probes/2026-12-02-t236c-n1n2-parent-red.txt（两例父版红证据，路径占位写法）；紧随的机械提交只回填下方哈希表两行「待回填」 |
 
 哈希表（blob 从 `git rev-parse <提交>:<路径>`、原始字节 SHA-256 从 `git show <提交>:<路径>` 的字节算）：
 
@@ -242,8 +244,12 @@ SHA-256 = 118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
 | `tests/test_t236_sparse.py` | `41b348e` | `0d51d6e3b754d80831eb2595966dfe1bd1ce2b99` | 29,834 | `568c814a9aa78fbb906eeec41e3c67c4e73fb9621f22c3eee843eed7118a3cd0` |
 | `scripts/research/t236/sparse.py` | `48d9568` | `fb6fa7e5ae911421f782fe552684269579456f42` | 38,470 | `a190d50c91142798779b80e5669129cede945a08769cc3a8b69aab95e2ac34b6` |
 | `docs/research/t236-c-interfaces.md` | `1a99830`（本文档首个提交） | `bdaa2337a1a60c774bf42b9615b39e5efcadf3d5` | 36,171 | `e5e19d663a146ad1a9293eacff1ca423a41344b9fb1cc98c0183e540082791d8` |
+| `scripts/research/t236/sparse.py` | 提交 2 | 待回填 | 待回填 | 待回填 |
+| `tests/test_t236_sparse.py` | 提交 2 | 待回填 | 待回填 | 待回填 |
 
 回填说明：上一行的哈希钉的是 `1a99830` 里本文档的字节（首个文档提交）；回填提交本身只加这一行说明并更新「待回填」占位，属机械提交（照 `dfd0a98`「先提交 JSON 再回填自身 SHA」先例）。
+
+审后修正回填说明：上表新加两行「待回填」钉的是提交 2 里 `sparse.py` 与 `tests/test_t236_sparse.py` 的字节（blob 从 `git rev-parse 提交2:<路径>`、原始字节 SHA-256 只从 `git show 提交2:<路径>` 的原始字节算）；紧随提交 2 的机械提交只回填这两行占位、别无其它改动（同上先例）。
 
 测试计数与用时（互斥包装前台串行；终态复跑）：父版红——`1 error in 0.72s`（整文件收集失败，`FileNotFoundError`，无等锁）；实现绿——`32 passed in 0.63s`（等锁 225 秒后获锁）；守卫四套件同跑（终态 32 例版）——`81 passed, 3 skipped in 17.37s`（skip = 本机无 ruff 的 T217 三项与 real_terminal_probe 标记项；`MT5_STRICT_DEPS` 下不跳）。D126 AST 近似（stdlib，覆盖函数内导入、`as _` 不豁免、`__future__` 豁免）对两个新 .py：E9/F401/F821/F841 全干净。
 
@@ -257,3 +263,12 @@ SHA-256 = 118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
 3. 机会 ID 的 `ensure_ascii=False`（非 ASCII 原样 UTF-8）虽是裁决指定的 `artifact._canonical_bytes` 语义，但旧可读串若含非 ASCII 字节，桥的旧 ID 侧不做任何规范化——原样保留是否足够，规格审可再核；
 4. `denominator_id` 命名（`d61c-days-v1:<16hex>`）是本稿提案，裁决只要求「可对上」；主会话落实时可改命名规则，只要保持「由确切机会日集合复算」；
 5. 合成条件不做周末过滤（§2.1）——若稀疏格条件要求周一至周五日历，属生成器（T236-b）侧的日历成分，本接口的 `build_condition_book` 需按其裁定加过滤参数。
+
+## 10. 审后修正（规格审 N1/N2）
+
+独立规格审（`docs/reviews/2026-12-02-t236-c-spec-review.md` §6）列四条非阻断项，其中两条落在参考实现自身，本分支在合入前带父版红测修掉（§3.3 已随迁）：
+
+1. **N1**：`_split_v1` 的哈希段匹配改 `re.fullmatch` **整段精确匹配**——`$` 锚在尾换行前也匹配，父版会把 `opp:tk-v1:<64hex>` + 尾随换行漏判为 `("v1", <带换行哈希段>)`；修后任何尾随字符（换行、回车、空格、制表）都落进既有畸形拒绝分支，`opp:` 前缀大小写变体的既有处置不变。红测 `test_classify_rejects_trailing_whitespace_after_hash`（父版红档 `docs/reviews/probes/2026-12-02-t236c-n1n2-parent-red.txt`）。
+2. **N2**：`bridge_legacy_to_v1` 对旧 ID 侧空串/纯空白一律拒绝（与「同一旧 ID 绑两键」同型 ValueError）——空串按文档规则归 legacy，父版会接受 `("", 完整键)` 建桥；非空白的带空白旧串原样保留、不规范化（裁决第 9 项）。红测 `test_bridge_rejects_empty_or_blank_legacy_ids`。
+
+定点测试 32→34 例（两例父版红 → 修后绿）；不改任何函数签名，不动 N3/N4：**N3**（清单①的 `trade_key_to_dict()` + `_canonical_bytes` 捷径不折叠 ±0）归生产端清单第 1 项随生产端落实；**N4**（记录性：`PlanBook` 支持契约允许 `lo == hi`，核 `d61_v2a` 严格 `lo < hi`）归清单第 4 项，生产适配器落核前按核口径。

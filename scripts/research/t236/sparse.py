@@ -642,7 +642,10 @@ def _split_v1(value) -> str:
         raise ValueError(f"机会 ID 须以 {OPPORTUNITY_ID_PREFIX!r} 开头，"
                          f"收到 {value!r}")
     hexpart = value[len(OPPORTUNITY_ID_PREFIX):]
-    if not _HEX64_RE.match(hexpart):
+    # 整段精确匹配（规格审 §6 N1）：`$` 锚在尾换行前也匹配，`match` 会把
+    # `<64hex>\n` 漏判成合法哈希段——尾随空白（换行、回车、空格、制表）
+    # 一律落进上面的畸形拒绝分支。
+    if not _HEX64_RE.fullmatch(hexpart):
         raise ValueError(
             f"机会 ID 的哈希段须为 64 位小写十六进制，收到 {value!r}")
     return hexpart
@@ -684,14 +687,18 @@ def full_key_tuple(fields: Mapping) -> tuple:
 def bridge_legacy_to_v1(records: Iterable[tuple[str, Mapping]]) -> dict:
     """从携带**完整 trade_key 字段**的旧机会记录建桥：旧可读串 → v1 ID
     （裁决第 9 项：需要跨版本联结时，从旧记录的完整键建映射；单凭旧字符串
-    无法可靠转换）。旧 ID 本身必须是非 `opp:` 前缀的可读串；同一旧 ID 绑
-    两个不同完整键 → 拒绝。"""
+    无法可靠转换）。旧 ID 本身必须是非 `opp:` 前缀、非空非纯空白的可读串
+    （空串/纯空白拒——规格审 §6 N2 的最低格式闸；非空白旧串原样保留、
+    不规范化）；同一旧 ID 绑两个不同完整键 → 拒绝。"""
     bridge: dict[str, str] = {}
     for legacy_id, fields in records:
         kind, _ = classify_opportunity_id(legacy_id)
         if kind != "legacy":
             raise ValueError(
                 f"桥的键须为旧可读串，收到带 opp: 前缀的 {legacy_id!r}")
+        if not legacy_id.strip():
+            raise ValueError(
+                f"桥的键须为非空旧可读串，收到空串/纯空白 {legacy_id!r}")
         oid = opportunity_id_v1(fields)
         if legacy_id in bridge and bridge[legacy_id] != oid:
             previous = bridge[legacy_id]
