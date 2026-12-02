@@ -95,3 +95,42 @@ E   assert None is not None
 FAILED tests/test_t236_sparse.py::test_frozen_mean_w_definition_is_planned_days_equal_weight_gross
 1 failed, 38 deselected in 0.93s
 
+============================================================
+S3 四键的类型与半径拒绝面 —— 父版红（测试提交 379a344）
+============================================================
+背景：裁决三-1(a) 签准稿钉死四键类型面——值只收有限 binary64 数，JSON 整数
+能**无损**转为 binary64（绝对值 ≤ 2**53）才接收，转换溢出或有损的整数拒绝；
+`radius` 在有目标计划日且支持区间严格递增时须大于零。父版 `_require_finite`
+把任意非 bool 整数（含 2**53+1 这类转换有损整数）都收下，也不核半径正性。
+
+命令（互斥包装，前台串行；互斥锁由另一并行运行持有，等锁约 450 秒，
+下面前 10 行是包装器的每 45 秒等待行）：
+  <venv> <pytest_one> tests/test_t236_sparse.py -p no:cacheprovider -q --tb=short -k "value_type_and_radius"
+（运行目录 <工作树>；父提交 `379a344` = S2 实现提交 + 仅测试先行提交，
+此时 `scripts/research/t236/sparse.py` 未改；用例停在父版接受 2**53+1 的
+DID NOT RAISE——行为红，非收集/导入错误。）
+
+下面的运行输出原样（pytest 输出内不含本机绝对路径；命令行路径占位写法同上）：
+
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 45s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 90s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 135s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 180s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 225s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 270s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 315s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 360s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 405s)...
+F                                                                        [100%]
+================================== FAILURES ===================================
+__________________ test_frozen_value_type_and_radius_surface __________________
+tests\test_t236_sparse.py:785: in test_frozen_value_type_and_radius_surface
+    with pytest.raises(ValueError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ValueError
+=========================== short test summary info ===========================
+FAILED tests/test_t236_sparse.py::test_frozen_value_type_and_radius_surface
+1 failed, 39 deselected in 0.87s
+
+

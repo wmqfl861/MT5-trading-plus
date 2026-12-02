@@ -845,11 +845,35 @@ D61_FROZEN_MEANINGS: dict[str, str] = {
 }
 
 
-def frozen_whitelist_check(version, frozen) -> dict:
-    """按版本白名单核验 `d61.frozen`（提案，待 codex 签）：键集合必须恰为
-    该版本的必填键集（额外键、缺失键均拒）；每个值须为有限数（bool、字符
-    串、嵌套 dict 拒——v2a-k1 的冻结量全是 binary64 数值）；白名单外版本
-    一律拒绝（fail-closed，签出前不开放）。返回归一为 float 的副本。"""
+def _require_finite_binary64(value, name: str) -> float:
+    """白名单数值键的类型面（D127 三-1 签准）：只收**有限 binary64 数**。
+    整数（非 bool）能**无损**转为 binary64（绝对值 ≤ 2**53）才按该数接收；
+    布尔、字符串、null、容器、NaN、正负无穷、转换溢出或有损的整数均拒绝。"""
+    if isinstance(value, bool):
+        raise ValueError(f"{name} 须为有限 binary64 数，收到布尔 {value!r}")
+    if isinstance(value, int):
+        if abs(value) > 2 ** 53:
+            raise ValueError(
+                f"{name} 须为能无损转为 binary64 的整数（绝对值 ≤ 2**53），"
+                f"收到 {value!r}（转换溢出或有损即拒）")
+        return float(value)
+    if isinstance(value, float) and math.isfinite(value):
+        return value
+    raise ValueError(f"{name} 须为有限 binary64 数，收到 {value!r}")
+
+
+def frozen_whitelist_check(version, frozen, *, has_planned_days: bool = True,
+                           support_strictly_increasing: bool = True) -> dict:
+    """按版本白名单核验 `d61.frozen`（D127 三-1 签准）：键集合必须恰为
+    该版本的必填键集（额外键、缺失键均拒）；值只收**有限 binary64 数**——
+    JSON 整数能无损转换（绝对值 ≤ 2**53）才按该数接收，布尔、字符串、
+    null、容器、NaN、±Inf、转换溢出或有损的整数一律拒绝（
+    `_require_finite_binary64`）；`radius` 在**有目标计划日且支持区间严格
+    递增**时须大于零——这两个条件由调用方以 `has_planned_days`/
+    `support_strictly_increasing` 显式传入（缺省 True = 生产常态：模型行
+    要求 planned_days≥1、核要求支持区间严格递增 `d61_v2a.py:138`，此时核
+    的向上封装半径恒为正 `d61_v2a.py:242-247`）；白名单外版本一律拒绝
+    （fail-closed）。返回归一为 float 的副本。"""
     if not isinstance(version, str) or version not in D61_FROZEN_VERSIONS:
         raise ValueError(
             f"d61.frozen 版本须在白名单 {sorted(D61_FROZEN_VERSIONS)} 内，"
@@ -863,7 +887,15 @@ def frozen_whitelist_check(version, frozen) -> dict:
         raise ValueError(
             f"d61.frozen[{version!r}] 的键集必须恰为 {list(required)}："
             f"缺 {missing}，多 {extra}（额外键与缺失键均拒绝）")
-    return {k: _require_finite(frozen[k], f"frozen[{k!r}]") for k in required}
+    nums = {k: _require_finite_binary64(frozen[k], f"frozen[{k!r}]")
+            for k in required}
+    if has_planned_days and support_strictly_increasing \
+            and not nums["radius"] > 0.0:
+        raise ValueError(
+            f"frozen['radius'] 须大于零（有目标计划日且支持区间严格递增时，"
+            f"核的向上封装半径恒为正——d61_v2a.py:242-247、:138），收到 "
+            f"{nums['radius']!r}")
+    return nums
 
 
 def _directed_down(x: Fraction) -> float:
@@ -900,11 +932,18 @@ def _recompute_v2a_k1(nums: dict, support_a) -> tuple[float, float]:
 
 
 def check_frozen_consistency(version, frozen: Mapping, support_a, *,
-                             lower_gross=None) -> tuple[float, float]:
-    """双路径一致性（裁决第 2 项）：lower_gross 与 frozen 至少核其一；
-    同时供两条路径时，冻结量复算值与所存值必须**逐位相等**（定向下界）；
-    frozen 内存的 guard 也必须与复算值位等（内部自洽锚）。差一 ulp 即拒。"""
-    nums = frozen_whitelist_check(version, frozen)
+                             lower_gross=None, has_planned_days: bool = True,
+                             support_strictly_increasing: bool = True
+                             ) -> tuple[float, float]:
+    """双路径一致性（裁决第 2 项 + D127 三-1）：lower_gross 与 frozen 至少
+    核其一；同时供两条路径时，冻结量复算值与所存值必须**逐位相等**（定向
+    下界）；frozen 内存的 guard 也必须与复算值位等（内部自洽锚）。差一 ulp
+    即拒。`has_planned_days`/`support_strictly_increasing` 透传白名单核的
+    radius > 0 条件门（缺省 True = 生产常态，见 `frozen_whitelist_check`）。"""
+    nums = frozen_whitelist_check(version, frozen,
+                                  has_planned_days=has_planned_days,
+                                  support_strictly_increasing
+                                  =support_strictly_increasing)
     lower, guard = _recompute_v2a_k1(nums, support_a)
     if nums["guard"] != guard:
         raise ValueError(
