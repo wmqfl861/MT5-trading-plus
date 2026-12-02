@@ -244,8 +244,8 @@ SHA-256 = 118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571
 | `tests/test_t236_sparse.py` | `41b348e` | `0d51d6e3b754d80831eb2595966dfe1bd1ce2b99` | 29,834 | `568c814a9aa78fbb906eeec41e3c67c4e73fb9621f22c3eee843eed7118a3cd0` |
 | `scripts/research/t236/sparse.py` | `48d9568` | `fb6fa7e5ae911421f782fe552684269579456f42` | 38,470 | `a190d50c91142798779b80e5669129cede945a08769cc3a8b69aab95e2ac34b6` |
 | `docs/research/t236-c-interfaces.md` | `1a99830`（本文档首个提交） | `bdaa2337a1a60c774bf42b9615b39e5efcadf3d5` | 36,171 | `e5e19d663a146ad1a9293eacff1ca423a41344b9fb1cc98c0183e540082791d8` |
-| `scripts/research/t236/sparse.py` | 提交 2 | 待回填 | 待回填 | 待回填 |
-| `tests/test_t236_sparse.py` | 提交 2 | 待回填 | 待回填 | 待回填 |
+| `scripts/research/t236/sparse.py` | 提交 2 | `080e10f14b11dbc12a77121f34205b675a1b5bc7` | 39,015 | `a7ceb356912cf28d21d521854c71cb5710eeb64404ad1ee71bb2839529e7d8e3` |
+| `tests/test_t236_sparse.py` | 提交 2 | `a87b2eafeda507c618cd26d265264374ccd59bbe` | 30,965 | `1a04cd9fa7505d5456b561aa57c19f8193cc7d6509edd8200ba773454f81e753` |
 
 回填说明：上一行的哈希钉的是 `1a99830` 里本文档的字节（首个文档提交）；回填提交本身只加这一行说明并更新「待回填」占位，属机械提交（照 `dfd0a98`「先提交 JSON 再回填自身 SHA」先例）。
 
