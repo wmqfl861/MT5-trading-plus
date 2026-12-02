@@ -217,3 +217,45 @@ T217 124P/3S（21.63s；T217 3 跳过=本机无 ruff）。运行层 runner.py、
   行为），判别点不变。
 - 红档附注四记录 57-1 正例半段夹具修正（P4 换播检出 0/200）：修正后父版复跑
   仍红在同一判别点（5.50s），判别力不受影响。
+
+## 绑定十轮更新（对 `8460439`，2026-12-02 UTC）——第十次绑定三个必关反例 + 孤立 release 红→绿
+
+裁决：`docs/reviews/2026-12-02-t234-audit1-bind10-codex-ruling.md`（只读主工作区）。
+红证据：`docs/reviews/probes/2026-12-02-t234-bind10-parent-red.txt`——**6 条不同
+用例父版全红 + 1 条配套钉住正例父版即绿**（判别段 6F/1P 14.51s；逐条首败点段
+6F 15.62s；全文件除 E3 6F/161P 451.19s；E3 父版仍绿 548.45s——必保项基线）。
+绿：修后判别段 7P（20.92s）、runner 全文件 168P（除 E3 段 167P 460.71s + E3
+1P 545.44s，两次被宿主把超长前台调用自动转后台后自然结束）、五文件+夹具+
+T217 124P/3S（20.41s；T217 3 跳过=本机无 ruff）。修复落在驱动 `run_fixed.py`
+与 `runner.py`（读/写端原值核；blob 见实现说明 §13 刷新表）；gates.py 与其余
+四模块零改动；T217 五文件、签件 v2（`9c951724…`）、方案 v4（`1faea242…`）、
+Holm 宿主（`49520a8e…`）不变。提交链：红测前置 `016cba5` → 驱动收口
+`a946adf`。行号为第十次裁决的矩阵行号。
+
+| 矩阵行 | 阻断项（裁决「必须在固定运行前关闭的反例」） | 修复位置 | 判别用例（红→绿） |
+|---:|---|---|---|
+| 21a（反例一） | ① 同一意图下两片尝试键**部分重叠**时外来成功记录被认领：真片 {150…199}（封存普通失败 199）+ 只报 {199} 成功的外来片——父版枚举器/发布选择器都列两张，组成检查点后链核、每片核账、阶段核均通过，`missing=[]`（P4 得 113/200 PASS）；② 片内数值型失败索引先经 `int()` 截断：`failed_reps=[-0.75]` + 资源键 "0"/" 0"、账本记整数 0——链核、采纳核、首批扫描均放行，阶段清单报 `failed_attempts=[0]`/`stopped_keys=[0]` | `run_fixed.py`：`_shard_attempt_keys` 严格化（failed_reps/stop_records rep 严格整数、records 键与资源键规范整数字符串——转换前核原值）+ `_attest_row_semantic_check` 内容核前先核原值 + `_attest_entries` 双胞胎之外新增**部分重叠拒绝** + `_verify_checkpoint_chain`/`_checkpoint_adopted_shards` 按意图行维护已认领完整尝试键集（同意图行下重叠认领行即拒，**新意图行重置**）；`runner.py`：`_strict_attempt_indices`（stage/shard inventory 循环内转换前核原值）+ `_sealed_failed_strict`（写端 failed_reps） | `test_bind10_overlap_partial_attempt_keys_rejected`（枚举探针父版 DID NOT RAISE → 修后拒绝登记；组成检查点的链核/采纳核探针修后同拒）+ `test_bind10_numeric_attempt_indices_checked_before_conversion`（两个子例分目录：父版 stage_inventory/链核/采纳核全放行 → 修后逐处拒） |
+| 21a/57-1（反例二） | 合法的 `attest → release` 中断不能靠重发原命令恢复：真片写完 attest 后中断——`_complete_stage` 见 `missing=[]` 早退，release 永不写、已核库存缺片、批末合法交付行报「来源片不在已核库存」；同窗口全失败块重启按原键补算成功后触发「认领歧义」 | `_pending_release_entries` + `_complete_pending_releases`（新增）：`_resume_checkpoint` 两条路径在链核 + 全目录内层核通过后**幂等补写**待发布 release，再决定是否补 rep——旧失败片与新成功片关系 = 先后两条意图行各授权一次尝试 | `test_bind10_resume_completes_pending_release_after_attest_gap`（父版恢复后无 release 行 → 修后补写且幂等复跑零新行）+ `test_bind10_same_window_failure_gap_refill_without_ambiguity`（父版认领歧义 RuntimeError → 修后原键补算、两片先后发布） |
+| 57-1/57-2（反例三） | D2 行能漏列已登记的第二段改变全域主张：N2-200-b3 首段 500 键 PASS、第二段一次未获准普通失败零成功键（两段都有 intent/attest/release）——给全部登记片重算得 `(False, PASS, 500)`，仅在行内 `source` 省去第二段片并重封行哈希，父版逐行核验接受 `(True, PASS)` | `_load_d2_rows` 逐行在既有核之后**独立取 `_d2_row_sources` 全量在盘片比对**——漏列任一在盘片（含零成功键的片）即拒；写端 `_append_d2_rows` 本就全量绑定、行为不变 | `test_bind10_d2_row_must_list_all_registered_sources`（两态基线父版即绿；攻击行父版 DID NOT RAISE → 修后拒；对照目录行列全两段、三结论 `(False, PASS, allowed)` 照常读回） |
+| 57-1·G4c（§21.6① 并入） | 无前驱匹配 attest 的**孤立 release** 行能给副本登记身份——父版链核与 D2 逐行读回两处均放行 | `_verify_checkpoint_chain` 与 `_registered_shard_inventory` 核对每条 release 的**前驱同名、同摘要 attest 存在且相符**，否则拒（正式写端只从已有 attest 生成 release 的不变量两端同规；`_complete_pending_releases` 补写的发布行本就跟随既有 attest） | `test_bind10_orphan_release_rejected`（父版三探针全放行 → 修后链核/已核库存/首批对账逐处拒；合法认领链正例独立子目录父修双绿） |
+| 21a（保留行为钉住） | 裁决要求同时保留：同一意图互不重叠的合法多片、只尝试意图子集的失败片、后续新意图下的原键重试 | 修复口径（一次意图授权只尝试每个 rep 一次）不触及三类合法形态 | `test_bind10_disjoint_multi_shard_and_new_intent_retry_stay_legal`（父版与修后一致全绿——非判别红） |
+
+### 引证与说明（绑定十轮）
+
+- **「认领须区分本次实际封片与重叠候选」的实现口径**：`_attest_entries` 枚举
+  端只看盘面（未发布候选两两不相交），恢复端（链核/采纳核）按**意图行**维
+  护已认领完整尝试键集——一条意图行 = 一次 fill 授权 = 每个 rep 至多一次尝
+  试；新意图行重置计数，故 §5.4 原键续算（旧失败片发布后新意图行重试）不
+  被误伤。手写检查点绕过枚举的路径由链核/采纳核的同口径规则拒绝。
+- **反例二补发布时序**：`_complete_pending_releases` 只在链核 + 全目录内层
+  身份核**通过后**调用（首批中断路径在 `_scan_run_directory` 之后、有
+  manifest 路径在 `_full_directory_inventory` 之后）；补写的发布行跟随既有
+  attest 行，天然满足 G4c 的前驱核。幂等性有用例钉住（第二次恢复零新行）。
+- **既有用例适配（父版全绿，随红测前置提交入库）**：`_release_claim` 夹具改
+  为完整认领链 intent → attest → release（绑定十轮起读端库存只认有前驱
+  attest 的发布行）；`test_checkpoint_chain_detects_tampering` 与
+  `test_checkpoint_intent_release_and_prev_discrimination` 的发布行补齐认领
+  链——判别点不变（链断裂 / prev 判别）。
+- **「发布选择器也列出两张」的处置**：枚举端拒绝后，`_complete_stage` 的
+  发布步骤不再可达该形态；手写检查点形态由链核拒绝——`_release_entries_for_
+  intent` 本身不加核（其输入恒为枚举端产出或既有已核链），避免重复加载分片。
