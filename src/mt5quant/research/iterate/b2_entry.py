@@ -20,8 +20,14 @@ T259-G3 / T259-⑧ / T260-②③④（2026-12-02 裁决；D118 路径）。四�
   额外滑点恒 0（B2 基准缺省 ``--spread-fraction 0``，T260-③）。
 - **⑧ 全零点差拒装**：``effective_model`` 按有效桶拒全零；声明进/出小时的
   有效 p90 全零（零来回成本）在算倍数之前拒签输入异常。
+- **负 p90 拒装**（T261-3a①）：任一**有效桶** p90 < 0 即拒装（``effective_
+  model`` 的非负校验，编排器与四个入口同享）。
 - **声明小时资格门**（T260-②）：声明小时是缺桶或薄桶 → 拒绝（停在第 6 步
   语义——不得用回退价格替声明小时签出代表性）。
+- **Ask 腿实扣证明**（T261-①）：``assert_ask_leg_spread_charged``——有成交
+  记录时逐笔复算 Ask 腿（多头=入场 bar、空头=出场 bar）按成交 bar 纽约小时
+  的有效 p90 × 该腿成交基准价 × 手数 × 合约大小，与 ``spread_cost`` 相等且
+  非零；gate 基准运行后在入账前执行。
 
 版本串 = ``evaluator.cost_version(info)``（spread-only…；slip=0.0）——
 与编排器同一串，runs 列 / 预筛 JSON 的成本身份与实际装配同源。
@@ -43,7 +49,7 @@ from mt5quant.research.iterate.spread_input import (
 
 __all__ = [
     "b2_spread_cache_path", "assemble_b2_costs", "assemble_b2_prescreen",
-    "assert_fill_records_three_zero",
+    "assert_fill_records_three_zero", "assert_ask_leg_spread_charged",
 ]
 
 
@@ -160,6 +166,64 @@ def assert_fill_records_three_zero(summary: dict) -> None:
         raise ValueError(
             f"[B2 三零] 成本口径声称 spread-only，但成交记录分项非零 {bad}"
             "——快照或 calibrated 值混入了执行，拒绝（T260-④）")
+
+
+def assert_ask_leg_spread_charged(bars, trades, costs, symbol: str, *,
+                                  contract_size: float) -> None:
+    """Ask 腿实扣**非零**点差的逐笔成交证明（T261-①）。
+
+    对每一笔成交复算其 Ask 腿（多头＝入场 bar、空头＝出场 bar）按 A 层引擎
+    同一规则应扣的点差金额——成交 bar 的**纽约小时**有效 p90 × 该腿成交基准
+    价 × 手数 × 合约大小——与成交记录的 ``spread_cost`` 逐笔相等且非零；
+    有成交而点差全零（零成本混入执行）、或实扣与本次装配对不上（跑的不是
+    这份装配），都在这里拒绝。基准价按出场原因取：signal/stop_gap＝出场 bar
+    开盘价、time_stop/week_close/end_of_data＝收盘价、stop/take_profit*＝
+    由成交价反解（B2 滑点恒 0，已在装配级断言）。无成交记录（空表）不核。
+    """
+    import pandas as pd
+    n = 0 if trades is None else int(len(trades))
+    if n == 0:
+        return
+    times = pd.to_datetime(bars["time"])
+    idx_of = {pd.Timestamp(t): i for i, t in enumerate(times)}
+    hours = (times.dt.tz_localize("UTC").dt.tz_convert("America/New_York")
+             .dt.hour.to_numpy(dtype="int64"))
+    opens = bars["open"].to_numpy(dtype="float64")
+    closes = bars["close"].to_numpy(dtype="float64")
+    cs = float(contract_size)
+    bad = []
+    for t in trades.itertuples(index=False):
+        lots = float(t.volume_lots)
+        charged = float(t.spread_cost)
+        per_unit = charged / (lots * cs) if lots * cs > 0.0 else float("nan")
+        if str(t.side) == "long":
+            i = idx_of.get(pd.Timestamp(t.entry_time))
+            base = float(opens[i]) if i is not None else None
+        else:
+            i = idx_of.get(pd.Timestamp(t.exit_time))
+            if i is None:
+                base = None
+            elif t.exit_reason in ("signal", "stop_gap"):
+                base = float(opens[i])
+            elif t.exit_reason in ("time_stop", "week_close", "end_of_data"):
+                base = float(closes[i])
+            else:                       # stop / take_profit / take_profit_gap
+                base = float(t.exit_price) - per_unit
+        if i is None or base is None or not (base > 0.0) \
+                or not (charged > 0.0) or not (per_unit > 0.0):
+            bad.append(f"{t.side} entry={t.entry_time}：实扣 {charged:g}"
+                       "（须非零且能定位 Ask 腿成交 bar）")
+            continue
+        expected = float(costs.spread_p90(symbol, int(hours[i]),
+                                          price=base)) * lots * cs
+        if abs(charged - expected) > 1e-6 * max(1.0, abs(expected)):
+            bad.append(f"#{t.entry_time}：实扣 {charged:g} ≠ 装配复算 "
+                       f"{expected:g}（小时 {int(hours[i])}）")
+    if bad:
+        raise ValueError(
+            "[B2 成本身份] Ask 腿实扣点差与本次装配的逐笔复算不符（或非零性"
+            f"不成立，{len(bad)} 笔）：{'；'.join(bad[:4])}——有成交记录必须"
+            "实扣非零点差且可复算（T261-①）")
 
 
 # ------------------------------------------------------------------ 内部
