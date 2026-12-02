@@ -1,0 +1,48 @@
+B2 迭代线第四轮评审（对 2e97fa7）的探针存档：probes-mutspot.txt
+原名：out-mutspot4.txt；来源：python -B -u probe_mutspot4.py <评审临时目录>（抽查实现者变异存档；一次一个 pytest 进程）
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+start 2026-12-01 07:36:19 UTC
+B2 第四轮评审 — 探针 M4（抽查实现者的变异自检）
+   存档 2026-12-01-b2-iter1-round4-mutations.txt：65 处（被杀 65）；插件原样拷贝：14021 字节
+   M05              复跑 KILLED      by test_iterate_evaluator.py    变红：test_mark_to_market_follows_engine_a（4.6s）| 存档 KILLED by tests/test_iterate_evaluator.py
+   M08              复跑 KILLED      by test_iterate_evaluator.py    变红：test_stop_level_uses_signal_bar_atr（4.3s）| 存档 KILLED by tests/test_iterate_evaluator.py
+   R03              复跑 KILLED      by test_iterate_spread_input.py 变红：test_watermark_at_or_after_bound_is_refused（3.9s）| 存档 KILLED by tests/test_iterate_spread_input.py
+   H-BIND           复跑 KILLED      by test_iterate_data.py         变红：test_claim_fields_are_bound_to_the_ledger_record（4.1s）| 存档 KILLED by tests/test_iterate_data.py
+   T-DROP           复跑 KILLED      by test_iterate_evaluator.py    变红：test_thin_hour_exit_is_charged_max_valid_p90_on_the_fill_path（3.9s）| 存档 KILLED by tests/test_iterate_evaluator.py
+   O-NET2           复跑 KILLED      by test_iterate_round1.py       变红：test_dev_standard_requires_positive_net_and_positive_sharpe_diff（20.1s）| 存档 KILLED by tests/test_iterate_round1.py
+   O-DIFF           复跑 KILLED      by test_iterate_round1.py       变红：test_dev_standard_requires_positive_net_and_positive_sharpe_diff（36.0s）| 存档 KILLED by tests/test_iterate_round1.py
+   O-G0-STD         复跑 KILLED      by test_iterate_round1.py       变红：test_dev_standard_is_a_conjunction_of_g0_net_and_sharpe_diff（4.4s）| 存档 KILLED by tests/test_iterate_round1.py
+   O-G0-CTRL        复跑 KILLED      by test_iterate_round1.py       变红：test_tr1_control_g0_failure_stops_the_round（12.7s）| 存档 KILLED by tests/test_iterate_round1.py
+   O-G0-CAND        复跑 KILLED      by test_iterate_round1.py       变红：test_tr1_candidate_g0_failure_is_not_sealed_and_does_not_substitute（17.3s）| 存档 KILLED by tests/test_iterate_round1.py
+   O-N0             复跑 KILLED      by test_iterate_round1.py       变红：test_tr2_n_and_dsr_are_identical_across_clean_run_replay_and_resume（20.6s）| 存档 KILLED by tests/test_iterate_round1.py
+   O-N0-SQL         复跑 KILLED      by test_iterate_official.py     变红：test_primary_n_code_fingerprint_and_stored_payload（4.2s）| 存档 KILLED by tests/test_iterate_official.py
+   O-DIAG-SKIP      复跑 KILLED      by test_iterate_round1.py       变红：test_tr2_replay_refuses_when_the_formal_n_changed_underneath（20.8s）| 存档 KILLED by tests/test_iterate_round1.py
+   O-GATE-BACKFILL  复跑 KILLED      by test_iterate_round1.py       变红：test_resume_backfills_missing_diagnostic_gates_without_new_trials（26.7s）| 存档 KILLED by tests/test_iterate_round1.py
+   O-GATE-BACKFILL1 复跑 KILLED      by test_iterate_round1.py       变红：test_resume_backfills_missing_diagnostic_gates_without_new_trials（26.2s）| 存档 KILLED by tests/test_iterate_round1.py
+   GAP-CUT          复跑 KILLED      by test_iterate_walkforward.py  变红：test_fold_segments_split_at_known_gaps_only_inside_the_slice（3.7s）| 存档 KILLED by tests/test_iterate_walkforward.py
+   GAP-GATE         复跑 KILLED      by test_iterate_walkforward.py  变红：test_fold_runs_reset_signals_atr_and_cross_gap_returns（4.5s）| 存档 KILLED by tests/test_iterate_walkforward.py
+   O-GAPS           复跑 KILLED      by test_iterate_round1.py       变红：test_in_fold_known_gap_resets_through_the_target_command（81.8s）| 存档 KILLED by tests/test_iterate_round1.py
+   HM-DF8           复跑 KILLED      by test_iterate_features.py     变红：test_hist_mean_month_rules_anchor_slice_end_thin（4.2s）| 存档 KILLED by tests/test_iterate_features.py
+   HM-DF9           复跑 KILLED      by test_iterate_features.py     变红：test_hist_mean_month_rules_anchor_slice_end_thin（4.1s）| 存档 KILLED by tests/test_iterate_features.py
+   HM-DF10          复跑 KILLED      by test_iterate_features.py     变红：test_hist_mean_month_rules_anchor_slice_end_thin（4.3s）| 存档 KILLED by tests/test_iterate_features.py
+   HM-WINDOW        复跑 KILLED      by test_iterate_features.py     变红：test_hist_mean_coverage_median_ignores_the_anchor_month（4.2s）| 存档 KILLED by tests/test_iterate_features.py
+   D-WIN            复跑 KILLED      by test_iterate_features.py     变红：test_donchian_window_definition_timer_reset_priority_and_reentry（3.9s）| 存档 KILLED by tests/test_iterate_features.py
+   D-EXIT           复跑 KILLED      by test_iterate_features.py     变红：test_donchian_window_definition_timer_reset_priority_and_reentry（4.1s）| 存档 KILLED by tests/test_iterate_features.py
+   D-LOOKBACK       复跑 KILLED      by test_iterate_features.py     变红：test_donchian_lookback_bound_is_tight（3.9s）| 存档 KILLED by tests/test_iterate_features.py
+   O-G3-SERIES      复跑 KILLED      by test_iterate_round1.py       变红：test_dsr_diagnostics_use_the_g3_series_not_the_b2_series（12.8s）| 存档 KILLED by tests/test_iterate_round1.py
+   O-G3-PCT         复跑 KILLED      by test_iterate_walkforward.py  变红：test_oos_returns_g3_is_bitwise_identical_to_the_formal_pandas_call（4.3s）| 存档 KILLED by tests/test_iterate_walkforward.py
+   O-EXITS          复跑 KILLED      by test_iterate_round1.py       变红：test_pure_long_requires_actual_trades_and_buy_hold_identity_follows_its_exits（13.5s）| 存档 KILLED by tests/test_iterate_round1.py
+   O-PURELONG       复跑 KILLED      by test_iterate_round1.py       变红：test_round1_end_to_end_with_shadow_ledger（75.6s）| 存档 KILLED by tests/test_iterate_round1.py
+   O-TS2            复跑 KILLED      by test_iterate_round1.py       变红：test_check_mode_accepts_the_legitimate_combinations_and_guards_rehearsal_official（4.2s）| 存档 KILLED by tests/test_iterate_round1.py
+
+   抽查 30 处：与存档一致（都是被杀、且变异确实生效）30 处；不一致 无；没生效 无
+
+=== 去掉 -k 跑整个测试文件（交叉核对） ===
+   D-WIN            整个 test_iterate_features.py       rc=1 1 failed, 50 passed in 15.22s；变红 1 个：test_donchian_window_definition_timer_reset_priority_and_reentry（16.7s）
+   GAP-CUT          整个 test_iterate_walkforward.py    rc=1 1 failed, 9 passed in 48.05s；变红 1 个：test_fold_segments_split_at_known_gaps_only_inside_the_slice（49.6s）
+   O-G3-PCT         整个 test_iterate_walkforward.py    rc=1 1 failed, 4 passed in 6.93s；变红 1 个：test_two_return_conventions_differ_only_in_the_denominator（8.5s）
+   HM-DF10          整个 test_iterate_features.py       rc=1 1 failed, 55 passed in 93.64s (0:01:33)；变红 1 个：test_hist_mean_month_rules_anchor_slice_end_thin（95.3s）
+
+SUMMARY: fail=0
+exit=0
+end 2026-12-01 07:46:28 UTC

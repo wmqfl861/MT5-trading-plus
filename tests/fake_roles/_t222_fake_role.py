@@ -46,6 +46,7 @@ import os
 import sys
 import time
 import tomllib
+import uuid
 from datetime import datetime, timedelta, timezone
 
 ROLE_BY_SCRIPT = {"live_runner.py": "runner", "risk_process.py": "risk",
@@ -63,10 +64,33 @@ def _flag(name):
 
 
 def _write_atomic(path, doc):
-    tmp = path + ".tmp"
+    """JSON 原子写：唯一临时文件（pid+随机后缀）+ os.replace 遇 PermissionError 重试。
+
+    对齐 src/mt5gw/snapshot.py::write_json_atomic 的语义（T239b，CI #551/#564 的假角色
+    之死）：Windows 上读者占着目标文件的句柄时（PowerShell 5.1 的 Get-Content -Raw，
+    不带 FILE_SHARE_DELETE）os.replace 抛 PermissionError(13)，不重试就整进程带
+    traceback 退出——运行器每拍写心跳和意图两个文件，暴露面最大。预算同生产：最多
+    10 次、间隔 0.3 秒（总预算约 3 秒）；重试耗尽时清理自己的 tmp、把原因写到 stderr
+    再上抛（以后取证有据）。"""
+    tmp = "%s.%d.%s.tmp" % (path, os.getpid(), uuid.uuid4().hex[:8])
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(doc, f)
-    os.replace(tmp, path)
+    try:
+        for attempt in range(10):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 9:
+                    raise
+                time.sleep(0.3)  # Windows：读者占着句柄时稍候重试
+    except OSError as exc:
+        try:
+            print("fake role: os.replace(%s) 重试耗尽仍失败：%r" % (path, exc), file=sys.stderr)
+            os.remove(tmp)     # 自己的 tmp 自己清（唯一命名下不再被复用）
+        except OSError:
+            pass               # 报告/清理自身的失败不盖住原来的那一个
+        raise
 
 
 def _now_text():

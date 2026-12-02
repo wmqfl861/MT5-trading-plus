@@ -1,0 +1,29 @@
+B2 迭代线第三轮评审（对 fc854eb）的探针存档：rehearse.txt
+原名：out-rehearse3.txt；来源：PYTHONPATH=<评审临时目录>/hook PATHPROBE_LOG=… python -B -u rr_rehearse3.py <评审临时目录>（8 个阶段，不写报告进库）
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+start 00:52:02
+[pathprobe-hook] logging to <评审临时目录>/paths-rehearse3.log
+B2 第三轮评审 — D67 彩排 8 阶段在沙盒重跑（不写报告进库）
+   沙盒：系统临时目录下前缀 rehearse_ 的子目录；协议 b2-round1-v2；预算 8
+[fixture] rc=0 1.4s
+[continue_shadow] rc=0 98.2s；检查 7/7 项为真
+[continue_official] rc=0 100.4s；检查 8/8 项为真
+[sealed_official] rc=0 79.3s；检查 10/10 项为真
+[resume_replay] rc=0 80.0s；检查 7/7 项为真
+[real_entry_refusals] rc=0 6.5s；检查 8/8 项为真
+[holdout_gate] rc=0 1.8s；检查 28/28 项为真
+[ledger_verify] rc=0 0.1s
+继续路径：used 7/8，封存 None，改进规格已评估 True，G0 [] 不过
+封存路径：used 6/8，封存 route_er035，改进规格已评估 False，G0 ['trend_only'] 不过
+折数：9；末窗 2023-01-01 → 2023-07-01
+   resume_replay 的检查 7 项，不为真的：无
+   real_entry_refusals 的检查 8 项，不为真的：无
+   holdout_gate 的检查 28 项，不为真的：无
+   continue_official 的检查 8 项，不为真的：无
+   sealed_official 的检查 10 项，不为真的：无
+   continue_shadow 的检查 7 项，不为真的：无
+影子台账足迹 {'header': 1, 'observed_in_sample': 1, 'trial': 7, 'trial_reserve': 7, 'trial_stage': 14}；领取数 0
+
+SUMMARY: pass（8/8 阶段 rc 0：True）
+exit=0
+end 00:58:12

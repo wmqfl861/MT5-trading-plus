@@ -623,6 +623,92 @@ def test_bt_candidate_check_empty_search_log_rejected(tmp_path, capsys):
     assert not ledger.exists()
 
 
+def _c910_shaped_body(*, families='["H002", "H005"]', legacy='"H002"') -> str:
+    """C910 形状的沙盒替身（id=C910、双谱系两键；品种/周期换成本文件
+    夹具的合成库 TESTUSD/D1，使 CLI 预筛可端到端跑通——不是真 C910 的
+    品种，机制等价）。"""
+    body = CANDIDATE_TOML.replace('id = "C001"', 'id = "C910"')
+    body = body.replace(
+        'mechanism = "月末与月初的固定资金流（工资、养老金、再平衡）"',
+        'mechanism = "ER24 固定路由：趋势腿 H002、反转腿 H005，以无路由组合作对照"')
+    if legacy is not None:
+        body = body.replace('holding = "D1"',
+                            'holding = "D1"\ncontinues_family = ' + legacy)
+    if families is not None:
+        body = body.replace('holding = "D1"',
+                            'holding = "D1"\ncontinues_families = ' + families)
+    return body
+
+
+def test_bt_candidate_check_c910_dual_key_pass_binds_full_source(
+        tmp_path, capsys):
+    """codex B-2：装载器外读法让 `bt candidate check C910` 通过——预筛绑定
+    **完整原件** sha256（含 continues_families 新键）。"""
+    import hashlib
+    mod = load_bt()
+    cand = write_candidate(tmp_path, _c910_shaped_body(), name="C910.toml")
+    root = make_cli_root(tmp_path)
+    ledger = tmp_path / "ledger.sqlite"
+    rc = mod.main(["candidate", "check", "C910",
+                   "--candidates-dir", str(cand.parent),
+                   "--data-root", str(root), "--ledger", str(ledger)])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "pass" in out
+    payload = json.loads((cand.parent / "C910.precheck.json")
+                         .read_text(encoding="utf-8"))
+    assert payload["decision"] == "pass"
+    digest = hashlib.sha256(cand.read_bytes()).hexdigest()
+    assert payload["candidate_sha256"] == digest     # 完整原件（含新键）
+
+
+@pytest.mark.parametrize("families,legacy,why", [
+    ('["H002"]', None, "缺族"),                       # 漏 H005
+    ('["H002", "H005", "H007"]', None, "多族"),
+    ('["H002", "H002"]', None, "重复"),
+    ('["H002", "H005"]', '"H007"', "声明冲突"),
+    (None, None, "空声明"),
+])
+def test_bt_candidate_check_c910_defects_refused_before_store(
+        tmp_path, capsys, families, legacy, why):
+    """codex B-2：C910 缺族/多族/重复/声明冲突/空声明在解析数据根（读
+    行情）之前拒绝——data-root 指向不存在的路径，若走到读库会报别的错；
+    输出是冻结双谱系/声明错误且不产 precheck.json。"""
+    mod = load_bt()
+    body = _c910_shaped_body(families=families, legacy=legacy)
+    cand = write_candidate(tmp_path, body, name="C910.toml")
+    rc = mod.main(["candidate", "check", "C910",
+                   "--candidates-dir", str(cand.parent),
+                   "--data-root", str(tmp_path / "不存在的库"),
+                   "--ledger", str(tmp_path / "l.sqlite")])
+    out = capsys.readouterr().out
+    assert rc == 1, out
+    assert ("冻结双谱系" in out) or ("谱系声明" in out) or ("continues_families" in out), out
+    assert "不存在的库" not in out                     # 读行情之前就拒了
+    assert not (cand.parent / "C910.precheck.json").exists()
+
+
+def test_bt_candidate_check_legacy_single_family_unchanged(tmp_path, capsys):
+    """codex B-2：旧单族候选（C901 形状，无新键）逐字节路径不变——装载器
+    外读法对它返回与 load_candidate 相同的字段值。"""
+    from mt5quant.research.candidates import load_candidate
+    mod = load_bt()
+    c901 = (Path(__file__).resolve().parents[1] / "research" / "candidates"
+            / "C901.toml").read_text(encoding="utf-8")
+    cand = write_candidate(tmp_path, c901, name="C901.toml")
+    via_helper = mod._load_candidate_with_lineage(cand)
+    via_pinned = load_candidate(cand)
+    assert via_helper[0].status == via_pinned.status == "specimen"
+    assert via_helper[0].source_card == via_pinned.source_card == "H002"
+    assert via_helper[1] == ()                        # 无声明 = 全新机制
+    assert via_helper[2] == hashlib_sha(cand.read_bytes())
+
+
+def hashlib_sha(data: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
 def test_bt_candidate_check_repo_c900_specimen(tmp_path, capsys):
     """C900（标定样品）走 CLI：结论 fail（非研究候选），如实入台账。
 

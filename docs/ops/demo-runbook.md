@@ -1690,8 +1690,54 @@ phase-f-log。
    - 载体任务用完就注销，脚本 `start-paper.ps1` 留着：启动核对过了，先把这个任务的 XML 导出留底（部署记录要抄动作），
      再注销。
    - **这一段没有 supervisor**（本节开头第 1 件事）：角色退出了不会有人拉起。任何角色退出、任何异常类告警，停下查根因，
-     不直接重试（D92）。`demo_run.ps1` 也不会在同一个数据目录里给 PaperSoak 补缺——登记还在，它以
-     `verified-tree-required` 拒绝。
+     不直接重试（D92）。角色死亡后的恢复走下面的"角色死亡后的恢复（T245）"；登记还在而什么都不带时，启动器仍以
+     `verified-tree-required` 拒绝（默认 fail-closed，不自动收编）。
+   - **角色死亡后的恢复（T245，D118 路径）**。适用于"全部登记角色已退出、原目录仍有旧登记"的 PaperSoak（2026-12-01
+     事故的形状：三角色 20:01 UTC 被外部结束，`data-paper\live` 留下旧登记、运行窗、pause-902610.json、
+     runner-902610.lock 和纸面状态；不带开关的重启被 `verified-tree-required` 拒）。**不移走任何文件、不绕过检查**；
+     按登记的代次分两条受支持的出路，其余一律拒绝：
+
+     1. **验证身份一代的恢复（不需要开关）**。本版起 `demo_run.ps1` 给 PaperSoak 的每条新登记写一个 `verified_identity`
+        块：`{tree_head, deployment_dir, data_dir, mode}`——`tree_head` 是部署树 HEAD（`git rev-parse HEAD`；PaperSoak
+        不能带 `-DeploymentSha`，把树 HEAD 作为身份记进登记；`deployment_sha` 语义不变，保持空串）。**`tree_head`
+        标识提交代次，工作副本完整性另核**（风控配置身份 T224、策略配置真解析等照旧；`tree_head` 本身不证明工作
+        副本与 HEAD 一致）。这次登记的角色
+        死亡后再以**同一部署树、同一数据目录、同一模式**启动：启动器逐条核对身份与本次一致 + 整棵树确证不在（登记
+        pid 都不在进程表；按 runner/risk/reconcile **全部角色种类**扫进程表，argv 经 `CommandLineToArgvW` 拆解，幸存者按精确
+        `--data-dir` 实参经 `GetFinalPathNameByHandleW`（只读句柄）归一后判是否同一目录；候选 `--data-dir` 缺失、解析失败、
+        指向别处，或相关进程的命令行不可读——一律拒绝；仅豁免系统 conhost 叶子）→ 把整份 `instances.json`
+        **原样归档**到 `live\evidence\instances\retired-<utc>.json`（附 `.sha256` 与 `.reason.json`，原件不删不改）→
+        按 T225 全新启动路径全新拉起全部角色，运行窗追加一条 `restart`（重启不清窗）。输出里是
+        `[OK] 恢复启动（T245）`。
+     2. **旧登记（没有 `verified_identity`）的显式收编**。命令形态（原因必带，会照录进归档）：
+
+        ```powershell
+        & "$root\deploy-paper\scripts\demo_run.ps1" -Mode PaperSoak -AdoptDeadRegistry '<原因；例：incident 2026-12-01 三角色已死>' `
+          -PythonExe "$root\venv\Scripts\python.exe" -DataDir "$root\data-paper" `
+          -ConfigDir "$root\data\demo-configs" -GatewayConfig "$root\gateway.json" `
+          -RiskConfig "$root\deploy-paper\config\risk.toml" -SessionsConfig "$root\deploy-paper\config\sessions.toml" `
+          -SpreadModel "$root\data\costs\spread_model.json" -ResearchCache "$root\research\costs\spread_model.json" `
+          -LogDir "$root\data-paper\demo" -MinFreeGB 40
+        ```
+
+        部署树是 `deploy-paper`（PaperSoak 的独立树），不是 `deploy`。12-02 的实际恢复经一次性时间触发的载体任务执行
+        （包装脚本把信息流 6 与真实退出码一并留档，两次预演与正式调用用同一串原因），形态与逐步证据见
+        `docs\ops/t245-papersoak-recovery-2026-12-01.md`「执行记录」。
+
+        先带 `-PrecheckOnly` 预演（输出有 `[i] 收编预检（T245）`，不归档、不启动）。正式启动逐条核 `mode/data_dir/
+        deployment_dir` 与本次一致、runner 的 magic 在本次配置里（外来登记一律不收编）、整棵树确证不在；**全部通过才**
+        归档（`[OK] 收编完成（T245）`，原因照录），然后全新拉起。任何一条不过：`×` 行逐条点名，登记一条都没归档、
+        零角色退出 1。
+
+     **停止条件（出现即停，按维护流程处置后再来）**：登记里任一 pid 还在进程表，或进程表里有 `--data-dir`（归一后）
+     指向登记数据目录的任一角色脚本（runner/risk/reconcile）存活进程，或相关进程的命令行不可读；登记的
+     `data_dir`/`deployment_dir`/`mode` 与本次不一致；`instances.json` 损坏；显式收编时锁内读不到有效、非空的原登记；
+     归档目标已存在（绝不覆盖归档）；`live` 里有 T225 清单中的残留控制文件。**运行期文件的归类与处置**：
+     `pause.json` / `pause-<magic>.json` 在 T225 里是残留控制文件——树已确证不在、不会再有人更新，但**脚本不代删**：
+     由维护流程显式归档或移除并把处置写进运维日志之后，重新收编（重试会因登记未归档而再次完整核对，安全）；
+     `runner-<magic>.lock` 是内核互斥锁的残壳（`scripts\live_runner.py` 的 `runner-<magic>.lock`，防同目录双开写坏
+     纸面状态），进程死后锁自动失效、新角色按同一文件重新持锁，**不算残留**，不拦收编。收编恢复后的首轮断言清单与
+     `T0` 规则见 `docs\ops\t245-papersoak-recovery-2026-12-01.md`。
    - 至少一个完整交易日。每个交易日做一次日常档检查，结论写 phase-f-log。
    - 这一段只做一项演练，是早期检查，不需要用户——**演练 C 里不需要 supervisor 的那部分**：结束终端 → 看护任务两分钟内
      拉起终端 → 没有任何 worker 的进程树里出现过 `terminal64.exe` → 运行器自己恢复。PaperSoak 的运行器（902610）连终端取

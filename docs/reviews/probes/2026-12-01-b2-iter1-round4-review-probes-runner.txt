@@ -1,0 +1,50 @@
+B2 迭代线第四轮评审（对 2e97fa7）的探针存档：probes-runner.txt
+原名：out-runner4.txt；来源：python -B -u probe_runner4.py <评审临时目录>（真实评估；临时正式库；约 15 分钟）
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+start 2026-12-01 08:19:11 UTC
+B2 第四轮评审 — 探针 R4（TR1 / TR2 / 续跑补关卡，真实评估）
+
+=== S0 / S1 库 B：干净跑 → 重放（TR2） ===
+[PASS] S0 干净跑 —— used 6/8，封存 route_er035，83s
+[PASS] S0 的 N：起点 0（本轮自己的 run 不计），主口径 74 + 已用、保守口径 296 + 已用 —— N 主 80 / 保守 302；本轮已有 run 0
+[PASS] S0 的关卡：每条 run 三条（B2.g0、B2.dev_segment、B2.diagnostics），共 18 条 —— [(1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3)]
+[PASS] S1 重放：全部名额重放核对一致、没有续跑 —— 82s
+[PASS] S1 的 N、两个 N 下的 DSR、多重检验、封存与 S0 逐项相同（上一轮 TR2：此前重放会多算本轮的 run）
+[PASS] S1 之后台账足迹完全不变（没有新行、没有新占位、关卡数不变）
+
+=== S2 候选 G0 不过（TR1）===
+   （165s）
+[PASS] S2 候选 route_er035 的 G0 不过（数字不动，它在库 B 上经济标准本可通过）→ 不封存、不评估 0.50、停止原因记录在案；名额 6/8 —— 封存 None；评估了 ['buy_hold', 'hist_mean_baseline', 'no_route', 'range_only', 'route_er035', 'trend_only']
+[PASS] S2 候选的开发段标准：净收益 > 0 为真、G0 通过为假 → 不达标（上一轮 TR1：此前照样封存） —— {'g0_passed': False, 'net_return_positive': True, 'series': 'oos_series', 'daily_sharpe_diff_vs_no_route': 12.745812016493092, 'passed': False, 'note': '；G0 没过——不推进'}
+
+=== S3 对照 G0 不过（TR1）===
+   （250s）
+[PASS] S3 无路由对照的 G0 不过 → 整轮停止：只评估了对照（名额 1/8），不评估候选、不递补、不封存 —— 19s；评估了 ['no_route']
+
+=== S4 彩排强制全槽 + 候选 G0 不过 ===
+   （269s）
+   强制全槽（只在彩排允许）下评估了 ['buy_hold', 'hist_mean_baseline', 'no_route', 'range_only', 'route_er035', 'route_er050', 'trend_only']；封存 route_er050；used 7
+[问题 S4] 彩排强制全槽下，首规格 G0 不过、改进规格（0.50）经济标准与 G0 都过 → 封存判定给出 route_er050。真实入口拒绝强制全槽，正式路径不会出现；但裁决六 B1 写的是'正式 G0 失败也不得递补 0.50'，彩排报告的'封存'列会出现递补，与规则的字面不一致。建议封存循环在 stopped.reason 以 g0_failed 开头时直接不封存（彩排与正式同一规则）
+
+=== S6 库 A 2019 起：干净跑（参照）===
+   （377s）
+[PASS] S6 干净跑 —— used 7/8，封存 route_er050，评估 ['buy_hold', 'hist_mean_baseline', 'no_route', 'range_only', 'route_er035', 'route_er050', 'trend_only']，76s
+
+=== S5 四种中断 → 续跑 / 重放（裁决六 A 节）===
+   （452s）
+[PASS] (a) 评估中硬中断：名额 1 completed（run + 关卡），名额 2 停在 started —— KeyboardInterrupt；占位 ['started', 'completed']；run 1
+[PASS] (a) 续跑：名额 1 重放、名额 2 从 started 接着算；足迹与干净跑逐项相同；N / DSR 与干净跑相同 —— ok；续跑 ['route_er035']；N 主 81
+[PASS] (b) 成功 run 落盘后、第一条诊断关卡写入前被杀：run 1 条、关卡 0 条、占位停在 reached_primary —— RuntimeError；1 run / 0 关卡
+[PASS] (b) 续跑：补齐缺的关卡、不新增 run、不占新名额；足迹与 N / DSR 与干净跑相同 —— ok；续跑 ['no_route']；每 run 关卡 [(1, 3), (2, 3)]
+[PASS] (c) 第一条关卡（B2.g0）写了、第二条（B2.dev_segment）写入前被杀：run 1 条、关卡 1 条、占位停在 reached_primary —— RuntimeError；[('CR4-05', 'B2.g0')]
+[PASS] (c) 续跑：只补缺的那一条（已有的不重写），不新增 run；足迹与 N / DSR 与干净跑相同 —— ok；续跑 ['no_route']
+[PASS] (d) 全部名额 completed、run 与两条诊断关卡都在，诊断关卡（B2.diagnostics）写入前被杀 —— RuntimeError；run 7 / 关卡 14
+[PASS] (d) 重放：全部名额重放核对一致，补写诊断关卡，不新增 run / 占位；足迹与 N / DSR 与干净跑相同 —— ok；每 run 关卡 [3]
+
+=== S7 两遍之间正式 N 变了 → 重放拒绝（TR2）===
+   （881s）
+[PASS] S7 另一轮落了一条研究 run → 起点从 0 变 1 → 重算的诊断与台账里存的不一致 → ProtocolError（拒绝） —— 起点 1；ProtocolError：no_route：重放的多重检验诊断（N 的组成或 DSR）与台账里存的不一致（CR4-05）
+
+SUMMARY: fail=0  （总耗时 955s）
+exit=0
+end 2026-12-01 08:35:09 UTC

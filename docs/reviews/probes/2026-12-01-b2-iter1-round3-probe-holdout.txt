@@ -1,0 +1,60 @@
+B2 迭代线第三轮评审（对 fc854eb）的探针存档：probe-holdout.txt
+原名：out-holdout3.txt；来源：python -B probe_holdout3.py <评审临时目录>
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+B2 第三轮评审 — 探针 H3（留出段的闸）
+
+=== H3-0 入口签名与常量（RR1） ===
+   load_dev_view: ['data_root', 'symbol', 'timeframe', 'start', 'expect_synthetic'] | load_holdout: ['data_root', 'symbol', 'timeframe', 'ledger', 'claim']
+[PASS] 两个公开装载函数都没有 holdout_years / expected_cutoff / read_bound / include_holdout
+[PASS] 读上界在 data.py 里只取两个模块常量 —— ['frame = _read_bounded(data_root, symbol, timeframe, read_bound=HOLDOUT_START)', 'frame = _read_bounded(data_root, symbol, timeframe, read_bound=EXPECTED_CUTOFF)']
+   合成库：开发视图 41148 行；固定身份 c096e5875ee0…；内容绑定 synthetic:f6547e0751…
+
+=== H3-1 另一本台账的同号凭证（影子 h2 对 h2；正式库对正式库） ===
+[PASS] 两本影子台账的第一张凭证同号（都是 h2） —— h2 / h2
+[PASS] A 的凭证拿到 B 台账去读 → 拒绝（记录须与凭证逐字段相同；ledger_uid 不同） —— HoldoutAccessError
+[PASS] B 的凭证拿到 A 台账去读 → 拒绝 —— HoldoutAccessError
+[PASS] 被拒的尝试没有改动任何一本台账里的状态（两张凭证都还是 claimed）
+[PASS] 正式库：库 1 的凭证拿到库 2 去读 → 拒绝（凭证号是随机 uuid，库里查不到） —— HoldoutAccessError
+[PASS] 正式库：库 2 的凭证拿到库 1 去读 → 拒绝 —— HoldoutAccessError
+[PASS] 两次被拒的尝试都没有释放任何一张凭证
+
+=== H3-2 同一批行重新落盘 ===
+[PASS] 重新生成的库：开发视图逐格相同、内容绑定相同、固定身份相同 → 同一本台账第二次领取被拒 —— HoldoutAlreadyClaimedError
+[PASS] 同一批行换行组大小重新落盘：身份与内容绑定都不变 → 仍拒 —— HoldoutAlreadyClaimedError
+[边界 H3-2] 把 meta.json 里的 data_sha256 改掉（自报字段）：内容绑定变了（synthetic:rewritten），固定身份不变 → 同身份再领仍被拒（HoldoutAlreadyClaimedError）；为旧内容签发的凭证（ca）拿到改写后的库去读被拒（HoldoutAccessError）。内容绑定是 meta 里的自报指纹，装载器不重算内容——它绑定的是'声明的内容'，不是文件字节
+
+=== H3-3 凭证重复使用 / 只用一次 ===
+[PASS] 第一次读：只读到留出段 [2023-10-24, 2025-10-24) 的哨兵行 —— 11799 行，2023-10-24 00:00:00 → 2025-10-23 23:00:00
+[PASS] 读完后凭证是 released（发放前原子记为已用）
+[PASS] 同一张凭证第二次读 → 拒绝 —— HoldoutAccessError
+[PASS] released 状态下同身份再领 → 拒绝 —— HoldoutAlreadyClaimedError
+[PASS] release 第二次 → 拒绝 —— HoldoutAccessError
+[PASS] 结算为 revealed
+[PASS] 二次结算 → 拒绝 —— HoldoutAccessError
+[PASS] revealed 之后同身份再领 → 拒绝 —— HoldoutAlreadyClaimedError
+[PASS] 重开同一本台账（跨进程形态）→ 仍拒 —— HoldoutAlreadyClaimedError
+[PASS] 没经过 release 不能直接结算（凭证仍是 claimed，还能读一次） —— HoldoutAccessError
+
+=== H3-4 发放前崩溃 ===
+[PASS] 崩溃形态 1（领取后、发放前）：凭证停在 claimed
+[PASS] 形态 1 之后用同一张凭证仍能读一次（领取没有被白白烧掉），读后 released
+[PASS] 崩溃形态 2（已记 released、读盘失败）：凭证是 released —— RuntimeError
+[PASS] 形态 2 之后：同一张凭证不能再读，同身份也不能再领——这一次的留出段已被计用（失败或崩溃也计用）
+[PASS] 保管方把它结算为 failed（留痕） —— ok
+
+=== H3-5 身份被占、内容绑定错的凭证（一张错凭证烧掉整段） ===
+[PASS] 领取时把内容指纹写错：读被拒（凭证仍 claimed）、同身份再领被拒——这张错凭证永远读不了这段数据，而这段留出段在这本台账里已经领过；保管方只能手工把凭证内容改正或由裁决处理
+[PASS] 凭证的固定身份不是本线这段留出段 → 拒绝 —— HoldoutAccessError
+
+=== H3-6 哑台账（文档写明堵不住；如实记录） ===
+[边界 H3-6] 自拼凭证 + 哑台账（claim_record 原样回凭证字段、release 只记在内存里）：读出留出段 11799 行，没有任何台账留痕。实现者在 data.py 文档字符串与预注册草案 §9-7 里写明了这一点；约束在'保管方只用正式台账那一个库'，这层代码分不出
+[PASS] 没有 claim_record / release_holdout 方法的对象 → 拒绝 —— HoldoutAccessError
+[PASS] 自拼凭证拿到真台账去读 → 拒绝（真台账里没有这张凭证的记录） —— HoldoutAccessError
+
+=== H3-7 锁箱段与开发视图 ===
+[PASS] 留出段读取不含锁箱段（末根早于 2025-10-24） —— 2025-10-23 23:00:00
+[PASS] load_dev_view(holdout_years=1) → TypeError（上一轮的洞已封） —— TypeError
+[PASS] load_dev_view(expected_cutoff=2026) → TypeError（上一轮的洞已封） —— TypeError
+[PASS] load_dev_view(read_bound=2024) → TypeError（上一轮的洞已封） —— TypeError
+
+SUMMARY: fail=0

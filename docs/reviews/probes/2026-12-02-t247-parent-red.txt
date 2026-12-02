@@ -1,0 +1,266 @@
+# T247 父版红测存档（2026-12-02）
+
+- 被测父版：main 顶 dc082e5（工作树 t247-b2-wiring 在改任何 src/scripts 之前的检出；tests/ 已带本任务新增五用例）。
+- 命令：`python -m pytest tests/test_iterate_cards_b2.py::test_v3_default_g0_transcribes_actual_g0_into_checks tests/test_iterate_cards_b2.py::test_sealed_card_reuses_orchestrator_reservation_and_formal_v3_double_n tests/test_iterate_cards_b2.py::test_cross_entry_identity_change_takes_new_placeholder tests/test_iterate_cards_b2.py::test_cross_entry_voided_reservation_revives_under_existing_rules tests/test_iterate_cards_b2.py::test_cross_entry_budget_full_rejects_with_zero_writes -v --no-header`（单 pytest 进程；只跑点名文件）。
+- 结果：**5 failed in 236.36s**——全部红、红点正确：
+  1. 第 0 项用例红在 V3 行 `checks.G0` 只有 passed 位（`assert check["seed"] == explicit["seed"] == seed` 处 KeyError）——父版缺省补算不落 seed/probes/probes_run；
+  2. 第 1/2 项与三个反例用例红在父版把封存卡的卡版本指纹按 bt 单策略闭包算法与编排器指纹核对而拒绝（"首跑已登记策略指纹 39686ecb…，与当前代码指纹 0e83e2d0… 不符"）——跨入口未接线，复用/新占位/voided 复活/预算满路径均未到达。
+  另：第 1+2 项端到端用例的编排器侧断言在父版已通过（起点 n0=227、u=7、两列 530/308），红点只在正式 gate 侧。
+- 本机绝对路径已按仓库卫生规则替换为占位符（`<TMP>/pytest-of-<user>/` = 系统临时目录 pytest 工作区）。
+
+```text
+============================= test session starts =============================
+collecting ... collected 5 items
+
+tests/test_iterate_cards_b2.py::test_v3_default_g0_transcribes_actual_g0_into_checks FAILED [ 20%]
+tests/test_iterate_cards_b2.py::test_sealed_card_reuses_orchestrator_reservation_and_formal_v3_double_n FAILED [ 40%]
+tests/test_iterate_cards_b2.py::test_cross_entry_identity_change_takes_new_placeholder FAILED [ 60%]
+tests/test_iterate_cards_b2.py::test_cross_entry_voided_reservation_revives_under_existing_rules FAILED [ 80%]
+tests/test_iterate_cards_b2.py::test_cross_entry_budget_full_rejects_with_zero_writes FAILED [100%]
+
+================================== FAILURES ===================================
+____________ test_v3_default_g0_transcribes_actual_g0_into_checks _____________
+
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4751/test_v3_default_g0_transcribes0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000029E15D1FD70>
+
+    def test_v3_default_g0_transcribes_actual_g0_into_checks(tmp_path, monkeypatch):
+        """T247 第 0 项（裁决 2026-12-02 问题 4 选 (a)）：同一张卡显式 G0 一次、
+        再走 G3,V3 缺省补算一次——V3 行 checks.G0 从**本次实际 G0 返回值**转录
+        seed/probes/probes_run（父版只有 passed 位 → 红），两行三字段相等且等于
+        实际返回值（种子 = crc32("H008-v1") = 1650622716）。无轮次显式通道。"""
+        mod = load_bt()
+        store = make_store(tmp_path / "store")
+        ledger_path = tmp_path / "plain.sqlite"
+        with Ledger(str(ledger_path), create=True):
+            pass
+    
+        def _argv(gates):
+            return ["gate", "--card", str(CARDS_DIR / "H008-v1.toml"),
+                    "--strategy", "mt5quant.research.iterate.strategies:Er24Router",
+                    "--gates", gates, "--cards-dir", str(CARDS_DIR),
+                    "--data-root", str(store), "--ledger", str(ledger_path),
+                    "--volume-lots", "0.01", "--costs", "zero",
+                    "--end", "2023-10-23 23:00:00",
+                    "--allow-no-round", "--allow-unbounded-data"]
+    
+        assert mod.main(_argv("G0")) == 0            # 显式 G0
+        # V3 缺省补算 G0：对合成序列如实判决（V3 本身可过可不过，rc 相应为 0/1）
+        assert mod.main(_argv("G3,V3")) in (0, 1)
+        with Ledger(str(ledger_path)) as led:
+            g0_rows = led.conn.execute(
+                "SELECT details_json FROM gates WHERE gate='G0'").fetchall()
+            v3_rows = led.conn.execute(
+                "SELECT details_json FROM gates WHERE gate='V3'").fetchall()
+        assert len(g0_rows) == 1 and len(v3_rows) == 1
+        explicit = json.loads(g0_rows[0][0])
+        check = json.loads(v3_rows[0][0])["checks"]["G0"]
+        seed = zlib.crc32(b"H008-v1")
+        assert seed == 1650622716
+        # 三字段 = 实际 G0 返回值（显式行的台账 details 即 run_g0 返回原文）
+>       assert check["seed"] == explicit["seed"] == seed
+               ^^^^^^^^^^^^^
+E       KeyError: 'seed'
+
+tests\test_iterate_cards_b2.py:517: KeyError
+---------------------------- Captured stdout call -----------------------------
+— 策略指纹 0e83e2d07535…（T37/D23：strategy_sha 随运行落台账）
+— 参数选择（single_spec）：卡固定规格 -> {'er_threshold': 0.35}
+— run#1 XAUUSD H1 {'er_threshold': 0.35} -> 净利 -42.49 交易 2473 笔
+# 关卡报告：H008-v1
+
+- 参数：`{'er_threshold': 0.35}`
+- 关卡：G0
+
+| 关卡 | 结果 |
+| --- | --- |
+| G0 | ✓ 通过 |
+
+## 参数选择（single_spec）
+
+- 卡登记固定规格（网格恰 1 组），不做挑选、不依赖 screen 运行
+- 参数：`{'er_threshold': 0.35}`
+
+— 策略指纹 0e83e2d07535…（T37/D23：strategy_sha 随运行落台账）
+— 参数选择（single_spec）：卡固定规格 -> {'er_threshold': 0.35}
+— run#2 XAUUSD H1 {'er_threshold': 0.35} -> 净利 -42.49 交易 2473 笔
+# 关卡报告：H008-v1
+
+- 参数：`{'er_threshold': 0.35}`
+- 关卡：G3, V3
+
+| 关卡 | 结果 |
+| --- | --- |
+| G3 | ✓ 通过 |
+| V3 | ✗ 未过 |
+
+## 未过明细
+
+- V3 未过子检查：['primary', 'cost_scale_x15']
+
+## 参数选择（single_spec）
+
+- 卡登记固定规格（网格恰 1 组），不做挑选、不依赖 screen 运行
+- 参数：`{'er_threshold': 0.35}`
+
+## 关卡 v3（T86 接线）
+
+- 模式：bar 级（[v3].primary_test=dsr_v0 主检验 + 三项否决：成本 ×1.5 / 延迟一根 / 纯多头相对买入持有超额；诊断只报告）
+- 主检验：dsr_v0 → ✗（probability=0.6601201337893184，N_eff=2）
+- G0：✓；成本 ×1.5：✗；延迟一根：✓；买入持有超额：不适用（事件模式，D35 修改 2）
+- 样本外收益来源：G3（本次运行的 segments，内存重放）
+
+### N 的组成（[g4].dsr_trial_scope = rounds_lineage，T85 冻结 L1）
+
+- 轮次内（project_n_dedup_rounds）：0
+- 延续谱系（lineage_n_dedup，continues_family=—（全新机制），多谱系按并集计——跨族重复只计一次，T242）：0（卡不带 candidate（轮次制之前）——lineage 按全新机制计）
+- 其余历史（pre_round_other_n_dedup，只报告不进门槛）：1
+- N = 轮次内 + 延续谱系 = 0（N_eff = max(N, n_min) = 2）
+
+___ test_sealed_card_reuses_orchestrator_reservation_and_formal_v3_double_n ___
+
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4751/test_sealed_card_reuses_orches0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000029E1608F920>
+capsys = <_pytest.capture.CaptureFixture object at 0x0000029E1608CA40>
+
+    def test_sealed_card_reuses_orchestrator_reservation_and_formal_v3_double_n(
+            tmp_path, monkeypatch, capsys):
+        """T247 第 1+2 项端到端（同一沙盒轮次、同一台账）：编排器七名额跑完
+        （占位 7、轮外并集 227）→ 封存卡 H008-v1 进入正式 `bt gate
+        --gates G0,G3,V3`（**不带 --allow-no-round**）——沿用原 reservation_id、
+        非 voided 用量不增加、正式关卡落账；正式 V3 行排除本轮成功行后按
+        u=7 加回：判定列 523+7=530、披露列 301+7=308（+296/+74 两列双 DSR，
+        以 +296 列判决），与编排器两列三路相等；重放后读数一致。"""
+        mod = load_bt()
+        fx = _t247_fixture(tmp_path, monkeypatch)
+        summary = _t247_run_orchestrator(fx)
+        # 编排器读数（三路相等的第一路）：起点 227、u=7、两列 530/308
+        pe = summary["prior_exposure"]
+        assert pe["formal_primary_n_outside_round"]["n"] == 227
+        assert pe["this_round_non_voided"] == 7
+        assert pe["n_trials_judgment"] == 530 and pe["n_trials_disclosure"] == 308
+        with Ledger(str(fx["ledger"])) as led:
+            comp_led = led.primary_composition(("H002", "H005"), exclude_round="R247")
+        assert comp_led["n"] == 227                  # 三路相等的第二路（台账组成）
+        orch_payload = _t247_orch_payload(fx["ledger"])
+        assert orch_payload is not None and len(orch_payload["trial_key"]) == 64
+        before = _t247_reservations(fx["ledger"])
+        assert len(before) == 7 and all(r["stage"] == "completed" for r in before)
+        orch_resv = [r for r in before if r["trial_key"] == orch_payload["trial_key"]]
+        assert len(orch_resv) == 1
+        # ---- 封存卡进入正式 bt gate（无 --allow-no-round）
+        rc = mod.main(_t247_gate_argv(fx))
+        assert rc in (0, 1)                          # V3 对合成序列如实判（可 1）
+        out = capsys.readouterr().out
+>       assert "沿用编排器占位" in out
+E       AssertionError: assert '沿用编排器占位' in '✗ 卡 H008-v1 v1 首跑已登记策略指纹 39686ecb674a…，与当前代码指纹 0e83e2d07535… 不符——策略代码在试验开始后改动过（同卡版本下改代码重跑会静默低估 N，H3）；请新建下一版本卡（research/cards/ 下新建 H008-v2.toml）再运行\n'
+
+tests\test_iterate_cards_b2.py:552: AssertionError
+___________ test_cross_entry_identity_change_takes_new_placeholder ____________
+
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4751/test_cross_entry_identity_chan0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000029E15BB5670>
+capsys = <_pytest.capture.CaptureFixture object at 0x0000029E1718FCB0>
+
+    def test_cross_entry_identity_change_takes_new_placeholder(tmp_path, monkeypatch,
+                                                               capsys):
+        """反例（裁决：身份任一字段变化 → 新占位，不误复用）：同一轮次同一台账，
+        编排器跑完后用**另一份数据**（不同起点的合成库）跑正式 gate——数据指纹
+        变了，不复用编排器占位：按正式身份新建占位（非 voided 用量 7→8）。"""
+        mod = load_bt()
+        fx = _t247_fixture(tmp_path, monkeypatch)
+        _t247_run_orchestrator(fx)
+        before = _t247_reservations(fx["ledger"])
+        assert len(before) == 7
+        store2 = make_store(tmp_path / "store2", start="2019-02-01")
+        rc = mod.main(_t247_gate_argv(fx, store=store2))
+        assert rc in (0, 1)
+        out = capsys.readouterr().out
+>       assert "身份不一致" in out and "新建占位" in out
+E       AssertionError: assert ('身份不一致' in '✗ 卡 H008-v1 v1 首跑已登记策略指纹 39686ecb674a…，与当前代码指纹 0e83e2d07535… 不符——策略代码在试验开始后改动过（同卡版本下改代码重跑会静默低估 N，H3）；请新建下一版本卡（research/cards/ 下新建 H008-v2.toml）再运行\n')
+
+tests\test_iterate_cards_b2.py:623: AssertionError
+______ test_cross_entry_voided_reservation_revives_under_existing_rules _______
+
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4751/test_cross_entry_voided_reserv0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000029E755880E0>
+capsys = <_pytest.capture.CaptureFixture object at 0x0000029E75588380>
+
+    def test_cross_entry_voided_reservation_revives_under_existing_rules(
+            tmp_path, monkeypatch, capsys):
+        """voided 的占位经复用路径按**既有台账规则**复活（同 reservation_id，
+        预算可过）：夹具直接构造编排器形状的成功行与占位（started→voided），
+        正式 gate 用同一库复算出同一身份 → reserve 原键 → 复活并走完阶段机。"""
+        mod = load_bt()
+        fx = _t247_fixture(tmp_path, monkeypatch, history=False)
+        ident = _t247_orch_identity(fx["store"])
+        key = ident["trial_key"]
+        with Ledger(str(fx["ledger"])) as led:
+            led.record_run(
+                card_id="H008-v1", card_version=1,
+                strategy="mt5quant.research.iterate.strategies:Er24Router",
+                params={"er_threshold": 0.35}, symbol="XAUUSD", timeframe="H1",
+                data_first="", data_last="", data_sha256=ident["identity"]["data_sha256"],
+                engine_version="b2-iterate", cost_model_version=ident["identity"]["cost"],
+                gates_hash="", metrics={"identity": dict(ident["identity"]),
+                                        "trial_key": key},
+                actor="b2-iterate", strategy_sha=ident["identity"]["strategy_sha"],
+                round_id="R247", run_class="research")
+            resv = led.reserve_trial("R247", key, actor="b2-iterate")
+            led.advance_trial_stage(int(resv["reservation_id"]), "voided")
+        rc = mod.main(_t247_gate_argv(fx))
+        assert rc in (0, 1)
+        out = capsys.readouterr().out
+>       assert "沿用编排器占位" in out
+E       AssertionError: assert '沿用编排器占位' in '✗ 卡 H008-v1 v1 首跑已登记策略指纹 39686ecb674a…，与当前代码指纹 0e83e2d07535… 不符——策略代码在试验开始后改动过（同卡版本下改代码重跑会静默低估 N，H3）；请新建下一版本卡（research/cards/ 下新建 H008-v2.toml）再运行\n'
+
+tests\test_iterate_cards_b2.py:660: AssertionError
+____________ test_cross_entry_budget_full_rejects_with_zero_writes ____________
+
+tmp_path = WindowsPath('<TMP>/pytest-of-<user>/pytest-4751/test_cross_entry_budget_full_r0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000029E176D05F0>
+capsys = <_pytest.capture.CaptureFixture object at 0x0000029E176D3E00>
+
+    def test_cross_entry_budget_full_rejects_with_zero_writes(tmp_path, monkeypatch,
+                                                              capsys):
+        """预算满 → 拒绝且零写入（经复用路径：voided 占位复活需过预算检查，
+        本轮 8/8 已满 → 复活被拒，不执行也不记 runs/gates）。"""
+        mod = load_bt()
+        fx = _t247_fixture(tmp_path, monkeypatch, history=False)
+        ident = _t247_orch_identity(fx["store"])
+        key = ident["trial_key"]
+        with Ledger(str(fx["ledger"])) as led:
+            led.record_run(
+                card_id="H008-v1", card_version=1,
+                strategy="mt5quant.research.iterate.strategies:Er24Router",
+                params={"er_threshold": 0.35}, symbol="XAUUSD", timeframe="H1",
+                data_first="", data_last="", data_sha256=ident["identity"]["data_sha256"],
+                engine_version="b2-iterate", cost_model_version=ident["identity"]["cost"],
+                gates_hash="", metrics={"identity": dict(ident["identity"]),
+                                        "trial_key": key},
+                actor="b2-iterate", strategy_sha=ident["identity"]["strategy_sha"],
+                round_id="R247", run_class="research")
+            resv = led.reserve_trial("R247", key, actor="b2-iterate")
+            led.advance_trial_stage(int(resv["reservation_id"]), "voided")
+            for i in range(8):                       # 预算 8 占满（其他身份）
+                r = led.reserve_trial("R247", f"dummy-{i:02d}", actor="b2-iterate")
+                led.advance_trial_stage(int(r["reservation_id"]), "reached_primary")
+        runs_before = gates_before = None
+        with Ledger(str(fx["ledger"])) as led:
+            runs_before = led.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+            gates_before = led.conn.execute("SELECT COUNT(*) FROM gates").fetchone()[0]
+        rc = mod.main(_t247_gate_argv(fx))
+        assert rc == 1
+        out = capsys.readouterr().out
+>       assert "预算已满" in out
+E       AssertionError: assert '预算已满' in '✗ 卡 H008-v1 v1 首跑已登记策略指纹 39686ecb674a…，与当前代码指纹 0e83e2d07535… 不符——策略代码在试验开始后改动过（同卡版本下改代码重跑会静默低估 N，H3）；请新建下一版本卡（research/cards/ 下新建 H008-v2.toml）再运行\n'
+
+tests\test_iterate_cards_b2.py:698: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_iterate_cards_b2.py::test_v3_default_g0_transcribes_actual_g0_into_checks
+FAILED tests/test_iterate_cards_b2.py::test_sealed_card_reuses_orchestrator_reservation_and_formal_v3_double_n
+FAILED tests/test_iterate_cards_b2.py::test_cross_entry_identity_change_takes_new_placeholder
+FAILED tests/test_iterate_cards_b2.py::test_cross_entry_voided_reservation_revives_under_existing_rules
+FAILED tests/test_iterate_cards_b2.py::test_cross_entry_budget_full_rejects_with_zero_writes
+======================== 5 failed in 236.36s (0:03:56) ========================
+```

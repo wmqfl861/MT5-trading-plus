@@ -517,7 +517,7 @@ primary = "gates_v3"
     ledger_path = tmp_path / "ledger.sqlite"
     _open_r2(ledger_path, round_p)
     monkeypatch.setattr(BT, "_bind_strategy_sha",
-                        lambda led, card, ref: "f" * 40)
+                        lambda led, card, ref, *, b2_orch=None: "f" * 40)
     monkeypatch.setattr(BT, "build_costs",
                         lambda *a, **k: (FlatCosts(), "flat-probe"))
     return {"tmp": tmp_path, "repo": repo, "store": store,

@@ -1,0 +1,24 @@
+B2 迭代线第三轮评审（对 fc854eb）的探针存档：probe-resume-b.txt
+原名：out-resume3b.txt；来源：python -B -u probe_resume3b.py <评审临时目录>（约 3 分钟）
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+start 00:42:31
+B2 第三轮评审 — 探针 R3b（续跑 / 重放补充）
+[PASS] 干净跑：正常结束 —— used 7/8，73.734s
+
+=== R3b-1 多重检验诊断的 N：干净跑 vs 重放（同一库、同一命令再跑一次）===
+   （74s）
+[PASS] 重放：全部名额重放核对一致，台账足迹不变 —— ok；重放 ['buy_hold', 'hist_mean_baseline', 'no_route', 'range_only', 'route_er035', 'route_er050', 'trend_only']
+   干净跑：起点 n0 = 0，N 主口径 = 81，保守口径 = 303；重放：起点 n0 = 7，N 主口径 = 88，保守口径 = 310；used 两遍都是 7
+[PASS] 同一条命令、同一本台账：重放那遍的 N 比干净跑多了'本轮已落库的 run 数'——n0（正式主检验 N 起点）在重放时读到了本轮自己的 run，而 used 又把同一批名额计了一遍 —— ΔN = 7（名额数 7）
+[问题 R3b-1] 多重检验诊断的 N 在续跑 / 重放后被重复计入：runner 开头取 n0 = ledger.primary_n()（正式台账里已开轮次内的研究 run 去重数，含本轮已落库的 run），结尾再加 ledger.used()（本轮非 voided 的占位数）。干净跑 n0 = 0；重放 n0 = 7。于是标 V3 的 DSR 诊断在同一条命令的干净跑 / 续跑 / 重放三种情形下 N 不同（81 vs 88），DSR 逐名额 no_route: 0.1057→0.1004, route_er035: 0.0329→0.0308, route_er050: 0.1699→0.1625…（方向偏保守：N 大 → DSR 小）。台账载荷不受影响（N 不进载荷）；但汇总 JSON 里的 n_trials_for_dsr、formal_primary_n_at_start 与各名额 diagnostic 在续跑 / 重放后与干净跑不一致。修法：n0 减去本轮自己的研究 run（或首轮把起点写进台账、以后各遍读回），并加一条'干净跑 / 续跑 / 重放的 N 相同'的测试
+
+=== R3b-2 重放不一致：改重算 vs 改台账 ===
+   （147s）
+[PASS] 重算结果与台账里存的不一致（名额 1 的净收益多 1e-6）→ ProtocolError（REPLAY_MISMATCH）；台账没有被动 —— ProtocolError：no_route：同身份重放的结果与台账里存的结果不一致
+[PASS] 对照——直接改台账里的 run 行：正式台账的哈希链在下一次写入前就拦下（LedgerTamperedError），轮不到重放核对 —— LedgerTamperedError：台账哈希链校验失败，拒绝写入（R6/C5 防洗链：不完整台账上的任何写入都会销毁篡改证据）：
+  - runs run#1: 行内容与 row_hash 不符（疑似篡改）
+——请人工比对 docs/o
+
+SUMMARY: fail=0  （总耗时 169s）
+exit=0
+end 00:45:23

@@ -1,0 +1,17 @@
+B2 iter1 评审后的变异自检（研究子代理，2026-11-30；内存变异，不改文件；一次一个 pytest 进程）
+命令：python -B docs/reviews/probes/2026-11-30-b2-iter1-followup-mutations.py
+被杀只认测试失败（汇总行含 failed）；端到端两例（各约 100 秒）不在变异面内。
+
+M05   KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 12 passed in 2.96s
+M08   KILLED by tests/test_iterate_evaluator.py        procs=1  | 2 failed, 11 passed in 2.92s
+M09   KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 12 passed in 2.92s
+M11   KILLED by tests/test_iterate_walkforward.py      procs=1  | 1 failed, 5 passed in 23.37s
+M04   KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 12 passed in 2.72s
+M10   KILLED by tests/test_iterate_spread_input.py     procs=1  | 1 failed, 8 passed in 2.30s
+M13   KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 5 passed, 2 deselected in 7.86s
+M15   KILLED by tests/test_iterate_data.py             procs=1  | 7 failed, 11 passed in 4.15s
+R03   KILLED by tests/test_iterate_spread_input.py     procs=1  | 1 failed, 8 passed in 2.14s
+R01   KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 17 passed in 4.60s
+R04   KILLED by tests/test_iterate_ledger.py           procs=1  | 1 failed, 9 passed in 2.71s
+
+合计 11 处：被杀 11，存活 0，驱动错误 0

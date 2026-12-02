@@ -150,7 +150,6 @@ import hashlib
 import json
 import math
 import os
-import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -696,6 +695,122 @@ def _round_budget_exceeded(ledger, ctx) -> bool:
               "下一轮须重新预注册）")
         return True
     return False
+
+
+# ------------------------------------------------ B2 封存卡跨入口占位复用
+# （T247，裁决 2026-12-02 合入前置 1）：编排器（b2_iterate）用
+# round1.trial_identity 的全量哈希占位（裁决三 D/T241：协议/槽位/参数/策略
+# /代码指纹/数据指纹/成本/选法/窗口/出场/手数/初资/缺口清单 sha），本入口
+# 另用 _trial_key（七元组+版本位）建键，台账只按 (round_id, trial_key) 查重
+# ——两侧键不同会让封存卡进入正式关卡时另占一份额度。接法：round/candidate
+# 已登记、reservation 口径轮里的真卡，定位编排器为本卡写下的成功运行行，用
+# **编排器自己的算法**逐字段复算当前身份，全部一致才沿用原 trial_key
+# （reserve_trial 的幂等复用、voided 复活、预算满拒绝等既有规则原样生效）；
+# 任一字段不一致 → 如实打印并按正式身份建新键（不误复用）。复用路径的
+# runs 行 data_sha256/cost_model_version/strategy_sha 记编排器身份值——
+# 八元键与编排器运行行一致，X-01 对账后盾不新增身份、重放稳定。
+
+def _b2_orchestrator_payload(ledger, card) -> dict | None:
+    """定位编排器为本卡写下的最新成功运行行：runs.payload（metrics_json 的
+    metrics 键）带完整 identity + trial_key 且 slot 在 B2 名额表内才算编排器
+    形状（bt 自己的 screen/gate 行没有 identity，不会被误认）；没有 → None
+    （未登记卡 / 编排器未跑 → 行为不变）。"""
+    if not getattr(card, "round", None):
+        return None
+    try:
+        rows = ledger.conn.execute(
+            "SELECT run_id, metrics_json, strategy, params_json, symbol,"
+            " timeframe, data_sha256 FROM runs WHERE round_id=? AND card_id=?"
+            " AND run_class='research' AND json_extract(metrics_json,'$.ok')=1"
+            " ORDER BY run_id", (card.round, card.id)).fetchall()
+    except Exception:                                    # 台账无 runs 表等
+        return None
+    from mt5quant.research.iterate import round1 as b2proto
+    for row in reversed(rows):
+        try:
+            payload = (json.loads(row["metrics_json"]) or {}).get("metrics") \
+                or {}
+        except ValueError:
+            continue
+        ident = payload.get("identity")
+        key = payload.get("trial_key")
+        if (isinstance(ident, dict) and isinstance(key, str) and key
+                and ident.get("slot") in b2proto.SLOT_BY_ID):
+            return {"payload": payload, "row": row}
+    return None
+
+
+def _b2_plain_data_sha(bars) -> str:
+    """bars 的 plain v2 数据摘要：去掉 H 研究装配附加的 _research_source 列
+    与 research_input attrs 后再算（编排器身份里的 data_sha256 是 dev 视图
+    原帧的 plain 摘要——两侧同摘要才同数据；H-12 的 h-input 封装是本入口
+    对同一数据的另一种表示，不是另一个数据）。"""
+    plain = (bars.drop(columns=["_research_source"])
+             if "_research_source" in bars.columns else bars)
+    plain = plain.copy()
+    plain.attrs = {}
+    return data_sha256(plain)
+
+
+def _b2_reuse_identity(ledger, card, orch, *, strategy_ref: str,
+                       params: dict, symbol: str, bars,
+                       data_root) -> dict | None:
+    """逐字段核编排器身份（用编排器自己的算法复算当前值）；全部一致 →
+    返回复用上下文 {trial_key, data_sha256, cost_version, strategy_sha}；
+    任一不一致 → 打印原因并返回 None（调用方按正式身份建新键，不误复用）。"""
+    from mt5quant.research.iterate import round1 as b2proto
+    from mt5quant.research.iterate import runner as b2runner
+    from mt5quant.research.iterate.data import HOLDOUT_START
+    from mt5quant.research.iterate.devview import gaps_list_sha256
+    from mt5quant.research.iterate.evaluator import (
+        cost_version as b2_cost_version)
+    from mt5quant.research.iterate.official import code_fingerprint
+    from mt5quant.research.iterate.spread_input import load_spread_model
+    payload, row = orch["payload"], orch["row"]
+    ident = payload["identity"]
+    key = payload["trial_key"]
+    slot = b2proto.SLOT_BY_ID[ident["slot"]]
+    mism: list[str] = []
+    dsha_plain = _b2_plain_data_sha(bars)
+    if dsha_plain != ident.get("data_sha256"):
+        mism.append(f"data_sha256（现算 {dsha_plain[:12]}… ≠ 身份 "
+                    f"{str(ident.get('data_sha256'))[:12]}…）")
+    if row["strategy"] != strategy_ref:
+        mism.append("strategy 引用")
+    if row["symbol"] != symbol:
+        mism.append("symbol")
+    if row["timeframe"] != card.timeframe:
+        mism.append("timeframe")
+    try:
+        if json.loads(row["params_json"]) != params:
+            mism.append("params")
+    except ValueError:
+        mism.append("params_json")
+    try:
+        sha_now = code_fingerprint(REPO_ROOT)
+        _model, sp_info = load_spread_model(
+            str(Path(data_root) / "costs" / "spread_model.json"), symbol,
+            bound=HOLDOUT_START)
+        cost_now = b2_cost_version(sp_info)
+        gaps_now = gaps_list_sha256(b2runner.load_known_gaps(
+            str(data_root), symbol, card.timeframe,
+            pd.to_datetime(bars["time"])))
+        recomputed = b2proto.trial_identity(
+            slot, strategy_sha=sha_now, data_sha256=dsha_plain,
+            cost_version=cost_now, gaps_sha256=gaps_now)
+    except Exception as e:
+        print(f"— B2 跨入口（T247）：编排器身份复算失败（{type(e).__name__}: "
+              f"{e}）——按正式身份新建占位（不误复用）")
+        return None
+    if recomputed["trial_key"] != key:
+        mism.append("trial_key 全量重算不一致（协议/槽位/参数/代码/成本/"
+                    "缺口清单之一变了）")
+    if mism:
+        print(f"— B2 跨入口身份不一致（T247）：{card.id} 与编排器占位身份"
+              f"不同（{'；'.join(mism)}）——按正式身份新建占位（不误复用）")
+        return None
+    return {"trial_key": key, "data_sha256": dsha_plain,
+            "cost_version": cost_now, "strategy_sha": sha_now}
 
 
 # P-04（T98/D52）：轮次 Holm 假设族在开启时冻结、记入 rounds 行
@@ -1291,7 +1406,7 @@ def _select_params_auto(ledger, card, *, symbol: str, data_sha256: str,
 
 
 def _dedup_trial_sharpes(ledger, card_id: str, bars_per_year: float, *,
-                         scope: str = "family") -> tuple[int, list[float]]:
+                         scope: str = "family", families=None) -> tuple[int, list[float]]:
     """T21c/M4：试验夏普按 (strategy, params, symbol, timeframe,
     data_sha256, cost_model_version, strategy_sha) 去重——同一组参数先
     screen 后 gate 只计 1 次；T37：策略代码指纹进键（改代码重跑 = 新
@@ -1311,6 +1426,11 @@ def _dedup_trial_sharpes(ledger, card_id: str, bars_per_year: float, *,
       不计。试验夏普（经验方差）按 T85 冻结只作诊断——v3 主检验接线
       （T86）前，现行 G4 栈仍按此取数运行。
 
+    families（T242/裁决点 5）：rounds_lineage 的轮次外部分按候选**声明**
+    的谱系取（与 _v3_n_composition 共读同一声明；多族并集，跨族重复只
+    计一次——键本身去重）。None = 未给声明（旧卡兼容）→ 按卡自身谱系，
+    语义逐位不变；显式元组（含空）= 按声明取。仅 rounds_lineage 使用。
+
     返回 (去重后 N, 每根 bar 口径的试验夏普列表)；成功但无夏普的运行计入
     N、不进夏普列表（与 ledger.stats 的 n_dedup 同键口径）。
     """
@@ -1320,6 +1440,7 @@ def _dedup_trial_sharpes(ledger, card_id: str, bars_per_year: float, *,
             f"（[g4].dsr_trial_scope，T64/D33 + T85 冻结 L1），"
             f"收到 {scope!r}")
     family = cards.family_of(card_id)
+    declared = None if families is None else tuple(families)
     rows = ledger.conn.execute(
         "SELECT card_id, strategy, params_json, symbol, timeframe,"
         " data_sha256, strategy_sha, cost_model_version, actor, run_class,"
@@ -1337,8 +1458,10 @@ def _dedup_trial_sharpes(ledger, card_id: str, bars_per_year: float, *,
         else:               # rounds_lineage（T85 冻结 L1）：门槛口径
             if rc != "research":
                 continue
-            # 轮次内全项目计；轮次外只计被评估卡延续的谱系（lineage）
-            if not rid and cards.family_of(r["card_id"]) != family:
+            # 轮次内全项目计；轮次外只计被评估卡延续的谱系（T242：按候选
+            # 声明取——多族并集；未声明时按卡自身谱系，旧行为不变）
+            out_fams = declared if declared is not None else (family,)
+            if not rid and cards.family_of(r["card_id"]) not in out_fams:
                 continue
         payload = json.loads(r["metrics_json"])
         if not payload.get("ok"):
@@ -1361,21 +1484,32 @@ def _bars_per_day(timeframe: str) -> int:
     return max(1, round(86400.0 / TIMEFRAME_SECONDS[timeframe.upper()]))
 
 
-def _bind_strategy_sha(ledger, card, strategy_ref: str) -> str | None:
+def _bind_strategy_sha(ledger, card, strategy_ref: str, *,
+                       b2_orch: dict | None = None) -> str | None:
     """T37/D23：策略代码必须已提交且干净，并登记/校验卡版本的指纹绑定。
 
     - ensure_strategy_clean 不过 → 打印原因，返回 None（调用方退出 1，
       不产生任何 runs）；
     - 该卡版本已绑定其他指纹（首跑登记后代码改动）→ 拒绝，提示新建
       下一版本卡；legacy 行（迁移前的运行，无指纹）不构成绑定；
-    - 返回当前代码指纹（record_run 落 runs.strategy_sha）。
+    - 返回当前代码指纹（record_run 落 runs.strategy_sha）；
+    - T247：b2_orch（编排器为本卡写下的成功运行行）存在 → 卡版本绑定
+      与返回指纹都改用**编排器算法**（official.code_fingerprint——覆盖
+      策略 + 评估/编排/成本装配等会改数字的文件，与 bt 单策略闭包指纹
+      不同值；同一试验身份跨入口共享一个绑定，封存卡进正式 gate 不再被
+      误判"首跑后改代码"）。代码在编排器运行后变更仍在此拒绝（T37/D23
+      语义不变）。
     """
     try:
         cards.ensure_strategy_clean(strategy_ref, STRATEGY_FP_ROOT)
     except cards.StrategyDirtyError as e:
         print(f"✗ {e}")
         return None
-    sha = cards.strategy_fingerprint(strategy_ref, STRATEGY_FP_ROOT)
+    if b2_orch is not None:
+        from mt5quant.research.iterate.official import code_fingerprint
+        sha = code_fingerprint(REPO_ROOT)
+    else:
+        sha = cards.strategy_fingerprint(strategy_ref, STRATEGY_FP_ROOT)
     registered = ledger.card_strategy_sha(card.id, card.version)
     if registered is not None and registered != sha:
         print(
@@ -1493,9 +1627,8 @@ def _g3_reference_returns(ledger, card, spec, bars, costs, *,
 
 # ------------------------------------------------ 关卡 v3（T86 bt 接线）
 
-# 谱系 id（与 mt5quant.research.candidates._FAMILY_PATTERN 同式：字母前缀
-# + 数字，不带 -v 版本后缀——那是卡 id 不是谱系）
-_FAMILY_ID_RE = re.compile(r"^[A-Z]+\d{2,}$")
+# 谱系 id 的合法形态校验已并入 cards.normalize_continues_families（T242：
+# 候选装载器、正式台账、B2 编排器和 bt 共读同一份声明——解析只有一份实现）。
 
 
 def _round_eval_mode(card) -> str:
@@ -1642,33 +1775,86 @@ def _canonical_calendar(raw) -> dict:
     return _san(dict(raw))
 
 
-def _declared_continues_family(card, cards_dir) -> tuple[str, str]:
-    """候选登记声明的 continues_family（T85/K1；R14 §3 语义提示：候选
-    声明的延续谱系与卡自身 family 不同时，**按候选声明取**——lineage
-    N 是候选延续的历史谱系，不是卡自己的谱系）。返回 (family, 来源)；无
-    候选/候选登记缺失/未声明 → ("", 说明)。声明值非法 → ValueError。"""
+def _declared_continues_family(card, cards_dir) -> tuple[tuple, str]:
+    """候选登记声明的谱系（T85/K1；R14 §3 语义提示：候选声明的延续谱系
+    与卡自身 family 不同时，**按候选声明取**——lineage N 是候选延续的
+    历史谱系，不是卡自己的谱系）。返回 (谱系元组, 来源)；无候选/候选
+    登记缺失/未声明 → ((), 说明)。声明值非法 → ValueError。
+    T242/CI #581：本函数**直接从候选 TOML 原文读声明**（不经钉死的
+    candidates.py 装载器——candidates.py 是 T217 验收快照钉死的文件，
+    不认识新顶层键 continues_families）；解析与校验只有一份实现
+    （cards.continues_families_from_toml：新键列表优先，旧键单串兼容，
+    两键同给时单串须为列表元素之一）。"""
     if not card.candidate:
-        return "", "卡不带 candidate（轮次制之前）——lineage 按全新机制计"
+        return (), "卡不带 candidate（轮次制之前）——lineage 按全新机制计"
     p = Path(cards_dir).parent / "candidates" / f"{card.candidate}.toml"
     if not p.is_file():
-        return "", f"候选登记缺失（{p}）——lineage 按全新机制计"
+        return (), f"候选登记缺失（{p}）——lineage 按全新机制计"
     import tomllib
     with open(p, "rb") as f:
         data = tomllib.load(f)
-    fam = str(data.get("continues_family", "") or "").strip()
-    if fam and not _FAMILY_ID_RE.match(fam):
+    try:
+        fams = cards.continues_families_from_toml(data)
+    except ValueError as e:
+        raise ValueError(f"{p}：{e}（T85/K1；T242：组合候选声明列表）") from e
+    return fams, f"按候选登记 {p.name} 声明（≠卡自身谱系时以声明为准）"
+
+
+def _load_candidate_with_lineage(path) -> tuple:
+    """候选登记读法（T242/codex B-2 + CI #600）：**只在 TOML 原文含新顶层
+    键 continues_families 时**走装载器外分支——取出该键，其余字典交钉死
+    的 validate_candidate，双谱系经 cards.continues_families_from_toml
+    校验（空/漏/多/重复/与旧单串冲突均拒）；返回 (Candidate（path 已回
+    填）, 声明元组, 完整原件 sha256)。**不含新键的候选与改动前逐字节同
+    路径**：原样 cand.load_candidate（CI #600：测试对钉死装载器的替身照
+    常命中，不借机加严既有候选的校验——加严属行为变更，需另案）。声明
+    非法（仅新键分支）→ ValueError；附录 C 模式违规 → CandidateError
+    （两分支同为钉死装载器原语义）。"""
+    import dataclasses
+    import tomllib
+    p = Path(path)
+    raw = p.read_bytes()
+    data = tomllib.loads(raw.decode("utf-8"))
+    if "continues_families" not in data:
+        # CI #600：无新键 = 原路径（钉死的 load_candidate，含文件名主干
+        # 一致性检查；对它的替身/猴子补丁照常生效）
+        return (cand.load_candidate(p),
+                cards.continues_families_from_toml(data),
+                hashlib.sha256(raw).hexdigest())
+    lineage = cards.continues_families_from_toml(data)
+    candidate = dataclasses.replace(
+        cand.validate_candidate(
+            {k: v for k, v in data.items() if k != "continues_families"},
+            source=str(p)),
+        path=str(p))
+    return candidate, lineage, hashlib.sha256(raw).hexdigest()
+
+
+def _frozen_lineage_guard(candidate, lineage) -> tuple:
+    """codex B-2：本轮组合候选（runner.FROZEN_COMPOSITE_CANDIDATE）的谱系
+    声明必须在读行情、占位之前与冻结双谱系一致——空声明、缺族、多族
+    （重复/与旧单串冲突在 cards 归一化里已拒）都在这里拒绝。其余候选
+    不作冻结等值要求（旧单族照常读取；无声明 = 全新机制）。"""
+    from mt5quant.research.iterate.runner import (
+        FROZEN_COMPOSITE_CANDIDATE, FROZEN_CONTINUES_FAMILIES)
+    if candidate.id != FROZEN_COMPOSITE_CANDIDATE:
+        return lineage
+    if tuple(sorted(lineage)) != tuple(sorted(FROZEN_CONTINUES_FAMILIES)):
         raise ValueError(
-            f"{p}：continues_family {fam!r} 必须是谱系 id（形如 H012——不带"
-            "-v 版本后缀，那是卡 id 不是谱系；T85/K1）")
-    return fam, f"按候选登记 {p.name} 声明（≠卡自身谱系时以声明为准）"
+            f"组合候选 {candidate.id} 的谱系声明 {sorted(lineage) or '（空）'} "
+            f"≠ 冻结双谱系 {sorted(FROZEN_CONTINUES_FAMILIES)}"
+            "——空声明/缺族/多族在读行情、占位之前拒绝（codex B-2）")
+    return lineage
 
 
 def _v3_n_composition(ledger, card, cards_dir) -> dict:
-    """关卡 v3 主检验 N 的组成（T85 冻结 L1：rounds_lineage =
-    ledger.primary_test_n 的门槛部分）。轮次内 + 候选声明谱系的轮次外
-    历史；其余历史只报告。来源注记随组成一并落关卡 details。"""
-    fam, source = _declared_continues_family(card, cards_dir)
-    comp = dict(ledger.primary_test_n(fam))
+    """关卡 v3 主检验 N 的组成（T242/codex B-3：与 B2 编排器共用
+    Ledger.primary_composition 唯一组成实现——跨轮 ∪ 延续谱系轮外的
+    八元键并集，同键跨轮内/轮外与跨族重复都只计一次；T85 冻结 L1 的
+    rounds_lineage 门槛即本组成）。其余历史只报告。来源注记随组成一并落
+    关卡 details。"""
+    fams, source = _declared_continues_family(card, cards_dir)
+    comp = dict(ledger.primary_test_n(list(fams)))
     comp["continues_family_source"] = source
     return comp
 
@@ -1700,7 +1886,7 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
                       bars, costs, params, base, summary, contract_size,
                       symbol, combos, g0_result, g3_result, data_sha, seed,
                       known_gaps, trial=None, g3_window_models=None,
-                      g3_strategy_cls=None) -> dict:
+                      g3_strategy_cls=None, round_id=None) -> dict:
     """关卡 V3 的评估体（T86 接线；bt gate 的 --gates V3 生产入口）。
 
     T73B（批 3）：fittable（P 线）路径——OOS 重放消费逐窗冻结模型
@@ -1725,7 +1911,18 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
     comp = _v3_n_composition(ledger, card, cards_dir)
     n_raw = int(comp["n"])
     g0 = g0_result if g0_result is not None else vlook.run_g0(
-        strategy, bars, params)
+        strategy, bars, params,
+        card_id=card.id)   # T240-B：缺省补算也用各自卡的种子（crc32）
+    # T247 第 0 项（裁决 2026-12-02 问题 4 选 (a)）：V3 行 checks.G0 保留
+    # passed，并从**本次实际 G0 的返回值**转录 seed/probes/probes_run——
+    # 显式 G0（g0_result = 本次 --gates G0 的落账原文）与缺省补算（上面的
+    # run_g0 返回）两条路都经此转录：不重新推导、不直接填常量。生产两路
+    # 的 run_g0 返回恒含三键（第 0 项用例钉住）；替身/非完整返回按缺省略
+    # （保持既有最小 g0_result 调用方兼容）。
+    g0_check = {"passed": bool(g0.get("passed"))}
+    for _g0k in ("seed", "probes", "probes_run"):
+        if g0.get(_g0k) is not None:
+            g0_check[_g0k] = int(g0[_g0k])
     if ctx.get("mode") == "event":
         from mt5quant.validation import events as vevents
         kind = ctx["kind"]
@@ -1815,7 +2012,7 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
             "n_composition": comp, "veto": verdict["veto"],
             "failed_vetoes": verdict["failed_vetoes"],
             "diagnostics": diagnostics,
-            "checks": {"G0": {"passed": bool(g0["passed"])},
+            "checks": {"G0": g0_check,
                        "primary": {"passed": bool(primary["passed"])},
                        "cost_scale_x15": {"passed": bool(cost_scale["passed"])},
                        "delay_1_bar": {"passed": bool(delay["passed"])},
@@ -1823,6 +2020,38 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
         }
 
     # ---- bar 级分支（[v3].primary_test，冻结 = dsr_v0）
+    # T247 第 2 项（裁决 2026-12-02 合入前置 2 + codex B-3）：reservation
+    # 口径轮的正式 V3 **排除本轮成功行**，再按本轮非 voided 占位数 u 加回
+    # 一次——落双 N 双 DSR，以 +296 列判决（判定列 N_j = n0+296+u、披露列
+    # N_d = n0+74+u，与 B2 编排器 runner 两列同式、同常量来源，三路相等）。
+    # 非轮次卡 / 旧口径轮（legacy_dedup）= 单列，行为逐位不变。
+    n_use = n_raw                        # 判定列（非轮次卡 = 同一列）
+    n_disc = n_raw                       # 披露列
+    primary_disclosure = None
+    if round_id:
+        from mt5quant.research.iterate import round1 as b2proto
+        fams_r = tuple(comp.get("continues_families") or ())
+        comp_x = ledger.primary_composition(fams_r, exclude_round=round_id)
+        u_r = int(ledger.round_n_trials(round_id))
+        n0_r = int(comp_x["n"])
+        n_use = max(2, n0_r + b2proto.PRIOR_EXPOSURE_CONSERVATIVE_N + u_r)
+        n_disc = max(2, n0_r + b2proto.PRIOR_EXPOSURE_N + u_r)
+        comp = {**comp,
+                "n": n0_r,
+                "project_n_dedup_rounds": int(comp_x["project_n_dedup_rounds"]),
+                "lineage_n_dedup": int(comp_x["lineage_n_dedup"]),
+                "lineage_rounds_intersection": int(
+                    comp_x["lineage_rounds_intersection"]),
+                "excluded_round": round_id,
+                "this_round_non_voided_u": u_r,
+                "n_increment_judgment": int(
+                    b2proto.PRIOR_EXPOSURE_CONSERVATIVE_N),
+                "n_increment_disclosure": int(b2proto.PRIOR_EXPOSURE_N),
+                "n_trials_judgment": n_use, "n_trials_disclosure": n_disc,
+                "note": ("reservation 口径轮：起点 = 排除本轮成功行后的八元键"
+                         "并集，按本轮非 voided 占位 u 加回一次——判定列 "
+                         "N_j = n + 296 + u、披露列 N_d = n + 74 + u（codex "
+                         "B-3；判定以 +296 列为准；与 B2 编排器两列同式）")}
     p_line_brier = (g3_result or {}).get("brier_veto") \
         if (g3_strategy_cls is not None or g3_window_models) else None
     oos, oos_source, oos_reason = None, None, None
@@ -1857,8 +2086,12 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
                    "（关卡 v3 bar 级主检验的数据源 = G3 拼接的样本外收益——"
                    "先在同数据上跑 G3）"}
     else:
-        primary = vgate.run_primary_test(oos, n_trials=n_raw, cfg=cfg,
+        primary = vgate.run_primary_test(oos, n_trials=n_use, cfg=cfg,
                                          seed=seed)
+        if round_id:
+            # T247 第 2 项：披露列 DSR（+74 列）与判定列并列落账
+            primary_disclosure = vgate.run_primary_test(oos, n_trials=n_disc,
+                                                        cfg=cfg, seed=seed)
     cost_scale = vgate.v3_veto_cost_scale(spec, bars, costs, params, cfg)
     delay = vgate.v3_veto_delay(spec, bars, costs, params, cfg)
     buyhold = vgate.v3_veto_buyhold(spec, bars, costs, base.trades,
@@ -1868,10 +2101,11 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
         bpy = summary.get("annualization_bars_per_year") \
             or bars_per_year(card.timeframe)
         _, diag_sharpes = _dedup_trial_sharpes(
-            ledger, card.id, float(bpy), scope="rounds_lineage")
+            ledger, card.id, float(bpy), scope="rounds_lineage",
+            families=tuple(comp.get("continues_families") or ()) or None)
         # T85 冻结 L1：台账试验夏普的经验方差只进诊断（对照锚点语义）
         diagnostics["dsr_empirical_variance"] = vgate.v3_primary_dsr(
-            oos, n_trials=vgate.v3_n_eff(n_raw, cfg),
+            oos, n_trials=vgate.v3_n_eff(n_use, cfg),
             trial_sharpes=diag_sharpes, cfg=cfg)
     diagnostics["g1_sample_line"] = vgate.run_g1(
         base.trades, timeframe=card.timeframe, cfg=cfg)
@@ -1890,18 +2124,20 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
         "mode": "bar",
         "primary": primary,
         "oos_source": oos_source,
-        "n_eff": int(vgate.v3_n_eff(n_raw, cfg)),
+        "n_eff": int(vgate.v3_n_eff(n_use, cfg)),
         "vetoes": {"cost_scale_x15": cost_scale, "delay_1_bar": delay,
                    "buyhold_excess": buyhold},
         "n_composition": comp, "veto": verdict["veto"],
         "failed_vetoes": verdict["failed_vetoes"],
         "diagnostics": diagnostics,
-        "checks": {"G0": {"passed": bool(g0["passed"])},
+        "checks": {"G0": g0_check,
                    "primary": {"passed": bool(primary["passed"])},
                    "cost_scale_x15": {"passed": bool(cost_scale["passed"])},
                    "delay_1_bar": {"passed": bool(delay["passed"])},
                    "buyhold_excess": {"passed": bool(buyhold["passed"])}},
     }
+    if round_id and primary_disclosure is not None:
+        result["primary_disclosure"] = primary_disclosure
     # T73B 条目 5：P 线专属 Brier 否决并入判决链（fittable 路径恒评——
     # 数据缺失按 fail-closed 否决，不给"没评就过"留缝）
     if p_line_brier is not None or g3_strategy_cls is not None \
@@ -2327,7 +2563,13 @@ def cmd_candidate_check(args) -> int:
     path = Path(value) if value.lower().endswith(".toml") \
         else Path(args.candidates_dir) / f"{value}.toml"
     try:
-        candidate = cand.load_candidate(path)
+        # T242/codex B-2：装载器外读法——双谱系声明与冻结卫兵在解析数据
+        # 根（读行情）之前完成；预筛绑定完整原件 sha（含 continues_families）
+        candidate, _lineage, _source_sha = _load_candidate_with_lineage(path)
+        _lineage = _frozen_lineage_guard(candidate, _lineage)
+    except ValueError as e:
+        print(f"✗ {Path(path).name}：{e}")
+        return 1
     except cand.CandidateError as e:
         print(f"✗ {e}")
         return 1
@@ -3850,7 +4092,11 @@ def _h_declared(ledger, card, *, actor, event_side=None):
     """H research declaration, checked before baseline/fitting/permutation."""
     if actor == "calibration" or getattr(card, "prob", None) or not card.candidate:
         return None
-    candidate = cand.load_candidate(Path(card.path).parent.parent / "candidates" / f"{card.candidate}.toml")
+    # T242/codex B-2：七卡入口同样走装载器外读法 + 冻结卫兵（组合候选的
+    # 声明缺陷在基线运行/占位之前拒绝）
+    candidate, _lineage, _sha = _load_candidate_with_lineage(
+        Path(card.path).parent.parent / "candidates" / f"{card.candidate}.toml")
+    _lineage = _frozen_lineage_guard(candidate, _lineage)
     declared = candidate.declared
     evaluation = json.loads(ledger.round(card.round)["evaluation_json"]).get(card.candidate, {})
     if evaluation.get("mode") == "event":
@@ -4877,7 +5123,12 @@ def cmd_gate(args) -> int:
             print(f"✗ {e}")
             return 1
         # T37/D23：策略代码已提交且干净 + 卡版本的指纹绑定校验
-        strategy_sha = _bind_strategy_sha(ledger, card, args.strategy)
+        # T247：先定位编排器为本卡写下的成功运行行（封存卡跨入口）——
+        # 定位命中时卡版本绑定按编排器算法（同一试验身份跨入口一个绑定）；
+        # 未登记卡 / 无编排器行 → None，行为不变。
+        _b2_orch = _b2_orchestrator_payload(ledger, card)
+        strategy_sha = _bind_strategy_sha(ledger, card, args.strategy,
+                                          b2_orch=_b2_orch)
         if strategy_sha is None:
             return 1
         ledger.register_card(card.id, card.version, str(path),
@@ -5184,13 +5435,31 @@ def cmd_gate(args) -> int:
         # 基准运行（引擎 A）：先入台账（失败的也记），关卡结果挂在它名下
         data_first, data_last = pd_iso(bars["time"].iloc[0]), pd_iso(bars["time"].iloc[-1])
         rec_params, _unused = _prob_run_fields(fit_ctx, params, None)
+        # T247：封存卡跨入口占位复用——reservation 口径轮里定位到编排器
+        # 占位且身份逐字段一致 → 沿用原 trial_key；runs 行身份字段记编排器
+        # 身份值（八元键与编排器运行行一致，对账后盾不新增身份）。身份不
+        # 一致 / 复算失败 → None，按正式身份建新键（不误复用）。
+        _b2_reuse = None
+        if resv is not None and _pre_gate_key is None and _b2_orch is not None:
+            _b2_reuse = _b2_reuse_identity(
+                ledger, card, _b2_orch, strategy_ref=args.strategy,
+                params=rec_params, symbol=symbol, bars=bars,
+                data_root=data_root)
+            if _b2_reuse is not None:
+                print(f"— B2 跨入口占位复用（T247）：{card.id} 沿用编排器占位 "
+                      f"trial_key={_b2_reuse['trial_key'][:12]}…（同一试验身份，"
+                      "不占新额度）")
         common = dict(
             card_id=card.id, card_version=card.version,
             strategy=args.strategy, params=rec_params, symbol=symbol,
             timeframe=card.timeframe, data_first=data_first,
-            data_last=data_last, data_sha256=dsha,
-            engine_version=ENGINE_VERSION, cost_model_version=cost_version,
-            gates_hash=gsha, actor=actor, strategy_sha=strategy_sha,
+            data_last=data_last,
+            data_sha256=(_b2_reuse or {}).get("data_sha256") or dsha,
+            engine_version=ENGINE_VERSION,
+            cost_model_version=(_b2_reuse or {}).get("cost_version")
+            or cost_version,
+            gates_hash=gsha, actor=actor,
+            strategy_sha=(_b2_reuse or {}).get("strategy_sha") or strategy_sha,
             run_class=run_class,
             round_id=(round_ctx or {}).get("round_id"),
             verdict_code_sha=verdict_code_sha,   # T151-4/D66：事件模式裁决指纹
@@ -5205,6 +5474,8 @@ def cmd_gate(args) -> int:
             if _pre_gate_key is not None:
                 _gate_tk = _pre_gate_key
                 _pre_gate_key = None      # 只消费一次
+            elif _b2_reuse is not None:
+                _gate_tk = _b2_reuse["trial_key"]   # T247：沿用编排器占位键
             else:
                 _extra = ({"model_sha256": fit_ctx["model_sha"]}
                           if fit_ctx is not None else None)
@@ -5425,7 +5696,8 @@ def cmd_gate(args) -> int:
                                           "policies": policy_by_sym})
                 g0_strategy = _strategy_cls().with_model(g0_ctx["model"])
             _run_recorded("G0", lambda: vlook.run_g0(g0_strategy, bars,
-                                                     params))
+                                                     params,
+                                                     card_id=card.id))   # T240-B：种子 = crc32(card.id)
         if "G1" in wanted:
             _run_recorded("G1", lambda: vgate.run_g1(
                 base.trades, timeframe=card.timeframe, cfg=cfg))
@@ -5472,10 +5744,16 @@ def cmd_gate(args) -> int:
                 # T21c/M4 + T64/D33：N 与试验夏普按 [g4].dsr_trial_scope
                 # 取数（D34 冻结后 = rounds_lineage——ledger.primary_test_n
                 # 的门槛部分，T85 冻结 L1；family/project 语义不变。经验
-                # 方差按冻结只作诊断，v3 主检验接线在 T86）
+                # 方差按冻结只作诊断，v3 主检验接线在 T86）。
+                # T242：rounds_lineage 的轮次外部分按候选**声明**的谱系取
+                # （与 _v3_n_composition 共读同一声明——组合候选双谱系按
+                # 并集；未声明/无候选时 None = 卡自身谱系，旧行为逐位不变）
                 scope = cfg.dsr_trial_scope
+                decl_fams, _decl_src = _declared_continues_family(
+                    card, Path(args.cards_dir))
                 n_dedup, trial_sharpes = _dedup_trial_sharpes(
-                    ledger, card.id, float(bpy), scope=scope)
+                    ledger, card.id, float(bpy), scope=scope,
+                    families=tuple(decl_fams) or None)
                 out = vgate.run_g4(
                     returns, n_trials=n_dedup, trial_sharpes=trial_sharpes,
                     actual_max_drawdown=summary.get("max_drawdown", 0.0),
@@ -5504,9 +5782,16 @@ def cmd_gate(args) -> int:
             # 绑定——参数/数据哈希/成本版本/代码指纹/冻结门槛）；
             # T151/D66：事件模式另带裁决代码指纹（bar 级 None，行为不变）
             run_trial = vgate.LockboxTrial(
-                params=rec_params, data_sha256=dsha,
-                cost_model_version=cost_version,
-                strategy_sha=strategy_sha, gates_hash=gsha,
+                params=rec_params,
+                # T247 评审建议①：复用路径的数据摘要与本 runs 行同一取值
+                # （编排器身份的 plain v2 摘要）——试验身份三元组（数据/成本/
+                # 代码）跨入口一致；仅影响"仅 --gates V3 无 G3"的 X-02 回退
+                # 与 G5 准入（两处皆 fail-closed，B2 封存卡不走）。
+                data_sha256=(_b2_reuse or {}).get("data_sha256") or dsha,
+                cost_model_version=(_b2_reuse or {}).get("cost_version")
+                or cost_version,
+                strategy_sha=(_b2_reuse or {}).get("strategy_sha")
+                or strategy_sha, gates_hash=gsha,
                 verdict_code_sha=verdict_code_sha)
         else:
             run_trial = None
@@ -5514,6 +5799,10 @@ def cmd_gate(args) -> int:
             # T86 接线（T85 冻结后）：G0/G3 结果可复用（同一次运行里跑过
             # 就不再重算）；combos 供诊断的参数邻域复用。T73B：fittable
             # 的 OOS 重放逐窗装载冻结模型 + Brier 否决并入判决链。
+            # T247 第 2 项：reservation 口径轮把 round_id 传进 V3——排除
+            # 本轮成功行按非 voided 占位 u 加回（双 N 双 DSR，+296 列判决）。
+            _v3_round_id = (round_ctx or {}).get("round_id") \
+                if resv is not None else None
             _run_recorded("V3", lambda: _v3_gate_evaluate(
                 ledger, card, cfg=cfg, ctx=v3_ctx,
                 cards_dir=Path(args.cards_dir), strategy=strategy, spec=spec,
@@ -5523,7 +5812,8 @@ def cmd_gate(args) -> int:
                 g3_result=results.get("G3"), data_sha=dsha, seed=seed,
                 known_gaps=known_gaps, trial=run_trial,
                 g3_window_models=(_g3_window_models or None),
-                g3_strategy_cls=(_strategy_cls if _fittable_wf else None)))
+                g3_strategy_cls=(_strategy_cls if _fittable_wf else None),
+                round_id=_v3_round_id))
         if "G5" in wanted:
             # H-02：G5 准入绑定当前试验身份（本次基准运行的参数/数据哈希/
             # 成本版本/代码指纹/冻结门槛）；H-03：轮次上限随原子占位复查
@@ -5654,13 +5944,31 @@ def cmd_gate(args) -> int:
                 f"- 轮次内（project_n_dedup_rounds）："
                 f"{comp['project_n_dedup_rounds']}\n"
                 f"- 延续谱系（lineage_n_dedup，continues_family="
-                f"{fam or '—（全新机制）'}）：{comp['lineage_n_dedup']}"
+                f"{fam or '—（全新机制）'}，多谱系按并集计——跨族重复只计"
+                f"一次，T242）：{comp['lineage_n_dedup']}"
                 f"（{comp.get('continues_family_source', '')}）\n"
                 f"- 其余历史（pre_round_other_n_dedup，只报告不进门槛）："
                 f"{comp['pre_round_other_n_dedup']}\n"
                 f"- N = 轮次内 + 延续谱系 = {comp['n']}"
                 + (f"（N_eff = max(N, n_min) = {v3.get('n_eff')}）"
                    if v3.get("n_eff") is not None else "（事件分支不吃 n_min）")
+                + (f"\n- 同键跨轮内/轮外身份交集"
+                   f"（lineage_rounds_intersection）："
+                   f"{comp['lineage_rounds_intersection']}——>0 时 n 比并集"
+                   "口径恰多该值（起点不含本轮的真并集见 B2 编排器的"
+                   "primary_n_outside_round，T242 建议④）"
+                   if comp.get("lineage_rounds_intersection") else "")
+                + (f"\n- 双 N（reservation 口径轮，T247/codex B-3）：排除"
+                   f"轮次 {comp['excluded_round']} 的成功行后起点 "
+                   f"n={comp['n']}，按本轮非 voided 占位 "
+                   f"u={comp['this_round_non_voided_u']} 加回一次——判定列 "
+                   f"N_j={comp['n_trials_judgment']}"
+                   f"（n+296+u，判定以它为准）、披露列 "
+                   f"N_d={comp['n_trials_disclosure']}（n+74+u，DSR "
+                   "probability="
+                   f"{(v3.get('primary_disclosure') or {}).get('probability')}"
+                   "）"
+                   if comp.get("n_trials_judgment") is not None else "")
                 + "\n")
         print(report)
         if args.out:

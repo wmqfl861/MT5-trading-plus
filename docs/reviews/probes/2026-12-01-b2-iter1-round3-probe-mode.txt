@@ -1,0 +1,36 @@
+B2 迭代线第三轮评审（对 fc854eb）的探针存档：probe-mode.txt
+原名：out-mode3.txt；来源：python -B probe_mode3.py <评审临时目录>
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+B2 第三轮评审 — 探针 M3（--mode 的边界）
+
+=== M3-1 真实入口：各项拒绝都在打开任何台账、读任何 bar 之前 ===
+[PASS] 影子台账 → SystemExit；没有打开台账（哨兵没被触发）、没有读 bar、两本库的占位数不变 —— 真实入口只走正式台账（--official-ledger）——拒绝影子台账模式
+[PASS] 强制全槽 → SystemExit；没有打开台账（哨兵没被触发）、没有读 bar、两本库的占位数不变 —— 真实入口拒绝 --rehearse-all-slots（强制全槽只是彩排开关）
+[PASS] 缺卡号映射 → SystemExit；没有打开台账（哨兵没被触发）、没有读 bar、两本库的占位数不变 —— 真实入口必须给 --card-map（名额→卡号/版本）
+[PASS] 探针数 50 → SystemExit；没有打开台账（哨兵没被触发）、没有读 bar、两本库的占位数不变 —— G0 窗口探针数不得少于 100（裁决三 E）
+[PASS] 两本台账都给 → SystemExit；没有打开台账（哨兵没被触发）、没有读 bar、两本库的占位数不变 —— 必须且只能给一个台账：--official-ledger <path> 或 --shadow-ledger <path>
+[PASS] 一本台账都不给 → SystemExit；没有打开台账（哨兵没被触发）、没有读 bar、两本库的占位数不变 —— 必须且只能给一个台账：--official-ledger <path> 或 --shadow-ledger <path>
+[PASS] 带合成标记的库 → SystemExit；没有打开台账（哨兵没被触发）、没有读 bar、两本库的占位数不变 —— 真实入口拒绝带 synthetic.json 标记的合成库
+[PASS] 不带 --mode（缺省 real）+ 影子台账 → SystemExit；没有打开台账（哨兵没被触发）、没有读 bar、两本库的占位数不变 —— 真实入口只走正式台账（--official-ledger）——拒绝影子台账模式
+
+=== M3-2 要打开台账才谈得上的拒绝：在任何占位之前、在读 bar 之前 ===
+[PASS] 卡号映射只覆盖 6/7 个可评估名额（缺 buy_hold）→ ProtocolError；没有读 bar、没有占位 —— card_map 没有覆盖全部可评估名额，缺 ['buy_hold']——任何占位之前拒绝
+[PASS] 台账里的预算是 20 ≠ 首轮预注册的 8 → ProtocolError；没有读 bar、没有占位 —— 台账预算 20 ≠ 首轮预注册的 8——拒绝运行
+[PASS] 彩排模式 + 没有标记的库 → SystemExit；没有打开台账、没有读 bar —— 彩排模式只接受带 synthetic.json 标记的合成库——拒绝
+[PASS] 真实模式 + 不存在的正式库路径 → OfficialLedgerError（适配层 create=False，没有顺手建库）；没有读 bar、没有占位 —— 台账不存在：<评审临时目录>\probeM3_bif2t7lm\nope.sqlite
+[PASS] 真实模式 + 轮次号没在库里开过 → OfficialLedgerError；没有读 bar、没有占位 —— 轮次 R-NOT-OPEN 未在正式台账登记——占位必须有已开启的轮次（bt round open 由主会话执行）
+
+=== M3-3 彩排模式能不能被误用；真实模式能不能被骗 ===
+[rehearsal] 开发视图：40365 根 [2017-01-02 00:00:00 → 2023-10-23 23:00:00]（H1 资格起点 2017-01-01，剔除 [2014, 2015, 2016]）；上界 2023-10-24 00:00:00；折数 9；留出段/锁箱段未读
+点差输入：tick 2022-11-01 00:00:00 → 2023-10-20 21:59:59（早于 2023-10-24 00:00:00），缺桶小时 [3, 17]，薄桶小时 [3]（并入禁入；平仓取有效小时最大 p90）；成本口径：spread-only(ask-leg full p90 by fill NY hour);swap=0;commission=0;extra_slippage=0;thin_hour=missing(no entry,exit at max valid p90)
+[PASS] 彩排模式 + 正式台账路径（带合成标记的库、卡号表齐全）→ 入口放行，在**正式台账**里占了 1 个名额（评估前被我停下 → 该占位 voided、没写 run） —— RuntimeError；占位 0→1，run 0→0
+[PASS] （那本正式库里现在只有 1 个占位，阶段 voided——未达主检验的取消释放名额） —— [('voided', 1)]
+[边界 M3-3] 彩排模式对台账的种类不设限：只要库带 synthetic.json 标记，--official-ledger 指向哪本正式库就往哪本写占位。代码分不出'沙盒里的临时正式库'和'生产正式库'——彩排 8 阶段本身就要用沙盒正式库走适配层（D67）。把彩排指向生产台账需要同时给对 --round-id（已开轮、预算 8）与卡号表，属于误操作而非绕过；建议给'彩排 + 正式台账'加一个显式确认开关，或要求正式库路径在系统临时目录/数据根之下
+[real] 开发视图：40365 根 [2017-01-02 00:00:00 → 2023-10-23 23:00:00]（H1 资格起点 2017-01-01，剔除 [2014, 2015, 2016]）；上界 2023-10-24 00:00:00；折数 9；留出段/锁箱段未读
+点差输入：tick 2022-11-01 00:00:00 → 2023-10-20 21:59:59（早于 2023-10-24 00:00:00），缺桶小时 [3, 17]，薄桶小时 [3]（并入禁入；平仓取有效小时最大 p90）；成本口径：spread-only(ask-leg full p90 by fill NY hour);swap=0;commission=0;extra_slippage=0;thin_hour=missing(no entry,exit at max valid p90)
+[PASS] 真实模式 + 去掉 synthetic.json 的合成库 → 入口放行（真实模式只认'没有标记'），用正式台账占了 1 个名额 —— RuntimeError；占位 0→1，run 0→0
+[边界 M3-3] 真实模式对'库是不是真实行情'的判断只有一个 synthetic.json 文件在不在：把合成库的标记删掉，真实模式就把它当真实研究库跑（上面的运行证明了）。反过来给真实库放一个标记，彩排模式就会去跑真实库（但彩排模式下算出来的数字只是探索证据，且不会碰留出段——load_dev_view 的上界与模式无关）。--data-root 指向哪里是保管方/主会话的操作约束，代码层只能认标记
+[PASS] load_dev_view 的读上界不随模式变：开发视图只到留出段首根（常量），模式只决定要不要合成标记
+[PASS] --mode 缺省是 real（不写就是真实入口：拒绝最多、要求最严）
+
+SUMMARY: fail=0

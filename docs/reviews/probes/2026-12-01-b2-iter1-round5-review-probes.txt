@@ -1,0 +1,37 @@
+B2 迭代线第五轮评审（对 29bee63）的探针存档：probes.txt
+原名：out-r5.txt；来源：python -B -u probe_r5.py <评审临时目录>（MR1 影子与正式两条路径、S3 真实评估、S1×T238 交互、死循环边界；15 项检查）
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+start 12:17:36 UTC
+B2 第五轮（增量）评审 — 探针（MR1 / S3 / S1×T238）
+
+=== P1 MR1：known_gaps fail-closed ===
+[PASS] 非法条目 → load_known_gaps 抛 ProtocolError —— ProtocolError
+[PASS] 影子路径：run_round1 拒绝、无占位、无留痕（只有 header） —— ProtocolError；rows 1；used 0
+[PASS] 正式路径：同样拒绝，且在任何占位 / run 之前 —— ProtocolError；占位 0；run 0
+[PASS] 读不出来（OSError/PermissionError）→ 同样 ProtocolError（fail-closed，不再当'没有键'） —— ProtocolError
+[PASS] 合法条目照常读取 —— ok；[(Timestamp('2021-03-01 00:00:00'), Timestamp('2021-04-01 00:00:00'))]
+[PASS] 没有 known_gaps 键 → 空列表（不是错误） —— ok；[]
+
+=== P3 S1×T238：合并后 no_route 的 G0 覆盖（真实 evaluate_slot，库 A 开发视图）===
+   （1s）
+   no_route: g0.passed True；顶层 probes 100 / available 39142 / run 100；coverage.requested 100 / effective 100 / topped_up [12579]（checked 1）；shortfall False；首抽不同位置 99
+[PASS] no_route：run_g0（T238）实际跑了 100 个不同位置、有 fail-closed 记录
+[PASS] no_route：B2 侧 coverage 的 probes_effective = 100（与主仓 probes_run 相同，没有把数算错）
+   trend_only: g0.passed True；顶层 probes 100 / available 39142 / run 100；coverage.requested 100 / effective 100 / topped_up []（checked 0）；shortfall False；首抽不同位置 100
+[PASS] trend_only：run_g0（T238）实际跑了 100 个不同位置、有 fail-closed 记录
+[PASS] trend_only：B2 侧 coverage 的 probes_effective = 100（与主仓 probes_run 相同，没有把数算错）
+[PASS] 合并后：主仓抽样器自己补的那 1 个位置与 B2 仿真的补足位置是否同一个？ —— 主仓补 [12584]；B2 仿真补 [12579]；相同 False
+[PASS] B2 重算补足位置时不依赖主仓抽到哪：即使不同，B2 也自己做了截窗重算（无覆盖缺口） —— B2 补充检查的位置 [12579] ∈ 主仓检查的集合？False
+[S1×T238] topped_up_positions 合并后不是 0（no_route 为 [12579]）：它记录的是 B2 仿真'首抽 100 个有放回采样里的缺额'，而主仓 T238 的抽样器已经自己补足并把全部 100 个位置检查完——B2 对补足位置的重算是重复劳动（同一判据、白做一遍），不是覆盖缺口，也没有把任何数算错（probes_effective = probes_run = 100）。真正的差别：主仓的补足用 rng.choice（无放回、确定性），B2 的仿真用继续 integers 抽——两边补到的位置可以不同（本机实测不同）
+
+=== P2 S3：彩排强制全槽 + 候选 G0 失败 → 改进照评估、不封存（真实评估，库 A 2019 起）===
+   （26s）
+[PASS] S3（真实评估）：改进规格照评估（7/8）且自己达标（G0 过、经济标准过），但首规格 G0 失败 → 不封存、不递补 —— 封存 None；stopped g0_failed:route_er035；sealing_rule 含 S3 句子：True
+
+=== P5 死循环修复的边界 ===
+   （100s）
+[PASS] 值域只有 60 个位置、请求 100：补到穷尽为止、不再多抽（死循环已修） —— 60 个；补 12
+[PASS] 值域非法 → ValueError —— ValueError
+
+SUMMARY: fail=0  （总耗时 100s）
+exit=0

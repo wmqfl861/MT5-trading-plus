@@ -1,0 +1,45 @@
+B2 iter1 第二轮评审后的变异自检（研究子代理，2026-12-01；内存变异，不改文件；一次一个 pytest 进程）
+命令：python -B docs/reviews/probes/2026-12-01-b2-iter2-followup-mutations.py --write
+被杀只认测试失败（汇总行含 failed）；每处变异只跑对应的用例（-k），端到端与正式 G3 对账两例不在变异面内。
+
+M05            KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 9 passed in 3.06s
+M08            KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 10 passed in 2.78s
+M09            KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 11 passed in 2.74s
+M11            KILLED by tests/test_iterate_walkforward.py      procs=1  | 1 failed, 7 deselected in 15.59s
+M04            KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 7 passed in 2.66s
+M10            KILLED by tests/test_iterate_spread_input.py     procs=1  | 1 failed, 12 deselected in 2.59s
+M13            KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 31 deselected in 2.71s
+M15            KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 1 passed in 2.73s
+R03            KILLED by tests/test_iterate_spread_input.py     procs=1  | 1 failed, 12 deselected in 2.41s
+R01            KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 23 deselected in 2.46s
+R04            KILLED by tests/test_iterate_ledger.py           procs=1  | 1 failed in 2.46s
+H-REL          KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 22 deselected in 2.84s
+H-MATCH        KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 23 deselected in 2.67s
+H-CONTENT      KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 22 deselected in 2.72s
+H-STATUS       KILLED by tests/test_iterate_data.py             procs=1  | 1 failed, 22 deselected in 2.86s
+T-DROP         KILLED by tests/test_iterate_evaluator.py        procs=1  | 1 failed, 13 deselected in 2.40s
+T-POP          KILLED by tests/test_iterate_spread_input.py     procs=1  | 1 failed, 12 deselected in 2.50s
+W-CHECK        KILLED by tests/test_iterate_spread_input.py     procs=1  | 1 failed, 12 deselected in 2.59s
+W-VER          KILLED by tests/test_iterate_spread_input.py     procs=1  | 1 failed, 12 deselected in 2.31s
+O-RESERVE      KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 31 deselected in 11.82s
+O-DATASHA      KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 31 deselected in 18.48s
+O-NET          KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 4 passed, 27 deselected in 42.94s
+O-NET2         KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 1 passed, 27 deselected in 19.24s
+O-DIFF         KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 3 passed, 27 deselected in 35.18s
+O-SEAL         KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 2 passed, 29 deselected in 27.17s
+O-REPLAY       KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 31 deselected in 17.34s
+O-FAILED       KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 31 deselected in 16.81s
+O-CARDS        KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 31 deselected in 79.20s (0:01:19)
+O-MODE-SHADOW  KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 25 deselected in 2.69s
+O-MODE-FORCE   KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 1 passed, 25 deselected in 2.66s
+O-MODE-SYNTH   KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 2 passed, 25 deselected in 2.75s
+O-ZERO         KILLED by tests/test_iterate_round1.py           procs=1  | 1 failed, 31 deselected in 11.50s
+O-BUDGET       KILLED by tests/test_iterate_official.py         procs=1  | 1 failed, 9 deselected in 2.87s
+MR-WIN         KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 52 deselected in 8.51s
+MR-EXIT        KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 52 deselected in 2.65s
+HM-TRAIN       KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 52 deselected in 2.84s
+HM-MEAN        KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 52 deselected in 2.68s
+HM-MIN         KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 52 deselected in 2.55s
+HM-ACTIVE      KILLED by tests/test_iterate_features.py         procs=1  | 1 failed, 52 deselected in 2.97s
+
+合计 39 处：被杀 39，存活 0，驱动错误 0

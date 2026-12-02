@@ -1,0 +1,35 @@
+# H013-v1【模板】：B2 首轮名额 6 buy_hold —— 买入持有对照（恒多、无 SL/TP）。
+# 七张 H 卡模板之一（T244 / 裁决 2026-12-01 B 节第 5 行、C 节 T244）。
+# round / candidate 留空：A1 批准开轮后、算任何收益之前，真卡在登记环节补
+# round = 首轮轮次号、candidate = "C910" 再提交。
+# 谱系归属：卡自身是全新谱系 H013；机制上是漂移对照（恒多基准），无独立机制假设；
+# 探索轮 buy_hold 参照行已暴露（披露 §1.5）。策略类沿用主仓既有的
+# mt5quant.strategies.library.buy_hold:BuyHold（与执行链去留决定无关——
+# 草案 §9-10：研究规程的 BuyHold 对照槽位按裁决五、六保留）。
+# 名额/评估条件：必评（对照）；例外规则：恒多、无 SL/TP，试次身份按它自己的出场规则填
+# （exits = [None, None]，裁决六 A8）；BuyHold 否决条款见草案 §7。
+id = "H013-v1"
+family = "H013"
+version = 1
+symbols = ["XAUUSD"]
+timeframe = "H1"
+session = "全时段（XAUUSD H1 近 24 小时交易，周末休市自然断档；禁入窗由 sessions 政策与点差缺桶/薄桶禁开仓执行，信号层不感知）"
+strategy = "mt5quant.strategies.library.buy_hold:BuyHold"
+selection_rule = "single_spec"
+evaluation_mode = "standard"
+primary_statistic = "dsr_v0"
+phenomenon = "对照基准，不是独立假设：黄金长期风险溢价的漂移基准（恒多、满期持有），度量『不做任何信号研究』的被动表现——它是 BuyHold 否决条款的比较基数：候选实际有成交且全部为多头时，路由须以夏普胜过同期买入持有（零成交不算纯多头，不触发条款；裁决六 A8）。探索轮已有 buy_hold 参照行（已暴露，披露 §1.5）"
+mechanism = "恒定 +1 目标：折首根起做多、持有到折末（预热段入场）；无信号、无参数、无 SL/TP（例外规则，草案 §4）。它是市场方向的机械参照：路由名额必须证明自己赚的是结构（状态/边界）而非单纯的多头贝塔。0.01 手、同一成本口径（点差在入场腿按纽约小时 p90 计完整相对值）"
+should_fail_when = "作为对照没有自身的通过诉求；失效路径：折内数据不足使恒多仓根本建不起来（禁入窗覆盖全部可交易时段）；成本口径变化使多头贝塔的参照意义漂移（同一冻结快照约束下不会发生）"
+falsified_if = "对照名额无独立证伪条件；其数字进两类正式用途——① BuyHold 条款（候选纯多头成交时夏普比较基数）；② 诊断列（逐年收益、夏普）。若本名额被正式复核走 V3（仅当它是冻结胜者比较基数的正式化），按统一否决层口径判定；成交计数按两套口径如实登记：『测试窗内入场』计 0 笔（入场在预热段）、『测试窗内仍持仓』每折 1 笔并注明原因（草案 §3）"
+graveyard_checked = ["docs/research/b2-exposure-disclosure-2026-11-30.md §1.5（买入持有已暴露：探索轮 buy_hold 参照行）", "docs/research/b2-exposure-disclosure-2026-11-30.md §2（正式台账运行全部读到 2025-10-23——对照基数的非盲声明）"]
+
+[rules]
+entry = "恒定 +1：折首根（含预热段）起做多，0.01 手；无信号判别、无参数"
+exit = "折末平仓（引擎 end_of_data 规则）；无信号退出、无时间止损（BuyHold 例外：无 SL/TP，裁决六 A8）"
+stop = "无（BuyHold 例外：exit_rules 无 SL/TP——试次身份的 exits 字段按 [None, None] 登记，与实际出场一致）"
+
+[expected]
+trades_per_year = "每折 1 笔（折首建仓、折末平仓；9 折口径下名义 ≤ 18 笔/年的机械换手，非预测）"
+win_rate = "未登记（对照名额：胜率由该折行情方向决定，无事前约束）"
+payoff_ratio = "不适用（无 SL/TP 结构，赔率不做参数化声明）"

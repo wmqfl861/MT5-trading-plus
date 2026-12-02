@@ -1,0 +1,44 @@
+// B2 迭代线第一轮基础设施 独立复审 —— 探针输出：probes-ledger
+// 内容：探针 L：正式台账适配层（只在评审临时目录里的临时库上：trial_key 构成、幂等、复活、续跑、领取表与链/锚、并发领取）
+// 命令：python -B probe_ledger.py <评审临时目录>
+// 解释器：<工作区>\.venv\Scripts\python.exe -B（PYTHONUTF8=1，工作目录 <工作树>）；输出最后写入 2026-11-30 15:35:11 UTC
+// 脱敏：研究库、评审临时目录、工作区、工作树的路径一律以占位符代替；meta.json 的值不打印。
+// 被评审对象：分支 b2-iteration @ 97633ae（复审时的 HEAD；工作树干净）
+
+B2 复审 — 探针 L（正式台账适配层）；临时库： probeL_j7lkgzv7 （评审临时目录下）
+
+=== L1 试次身份 trial_key：数据、成本、代码、选法指纹 ===
+   identity 的键： ['cost', 'data_sha256', 'exits', 'initial_capital', 'params', 'protocol', 'selection', 'slot', 'strategy', 'strategy_sha', 'volume_lots', 'windows']
+[PASS] 同一份输入同一个 trial_key（64 位十六进制）
+[PASS] 任一项变 → trial_key 变 —— {'strategy_sha（代码指纹）': True, 'data_sha256（数据指纹）': True, 'cost_version（成本）': True, '名额 / 参数（er_threshold 0.50）': True, '手数（经常量）': True}
+[PASS] code_fingerprint（strategies:Er24Router 的导入闭包的 git blob 哈希）算得出来 —— f31ce3dafffc…
+   代码指纹覆盖的文件： ['src/mt5quant/backtest/engine_a.py', 'src/mt5quant/costs/__init__.py', 'src/mt5quant/costs/audit.py', 'src/mt5quant/costs/commission.py', 'src/mt5quant/costs/overshoot.py', 'src/mt5quant/costs/slippage.py', 'src/mt5quant/costs/spread.py', 'src/mt5quant/costs/swap.py', 'src/mt5quant/costs/volatility.py', 'src/mt5quant/research/iterate/features.py', 'src/mt5quant/research/iterate/library.py', 'src/mt5quant/research/iterate/regime.py', 'src/mt5quant/research/iterate/strategies.py', 'src/mt5quant/sizing.py', 'src/mt5quant/strategies/base.py']
+[读码] 指纹覆盖策略模块及其项目内导入闭包（strategies / regime / features / library 及更下层），不含 evaluator.py、walkforward.py、round1.py、runner.py——这四个文件改了（比如成本装配或折的切法），trial_key 不变；它们的变化只靠 EVALUATOR_VERSION / PROTOCOL_VERSION 这两个手写常量和 git 提交号体现
+
+=== L2 幂等重放、阶段机、voided 后复活（临时正式库） ===
+[PASS] 同 trial_key 第二次 reserve：同一占位，不占新额度
+[PASS] 已完成的试次再 reserve：原样返回 completed 行（不占额度） —— completed
+[PASS] runner 的下一步 advance(…, 'reached_primary') 对已完成占位 → ValueError；兜底的 advance(…, 'failed') 也是 ValueError —— ValueError: 试验占位 R-B2-REVIEW/k1 的阶段推进被拒：completed → reached_primary 不在允许方向（X-01：st
+[PASS] voided 释放名额 —— 1
+[PASS] voided 之后同 trial_key 再 reserve：复活为 started（同一 reservation_id），重新占额度
+[PASS] 正式台账自己的哈希链核对通过
+[PASS] 预算从轮次读（8），调用方没有入口改 —— 8
+
+=== L3 跑完一遍之后再跑一遍 / 跑到一半崩了再续跑：runner 的行为 ===
+[发现 L-3] 第一遍跑完（7 次评估，预算 7/8）之后原样再跑一遍：第二个进程在第一个名额就抛 ReservationError（占位 12b10aca47940081a493dffd14114b5b459a266766d19d532e4af1dca…）——reserve 幂等地拿回 completed 的占位，评估白算一遍，然后 advance('reached_primary') 被阶段机拒绝；没有'跳过已完成名额'或'从台账取回结果'的续跑逻辑
+[发现 L-3] 另一本台账：第 3 个名额在计算前抛异常（RuntimeError），前两个名额已 completed；此时续跑同样会在第一个名额处被拒（同上）。只有崩在第一个名额、且崩在 reached_primary 之前（占位停在 started 或 voided）时才能原样续跑
+
+=== L4 领取表建在同库：哈希链、ledger_anchor 的链头、表不在链上的含义 ===
+[PASS] 领取一次之后：ledger_anchor.chain_heads 逐表与领取前相同；verify_chain() 无问题
+[PASS] 重新打开正式台账（Ledger.__init__）照常，验链无问题
+[PASS] 同库多了一张 b2_holdout_claims —— ['runs', 'sqlite_sequence', 'trial_reservations']
+[PASS] 同身份第二次领取 → 拒绝（UNIQUE 约束） —— HoldoutAlreadyClaimedError
+[PASS] 直接删掉领取表的行之后：verify_chain() 仍然没有问题（这张表不在哈希链上，也不在 git 锚里）
+[发现 L-4] 删掉领取行之后同一身份又能领取：'整项研究只能用一次'依赖领取表本身不被改，而领取表不在哈希链、不在 chain_meta 快照、也不在 git 锚定里。裁决三 D 允许这样建表；要留痕的话，主会话应在锚定里记下领取表的行数/内容摘要，或把领取也写成一条 ledger_events
+[PASS] 删行前后 ledger_anchor 的链头不变（锚看不见这张表）
+
+=== L5 两个连接同时领取同一身份 ===
+[PASS] 两个连接各领一次：恰好一个成功、另一个 HoldoutAlreadyClaimedError —— ['ok', 'HoldoutAlreadyClaimedError']
+[PASS] 领取表里恰有一行
+
+SUMMARY: fail=0

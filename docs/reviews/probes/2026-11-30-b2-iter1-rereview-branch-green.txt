@@ -1,0 +1,21 @@
+// B2 迭代线第一轮基础设施 独立复审 —— 探针输出：branch-green
+// 内容：被评审分支上的基线：9 个测试文件逐个单独一个 pytest 进程，串行（带 pathprobe）
+// 命令：python -B rr_tests.py <评审临时目录>
+// 解释器：<工作区>\.venv\Scripts\python.exe -B（PYTHONUTF8=1，工作目录 <工作树>）；输出最后写入 2026-11-30 15:00:49 UTC
+// 脱敏：研究库、评审临时目录、工作区、工作树的路径一律以占位符代替；meta.json 的值不打印。
+// 被评审对象：分支 b2-iteration @ 97633ae（复审时的 HEAD；工作树干净）
+
+start 14:55:53
+tests/test_iterate_ledger.py: rc=0 10 passed in 4.19s (6.0s)
+tests/test_iterate_data.py: rc=0 18 passed in 7.78s (9.6s)
+tests/test_iterate_spread_input.py: rc=0 9 passed in 2.18s (4.0s)
+tests/test_iterate_stats.py: rc=0 9 passed in 2.33s (4.2s)
+tests/test_iterate_evaluator.py: rc=0 13 passed in 2.60s (4.6s)
+tests/test_iterate_features.py: rc=0 47 passed in 4.54s (6.4s)
+tests/test_iterate_official.py: rc=0 8 passed in 4.64s (6.6s)
+tests/test_iterate_walkforward.py: rc=0 6 passed in 50.72s (52.8s)
+tests/test_iterate_round1.py: rc=0 8 passed in 199.52s (0:03:19) (201.4s)
+合计通过 128
+pathprobe：sqlite 连接 30 次、parquet 读取 31 次；系统临时目录之外的路径：这一行是驱动按 8.3 短路径名比对得出的假阳性（短名对长名），逐条归类见 -paths.txt（0 个在系统临时目录之外）
+exit=0
+end 15:00:49

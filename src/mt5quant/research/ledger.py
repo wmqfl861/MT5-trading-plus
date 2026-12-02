@@ -163,7 +163,7 @@ from pathlib import Path
 
 import numpy as np
 
-from mt5quant.research.cards import family_of
+from mt5quant.research.cards import family_of, normalize_continues_families
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS cards(
@@ -301,6 +301,55 @@ def run_class_for_actor(actor: str) -> str:
     保留名同名映射，其余一律 research（第十二轮 G4：N 的口径不看 actor
     文本，保留名之外 actor 只是自由文本标签）。"""
     return actor if actor in RESERVED_ACTORS else "research"
+
+
+def _row_dedup_key(r) -> tuple:
+    """runs 行的八元去重键（与 _dedup_n 同键同口径；T242：键表达式只有
+    这一份实现——_dedup_keys / research_key_sets / 历史身份对账工具共用，
+    不复制改写）。"""
+    return (r["strategy"],
+            json.dumps(json.loads(r["params_json"]),
+                       sort_keys=True, ensure_ascii=False),
+            r["symbol"], r["timeframe"], r["data_sha256"],
+            r["cost_model_version"], r["strategy_sha"],
+            r["verdict_code_sha"] if "verdict_code_sha" in r.keys() else None)
+
+
+def research_key_sets(rows: list, families=(), *, exclude_round=None) -> dict:
+    """"跨轮成功研究身份"与"延续谱系轮外成功研究身份"的八元键集合
+    （T242/裁决点 5：正式主检验 N 的起点按**集合并集**取——同一条身份
+    既在轮内、又在延续谱系轮外历史里时只计一次；两族交集、与轮次集合的
+    交集随集合一并给出供对账）。
+
+    rows 为 runs 表行（含 strategy/params_json/symbol/timeframe/data_sha256/
+    cost_model_version/strategy_sha/verdict_code_sha/run_class/actor/
+    round_id/card_id/metrics_json）；只计 run_class=research（缺键按
+    actor 推断）且 metrics_json.ok=1 的行；键表达式 = _row_dedup_key。
+    families：延续谱系声明（旧单串或列表，normalize_continues_families
+    归一化）；exclude_round：给定时轮次集合排除该轮的 run（编排器的
+    "起点不含本轮自己的 run"）。
+    """
+    fams = set(normalize_continues_families(families))
+    rounds_keys: set = set()
+    lineage_keys: set = set()
+    for r in rows:
+        rc = r["run_class"] if "run_class" in r.keys() else None
+        if rc is None:
+            rc = run_class_for_actor(r["actor"])
+        if rc != "research":
+            continue
+        if not json.loads(r["metrics_json"]).get("ok"):
+            continue
+        rid = r["round_id"] if "round_id" in r.keys() else None
+        key = _row_dedup_key(r)
+        if rid and rid != exclude_round:
+            rounds_keys.add(key)                     # 跨轮（不含本轮）
+        elif not rid and family_of(r["card_id"]) in fams:
+            lineage_keys.add(key)                    # 延续谱系轮外历史
+    return {"rounds": rounds_keys, "lineage": lineage_keys,
+            "union": rounds_keys | lineage_keys,
+            "intersection": rounds_keys & lineage_keys,
+            "continues_families": sorted(fams)}
 
 # T37/M6/D27：带哈希链的表；链首 prev_hash（常量，与"空串"的
 # 未迁移状态可区分）。R6/C5：ledger_events 为审计附表（不哈希链，
@@ -1843,7 +1892,8 @@ class Ledger:
         （与 _dedup_n 同键同口径；失败行/迁移行不计）。X-01：record_run
         旧口径预算检查用它区分"同身份幂等重录"与"新身份占新名额"。
         T151/D66：verdict_code_sha 进键（事件模式改判决代码/换日历工件
-        重跑 = 新试验；bar 级/旧行恒 NULL，计数逐位不变）。"""
+        重跑 = 新试验；bar 级/旧行恒 NULL，计数逐位不变）。键表达式只有
+        一份实现：模块级 _row_dedup_key（T242：对账工具复用同一语义）。"""
         keys: set = set()
         for r in rows:
             rc = r["run_class"] if "run_class" in r.keys() else None
@@ -1853,13 +1903,7 @@ class Ledger:
                 continue
             if not json.loads(r["metrics_json"]).get("ok"):
                 continue
-            keys.add((r["strategy"],
-                      json.dumps(json.loads(r["params_json"]),
-                                 sort_keys=True, ensure_ascii=False),
-                      r["symbol"], r["timeframe"], r["data_sha256"],
-                      r["cost_model_version"], r["strategy_sha"],
-                      r["verdict_code_sha"]
-                      if "verdict_code_sha" in r.keys() else None))
+            keys.add(_row_dedup_key(r))
         return keys
 
     def _dedup_n(self, rows: list, *, only_research: bool = False,
@@ -1892,13 +1936,7 @@ class Ledger:
                     continue
             if not json.loads(r["metrics_json"]).get("ok"):
                 continue
-            params = json.loads(r["params_json"])
-            keys.add((r["strategy"],
-                      json.dumps(params, sort_keys=True, ensure_ascii=False),
-                      r["symbol"], r["timeframe"], r["data_sha256"],
-                      r["cost_model_version"], r["strategy_sha"],
-                      r["verdict_code_sha"]
-                      if "verdict_code_sha" in r.keys() else None))
+            keys.add(_row_dedup_key(r))
         return len(keys)
 
     _RUN_COLS_FOR_STATS = (
@@ -1906,51 +1944,96 @@ class Ledger:
         " timeframe, data_sha256, strategy_sha, cost_model_version,"
         " created_utc, actor, run_class, round_id, verdict_code_sha")
 
-    def lineage_n_dedup(self, family: str) -> int:
+    def lineage_n_dedup(self, family) -> int:
         """候选所延续**历史谱系**的去重研究试验数（T85/第十三轮 §4.1）：
         该谱系（cards.family_of）run_class=research 且 round_id 空——即
-        轮次制之前/之外的谱系历史——的七元组去重计数。轮次内的试验已由
+        轮次制之前/之外的谱系历史——的八元组去重计数。轮次内的试验已由
         stats() 的 project_n_dedup_rounds 全项目计入，这里不重复计。
         全新机制（不延续任何谱系）为 0（调用方对 continues_family 空串
-        不调本函数或忽略返回）。"""
-        family = str(family).strip()
-        if not family:
+        不调本函数或忽略返回）。
+        T242/裁决点 5：参数接受旧单串（"H012"）或谱系列表
+        （["H002","H005"]，组合候选双谱系声明）——各族身份先取**集合并
+        集**再计数，跨族重复（同一身份同时出现在两族的卡里）只计一次。"""
+        fams = normalize_continues_families(family)
+        if not fams:
             return 0
         rows = self.conn.execute(
             f"SELECT {self._RUN_COLS_FOR_STATS} FROM runs").fetchall()
-        fam_rows = [r for r in rows if family_of(r["card_id"]) == family]
+        famset = set(fams)
+        fam_rows = [r for r in rows if family_of(r["card_id"]) in famset]
         return self._dedup_n(fam_rows, only_research=True, rounds="out")
 
-    def primary_test_n(self, continues_family: str = "") -> dict:
-        """关卡 v3 主检验 N（T85/第十三轮 §4.1 修订 D33，预写规则）：
+    def primary_composition(self, continues_family=(), *,
+                            exclude_round=None) -> dict:
+        """T242/codex B-3（裁决 2026-12-01）：主检验 N 的**唯一组成实现**——
+        正式 bt（primary_test_n → _v3_n_composition）与 B2 编排器
+        （official.primary_n_outside_round → runner 的两列 N_j/N_d）共读
+        这一个函数，杜绝"相加 vs 并集"两套口径：
 
-        N = project_n_dedup_rounds（全项目已开启轮次内的去重研究试验，
-        跨轮累计）+ lineage_n_dedup（候选所延续谱系的轮次外历史去重研究
-        试验；continues_family 空 = 全新机制 → 0）。
+        n = |跨轮成功研究身份 ∪ 延续谱系轮外成功研究身份|（八元键集合
+        并集；同键跨轮内/轮外只计一次；exclude_round 给定时轮次集合排除
+        该轮——B2 起点不含本轮自己的 run）。T85 §4.1 的"两成分相加"由
+        B-3 的并集口径**取代**（本快照交集恰为 0，相加实现会被非零交集
+        掩盖）；交集随返回值列出供对账。"""
+        rows = self.conn.execute(
+            f"SELECT {self._RUN_COLS_FOR_STATS} FROM runs").fetchall()
+        keys = research_key_sets(rows, continues_family,
+                                 exclude_round=exclude_round)
+        return {"n": len(keys["union"]),
+                "project_n_dedup_rounds": len(keys["rounds"]),
+                "lineage_n_dedup": len(keys["lineage"]),
+                "lineage_rounds_intersection": len(keys["intersection"]),
+                "continues_families": list(keys["continues_families"])}
+
+    def primary_test_n(self, continues_family="") -> dict:
+        """关卡 v3 主检验 N（预写规则；T242/codex B-3 改并集口径）：
+
+        N = |project_n_dedup_rounds ∪ lineage_n_dedup|（跨轮成功研究身份与
+        延续谱系轮外成功研究身份的八元键**并集**；continues_family 空 =
+        全新机制 → lineage 0）。同键跨轮内/轮外只计一次——T85 §4.1 的
+        "两成分相加"被 codex B-3 取代（正式 V3 与 B2 编排器共用
+        primary_composition 这一个组成实现）。
 
         轮次制之前的**其余**历史（不在延续谱系里的轮次外研究试验）照常
         统计、只在本返回值列出（pre_round_other_n_dedup），**不进主检验
         的门槛**——新候选来自文献与预注册，不是从那些历史运行里挑出来的
-        （四百多次无关试验计入则任何策略都过不了，关卡不提供信息）。"""
+        （四百多次无关试验计入则任何策略都过不了，关卡不提供信息）。
+        T242/裁决点 5：continues_family 接受旧单串或谱系列表（组合候选
+        双谱系声明）——lineage 成分按跨族并集计（跨族重复只计一次）；
+        谱系声明同时以 continues_families（列表）返回。"""
         rows = self.conn.execute(
             f"SELECT {self._RUN_COLS_FOR_STATS} FROM runs").fetchall()
-        family = str(continues_family or "").strip()
-        rounds_n = self._dedup_n(rows, only_research=True, rounds="in")
-        lineage_n = self.lineage_n_dedup(family)
+        fams = normalize_continues_families(continues_family)
+        comp = self.primary_composition(fams)
+        famset = set(fams)
         other_rows = [
             r for r in rows
             if not (r["round_id"] if "round_id" in r.keys() else None)
-            and (not family or family_of(r["card_id"]) != family)]
+            and (not famset or family_of(r["card_id"]) not in famset)]
         return {
-            "n": int(rounds_n + lineage_n),
-            "continues_family": family,
-            "project_n_dedup_rounds": int(rounds_n),
-            "lineage_n_dedup": int(lineage_n),
+            "n": int(comp["n"]),
+            "continues_family": "+".join(fams),
+            "continues_families": list(fams),
+            "project_n_dedup_rounds": int(comp["project_n_dedup_rounds"]),
+            "lineage_n_dedup": int(comp["lineage_n_dedup"]),
+            "lineage_rounds_intersection": int(
+                comp["lineage_rounds_intersection"]),
             "pre_round_other_n_dedup": int(self._dedup_n(
                 other_rows, only_research=True)),
-            "note": ("主检验 N = 轮次内（跨轮累计）+ 延续谱系的轮次外历史；"
+            "note": ("主检验 N = 跨轮 ∪ 延续谱系轮外的八元键并集"
+                     "（同键跨轮内/轮外只计一次，codex B-3 取代 T85 §4.1 "
+                     "的相加；多谱系跨族重复只计一次，T242）；"
                      "pre_round_other_n_dedup 只报告不进门槛（T85/§4.1）"),
         }
+
+    def lineage_rounds_key_sets(self, families=(), *,
+                                exclude_round=None) -> dict:
+        """"跨轮成功研究身份"与"延续谱系轮外成功研究身份"的键集合与
+        并集/交集（T242/裁决点 5）——official.primary_n_outside_round 与
+        历史身份对账工具共用；行过滤与键表达式 = research_key_sets。"""
+        rows = self.conn.execute(
+            f"SELECT {self._RUN_COLS_FOR_STATS} FROM runs").fetchall()
+        return research_key_sets(rows, families, exclude_round=exclude_round)
 
     def stats(self, card_id: str | None = None) -> dict:
         """运行计数（供 DSR 的试验次数与 `bt ledger stats`）。

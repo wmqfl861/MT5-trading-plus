@@ -1,0 +1,16 @@
+B2 迭代线第四轮评审（对 2e97fa7）的探针存档：baseline.txt
+原名：baseline.txt；来源：python -B rr_tests.py <评审临时目录>（9 个测试文件各一个 pytest 进程，串行，带 -p pathprobe）
+脱敏：评审临时目录、主工作区与工作树的绝对路径已替换；全部只用合成数据与评审临时目录里的临时库。
+start 2026-12-01 03:51:50 UTC
+tests/test_iterate_ledger.py: rc=0 12 passed in 2.50s (4.2s)
+tests/test_iterate_data.py: rc=0 24 passed in 6.26s (8.0s)
+tests/test_iterate_spread_input.py: rc=0 14 passed in 2.16s (4.0s)
+tests/test_iterate_stats.py: rc=0 13 passed in 2.53s (4.3s)
+tests/test_iterate_evaluator.py: rc=0 15 passed in 2.38s (4.0s)
+tests/test_iterate_features.py: rc=0 59 passed in 93.55s (0:01:33) (95.3s)
+tests/test_iterate_official.py: rc=0 11 passed in 24.52s (26.4s)
+tests/test_iterate_walkforward.py: rc=0 12 passed in 52.18s (54.0s)
+tests/test_iterate_round1.py: rc=0 51 passed in 752.29s (0:12:32) (754.2s)
+合计通过 211
+exit=0
+end 2026-12-01 04:07:45 UTC
