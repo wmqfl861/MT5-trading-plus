@@ -488,7 +488,7 @@ def _patch_bt_gate_env(monkeypatch, p2_env):
     """本文件的 BT 模块实例与夹具模块的实例不同——同一批桩（指纹/会话
     配置）打到自己实例上。"""
     monkeypatch.setattr(BT, "_bind_strategy_sha",
-                        lambda led, card, ref: "f" * 40)
+                        lambda led, card, ref, *, b2_orch=None: "f" * 40)
     monkeypatch.setattr(BT, "SESSIONS_PATH",
                         p2_env["tmp"] / "config" / "sessions.toml")
 

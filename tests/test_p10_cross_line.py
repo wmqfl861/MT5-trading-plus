@@ -222,7 +222,7 @@ def test_p10_screen_policy_from_sessions_source(p2_env, monkeypatch):
     # 本模块的 BT 实例与 p2_env 夹具的实例不同——指纹桩打到自己实例上
     # （与夹具对其实例的桩同构；否则 D23 策略干净检查依赖仓库工作区状态）
     monkeypatch.setattr(BT, "_bind_strategy_sha",
-                        lambda led, card, ref: "f" * 40)
+                        lambda led, card, ref, *, b2_orch=None: "f" * 40)
     real = BT.run_backtest
 
     def spy(strategy, bars, costs, **kwargs):
@@ -261,7 +261,7 @@ def test_p10_fittable_g3_rejected_before_any_run(p2_env, monkeypatch):
     （tests/test_t73b_walkforward.py 覆盖）。"""
     monkeypatch.setattr(BT, "_T73B_WALKFORWARD_CAPABILITY", ())
     monkeypatch.setattr(BT, "_bind_strategy_sha",
-                        lambda led, card, ref: "f" * 40)
+                        lambda led, card, ref, *, b2_orch=None: "f" * 40)
     _card_path(p2_env, 1.0)
     argv = ["gate", "--card", "P002-v1", "--strategy", STRATEGY_REF,
             "--gates", "G0,G3", "--cards-dir", str(p2_env["cards"]),

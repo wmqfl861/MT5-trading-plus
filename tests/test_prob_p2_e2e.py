@@ -156,7 +156,7 @@ def env(tmp_path, monkeypatch):
             toml_sha256=hashlib.sha256(rpath.read_bytes()).hexdigest(),
             git_commit="0" * 40)
     monkeypatch.setattr(BT, "_bind_strategy_sha",
-                        lambda led, card, ref: "f" * 40)
+                        lambda led, card, ref, *, b2_orch=None: "f" * 40)
     return {"tmp": tmp_path, "repo": repo, "store": store,
             "ledger": led_path, "cards": repo / "research" / "cards"}
 
