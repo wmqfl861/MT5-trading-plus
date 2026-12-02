@@ -11,6 +11,8 @@
 `2026-12-02-t234-bind3-parent-red.txt`（32F/168P + F10 变异段）、
 `2026-12-02-t234-bind4-parent-red.txt`（15F/204P + F11 变异段）、
 `2026-12-02-t234-bind5-parent-red.txt`（16F/221P）、
+`2026-12-02-t234-bind6-parent-red.txt`（11F/239P）、
+`2026-12-02-t234-bind7-parent-red.txt`（15F/250P；附注一至三为红档录制后的夹具修正与单测复红记录）、
 `2026-12-02-t234-f12-mutation-red.txt`（F12 变异段）。
 
 ## §1 三条正常入口链
@@ -105,3 +107,41 @@
   边界节：伪造夹具只证明门如何消费给定字段，族几何与观察统计量的科学
   结论须取自受控 rep）。
 - `--only` 子集不算批次完成（run_batch/main，阻断行 54/57 一并落地）。
+
+## 绑定七轮更新（对 68e920f，2026-12-02 UTC）——第七次绑定阻断项红→绿 + 引证更正
+
+红证据：`docs/reviews/probes/2026-12-02-t234-bind7-parent-red.txt`
+（**15 failed / 250 passed**，修复去掉即回到该状态；档内附注一至三记录
+红档录制后三处夹具修正与父版单测复红）。绿：`tests/test_t234_runner.py`
+单文件 **144 passed**（831.95s，含 E3 三批不带 only 的全量证据）；六文
+件 + `test_t217_static_gate.py` 单进程全绿计数见实现说明 §10。修复提交：
+运行层 `81c8e23`（runner）、驱动收口 `52cf3f7`（run_fixed + 测试适配）。
+行号为第七次裁决"第六次裁决逐行复核"表的矩阵行号。
+
+| 矩阵行 | 阻断项 | 修复位置 | 判别用例（红→绿） |
+|---:|---|---|---|
+| 21 | intent 无待发布片摘要与完整尝试键；同键异内容自洽片可被认领；只验"非空成功键 ⊆ 请求键" | `run_fixed.py:_attest_entries`/`_append_attest`（内容确定后、发布前登记片名/自哈希/完整尝试键）+ `_release_entries_for_intent` 只发已认领片 + `_checkpoint_adopted_shards` 逐项比对（摘要/完整尝试键不符即 RuntimeError）+ `_verify_checkpoint_chain` 认领行核 + `_scan_run_directory` 认领覆盖核（意图行单独不构成认领依据） | `test_intent_claim_rejects_same_keys_different_content`（planted 同键异内容片：父版经 intent 路径被接纳且首批对账放行 → 修后不接纳、首批对账 RuntimeError"无认领依据"；attest→发布→恢复逐项比对接纳合法片） |
+| 44a | 改写扫描删掉逐 rep 指纹重算（整片自哈希正确而 rep_fingerprints 缺项/值错仍能开新 rep） | `runner.py:stage_inventory` 补回逐 rep 指纹重算（缺项/值错即 ShardHashError；扫描经 stage_inventory 获得该核） | `test_scan_rejects_missing_or_wrong_rep_fingerprints`（缺项/值错两子例分目录：父版 `_scan_run_directory` 与 `stage_inventory` 均放行 → 修后两者皆拒） |
+| 44b | 扫描按片头分组后丢弃已枚举路径、按文件名前缀重新枚举（错名片逃过身份/资源/停止记录核验） | `_scan_run_directory` 对已枚举路径显式传 `stage_inventory(…, paths=…)`（runner 新参数） | `test_scan_verifies_enumerated_paths_not_filename_prefix`（错名片：文件名 stage2、片头 stage1、资源缺四字段——父版逃过全部核 → 修后对其内容核出资源失败索引不一致） |
+| 45 | 磁盘阶段合法性只接在负端；带 manifest 恢复不对全部登记片核角色阶段 | `_assert_role_stages` 接入 `_run_positive`/`_run_diagnostic`（补片前拒）+ `_scan_run_directory` 分组核角色阶段 + `runner.py:resume_plan` 对全部登记片核角色的合法阶段 | `test_positive_and_diagnostic_reject_second_stage_on_disk`（正端/A-2 盘上第二段：父版只枚举第一段照常完成 → 修后补片前 RuntimeError）+ `test_manifest_resume_rejects_registered_illegal_role_stage`（已登记且摘要指纹自洽的 P1 第二段：父版恢复放行 → 修后 ProtocolMismatchError） |
+| 55 | 缺 `pairs_retained` 跳过核验；缺 `d` 取 NaN 漏判；日聚合重复一天漏另一天（行数相等）；E3 A-2 夹具自身缺字段 | `run_fixed.py:_run_diagnostic`（pairs_retained 必须存在且布尔拒；day/n_pairs/d 键缺一即失败、NaN/inf 拒；agg 日集合与逐对日集合恰等）+ `_forge_a2_env` 补 `pairs_retained` | `test_diagnostic_rejects_missing_retained_missing_d_duplicate_day`（缺 retained/缺 d/重复漏日三子例分目录各红 → 修后各标 detail_sealed=False；好明细对照 detail_sealed=True——`detail_sealed=True` 只代表可按日复核的交付） |
+| 56 | 批 1/2 已追加 D2 行、未写 manifest 时中断：同身份重发被无条件"重复批"拒 | `_append_d2_rows`：同批重发重算行与账本逐字节一致 → 幂等接纳并继续（不追加第二行）；不一致拒绝并点名批号 | `test_d2_row_append_idempotent_and_mismatch_named`（原样重发接纳且账本仍 1 行；改 verdict 重发 → "重算行与账本不一致"点名批 1） |
+| 57 | 账本未绑条件键与来源条件；只改 verdict 翻 claim；少一条条件行只得 claim=False；读端 update 覆盖重复；无三批 73 条总核；正式第三批要求账本有批号 {3} 的行 | `_append_d2_rows`（行内 source 绑来源片摘要与条件键 + line_sha256 封行 + 每批应有条件键集合）+ `_load_d2_rows`（行哈希核/应有集合核/来源片条件一致核/重复批行与重复条件拒）+ run_batch owed 批 = `_d2_expected_conditions` 非空的批（11/5/0——第三批零新增行合法）+ 收官批 73 条总核 | `test_d2_ledger_rejects_tampered_verdict`（只改 verdict → "账本行被篡改"）+ `test_d2_append_rejects_incomplete_condition_key_set`（4/5 行 → 追加即报错）+ `test_d2_ledger_rejects_foreign_source_shard`（S-3 片支撑 N2-200-b3 → "结果行必须来自其声称的条件"）+ `test_d2_ledger_rejects_duplicate_batch_and_update_overwrite`（重复批行/重复条件拒）+ `test_run_evidence_third_batch_formal_complete`（不带 only 三批全部 batch_complete=True、第三批交付完整含 73 条总核——即"按规定顺序三批第三批能合法完成"的可执行证明） |
+| 58 | 派生 ID 校验在任何写盘之后（64 字符原始 ID 派生 81 字符 E1 ID 先建目录写种子片才拒）；包含核只在 E1；`run_rehearsal` 未验名先建目录 | `run_evidence` 派生 ID 全部先验（零写盘即拒）+ E2/E3 mkdir 前包含核 + `run_rehearsal` 先 `validate_run_id` 再建目录（输出根包含核） | `test_run_evidence_validates_derived_ids_before_writes`（64 字符合法原始 ID：父版先建 E1 目录并写 500 键种子片才拒 → 修后 ValueError 且证据树零写盘）+ `test_run_rehearsal_validates_run_id_before_mkdir`（"bad/id"：父版先拼路径建目录 → 修后 ValueError 且输出根零建目录） |
+| 66 | E3 三次 `run_batch` 传 only（跳过正式批号核验）不具批次完成资格；A-2 用缺字段夹具 | E3 固定三批 **73 条**全量播种、三次 `run_batch` **不传 only**、断言三次 batch_complete/delivery_complete 与 11/16/16 行数、`out["e3"]["batches"]` 记录批次完成资格；A-2 夹具补齐字段（行 55） | `test_run_evidence_third_batch_formal_complete`（spy 断言 E3 三次 only=None 且三批 batch_complete=True：父版三次传 only 且 E2 断言即崩 → 修后全绿） |
+| 争议④ | 非空 `--only` 子集先写正式 D2 账本 → 随后同身份完整批 2 遇"重复批"拒 | run_batch：非空 `--only` 一律不写正式 D2 账本（子集入口账本写入禁止） | `test_subset_run_does_not_write_formal_d2_ledger`（P4 子集批 2：父版写账本 → 修后不写且随后 `_append_d2_rows(批 2)` 不遇重复批拒） |
+
+### 引证与措辞更正（非阻断，按第七次裁决）
+
+- 行 29 测试证词收窄：`test_stage_inventory_rejects_lossy_int_identity`
+  的三个有损子例**共用一个目录**——第二次、第三次 `stage_inventory`
+  扫描仍会先遇到第一张坏片，故该用例只提供一次独立判别；三处修复由
+  源码分别证实（`_as_int_exact` 的三个调用位），不按三次判别计。
+- 行 40 措辞与源码对齐：`fill_missing` 的预检是**先执行 `int(r)`、捕获
+  TypeError/ValueError/OverflowError 三类转换异常并留痕，再作类型检查**
+  （bool/非 int/截断）——"先判型"的旧表述作废（`test_fill_missing
+  _precheck_logs_before_conversion` 文档串与实现说明 §9 提交链措辞同步
+  更正）。
+- 审核②记录 `2026-12-01-t234-impl-review.md` §18.5 的 runner blob 笔误
+  `bd3aa53c…` 已在该文件行内附注更正（对 `cab4c04`/`68e920f` 应为
+  `bc8882d3…`；绑定七轮修改 runner 后 blob 见实现说明 §9/§10 刷新表）。

@@ -2174,8 +2174,10 @@ def test_run_batch_refuses_reused_evidence_identity(tmp_path, monkeypatch):
 
 def test_fill_missing_precheck_logs_before_conversion(tmp_path):
     """bind6 阻断①（矩阵 40）：`fill_missing` 先执行 `int(r)`——None、
-    非数字字符串、无穷值会在留痕前抛 TypeError/OverflowError。改：先判
-    类型、留原因、再抛（异常类型保持 ValueError）。"""
+    非数字字符串、无穷值会在留痕前抛 TypeError/OverflowError。改：先
+    `int(r)` 并捕获 TypeError/ValueError/OverflowError 三类转换异常留痕，
+    再作类型检查后抛 ValueError（异常类型保持不变；措辞与源码一致，
+    绑定七轮非阻断更正）。"""
     for bad in (None, "abc", float("inf")):
         with pytest.raises(ValueError, match="非整数|不可转"):
             runner.fill_missing(tmp_path, "S-3", stage=1, missing=[bad])
