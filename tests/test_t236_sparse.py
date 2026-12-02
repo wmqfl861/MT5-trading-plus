@@ -577,6 +577,136 @@ def test_bridge_rejects_empty_or_blank_legacy_ids():
     assert bridge[padded] == ID1
 
 
+# ------------------------------------------------- F2. 真实旧模板（D127 S1）
+
+# 真实旧写端模板（main `level_decision_v2.py:852-853` 的
+# f"opp:{tk.card_version}:{tk.timepoint_utc}:{quote.action}"）的合成样例。
+# card_version 是卡级常量（非空 str，实际形如 P001-v1）；timepoint_utc 经
+# `_normalize_timepoint` 规范化为 'YYYY-MM-DDTHH:MM:SS[.ffffff]Z'；动作名
+# ∈ v1/v2 生产动作目录 A1–A4（level_decision_v2.V2_ALL_ACTIONS）。
+REAL_LEGACY_A = "opp:P001-v1:2026-12-01T13:00:00Z:A1"      # 对应 BASE_FIELDS
+REAL_LEGACY_NONASCII = "opp:卡-P002:2026-12-03T09:00:00.500000Z:A3"
+
+
+def test_real_legacy_template_recognized_and_bad_variants_rejected():
+    # D127 四：主线策略真实写出的旧 ID 也以 opp: 开头，历史读入口须按已知
+    # 旧记录格式识别、原串保留；opp: 前缀但两边都不匹配的串一律拒绝，
+    # 不能解析失败就降级为旧串。
+    kind, kept = sp.classify_opportunity_id(REAL_LEGACY_A)
+    assert kind == "legacy" and kept == REAL_LEGACY_A    # 原样保留
+    triple = sp.parse_legacy_opportunity_id(REAL_LEGACY_A)
+    assert triple == ("P001-v1", "2026-12-01T13:00:00Z", "A1")
+    # 非 ASCII 卡版本：Unicode 原形保留，不做 NFC/转写/裁剪（裁决六.1）。
+    kind2, kept2 = sp.classify_opportunity_id(REAL_LEGACY_NONASCII)
+    assert kind2 == "legacy" and kept2 == REAL_LEGACY_NONASCII
+    assert sp.parse_legacy_opportunity_id(REAL_LEGACY_NONASCII) \
+        == ("卡-P002", "2026-12-03T09:00:00.500000Z", "A3")
+    # 既有处置不回归：严格 v1 判 v1；非 opp: 旧串照旧 legacy。
+    assert sp.classify_opportunity_id(ID1)[0] == "v1"
+    readable = "S1/A3/2026-12-01T13Z/XAUUSD"
+    assert sp.classify_opportunity_id(readable) == ("legacy", readable)
+    # 拒绝面（不是 legacy，fail-closed）：坏哈希、尾随换行/空白、大小写
+    # 变体、未知 tk 版本、v1 后多字段、错分隔符、格式不合旧模板的串。
+    hex64 = "b" * 64
+    for bad in (
+        "opp:tk-v1:" + hex64 + "\n",               # v1 + 尾随换行
+        "opp:tk-v1:" + hex64 + " ",                # v1 + 尾随空格
+        "opp:tk-v1:" + hex64.upper(),              # 大写哈希
+        "opp:tk-v1:" + "g" * 64,                   # 非 hex
+        "opp:tk-v2:" + hex64,                      # 未知 tk 版本（v1 形）
+        "opp:tk-v9:2026-12-01T13:00:00Z:A1",       # 未知 tk 版本借旧模板形
+        "opp:TK-V1:2026-12-01T13:00:00Z:A1",       # tk 命名空间大小写变体
+        "opp:tk-v1:2026-12-01T13:00:00Z:A1",       # tk-v1 前缀但哈希段非 64hex
+        "opp:tk-v1:" + hex64 + ":A1",              # v1 后多字段
+        REAL_LEGACY_A + "\n",                      # 真实模板 + 尾随换行
+        REAL_LEGACY_A + "\t",                      # 真实模板 + 尾随制表
+        "opp:P001-v1:2026-12-01T13:00:00Z:a1",     # 动作小写变体
+        "opp:P001-v1:2026-12-01T13:00:00Z:A5",     # 目录外动作
+        "opp:P001-v1:2026-12-01T13:00:00.5Z:A1",   # 亚秒须恰 6 位
+        "opp:P001-v1:2026-13-01T13:00:00Z:A1",     # 非法月（往返不一致）
+        "opp:P001-v1:2026-12-01T25:00:00Z:A1",     # 非法时
+        "opp::2026-12-01T13:00:00Z:A1",            # 空卡版本
+        "opp:P001-v1:2026-12-01T13:00:00Z:",       # 空动作段
+        "opp:P001-v1:2026-12-01T13:00:00Z",        # 缺动作段
+        "OPP:P001-v1:2026-12-01T13:00:00Z:A1",     # 前缀大小写变体
+        "opp:P001-v1：2026-12-01T13:00:00Z:A1",    # 错分隔符（全角冒号）
+        "opp:tk-v1:",                              # 空哈希段
+    ):
+        with pytest.raises(ValueError):
+            sp.classify_opportunity_id(bad)
+
+
+def test_legacy_template_bridge_reconstruction_join_and_ambiguity():
+    # 建桥带完整键 + 动作名（动作不在 15 字段键内，由调用方显式传）：
+    # 键的 card_version/timepoint_utc 与旧串解析三元组一致（时点按规范化
+    # Z 串比较）时原样重建旧串核对；不一致即拒。联结凭完整键不回归。
+    bridge = sp.bridge_legacy_to_v1([(REAL_LEGACY_A, BASE_FIELDS, "A1")])
+    assert bridge[REAL_LEGACY_A] == ID1
+    assert sp.join_by_full_key(bridge, BASE_FIELDS) == ID1
+    # 时点串异写法折到同一 Z 串 → 重建核对过（规范化 Z 串比较）。
+    offset_key = dict(BASE_FIELDS, timepoint_utc="2026-12-01T08:00:00-05:00")
+    assert sp.bridge_legacy_to_v1(
+        [(REAL_LEGACY_A, offset_key, "A1")])[REAL_LEGACY_A] == ID1
+    # 重建核对不一致即拒：键的时点 / 卡版本 / 调用方动作名对不上。
+    bad_tp = dict(BASE_FIELDS, timepoint_utc="2026-12-05T13:00:00Z")
+    with pytest.raises(ValueError):
+        sp.bridge_legacy_to_v1([(REAL_LEGACY_A, bad_tp, "A1")])
+    bad_card = dict(BASE_FIELDS, card_version="P009-v1")
+    with pytest.raises(ValueError):
+        sp.bridge_legacy_to_v1([(REAL_LEGACY_A, bad_card, "A1")])
+    with pytest.raises(ValueError):
+        sp.bridge_legacy_to_v1([(REAL_LEGACY_A, BASE_FIELDS, "A2")])
+    # 非旧模板串给动作名 → 拒（无法原样重建核对）。
+    with pytest.raises(ValueError):
+        sp.bridge_legacy_to_v1([("S1/A3/2026-12-01T13Z/XAUUSD",
+                                 BASE_FIELDS, "A3")])
+    # 同一旧串绑定两个不同完整键 → 拒绝歧义（既有规则不回归）。
+    with pytest.raises(ValueError):
+        sp.bridge_legacy_to_v1([(REAL_LEGACY_A, BASE_FIELDS, "A1"),
+                                (REAL_LEGACY_A,
+                                 dict(BASE_FIELDS, symbol="EURUSD"), "A1")])
+
+
+def test_synthetic_legacy_report_bridge_and_join_acceptance():
+    # D127 四首批验收（参考实现层）：用主线旧写法造合成报告（若干行、
+    # 机会 ID 为真实旧模板串）→ 历史读入口逐行分类（全部判 legacy 已知
+    # 格式、原串保留）→ 建桥（带完整键）→ 与新策略输出的 v1 ID 联结
+    # （同一笔交易旧串与新 ID 对上）。
+    report = [
+        (REAL_LEGACY_A, BASE_FIELDS, "A1"),
+        ("opp:P001-v1:2026-12-02T14:30:00Z:A2",
+         dict(BASE_FIELDS, timepoint_utc="2026-12-02T14:30:00Z",
+              atr_ref_bar_time="2026-12-02T13:30:00Z"), "A2"),
+        (REAL_LEGACY_NONASCII,
+         dict(BASE_FIELDS, card_version="卡-P002",
+              timepoint_utc="2026-12-03T09:00:00.500000Z",
+              atr_ref_bar_time="2026-12-03T08:00:00.500000Z"), "A3"),
+    ]
+    for legacy, _key, _action in report:
+        kind, kept = sp.classify_opportunity_id(legacy)
+        assert kind == "legacy" and kept == legacy
+    bridge = sp.bridge_legacy_to_v1(report)
+    for legacy, key, _action in report:
+        v1 = sp.opportunity_id_v1(key)
+        assert bridge[legacy] == v1                   # 旧串 → 新 ID 映射
+        assert sp.join_by_full_key(bridge, key) == v1  # 同一笔交易对上
+    # 第一行的完整键就是手算向量 1 → 新策略输出与既有手算向量一致。
+    assert sp.opportunity_id_v1(BASE_FIELDS) == ID1
+
+
+def test_legacy_without_full_key_displayable_but_not_joinable():
+    # 旧记录缺完整键：仍可分类展示（判 legacy、原串保留），但跨版联结
+    # 必须有完整 15 字段——字段子集一律拒绝。
+    kind, kept = sp.classify_opportunity_id(REAL_LEGACY_A)
+    assert (kind, kept) == ("legacy", REAL_LEGACY_A)
+    assert sp.parse_legacy_opportunity_id(REAL_LEGACY_A) \
+        == ("P001-v1", "2026-12-01T13:00:00Z", "A1")
+    bridge = sp.bridge_legacy_to_v1([(REAL_LEGACY_A, BASE_FIELDS, "A1")])
+    partial = {k: BASE_FIELDS[k] for k in ("symbol", "timepoint_utc")}
+    with pytest.raises(ValueError):
+        sp.join_by_full_key(bridge, partial)
+
+
 # --------------------------------------------------------------- G. d61.frozen 白名单
 
 def _frozen(center=0.75, mean_w=0.75, guard=0.5, radius=0.25):
