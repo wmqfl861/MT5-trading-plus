@@ -72,6 +72,7 @@ from mt5quant.prob.model_v2 import (
     validate_pricing_record,
     timepoint_utc_to_decision_utc,
 )
+from mt5quant.prob.opportunity_id import opportunity_id_v1
 
 FIXED_INSTANT = "2026-12-01T00:00:00Z"
 HEX40 = "aa"
@@ -265,7 +266,6 @@ def _tk(**over) -> TradeKey:
 
 def _opportunity(**over) -> Opportunity:
     base = dict(
-        opportunity_id="opp-0001",
         day_id="2026-12-01",
         signal_bar_open_utc="2026-12-01T12:00:00Z",
         decision_utc="2026-12-01T13:00:00Z",
@@ -283,6 +283,8 @@ def _opportunity(**over) -> Opportunity:
         exclusion_reason=None,
     )
     base.update(over)
+    # 新写入口只收 v1 机会 ID（D127 第一批①）：默认 ID 由有效完整键算出。
+    base.setdefault("opportunity_id", opportunity_id_v1(base["trade_key"]))
     return Opportunity(**base)
 
 
@@ -1269,7 +1271,9 @@ def test_pricing_integer_counts_invariants():
 
 
 def test_link_records_by_opportunity_id():
-    opp, lab, pr = _opportunity(), _label(), _pricing()
+    opp = _opportunity()
+    lab = _label(opportunity_id=opp.opportunity_id)
+    pr = _pricing(opportunity_id=opp.opportunity_id)
     link_records(opp, label=lab, pricing=pr)
     with pytest.raises(ModelSchemaError):
         link_records(opp, label=_label(opportunity_id="opp-9999"))
