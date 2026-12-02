@@ -875,3 +875,111 @@ def test_frozen_recompute_d400_display_sanity_and_display_rejection():
         sp.check_frozen_consistency("v2a-k1", display, -2.0)
     # 直接保存 lower_gross 仍合法（裁决第 2 项）：不供 frozen 不经此门。
     assert sp.recompute_lower_guard_from_frozen is not None
+
+
+# ------------------------------------ G2. 直存路径与实际核值（D127 定向补件 S5）
+
+# 核实际返回值（2026-12-02 探针脚本取自 main 的 mt5quant.prob.d61_v2a——
+# 按文件路径加载、只用合成行：目标格 N 个计划日各一行、毛收益均 9/16 R（win）、
+# 默认支持契约 a=−2、b=4；探针放临时目录、用完即删，数值常量照抄如下）：
+# N=400 → selected_layer=cell、target_days=400（裁决三-1(c) 手例网格）；
+# N=1   → selected_layer=action，两条路径都截在 a=−2 且位等。
+S5_CORE_400 = {
+    "lower": "0x1.2e724f684da45p-7",        # 核下界（直存值）
+    "guard": "0x1.2e724f684da45p-7",
+    "center": "0x1.2000000000000p-1",       # 9/16
+    "mean_w": "0x1.2000000000000p-1",       # 9/16
+    "radius": "0x1.1b4636c25ec97p-1",       # 核导出的向上封装 binary64 半径
+}
+S5_CORE_1 = {
+    "lower": "-0x1.0000000000000p+1",       # −2.0 = a（截在全局支持下端）
+    "guard": "-0x1.0000000000000p+1",
+    "center": "0x1.2000000000000p-1",
+    "mean_w": "0x1.2000000000000p-1",
+    "radius": "0x1.6217c472f67bdp+3",
+}
+
+
+def _core_frozen(spec):
+    return {"center": float.fromhex(spec["center"]),
+            "mean_w": float.fromhex(spec["mean_w"]),
+            "guard": float.fromhex(spec["guard"]),
+            "radius": float.fromhex(spec["radius"])}
+
+
+def _ulp_diff(a: float, b: float) -> int:
+    """两个有限 binary64 间相差的 ulp 数（沿 +inf 方向逐步计数）。"""
+    if a == b:
+        return 0
+    lo, hi = (a, b) if a < b else (b, a)
+    n, x = 0, lo
+    while x != hi:
+        x = math.nextafter(x, math.inf)
+        n += 1
+    return n
+
+
+def test_direct_store_path_accepts_core_lower_and_version_gated():
+    # D127 三-1(c) 表行一 + S5：直存路径核验函数——版本先核（v2a-k1 之外
+    # 的版本拒，即使 frozen 为 null）；lower_gross 须有限 binary64；
+    # a ≤ lower_gross ≤ max(b_o)，a/max(b_o) 取自支持契约、不写死 −2。
+    validate = getattr(sp, "validate_direct_lower_gross", None)
+    assert validate is not None             # 父版没有直存路径核验函数
+    lower400 = float.fromhex(S5_CORE_400["lower"])
+    # (i) 直存路径接受核实际返回的 lower（frozen=null 的生产写法）。
+    a, b_max = validate("v2a-k1", lower400, sp.DEFAULT_SUPPORT)
+    assert a == -2.0 and b_max == 4.0
+    # 版本先核：未知/另立版本一律拒（k1 绑定现核 ln 900，改核另签）。
+    for bad_version in ("v2a-k2", "v2a-k9", "wald-v1", "", None, 1):
+        with pytest.raises(ValueError):
+            validate(bad_version, lower400, sp.DEFAULT_SUPPORT)
+    # lower_gross 类型与范围拒绝面。
+    for bad in (float("nan"), float("inf"), float("-inf"), True, "0.5",
+                None, {"lower": 0.5}, -2.5, 4.5, 2 ** 53 + 1):
+        with pytest.raises(ValueError):
+            validate("v2a-k1", bad, sp.DEFAULT_SUPPORT)
+    # 支持契约须恰好覆盖三结局；a/max(b_o) 随契约变（不写死 −2）。
+    with pytest.raises(ValueError):
+        validate("v2a-k1", lower400, {"win": (0.0, 4.0)})
+    shifted = dict(sp.DEFAULT_SUPPORT, loss=(-1.0, 0.0))
+    a2, _b = validate("v2a-k1", lower400, shifted)
+    assert a2 == -1.0
+
+
+def test_four_key_path_with_core_values_double_write_rejected_5ulp():
+    # (ii) 用核导出的 radius 走四键复算，与核的 lower 逐位比较——实测
+    # 不相等（相差 5 ulp，与裁决三-1(c) 手例一致）→ 断言双写被拒；
+    # 实测 ulp 差照实写进文档，不为凑数改数。
+    core = _core_frozen(S5_CORE_400)
+    lower_core = float.fromhex(S5_CORE_400["lower"])
+    guard_core = float.fromhex(S5_CORE_400["guard"])
+    assert core["center"] == 0.5625 and core["mean_w"] == 0.5625
+    lower_recomp, guard_recomp = sp.recompute_lower_guard_from_frozen(
+        core, -2.0)
+    assert lower_recomp.hex() == "0x1.2e724f684da40p-7"   # 复得值（导出半径）
+    assert guard_recomp.hex() == "0x1.2e724f684da40p-7"
+    assert _ulp_diff(lower_core, lower_recomp) == 5       # 实测：5 ulp
+    assert _ulp_diff(guard_core, guard_recomp) == 5
+    # 双写（lower_gross + frozen 同供）必须逐位相等——不等即整条拒绝。
+    with pytest.raises(ValueError):
+        sp.check_frozen_consistency("v2a-k1", core, -2.0,
+                                    lower_gross=lower_core)
+    # 单供 frozen 的路径同样拒：包内 guard 与复算 guard 差 5 ulp（自洽锚）。
+    with pytest.raises(ValueError):
+        sp.check_frozen_consistency("v2a-k1", core, -2.0)
+    # 合法侧不回归：直存路径接受核的 lower（表行一）。
+    assert sp.validate_direct_lower_gross("v2a-k1", lower_core,
+                                          sp.DEFAULT_SUPPORT) == (-2.0, 4.0)
+
+
+def test_both_paths_clamp_at_a_four_key_path_usable():
+    # 裁决三-1(c)：「若两条路径都截在 a 且实际核对位等，四键路径仍可使用」
+    # ——目标格 1 个计划日的实测网格：核 lower/guard 都是 a=−2.0，导出
+    # radius 复算同样截在 a，位等 → 双写接受。
+    core = _core_frozen(S5_CORE_1)
+    assert core["lower"] == -2.0 and core["guard"] == -2.0
+    assert core["radius"] > 0.0
+    lower, guard = sp.recompute_lower_guard_from_frozen(core, -2.0)
+    assert lower == -2.0 and guard == -2.0
+    out = sp.check_frozen_consistency("v2a-k1", core, -2.0, lower_gross=-2.0)
+    assert out == (-2.0, -2.0)              # 双写被接受（位等）
