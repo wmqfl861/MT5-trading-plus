@@ -244,7 +244,7 @@ D127 四(a)(b)：`src/mt5quant/prob/` 由主会话按 D45 独占写入（T217 �
 | `3c9909a` | tests/test_t236_sparse.py 追加两例审后红测（规格审 §6 N1：classify 拒尾随空白；N2：建桥拒空串/纯空白旧 ID）；`sparse.py` 未改，供父版红测 |
 | 提交 2（本提交） | scripts/research/t236/sparse.py 修 N1/N2（哈希段 `re.fullmatch` 整段精确匹配；建桥旧 ID 侧拒空串/纯空白）+ 本文档随迁（§3.3、§8、§10 审后修正小节）+ docs/reviews/probes/2026-12-02-t236c-n1n2-parent-red.txt（两例父版红证据，路径占位写法）；紧随的机械提交只回填下方哈希表两行「待回填」 |
 | D127 定向补件本轮（2026-12-02/03，裁决 `docs/reviews/2026-12-02-t236c-sign-codex-ruling.md`）：||
-| 并入 main | `[MERGE] main（D127 裁决记录与蓝图 §8 D127 行）并入 t236c-sparse`——供定向补件引用裁决原文（含裁决文档与蓝图 D127 行，共 5 文件） |
+| `e738035` | [MERGE] main（D127 裁决记录与蓝图 §8 D127 行）并入 t236c-sparse——供定向补件引用裁决原文（含裁决文档与蓝图 D127 行，共 5 文件；main 顶 `974c52c`） |
 | `77d06b9` | S1 测试先行：test_t236_sparse.py 追加四例 D127 红测（真实旧模板识别与拒绝面、建桥原样重建核对与联结歧义、裁决四首批验收合成报告、缺完整键可展示不可联结）；sparse.py 未动 |
 | S1 实现（本提交） | scripts/research/t236/sparse.py：新增 `LEGACY_OPP_ID_RE`/`parse_legacy_opportunity_id`（真实旧模板整段精确识别，main `level_decision_v2.py:852-853`），`classify_opportunity_id` 真实旧模板判 legacy 原串保留、其余 `opp:` 串拒绝不降级，`bridge_legacy_to_v1` 收三元组做原样重建核对；本文档 §3.3 随迁 + docs/reviews/probes/2026-12-02-t236c-d127-parent-red.txt（S1 节父版红证据，4 failed，路径占位写法） |
 | `afd3485` | S2 测试先行：test_t236_sparse.py 追加一例红测（`D61_FROZEN_MEANINGS` 四键签准含义表、mean_w 订正口径钉死、「可见日毛均值」不得再现）；sparse.py 未动 |
@@ -266,6 +266,11 @@ D127 四(a)(b)：`src/mt5quant/prob/` 由主会话按 D45 独占写入（T217 �
 | `docs/research/t236-c-interfaces.md` | `1a99830`（本文档首个提交） | `bdaa2337a1a60c774bf42b9615b39e5efcadf3d5` | 36,171 | `e5e19d663a146ad1a9293eacff1ca423a41344b9fb1cc98c0183e540082791d8` |
 | `scripts/research/t236/sparse.py` | 提交 2 | `080e10f14b11dbc12a77121f34205b675a1b5bc7` | 39,015 | `a7ceb356912cf28d21d521854c71cb5710eeb64404ad1ee71bb2839529e7d8e3` |
 | `tests/test_t236_sparse.py` | 提交 2 | `a87b2eafeda507c618cd26d265264374ccd59bbe` | 30,965 | `1a04cd9fa7505d5456b561aa57c19f8193cc7d6509edd8200ba773454f81e753` |
+| `scripts/research/t236/sparse.py` | `c2f8c43`（D127 定向补件终态） | `846bcc33cf034f98e0288fb31243423d4ef36432` | 52,203 | `75e9df42035c206f3ea8a8162dfffc113a585571dfae71a62a10e6c424437202` |
+| `tests/test_t236_sparse.py` | `c2f8c43`（D127 定向补件终态，44 例版） | `eac6c72085aefe2b0c3ba4b041666ca8619453d4` | 50,423 | `c423403a34ab75adbc41ad9013286dd0174d05759e5995a537eb2be8e7f0995b` |
+| `docs/research/t236-c-interfaces.md` | `c2f8c43`（D127 定向补件终态；回填提交自身改动后的字节以本提交为准，自引用不回填——同上先例） | `87011cef602ce1cde6b12236b1ea983b0e2654a7` | 62,839 | `84d3b14560c66943138d6a4aca0de7ea3462f476e041f5a710323729af0ac905` |
+
+D127 回填说明：上表新加三行钉的是 `c2f8c43`（S5 实现提交）里三个文件的字节——blob 从 `git rev-parse c2f8c43:<路径>`、原始字节 SHA-256 只从 `git show c2f8c43:<路径>` 的原始字节算；紧随 `c2f8c43` 的机械提交只回填这三行并补「并入 main」行的提交哈希、别无其它改动（照 `dfd0a98`/提交 2 先例）。
 
 回填说明：上一行的哈希钉的是 `1a99830` 里本文档的字节（首个文档提交）；回填提交本身只加这一行说明并更新「待回填」占位，属机械提交（照 `dfd0a98`「先提交 JSON 再回填自身 SHA」先例）。
 
