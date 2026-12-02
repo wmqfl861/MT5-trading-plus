@@ -1703,28 +1703,35 @@ phase-f-log。
         标识提交代次，工作副本完整性另核**（风控配置身份 T224、策略配置真解析等照旧；`tree_head` 本身不证明工作
         副本与 HEAD 一致）。这次登记的角色
         死亡后再以**同一部署树、同一数据目录、同一模式**启动：启动器逐条核对身份与本次一致 + 整棵树确证不在（登记
-        pid 不在进程表，且进程表里没有命令行同时含登记 `data_dir` 与该角色脚本的进程）→ 把整份 `instances.json`
+        pid 都不在进程表；按 runner/risk/reconcile **全部角色种类**扫进程表，argv 经 `CommandLineToArgvW` 拆解，幸存者按精确
+        `--data-dir` 实参经 `GetFinalPathNameByHandleW`（只读句柄）归一后判是否同一目录；候选 `--data-dir` 缺失、解析失败、
+        指向别处，或相关进程的命令行不可读——一律拒绝；仅豁免系统 conhost 叶子）→ 把整份 `instances.json`
         **原样归档**到 `live\evidence\instances\retired-<utc>.json`（附 `.sha256` 与 `.reason.json`，原件不删不改）→
         按 T225 全新启动路径全新拉起全部角色，运行窗追加一条 `restart`（重启不清窗）。输出里是
         `[OK] 恢复启动（T245）`。
      2. **旧登记（没有 `verified_identity`）的显式收编**。命令形态（原因必带，会照录进归档）：
 
         ```powershell
-        & "$root\deploy\scripts\demo_run.ps1" -Mode PaperSoak -AdoptDeadRegistry '<原因；例：incident 2026-12-01 三角色已死>' `
+        & "$root\deploy-paper\scripts\demo_run.ps1" -Mode PaperSoak -AdoptDeadRegistry '<原因；例：incident 2026-12-01 三角色已死>' `
           -PythonExe "$root\venv\Scripts\python.exe" -DataDir "$root\data-paper" `
           -ConfigDir "$root\data\demo-configs" -GatewayConfig "$root\gateway.json" `
-          -RiskConfig "$root\deploy\config\risk.toml" -SessionsConfig "$root\deploy\config\sessions.toml" `
+          -RiskConfig "$root\deploy-paper\config\risk.toml" -SessionsConfig "$root\deploy-paper\config\sessions.toml" `
           -SpreadModel "$root\data\costs\spread_model.json" -ResearchCache "$root\research\costs\spread_model.json" `
           -LogDir "$root\data-paper\demo" -MinFreeGB 40
         ```
+
+        部署树是 `deploy-paper`（PaperSoak 的独立树），不是 `deploy`。12-02 的实际恢复经一次性时间触发的载体任务执行
+        （包装脚本把信息流 6 与真实退出码一并留档，两次预演与正式调用用同一串原因），形态与逐步证据见
+        `docs\ops/t245-papersoak-recovery-2026-12-01.md`「执行记录」。
 
         先带 `-PrecheckOnly` 预演（输出有 `[i] 收编预检（T245）`，不归档、不启动）。正式启动逐条核 `mode/data_dir/
         deployment_dir` 与本次一致、runner 的 magic 在本次配置里（外来登记一律不收编）、整棵树确证不在；**全部通过才**
         归档（`[OK] 收编完成（T245）`，原因照录），然后全新拉起。任何一条不过：`×` 行逐条点名，登记一条都没归档、
         零角色退出 1。
 
-     **停止条件（出现即停，按维护流程处置后再来）**：登记里任一 pid 还在进程表，或进程表里有命令行同时含登记
-     `data_dir` 与角色脚本的存活进程；登记的 `data_dir`/`deployment_dir`/`mode` 与本次不一致；`instances.json` 损坏；
+     **停止条件（出现即停，按维护流程处置后再来）**：登记里任一 pid 还在进程表，或进程表里有 `--data-dir`（归一后）
+     指向登记数据目录的任一角色脚本（runner/risk/reconcile）存活进程，或相关进程的命令行不可读；登记的
+     `data_dir`/`deployment_dir`/`mode` 与本次不一致；`instances.json` 损坏；显式收编时锁内读不到有效、非空的原登记；
      归档目标已存在（绝不覆盖归档）；`live` 里有 T225 清单中的残留控制文件。**运行期文件的归类与处置**：
      `pause.json` / `pause-<magic>.json` 在 T225 里是残留控制文件——树已确证不在、不会再有人更新，但**脚本不代删**：
      由维护流程显式归档或移除并把处置写进运维日志之后，重新收编（重试会因登记未归档而再次完整核对，安全）；
