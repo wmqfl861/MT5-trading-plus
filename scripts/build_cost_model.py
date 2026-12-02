@@ -31,6 +31,13 @@ T36（H2）修订：
   缓存文件（overshoot / overshoot_sha256 顶层键），缓存 version 升 2 并记
   sampling；读取方按需消费（run_backtest 的四重校验只看
   model/model_sha256/mode/watermarks，不受新增键影响）。
+
+T259-G2（2026-12-02 裁决）修订：
+- **B2 受控构建 --b2 --bound-ms**：两 flag 必须成对（截止必填，操作单的
+  B2 调用无法绕过）；先对全部品种核 tick 水位（只读月分区元数据），缺
+  水位、恰等上界或含越界片的数据根在读任何 tick 行、创建或覆盖缓存之前
+  整根退回（不裁末段继续）。通用调用（无两 flag）行为不变。U15 的上界
+  epoch ms = 1698105600000（2023-10-24T00:00Z，留出段首根）。
 """
 import argparse
 import datetime as dt
@@ -97,17 +104,67 @@ def _atomic_write_json(path: str, doc: dict) -> None:
     os.replace(tmp, path)
 
 
+def _ms_to_iso(ms: int) -> str:
+    return (dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+            + dt.timedelta(milliseconds=int(ms))).isoformat().replace(
+                "+00:00", "Z")
+
+
+def _b2_watermark_gate(data_root: str, symbols, bound_ms: int) -> None:
+    """T259-G2（2026-12-02 裁决）：B2 受控构建的必经截止检查。
+
+    对**全部**指定品种先核 tick 水位（``tick_watermark`` 只读月分区元数据、
+    不载任何行情行），再允许进入任何月分区的读行循环：
+
+    - 缺水位（无 tick 库 / 无按月分区）→ 拒绝；
+    - ``last_msc >= bound_ms``（含恰等上界、含混入越界片的污染根）→ 拒绝，
+      与消费端 ``load_spread_model`` 同一判据（严格早于，等于也算越界）；
+    - 任一品种不过 → **整根退回**（构建整体中止，不裁掉末段继续、不
+      创建或覆盖缓存）。上界 epoch ms = 1698105600000（2023-10-24 00:00
+      UTC，留出段首根），由 ``--b2 --bound-ms`` 显式给出（两 flag 必须成对，
+      操作单的 B2 调用无法省略截止）。
+    """
+    bound = int(bound_ms)
+    for sym in symbols:
+        wm = tick_watermark(data_root, sym)
+        if wm is None or not wm.get("last_msc"):
+            raise ValueError(
+                f"[B2 截止门] {sym} 缺 tick 水位（{ticks_dir(data_root, sym)} "
+                "无按月分区）——先完成受控转换（操作单步 2）再构建；"
+                "缺水位不得建 B2 成本模型")
+        last = int(wm["last_msc"])
+        if last >= bound:
+            raise ValueError(
+                f"[B2 截止门] {sym} 的 tick 水位到 {_ms_to_iso(last)}，"
+                f"不早于 B2 上界 {_ms_to_iso(bound)}（严格早于，等于也算越界）"
+                "——该数据根含上界之后行情（如越界片），整根退回：不得建"
+                " B2 成本模型，也不得裁掉末段后继续（T259-G2；消费端 "
+                "load_spread_model 同判据）")
+    print(f"· [B2 截止门] {len(symbols)} 品种水位全部严格早于 "
+          f"{_ms_to_iso(bound)}——放行逐月读取")
+
+
 def build_cost_models(data_root: str, symbols, *,
                       spread_mode: str = "relative",
                       sampling: str = "bar_open_m1",
                       overshoot: bool = False,
-                      out_path: str | None = None) -> dict:
+                      out_path: str | None = None,
+                      b2_bound_ms: int | None = None) -> dict:
     """（重）建点差模型缓存并原子写盘，返回写入的文档（dict）。
 
     symbols 为 None → 枚举 {data_root}/ticks 下全部品种；某品种无 tick 库 →
     ValueError（先跑 scripts/download_ticks.py）。逐月流式读取（只载当月
     time_msc/bid/ask 三列），overshoot=True 时同循环构建 StopOvershootModel
     并写进缓存（version 2 + sampling 标注 + overshoot/overshoot_sha256）。
+
+    b2_bound_ms（T259-G2，2026-12-02 裁决）：B2 受控构建的**必经截止检查**
+    ——只对显式 ``--b2`` 的调用生效（通用调用不加两 flag、行为不变）。
+    给出时先对**全部**指定品种核 tick 水位（tick_watermark 只读月分区元
+    数据、不载任何行情行），再进入任何月分区的读行循环：缺水位、或
+    ``last_msc >= bound_ms``（严格早于，等于也算越界——与消费端
+    ``load_spread_model`` 同一判据）都在读行、创建或覆盖缓存之前整根
+    退回（不裁掉末段继续）。B2 专用受控数据根仍是操作前提（操作单步 0），
+    本门是其纵深代码层（演练 §5 的 G2 缺口）。
     """
     if sampling not in SAMPLINGS:
         raise ValueError(f"sampling 必须是 {SAMPLINGS} 之一，收到 {sampling!r}")
@@ -121,6 +178,8 @@ def build_cost_models(data_root: str, symbols, *,
                 "先跑 scripts/download_ticks.py")
     if not symbols:
         raise ValueError("symbols 不能为空")
+    if b2_bound_ms is not None:
+        _b2_watermark_gate(data_root, symbols, int(b2_bound_ms))
     models = []
     overshoot_models = []
     watermarks: dict[str, dict] = {}
@@ -209,15 +268,31 @@ def main() -> int:
     ap.add_argument("--overshoot", action="store_true",
                     help="同时构建止损越幅表（品种×纽约小时 p50/p90，首笔穿价口径）"
                          "写进同一缓存文件")
+    ap.add_argument("--b2", action="store_true",
+                    help="T259-G2：B2 受控构建（U15 成本冻结用）——必经截止"
+                         "检查：全部品种 tick 水位严格早于 --bound-ms 才读"
+                         "任何月分区 tick 行；缺水位/恰等上界/越界片均在读行"
+                         "与写缓存前整根退回。通用调用不加本 flag、行为不变")
+    ap.add_argument("--bound-ms", type=int, default=None,
+                    help="B2 截止（epoch 毫秒）；U15 用 1698105600000"
+                         "（2023-10-24T00:00Z，留出段首根）——必须与 --b2 "
+                         "成对给出，缺一即拒")
     ap.add_argument("--out", default=None,
                     help="缓存文件路径（缺省 {data-root}/costs/spread_model.json）")
     args = ap.parse_args()
     symbols = ([s.strip() for s in args.symbols.split(",") if s.strip()]
                if args.symbols else None)
     try:
+        if args.b2 and args.bound_ms is None:
+            raise ValueError("--b2 必须与 --bound-ms 成对给出（B2 截止必填，"
+                             "操作单的 B2 调用无法省略截止参数）")
+        if args.bound_ms is not None and not args.b2:
+            raise ValueError("--bound-ms 只能与 --b2 一起用（通用构建不设"
+                             "截止，行为不变；B2 专用受控构建见操作单步 4）")
         build_cost_models(args.data_root, symbols,
                           spread_mode=args.spread_mode, sampling=args.sampling,
-                          overshoot=args.overshoot, out_path=args.out)
+                          overshoot=args.overshoot, out_path=args.out,
+                          b2_bound_ms=args.bound_ms)
     except Exception as e:  # fail-fast：如实报出
         print(f"✗ {type(e).__name__}: {e}")
         return 1

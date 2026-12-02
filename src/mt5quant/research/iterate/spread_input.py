@@ -98,9 +98,15 @@ def effective_model(model: SpreadModel, symbol: str, *,
     去掉之后，引擎与装配层**不论是否传 min_days_per_hour** 都把薄桶当缺桶：开仓侧并入
     禁入（missing_hours 非空的小时不开仓），平仓侧回退到有效小时里 p90 的最大值。
     没有薄桶时原样返回同一个对象；薄桶去完后一个有效小时都不剩 → 拒绝（不能退回全表）。
+
+    T259-⑧（2026-12-02 裁决）：全零点差拒装——按**有效桶**判断，去掉薄桶后
+    有效小时的 p90 全为零（无有效桶、有效桶 p90 全零、或只有被剔除薄桶非零
+    三种形态同一判据）→ 拒绝装配。只拒**恰为零**：不另设任意 bp 底价，任何
+    正的 p90（多小都行）都放行，非零可由成本身份串区分快照。
     """
     thin = thin_hours(model, symbol, min_days_per_hour=min_days_per_hour)
     if not thin:
+        _require_nonzero_effective_p90(model, symbol)
         return model, []
     d = model.to_dict()
     per = {s: {int(h): SpreadStat(**st) for h, st in hours.items()}
@@ -110,8 +116,28 @@ def effective_model(model: SpreadModel, symbol: str, *,
     if not per[symbol]:
         raise SpreadInputError(
             f"{symbol} 的点差模型去掉 {len(thin)} 个薄桶后没有任何有效小时——拒绝装配成本")
-    return SpreadModel(per, d["overall_median"], mode=model.mode,
-                       sampling=model.sampling), list(thin)
+    effective = SpreadModel(per, d["overall_median"], mode=model.mode,
+                            sampling=model.sampling)
+    _require_nonzero_effective_p90(effective, symbol)
+    return effective, list(thin)
+
+
+def _require_nonzero_effective_p90(model: SpreadModel, symbol: str) -> None:
+    """有效小时 p90 的最大值必须为正（T259-⑧：全零点差拒装，恰零判据）。"""
+    p90s = []
+    for h in range(24):
+        try:
+            p90s.append(model.stat(h, symbol=symbol).p90)
+        except ValueError:
+            continue                      # 有效模型里被剔除的小时照跳
+    if not p90s:
+        raise SpreadInputError(
+            f"{symbol} 的点差模型没有任何有效小时——拒绝装配成本（T259-⑧）")
+    if not (max(p90s) > 0.0):
+        raise SpreadInputError(
+            f"{symbol} 的点差模型全部 {len(p90s)} 个有效小时的 p90 为零"
+            "（或只有被剔除薄桶非零）——零点差不是可用的成本输入，拒绝装配"
+            "（T259-⑧；不设任意 bp 底价，只拒恰为零）")
 
 
 def load_spread_model(path: str, symbol: str, *, bound,
@@ -248,3 +274,101 @@ def describe_model(model: SpreadModel, symbol: str, *,
         out[str(h)] = {"n_days": int(st.n_days), "n": int(st.n), "median": st.median,
                        "p90": st.p90, "p99": st.p99}
     return out
+
+
+# ------------------------------------------- T259-G3 / T260-②（2026-12-02 裁决）
+
+FREEZE_RECORD_KIND = "b2-spread-freeze"
+FREEZE_RECORD_VERSION = 1
+
+
+def require_declared_hours_valid(info: dict, symbol: str, hours,
+                                 ) -> None:
+    """声明进/出小时资格门（T260-②；T256 验源表 V11 的代码层）。
+
+    声明小时落在缺桶（raw_missing）或薄桶（n_days < min_days_per_hour）→
+    ``SpreadInputError``：预筛不能拿**回退价格**替声明小时签出代表性
+    （08 时代表小时缺桶或覆盖不足 20 天 → 停在第 6 步，不得进第 7 步签出）。
+    `info` 取 ``load_spread_model`` 的返回（missing_hours_ny / thin_hours_ny）。
+    """
+    missing = set(info.get("missing_hours_ny") or ())
+    thin = set(info.get("thin_hours_ny") or ())
+    bad = []
+    for h in hours:
+        h = int(h)
+        if h in missing:
+            bad.append(f"{h}（缺桶）")
+        elif h in thin:
+            bad.append(f"{h}（薄桶，n_days < {info.get('min_days_per_hour', MIN_DAYS_PER_HOUR)}）")
+    if bad:
+        raise SpreadInputError(
+            f"{symbol} 的声明小时 " + "、".join(bad) + " 是缺统计小时——预筛"
+            "代表小时资格不成立（T256 验源表 V11：停在第 6 步，不得用回退"
+            "价格替它签出代表性；T260-②）")
+
+
+def freeze_record(infos: dict[str, dict]) -> dict:
+    """独立冻结记录（T259-G3）：三摘要 + 水位 + 上界，逐品种一节。
+
+    形态与 T256 操作单「三个摘要」同口径：模型负载（spread_model_sha256）、
+    模型+水位（spread_input_sha256，进成本版本串与试次身份）、整份文件
+    （spread_file_sha256），加水位三元组与本次研究上界。``infos`` 取
+    ``load_spread_model`` 的 info（键 = 品种）。
+    """
+    bounds = sorted({str(i.get("bound")) for i in infos.values()})
+    if len(bounds) != 1:
+        raise SpreadInputError(f"冻结记录要求单一上界，收到 {bounds}")
+    return {
+        "kind": FREEZE_RECORD_KIND,
+        "version": FREEZE_RECORD_VERSION,
+        "bound": bounds[0],
+        "symbols": {sym: {
+            "spread_model_sha256": info["spread_model_sha256"],
+            "spread_input_sha256": info["spread_input_sha256"],
+            "spread_file_sha256": info["spread_file_sha256"],
+            "watermark": {"rows": int(info["tick_rows"]),
+                          "first_msc": int(pd.Timestamp(info["tick_first_utc"]).value // 1_000_000),
+                          "last_msc": int(pd.Timestamp(info["tick_last_utc"]).value // 1_000_000)},
+        } for sym, info in sorted(infos.items())},
+    }
+
+
+def verify_freeze_record(record: dict, infos: dict[str, dict]) -> None:
+    """把本次装载的 info 对到独立冻结记录（T259-G3）：任一字段不符即拒。
+
+    核对项：kind/version、上界、每品种三摘要与水位三元组。等界、越界、
+    改水位、换成另一份自洽快照都在这里被拒（差异字段如实列进报错）。
+    """
+    if not isinstance(record, dict) or record.get("kind") != FREEZE_RECORD_KIND:
+        raise SpreadInputError(
+            "冻结记录不是 B2 点差冻结件（kind 不符）——拒绝（T259-G3）")
+    if int(record.get("version") or 0) != FREEZE_RECORD_VERSION:
+        raise SpreadInputError(
+            f"冻结记录版本不符（{record.get('version')!r} ≠ "
+            f"{FREEZE_RECORD_VERSION}）——拒绝（T259-G3）")
+    mism: list[str] = []
+    bound_rec = record.get("bound")
+    for sym, info in sorted(infos.items()):
+        entry = (record.get("symbols") or {}).get(sym)
+        if not isinstance(entry, dict):
+            mism.append(f"{sym}: 冻结记录无此品种")
+            continue
+        for key in ("spread_model_sha256", "spread_input_sha256",
+                    "spread_file_sha256"):
+            if entry.get(key) != info.get(key):
+                mism.append(f"{sym}: {key} 不符"
+                            f"（冻结 {str(entry.get(key))[:16]}… ≠ 本次 "
+                            f"{str(info.get(key))[:16]}…）")
+        wm_rec = entry.get("watermark") or {}
+        wm_now = {"rows": int(info["tick_rows"]),
+                  "first_msc": int(pd.Timestamp(info["tick_first_utc"]).value // 1_000_000),
+                  "last_msc": int(pd.Timestamp(info["tick_last_utc"]).value // 1_000_000)}
+        if wm_rec != wm_now:
+            mism.append(f"{sym}: 水位不符（冻结 {wm_rec} ≠ 本次 {wm_now}）")
+        if bound_rec is not None and str(bound_rec) != str(info.get("bound")):
+            mism.append(f"{sym}: 上界不符（冻结 {bound_rec} ≠ 本次 "
+                        f"{info.get('bound')}）")
+    if mism:
+        raise SpreadInputError(
+            "本次装载与独立冻结记录不一致——拒绝（T259-G3）："
+            + "；".join(mism))
