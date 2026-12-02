@@ -170,7 +170,7 @@ def cli_env(tmp_path, monkeypatch):
     monkeypatch.setattr(BT, "build_costs",
                         lambda *a, **k: (FlatCosts(), "flat-probe"))
     monkeypatch.setattr(BT, "_bind_strategy_sha",
-                        lambda led, card, ref: "f" * 40)
+                        lambda led, card, ref, *, b2_orch=None: "f" * 40)
     return {"repo": repo, "store": store, "ledger": ledger_path,
             "card": card_p, "round": round_p, "tmp": tmp_path}
 
@@ -691,7 +691,7 @@ def r4_open(round_env, monkeypatch):
     code, out = _open_r4(round_env, monkeypatch)
     assert code == 0, out
     monkeypatch.setattr(BT, "_bind_strategy_sha",
-                        lambda led, card, ref: "f" * 40)
+                        lambda led, card, ref, *, b2_orch=None: "f" * 40)
     monkeypatch.setattr(BT, "build_costs",
                         lambda *a, **k: (FlatCosts(), "flat-probe"))
     return round_env
@@ -1034,7 +1034,7 @@ def p10_r4(round_env, monkeypatch):
     code, out = _open_r4(round_env, monkeypatch)
     assert code == 0, out
     monkeypatch.setattr(BT, "_bind_strategy_sha",
-                        lambda led, card, ref: "f" * 40)
+                        lambda led, card, ref, *, b2_orch=None: "f" * 40)
     monkeypatch.setattr(BT, "build_costs",
                         lambda *a, **k: (FlatCosts(), "flat-probe"))
     return round_env
@@ -1202,7 +1202,7 @@ def test_p05_strategy_sha_bound_before_computation(cli_env, monkeypatch):
         return real(*a, **k)
 
     monkeypatch.setattr(p1mod, "run_p1_card", spy)
-    monkeypatch.setattr(BT, "_bind_strategy_sha", lambda *a: None)
+    monkeypatch.setattr(BT, "_bind_strategy_sha", lambda *a, **k: None)
     code, out = _run_prob_test(cli_env, monkeypatch)
     assert code == 1
     assert calls["n"] == 0, "准入失败后仍执行了 run_p1_card"
@@ -1306,7 +1306,7 @@ def two_sym_env(tmp_path, monkeypatch):
             toml_sha256=hashlib.sha256(round_p.read_bytes()).hexdigest(),
             git_commit="0" * 40)
     monkeypatch.setattr(BT, "_bind_strategy_sha",
-                        lambda led, card, ref: "f" * 40)
+                        lambda led, card, ref, *, b2_orch=None: "f" * 40)
     calls = {}
 
     def spy_costs(data_root, sym, *a, **k):
