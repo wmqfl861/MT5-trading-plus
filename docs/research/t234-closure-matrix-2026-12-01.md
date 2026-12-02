@@ -181,3 +181,39 @@ Holm 宿主 blob 不变）；全部修复落在驱动层 `run_fixed.py`（blob �
 - runner.py 零改动说明：矩阵 44 的"同一套核验"由驱动层在两个恢复入口统一
   调用 `stage_inventory`（paths 显式参数，绑定七轮已具备）实现；矩阵 55/57
   的重算与类型严格化是编排语义，按既有分工落在 run_fixed.py。
+
+## 绑定九轮更新（对 `d07938f`，2026-12-02 UTC）——第九次绑定剩余三项阻断红→绿
+
+裁决：`docs/reviews/2026-12-02-t234-audit1-bind9-codex-ruling.md`（只读主工作区）。
+红证据：`docs/reviews/probes/2026-12-02-t234-bind9-parent-red.txt`——**8 条不同
+用例父版全红**（判别段 8F/1P 60.98s；全文件除 E3 8F/152P 447.44s；E3 父版仍绿
+575.71s——必保项基线）。绿：修后判别段 9P（63.57s）、runner 全文件 160P+1P
+（455.50s + E3 568.23s，E3 由宿主前台超时自动转后台后自然结束）、五文件+夹具+
+T217 124P/3S（21.63s；T217 3 跳过=本机无 ruff）。运行层 runner.py、gates.py
+与其余四模块 blob 与 `d07938f` 逐一相同；T217 五文件、签件 v2（`9c951724…`）、
+方案 v4（`1faea242…`）、Holm 宿主（`49520a8e…`）不变；全部修复落在驱动层
+`run_fixed.py`（blob 见实现说明 §12 刷新表）。提交链：红测前置 `5882cd9` →
+驱动收口 `e7834ea`。行号为第九次裁决的矩阵行号。
+
+| 矩阵行 | 阻断项 | 修复位置（均在 run_fixed.py） | 判别用例（红→绿） |
+|---:|---|---|---|
+| 21a | 恢复端跳过 intent 语义核验且先对 attest 键取 `int()`（登记 `attempt_keys=[0.75]` 与片键 {0} 判匹配）；`intent(keys=[0])` 后 attest 与片都记键 [1] 时链核与首批覆盖核均放行；写端证据边界：同完整键异内容片在 `_attest_entries` 前被删、两张同键未发布片都被列为候选 | `_strict_int_keys`（账本键列表原始整数严格——非 int、bool、字符串不经 `int()` 一律拒）+ `_attest_row_semantic_check`（片名/摘要/片头条件阶段+成功/失败/完整尝试键与片内容逐项相等+完整尝试键 ⊆ 前驱对应意图行键集）接入 `_verify_checkpoint_chain` 与 `_checkpoint_adopted_shards`（意图行键同样严格核并按链序记录）+ `_attest_entries` 拒绝歧义（同完整尝试键集的未发布片不再都列为候选） | `test_bind9_recovery_rejects_non_integer_ledger_keys`（float/字符串/意图行三判别 + bool 回归，四子例分目录）+ `test_bind9_attest_keys_must_match_preceding_intent`（attest/片键 [1] 越出意图 {0}：父版链核、采纳核、首批覆盖核全放行 → 修后全拒）+ `test_bind9_attest_rejects_same_attempt_key_unreleased_twins`（planted 全程在盘：父版两张都列候选 → 修后拒绝歧义；改紧的 `test_intent_claim_rejects_same_keys_different_content` 同点父红）+ `test_bind9_recovery_adopts_only_attested_twin`（配套钉住：恢复端只认与 attest 摘要相符的一张，另一张无认领依据拒——父版与修后一致） |
+| 57-1 | 读端直接使用账本指定来源，未把片名与摘要核回本次运行已核库存——同条件、全 200 键、不同结果的未登记副本（检出 200/200）可替代已登记正式片（检出 0/200 → FAIL_power）支撑全域 PASS | `_registered_shard_inventory`（已核库存 = 检查点 release 登记行 片名→摘要）+ `_load_d2_rows` 逐行先把来源片名与摘要核入库（不在库存或摘要不符即拒），再走既有在盘/摘要/片头/来源重算核；合法 FAIL/NA 行仍可交付 | `test_bind9_d2_source_must_be_in_registered_inventory`（补全键副本反例：父版读回 P4=PASS → 修后"来源片不在本次运行已核库存"拒；正例子目录：已登记正式片 + 合法 FAIL_power 行可交付） |
+| 57-2 | 历史负条件未获准第二段在写端与读端得到不同 `complete`：S-6 na+满二段写端 False、读端 True/NA_capacity/1000；首段 PASS+第二段纯失败写端未完成、读端 True/PASS/500——第三批收官按读端口径计交付 | `_recompute_condition_conclusion` 负端镜像分支加 `approved_stage2` 强制位：存在未经 extend 批准的第二段来源时 `complete=False`（与写端 `_run_neg` 统计门外同一规则；门对 na+满二段本无 completion_reason 是父版漏点）——D2 读端与第三批收官 73 条总核经同一函数独立核回 | `test_bind9_read_end_flags_unapproved_stage2_na_case`（父版 True is False → 修后 False/NA_capacity/1000）+ `test_bind9_read_end_flags_unapproved_stage2_failure_only`（父版 True/PASS/500 → 修后 False）+ `test_bind9_final_total_check_names_unapproved_stage2_condition`（收官端到端：非 D2 可追加负条件 N0-200 na+满二段，父版总核不点名（complete=True+NA_capacity∈合法终局）→ 修后 `delivery_unverified_total` 点名 N0-200、批次不算完成、`delivery_complete` 旧口径不变、全量已核条件不误伤） |
+
+### 引证与说明（绑定九轮）
+
+- "拒绝歧义 vs 只认 attest 摘要相符的一张"两态并存（裁决允许择一）：枚举端
+  （`_attest_entries`）取**拒绝歧义**——枚举时还没有 attest 摘要可比，唯一
+  安全动作是拒绝登记；恢复端取**摘要相符者唯一采纳**（双胞胎另一张无认领
+  依据即拒）——两态各有用例钉住，理由详见实现说明 §12。
+- 行 58 测试清理细节（裁决非阻断项）随红测前置提交落地：`test_bind8_
+  rehearsal_dir_disjoint_from_formal_run_id` 的 finally 先按**确切路径**
+  `shutil.rmtree(root/"rehearsal"/f"{commit}-BIND8R")` 清本次嵌套目录，再沿
+  旧口径清输出根直属新目录——`rehearsal/` 子根早已存在时不再留下
+  `rehearsal/<commit>-BIND8R`（同根复跑 new_dirs=[] 的失败面消除）。
+- 既有 D2 三用例适配（`_claim_all_seeded` 补 release 登记链）随红测前置提交
+  入库：57-1 库存核收紧后来源片须已登记——三处在父版全绿（登记链不影响父版
+  行为），判别点不变。
+- 红档附注四记录 57-1 正例半段夹具修正（P4 换播检出 0/200）：修正后父版复跑
+  仍红在同一判别点（5.50s），判别力不受影响。
