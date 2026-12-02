@@ -1,6 +1,7 @@
 # C910 五项预筛：第 1、2、5 项材料定稿（2026-12-02，T254）
 
 - **性质与边界**：本文件是 codex 预检裁决（`docs/reviews/2026-12-02-t252-a1-package-precheck-codex-ruling.md` 任务表 T254）交付的**预筛第 1、2、5 项材料**（五项预筛里与 U15 成本无关的三项；第 3 项"事前每笔毛收益 ≥ 来回成本 3 倍"与第 4 项"单次检验力 ≥ 50%"依赖成本冻结，不在本次交付范围，见 §4）。**本文件是材料定稿，不是预筛签出**：`lit_ok` / `holding_ok` 与第 5 项排序的正式判定由 `bt candidate check` 对**绑定完整原件 SHA 的 C910** 在开轮前九步第 7 步（U15 成本冻结后）签出；本候选保持 `status = "registered"`、不进轮（`research/candidates/C910.toml` 第 16 行）。不改任何候选与卡原文——五项预筛绑定其 SHA，勘误以独立事实页保留原件。
+- **勘误注记（2026-12-02，T264）**：codex H 线检查裁决（`docs/reviews/2026-12-02-hline-check-codex-ruling.md` 三）已裁定引文甲选 B 并落地——C910 `replications` 清空（复现 0）、JFE 论文入 `rebuttals`（反驳 1）、H014-v1 两字段改引乙；候选与卡原件 SHA 已更新（新旧对照见事实页 §8）。本文其余部分保留 T254 交付时的行号与状态（指**勘误前原件**）；第 7 步正式判定对**勘误后新原件**签出。
 - **五项清单出处**：B2 预注册草案 §1「预筛与 A1」行与 §10「五项预筛」行（`docs/research/b2-prereg-draft-round1-2026-11-30.md` 第 18、129 行）：① 文献与反驳检索；② 持仓周期；③ 事前每笔毛收益 ≥ 来回成本 3 倍；④ 折算效应下单次检验力 ≥ 50%；⑤ 机制空缺及排序理由。H002 前置另要求历史均值对照与多品种合并检验力材料（第 7 槽即历史均值对照；多品种功效附件属 T255）。
 
 ## 1. 第 1 项：文献及反驳检索
@@ -13,17 +14,17 @@
 | --- | --- | --- |
 | 原文事实页（本次交付） | `docs/research/b2-huang-h014-fact-page-2026-12-02.md` | 两条引文的身份核对：C910/H014 所引 "Huang, Li, Yu & Zhou (2020), Time Series Momentum Is Not Lost, RAPS 10(1): 33-67" **未能定位**（OUP 期次页完整目录 + Crossref/OpenAlex 四条渠道一致，RAPS 10(1) 无此文）；C003 所引 "Huang, Li, Wang & Zhou (2020), Time-series momentum: Is it there?, JFE 135(3): 774-794"（DOI 10.1016/j.jfineco.2019.08.004）**已核到出版版排印原文**（页码/表号级：Table 1–11、p. 774–792）；与 H014 操作定义的逐项对照表；留给 A1 的异同列明 |
 | 组合机制证据页（本次交付） | `docs/research/b2-mechanism-evidence-page-2026-12-02.md` | 趋势腿（MOP 2012 组合级、HOP 2017 类级、Huang et al. 2020 逐资产弱——黄金行 t=1.43 不显著）、反转腿（Nagel 2012 美股日频、高波动期集中）、ER24 路由增益（**未获独立复现**）三者的证据与反驳检索结果汇总（含仓内 2026-10-29/11-30 与本次 2026-12-02 的全部 query） |
-| C910 `[literature]` 与 `search_log` | `research/candidates/C910.toml` 第 25–36 行 | `original`（MOP 2012、Nagel 2012）；`replications`（引文甲）；`rebuttals = []`（第 33 行）；`search_log`（2026-11-30 两条 query，反驳检索记录在草案 §1 与协议裁决）；`published_effect`/`expected_effect`（文献折算链，铁律 17） |
+| C910 `[literature]` 与 `search_log` | `research/candidates/C910.toml` 第 25–36 行（勘误 2026-12-02 后的行号） | `original`（MOP 2012、Nagel 2012）；`replications = []`（第 30 行，勘误后空表——引文甲移出）；`rebuttals` 1 条（第 31–33 行，Huang, Li, Wang & Zhou 2020 JFE 135(3)，勘误后计数复现 0、反驳 1）；`search_log`（第 34 行：2026-11-30 两条 query + 2026-12-02 勘误核对记录）；`published_effect`/`expected_effect`（第 35–36 行，文献折算链改指乙，铁律 17） |
 | C003 `[literature]`、`rebuttals`、`search_log` | `research/candidates/C003.toml` 第 15–26 行 | 引文乙（第 21 行）；2026-10-29 五项检索记录（出版版+工作稿 pypdf 核对、HOP 2017 类级、未找到黄金单资产发表后复现） |
 | C901 `[literature]` | `research/candidates/C901.toml` 第 14–19 行 | H002 谱系标本登记的反驳引文（Huang et al. 2020 逐资产几乎没有证据）；无文献检索任务（标本非候选） |
 | F2 文献核查 | `docs/research/f2-literature-check-2026-11-23.md` | 黄金/外汇/比特币月末效应的发表后证据（四级标注口径的先例；黄金腿 G1–G6） |
-| H014 卡 graveyard_checked | `research/cards/H014-v1.toml` 第 23 行 | 第 7 槽探索轮未跑过（披露 §1.5）+ 本对照的文献出处链（指向 C910 登记） |
+| H014 卡 graveyard_checked | `research/cards/H014-v1.toml` 第 23 行（勘误 2026-12-02 后仍本行） | 第 7 槽探索轮未跑过（披露 §1.5）+ 本对照的文献出处链（勘误后指向 C910 `rebuttals` 的 JFE 论文；`phenomenon` 同批改引，两处字段之外逐字节未动——事实页 §8.1） |
 
 ### 1.2 材料层面的结论性事实（供第 7 步判定用，不代判）
 
-1. 引文甲未能定位（书目事实，四条渠道）；引文乙已核原文。C910 的 `replications` 栏与 H014 的 `phenomenon` 栏引的是引文甲——勘误以事实页保留原件，改不改、怎么改由 A1/勘误流程裁定。
-2. 反驳面：趋势腿的逐资产弱证据与"与历史均值策略不可分"的证据是**已核原文**的（JFE 135(3)，Table 2/9）；黄金单资产发表后复现两轮检索未找到；反转腿无同规格复现；ER24 路由增益无学术证据。
-3. C910 `rebuttals = []`（第 33 行）与事实页的核对结果合并读：反驳检索的实质结果记录在 `search_log`（第 34 行）与本次两份文献页里。
+1. 引文甲未能定位（书目事实，四条渠道）；引文乙已核原文。**处置已定（2026-12-02，T264）**：codex 裁决选 B 并已落地——C910 的 `replications` 与 H014 的 `phenomenon` 不再引引文甲（甲移出 replications、乙入 rebuttals；H014 两字段改引乙）；勘误前原件由事实页与本节保留（行号指勘误前版本），第 7 步对勘误后新原件 SHA 签出（事实页 §8）。
+2. 反驳面：趋势腿的逐资产弱证据与"与历史均值策略不可分"的证据是**已核原文**的（JFE 135(3)，Table 2/9）——勘误后该论文即 C910 `rebuttals` 的唯一反驳条目（反驳 1）；黄金单资产发表后复现两轮检索未找到；反转腿无同规格复现；ER24 路由增益无学术证据。
+3. 勘误后 C910 `rebuttals` 1 条（第 31–33 行）与事实页的核对结果合并读：反驳检索的实质结果记录在 `search_log`（第 34 行，含 2026-12-02 勘误核对）与本次两份文献页里。
 
 ## 2. 第 2 项：预期持仓 ≥ H1（持仓周期）
 
