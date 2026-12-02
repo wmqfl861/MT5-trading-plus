@@ -1,0 +1,67 @@
+# T234 审核①绑定十一轮 · 父提交红存档（脱敏）
+
+- 父版代码：`6ec76ee7cd38d494d7451e9f0515820a3b1c997f`（本轮任务书起点）——
+  判别跑在 `%TEMP%\t234-bind11-red` **detached 工作树**（`git worktree add
+  --detach … 6ec76ee`），测试文件取自本轮红测前置提交（本轮工作树
+  `t234-impl` 的 `tests/test_t234_runner.py` 原样复制入树；驱动与六模块保持
+  父版字节——红跑即父版代码行为）。起点核验：HEAD=`6ec76ee`、
+  `git status --porcelain` 为空。
+- 方式：pytest 全部经互斥包装 `%TEMP%\zc-disk\pytest_one.py` **前台串行**
+  （一次一个、不后台；三段均无锁等待行）；runner 文件按判别段 / 全文件
+  （除 E3）/ E3 单列三段。
+- 判别红合计 **2 条不同用例**（"codex 审核①第十一次绑定"段，对应 codex
+  第十一次裁决的两项阻断各一条）；既有用例（含上一轮 7 条 `test_bind10_*`
+  与 §22 全部判别用例）父版全绿——段 1 其余 167 条全过可证。
+
+## 命令与分段计数（pytest 参数统一 `-q -p no:cacheprovider`）
+
+| 段 | 命令对象 | 结果 | 用时 |
+| --- | --- | --- | --- |
+| 0 | runner `-k "bind11" --tb=short`（判别段） | **2 failed** / 168 deselected | 16.44s |
+| 1 | runner 全文件 `-k "not third_batch_formal_complete"` | **2 failed** / 167 passed | 469.06s（07:49） |
+| 2 | E3：`test_run_evidence_third_batch_formal_complete` | 1 passed（父版仍绿；必保项基线） | 533.38s（08:53） |
+
+段 0 与段 1 的 2 条失败一一相同。子例共用目录的如实注明：阻断一用例三个
+子例（未登记外来片 / run_id 不符 / 对待发布片登记不同摘要）各自独立子目录
+（父版红点在子例①的判别断言，子例②③因首败未执行到）；阻断二用例的盘面
+构建（base）与三个行变体（full / omit / full-true）以 `copytree` 复制为
+四个独立目录，盘面与检查点逐字节相同、仅 D2 账本行不同——父版红点在
+变体①（列全行被拒），变体②③因首败未执行到。
+
+## 每条红的父版失败点（脱敏摘录，行号指本轮红测前置提交的测试文件）
+
+- 阻断一（有 manifest 的恢复在原 manifest 对账拒绝之前已追加 release）
+  `test_bind11_failed_manifest_resume_releases_nothing_before_reconciliation`：
+  行 4163 `AssertionError: assert 3 == 2`——真片（S-3 成功键 {0}）attest
+  已写、release 未写、manifest（登记 0 片）在盘，另有一张内容自洽、未登记
+  的外来片（成功键 {1}，无重复完成键）：父版 `_resume_checkpoint` 在链核、
+  全目录内层核通过后**先幂等补写 1 条待发布 release**（捕获日志：
+  「恢复核验通过：幂等补写 1 条待发布 release…」），随后 `resume_plan`
+  才报「磁盘出现原 manifest 未登记的分片」——追加式检查点在对账拒绝前
+  留下了发布凭据（外来片本身未获发布）。
+- 阻断二（D2「应列全集」仍来自文件名前缀）
+  `test_bind11_d2_expected_sources_come_from_registered_claims`：行 4283
+  `RuntimeError: D2 行 N2-200-b3（批 1）来源片不完整：行列 2 片、该条件在盘
+  1 片——…（绑定十轮·矩阵 57-1/57-2）`——错名第二段片
+  `shard-N2-200-b3-extra-00500-00501.json` 片头明确登记 N2-200-b3/stage 2、
+  有相符 intent/attest/release（链核通过、已核库存 12 张含它、首批全目录
+  扫描通过、前缀 glob 漏掉它）；两态基线先证：全部登记片重算 `(False,
+  PASS, 500)`、只列首段片重算 `(True, PASS, 500)`（父版即绿）；行列全部
+  登记片、三结论取重算值——父版读端**拒绝列全行**（红在变体①的接受
+  断言）。变体②（漏列行、父版接受——红在本应 `pytest.raises` 处无异常）
+  与变体③（列全行谎报 True、父版拒在「列全」门而非结论门）因首败未执行
+  到，父版行为与裁决原文一致（读端按前缀 glob 取全集，方向与要求恰好
+  相反）。
+
+## 附注
+
+- **附注一（红跑输出根）**：判别跑在 detached 工作树内进行，不触真实
+  `%LOCALAPPDATA%\T234\runs\`（两条新用例均不建正式输出目录——只在
+  `tmp_path` 下构造运行目录；E3 段照常走真实证据目录并由用例 finally 按
+  既定助手清理）。
+- **附注二（判别段预检）**：红测前置提交前先在本轮工作树（代码态同父版
+  `6ec76ee`，仅实现说明占位符一行之差）预跑判别段，红点与段 0 逐一相同
+  （2 failed，16.52s）——红测提交后于 detached 工作树复跑即段 0 成绩。
+- **附注三（收尾）**：红跑三段全部自然结束（无 TaskStop、无超时硬退）；
+  detached 工作树与锁目录在红档入库后按确切路径清理（收尾检查记录见
+  实现说明 §14）。

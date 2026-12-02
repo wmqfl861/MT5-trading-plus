@@ -4111,3 +4111,189 @@ def test_bind10_d2_row_must_list_all_registered_sources(tmp_path):
     merged = run_fixed._load_d2_rows(d2c)
     assert merged["N2-200-b3"]["complete"] is False
     assert merged["N2-200-b3"]["verdict"] == "PASS"
+
+
+# ===========================================================================
+# codex 审核①第十一次绑定（对 6ec76ee）——两项阻断反例先红（行 21a/57-1）
+# ===========================================================================
+
+
+def test_bind11_failed_manifest_resume_releases_nothing_before_reconciliation(
+        tmp_path, monkeypatch):
+    """bind11 阻断一（矩阵 21a/57-1，裁决①）：有 manifest 时，失败的恢复
+    会**先推进正式库存再对账拒绝**——attest 已写、release 未写的真片在
+    `_resume_checkpoint` 里先被幂等补发布（追加式检查点留下发布凭据），
+    之后 `resume_plan` 才因原 manifest 对账失败抛错。三个对照都应
+    「先对账拒绝、零发布」：①盘上另有一张自洽、未登记的外来片（resume
+    报「磁盘出现原 manifest 未登记的分片」）；②原 manifest 的 run_id
+    不符；③原 manifest 对**待发布片本身**登记了不同摘要。修后：先用已核
+    attest 在内存中构造候选库存，完成原 manifest 的全部 resume_plan 对账，
+    再幂等补发布——被判身份或摘要不符的恢复**零追加**。合法恢复正例
+    （attest → release 中断可恢复、幂等）由 bind10 用例钉住，不得回退。"""
+    from t234 import run_fixed
+    commit = "f" * 40
+    monkeypatch.setattr(runner, "run_identity", lambda: commit)
+    sig = runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
+    env0 = runner.run_scenario_rep("S-3", 0)
+    env1 = runner.run_scenario_rep("S-3", 1)
+
+    def _pending_true_shard(d):
+        p = runner.write_shard(d, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                               records={0: env0},
+                               resources={"0": _four_field_ok()})
+        run_fixed._append_intent(d, "S-3", 1, [0])
+        run_fixed._append_attest(d, run_fixed._attest_entries(d, "S-3", 1, [0]))
+        return p
+
+    # 子例①（主对照）：manifest 先落盘（登记 0 片）→ 真片 attest 窗口 +
+    # 一张内容自洽、未登记的外来片（成功键 {1}，与 {0} 无重复完成键）
+    d1 = tmp_path / "extra-unregistered"
+    d1.mkdir()
+    man = runner.build_manifest(d1, commit=commit, run_id="rid",
+                                signature_sha256=sig)
+    runner.write_manifest(d1, man)
+    _pending_true_shard(d1)
+    runner.write_shard(d1, "S-3", stage=1, rep_lo=1, rep_hi=2,
+                       records={1: env1}, resources={"1": _four_field_ok()})
+    n0 = len(run_fixed._read_lines(d1, run_fixed.CHECKPOINT_FILE))
+    with pytest.raises(runner.ProtocolMismatchError, match="未登记"):
+        run_fixed._resume_checkpoint(d1, ["S-3"], "rid", sig)
+    # 判别点（父版红：对账拒绝前已为真片补了 1 条 release）
+    lines = run_fixed._read_lines(d1, run_fixed.CHECKPOINT_FILE)
+    assert len(lines) == n0
+    assert not [ln for ln in lines if ln.get("kind") == "release"]
+
+    # 子例②（对照）：原 manifest 的 run_id 不符——同样先对账拒绝、零发布
+    d2 = tmp_path / "run-id-mismatch"
+    d2.mkdir()
+    man2 = runner.build_manifest(d2, commit=commit, run_id="rid",
+                                 signature_sha256=sig)
+    runner.write_manifest(d2, man2)
+    _pending_true_shard(d2)
+    runner.write_shard(d2, "S-3", stage=1, rep_lo=1, rep_hi=2,
+                       records={1: env1}, resources={"1": _four_field_ok()})
+    n2 = len(run_fixed._read_lines(d2, run_fixed.CHECKPOINT_FILE))
+    with pytest.raises(runner.ProtocolMismatchError, match="run_id"):
+        run_fixed._resume_checkpoint(d2, ["S-3"], "other", sig)
+    lines2 = run_fixed._read_lines(d2, run_fixed.CHECKPOINT_FILE)
+    assert len(lines2) == n2
+    assert not [ln for ln in lines2 if ln.get("kind") == "release"]
+
+    # 子例③（对照）：原 manifest 对待发布片本身登记了不同摘要（无外来片
+    # ——摘要核先于一切补发布）
+    d3 = tmp_path / "wrong-digest"
+    d3.mkdir()
+    p3 = _pending_true_shard(d3)
+    man3 = runner.build_manifest(d3, commit=commit, run_id="rid",
+                                 signature_sha256=sig)
+    man3["shards"] = {p3.name: {"sha256": "0" * 64, "keys": [0]}}
+    runner.write_manifest(d3, man3)
+    n3 = len(run_fixed._read_lines(d3, run_fixed.CHECKPOINT_FILE))
+    with pytest.raises(runner.ProtocolMismatchError,
+                       match="摘要与原 manifest 登记不一致"):
+        run_fixed._resume_checkpoint(d3, ["S-3"], "rid", sig)
+    lines3 = run_fixed._read_lines(d3, run_fixed.CHECKPOINT_FILE)
+    assert len(lines3) == n3
+    assert not [ln for ln in lines3 if ln.get("kind") == "release"]
+
+
+def test_bind11_d2_expected_sources_come_from_registered_claims(tmp_path):
+    """bind11 阻断二（矩阵 57-1/57-2，裁决②）：D2「应列全集」不能只来自
+    文件名前缀——已登记（intent → attest → release 完整认领链、片头明确
+    登记该条件/阶段、摘要相符）、但文件名不匹配条件前缀的第二段片可被
+    漏列并改变全域主张。同一盘面同一检查点：行列全部登记片 → 从来源重算
+    `(False, PASS, allowed)`（500 成功键）→ 读端必须**接受**并按全部尝试
+    重算；只列首段片 → 重算 `(True, PASS, allowed)` → 读端必须**拒绝**
+    （省掉已登记片）。父版读端按前缀 glob 取全集，方向恰好相反（拒绝列
+    全行、接受漏列行）——两条都判别。修后：读端按已核 attest 登记的条件
+    关联 release，取得该条件**全部登记片**并入应列全集（在盘前缀枚举
+    保留：未登记的前缀植入片照样使行不可列全，fail-closed 不回退）；无关
+    JSON（未登记、非前缀名）的现有处理不变。"""
+    from t234 import run_fixed
+    d2_neg = sorted(run_fixed._d2_expected_conditions(1))
+    assert len(d2_neg) == 11
+
+    def _seed_all(d):
+        for sid in d2_neg:
+            spec = runner.gen.SCENARIOS[sid]
+            run_fixed._seed_stage(
+                d, sid, 1, runner.rep_range(sid, 1),
+                lambda s, r, sp=spec: run_fixed._forge_neg_env(s, r, h=sp.h))
+        # 第二段只有一次未获准普通失败、零成功键；**片名不含 stage2 段**
+        # （非前缀名），但片头明确登记 N2-200-b3 / stage 2
+        runner._write_payload(
+            d / "shard-N2-200-b3-extra-00500-00501.json",
+            runner._build_shard_payload(
+                "N2-200-b3", 2, 500, 501, {},
+                {"500": _four_field_failed()}, [500]))
+        _claim_all_seeded(d)  # 全部前缀名片：intent → attest → release
+        # 错名片走完整认领链（片头条件/阶段与认领行一致，语义核可过）
+        bad = d / "shard-N2-200-b3-extra-00500-00501.json"
+        _release_claim(d, bad)
+
+    base = tmp_path / "base"
+    base.mkdir()
+    _seed_all(base)
+    # 前提自证（codex 复算的盘面）：链核通过；错名片已登记（已核库存 12
+    # 张 = 11 张首段 + 1 张错名第二段）；首批全目录扫描通过（有认领依据
+    # + 全目录内层核）；前缀 glob 恰好漏掉它
+    run_fixed._verify_checkpoint_chain(base)
+    inv = run_fixed._registered_shard_inventory(base)
+    bad_name = "shard-N2-200-b3-extra-00500-00501.json"
+    assert bad_name in inv and len(inv) == 12
+    assert runner.list_shards(base, "N2-200-b3", 2) == []
+    run_fixed._scan_run_directory(base)
+    # 两态基线：全部登记片重算 (False, PASS, 500)；只列首段片 (True, PASS,
+    # 500)——同一盘面，结论取决于是否列入错名第二段片
+    d_all = [p for p in sorted(base.glob("shard-*.json"))
+             if runner.load_shard(p)["meta"].get("scenario") == "N2-200-b3"]
+    got = run_fixed._recompute_condition_conclusion(base, "N2-200-b3", d_all)
+    assert (got["complete"], got["verdict"], got["n_keys"]) \
+        == (False, "PASS", 500)
+    got10 = run_fixed._recompute_condition_conclusion(
+        base, "N2-200-b3", runner.list_shards(base, "N2-200-b3", 1))
+    assert (got10["complete"], got10["verdict"], got10["n_keys"]) \
+        == (True, "PASS", 500)
+
+    def _variant(name, row_n2):
+        d = tmp_path / name
+        shutil.copytree(base, d)
+        rows = {}
+        for sid in d2_neg:
+            row = {"complete": True, "verdict": "PASS", "signout": "allowed"}
+            if sid != "N2-200-b3":
+                row["source"] = run_fixed._d2_row_sources(d, sid)
+            rows[sid] = row
+        rows["N2-200-b3"] = dict(row_n2)
+        body = {"batch": 1, "rows": rows}
+        line = dict(body, line_sha256=hashlib.sha256(
+            run_fixed._canonical_line(body)).hexdigest())
+        with open(d / run_fixed.D2_ROWS_FILE, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(line, ensure_ascii=False, sort_keys=True)
+                     + "\n")
+        return d
+
+    s1 = runner.list_shards(base, "N2-200-b3", 1)[0]
+    src_full = {s1.name: runner.load_shard(s1)["sha256"],
+                bad_name: inv[bad_name]}
+    # ① 行列全部登记片、三结论取重算值 (False, PASS, allowed)——读端必须
+    # 接受（父版红：报「行列 2 片、该条件在盘 1 片」）
+    d_full = _variant("full", {"complete": False, "verdict": "PASS",
+                               "signout": "allowed", "source": src_full})
+    merged = run_fixed._load_d2_rows(d_full)
+    assert merged["N2-200-b3"]["complete"] is False
+    assert merged["N2-200-b3"]["verdict"] == "PASS"
+    # ② 行只列首段片、三结论取漏列后的重算值 (True, PASS, allowed)——
+    # 读端必须拒绝（父版红：接受漏列行、全域主张由 False 变 True）
+    d_omit = _variant("omit", {"complete": True, "verdict": "PASS",
+                               "signout": "allowed",
+                               "source": {s1.name: src_full[s1.name]}})
+    with pytest.raises(RuntimeError, match="来源|不完整|列全|应列|登记"):
+        run_fixed._load_d2_rows(d_omit)
+    # ③ 行列全部登记片、但三结论谎报 (True, PASS, allowed)——读端必须按
+    # 全部尝试**重算**核对结论（父版红：拒在「列全」门、未到结论门）
+    d_true = _variant("full-true", {"complete": True, "verdict": "PASS",
+                                    "signout": "allowed",
+                                    "source": dict(src_full)})
+    with pytest.raises(RuntimeError, match="结论与来源重算不符"):
+        run_fixed._load_d2_rows(d_true)
