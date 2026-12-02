@@ -884,15 +884,16 @@ def _registered_shard_inventory(out_dir: Path) -> dict:
     return inv
 
 
-def _d2_registered_sources(out_dir: Path, sid: str) -> dict:
-    """一个条件的**已登记来源全集**（片名 → 登记摘要；**绑定十一次·
-    裁决②**）：以已核库存同一口径（每条 release 行须有前驱同名、同摘要
-    attest——孤立 release 不给登记身份），按**前驱认领行登记的条件**归属
-    （认领行语义核由链核全量执行——片头条件/阶段与登记一致），**不按
-    文件名前缀枚举**——已登记、非前缀名的片同样必须列入其条件的 D2 行
-    （漏列已登记片即拒；完整列出则由读端按全部尝试重算结论）。认领行
-    字段（条件/阶段）类型不合法即拒——错登记不给归属。"""
-    src: dict = {}
+def _d2_registered_claims(out_dir: Path) -> dict:
+    """全部**已核登记**的片（片名 → (登记摘要, 认领条件, 认领阶段)；绑定
+    十二次·阻断2 的归属底表）：以已核库存同一口径（每条 release 行须有
+    前驱同名、同摘要 attest——孤立 release 不给登记身份），按**前驱认领行
+    登记的条件**归属（认领行语义核由链核全量执行——片头条件/阶段与登记
+    一致），**不按文件名前缀枚举**。认领行字段（条件/阶段）类型不合法即
+    拒——错登记不给归属。读端据此区分「命中本条件前缀的盘上文件」的两态：
+    **全局未登记**（任何条件的认领/发布登记里都没有它）与**已核登记给
+    另一条件**（其登记归属是别的条件——不是本条件的欠列片）。"""
+    claims: dict = {}
     attested: dict = {}
     for ln in _read_lines(out_dir, CHECKPOINT_FILE):
         if ln.get("kind") == "attest":
@@ -923,9 +924,18 @@ def _d2_registered_sources(out_dir: Path, sid: str) -> dict:
                 "attest 认领行——正式写端只从已有 attest 生成 release，"
                 "按认领条件归属来源全集同样只认有认领依据的发布行"
                 "（绑定十一次·裁决②）")
-        if claim[1] == sid:
-            src[name] = sha
-    return src
+        claims[name] = claim
+    return claims
+
+
+def _d2_registered_sources(out_dir: Path, sid: str) -> dict:
+    """一个条件的**已登记来源全集**（片名 → 登记摘要；**绑定十一次·
+    裁决②**）：`_d2_registered_claims` 的按认领条件过滤——已登记、非
+    前缀名的片同样必须列入其条件的 D2 行（漏列已登记片即拒；完整列出
+    则由读端按全部尝试重算结论）。"""
+    return {name: claim[0]
+            for name, claim in _d2_registered_claims(out_dir).items()
+            if claim[1] == sid}
 
 
 def _recompute_condition_conclusion(out_dir: Path, sid: str,
@@ -1065,6 +1075,13 @@ def _load_d2_rows(out_dir: Path) -> dict:
     merged: dict = {}
     seen_batches: set = set()
     registered = _registered_shard_inventory(out_dir)
+    # **绑定十二次（阻断2）**：完整登记决定已发布片的唯一条件归属——读端
+    # 对「命中本条件规范前缀的盘上文件」区分两态：全局未登记（任何条件的
+    # 认领/发布登记里都没有它）照旧进应列全集（§23 B8 fail-closed 不回退）；
+    # 已核登记给另一条件（按完整认领/发布关系，其登记归属是别的条件）不是
+    # 本条件的欠列片——从在盘前缀枚举中剔除（不得因它在盘而要求本条件列
+    # 它，也不得把它算进「应列全集」），本条件按自己的登记片列全即读回。
+    registered_claims = _d2_registered_claims(out_dir)
     for line in _read_lines(out_dir, D2_ROWS_FILE):
         b = line.get("batch")
         if b not in (1, 2, 3):
@@ -1139,16 +1156,25 @@ def _load_d2_rows(out_dir: Path) -> dict:
             # 保留（未登记的前缀植入片照样使行不可列全——Z4b fail-closed
             # 不回退）；同名片以登记摘要为准（行引用在盘漂移内容仍被逐项
             # 摘要核拒绝）。无关 JSON（未登记、非前缀名）照旧对全集不可见。
-            expected_src = _d2_row_sources(out_dir, sid)
+            # **绑定十二次（阻断2）**：命中本条件规范前缀、但已核登记给
+            # 另一条件的盘上文件从在盘枚举中剔除（归属底表
+            # `registered_claims`）——它不是本条件的欠列片；全局未登记的
+            # 前缀文件保留（fail-closed 不回退）。两个条件各自列全自己
+            # 登记片的 D2 行须能同时读回。
+            foreign = {name for name, claim in registered_claims.items()
+                       if claim[1] != sid}
+            expected_src = {n: s for n, s in
+                            _d2_row_sources(out_dir, sid).items()
+                            if n not in foreign}
             expected_src.update(_d2_registered_sources(out_dir, sid))
             if dict(src) != expected_src:
                 raise RuntimeError(
                     f"D2 行 {sid}（批 {b}）来源片不完整：行列 {len(src)} 片、"
-                    f"该条件应列 {len(expected_src)} 片（在盘枚举 ∪ 已核"
-                    "登记）——读端须独立取得该条件的已核来源并核「行里"
-                    "列全了」，漏列会影响阶段批准/完成度的片（含零成功键"
-                    "的片，无论片名是否匹配条件前缀）一律拒绝（绑定十"
-                    "一/十轮·矩阵 57-1/57-2）")
+                    f"该条件应列 {len(expected_src)} 片（在盘前缀枚举剔除"
+                    "已核登记给另一条件的片 ∪ 本条件已核登记）——读端须独立"
+                    "取得该条件的已核来源并核「行里列全了」，漏列会影响阶段"
+                    "批准/完成度的片（含零成功键的片，无论片名是否匹配条件"
+                    "前缀）一律拒绝（绑定十二/十一/十轮·矩阵 57-1/57-2）")
             # 绑定八轮（矩阵 57-1）：以来源片**重算**结论并核来源覆盖获准
             # 键集与角色终局——账本三结论字段必须由来源数据支撑
             got = _recompute_condition_conclusion(
@@ -1191,7 +1217,10 @@ def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
     - **后续批中断**（manifest 已存在）：先核检查点链，把链核通过的
       批中新片（含已核 attest 的待发布片）**在内存中补进候选登记副本**
       再交 resume_plan 对账——合法新片按原键续算，不按"未登记新片"拒绝；
-      原 manifest 的**全部**对账（身份、丢片、额外片、原登记摘要）通过
+      **绑定十二次（阻断1）**：复制原清单登记之前先核落盘原 `shards` 的
+      容器（必须 JSON 对象——键值对数组等经 dict() 会对重复片名保留末值，
+      冲突登记在对账前消失）；原 manifest 的**全部**对账（身份、丢片、
+      额外片、原登记摘要）通过
       **之后**才幂等补写待发布 release——被判身份或摘要不符的恢复
       **零发布**（追加式检查点不得在对账拒绝前留下发布凭据）；
     - 对账涵盖完整运行目录（跨条件、跨阶段）、运行身份（commit、
@@ -1212,15 +1241,31 @@ def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
     # 做与首批扫描同一套内层身份与资源核验（登记摘要/键/指纹核之外，
     # 内层身份、片头区间、资源 schema 与失败索引一致性不得缺席）
     _full_directory_inventory(out_dir)
+    # **绑定十二次（阻断1）**：复制原清单登记**之前**核落盘原 `shards` 的
+    # 容器——manifest 格式要求它是 JSON 对象（缺省视同空对象）。`dict()`
+    # 接受键值对数组并对重复片名保留末值：同名冲突登记会在原清单对账前
+    # 消失（正式入口放行并补发布、`resume_plan` 一侧却以 TypeError 拒——
+    # 两条路径一拒一过，第十二次裁决反例）。键值对数组、列表、字符串等
+    # 一律在此受控拒绝：不复制登记、不做任何追加、不留下发布凭据；不引入
+    # 「无损核对旧表示」的旁路。
+    shards_raw = checkpoint.get("shards")
+    if shards_raw is None:
+        shards_raw = {}
+    if not isinstance(shards_raw, dict):
+        raise RuntimeError(
+            f"原 manifest 的 shards 容器非法：{type(shards_raw).__name__}"
+            "（manifest 格式要求 JSON 对象）——键值对数组经 dict() 转换会"
+            "对重复片名保留末值，冲突登记在原清单对账前消失（绑定十二次·"
+            "阻断1）。拒绝恢复：零追加、不留下发布凭据")
     ext = dict(checkpoint)
-    ext["shards"] = dict(checkpoint.get("shards") or {})
+    ext["shards"] = dict(shards_raw)
     # 绑定六轮（争议②）：接纳集合 = manifest 登记 ∪ 发布行 ∪ 认领行
     # （attest——片名/自哈希/完整尝试键逐项比对，绑定七轮·矩阵 21；
     # 仅"键 ⊆ 意图"的意图行不再构成认领依据）。**绑定十一次（裁决①）**：
     # 候选库存只在内存（ext）构造——待发布片在补发布之前就以已核 attest
     # 的身份参与对账
     for name, info in _checkpoint_adopted_shards(
-            out_dir, checkpoint.get("shards") or {}).items():
+            out_dir, shards_raw).items():
         ext["shards"].setdefault(name, info)
     # 绑定十一次（裁决①）：原 manifest 的**全部** resume_plan 对账（身份
     # run_id/签件、丢片、额外片、原登记摘要）先于任何追加——对账拒绝的
