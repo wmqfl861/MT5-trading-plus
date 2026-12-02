@@ -16,7 +16,6 @@
 import hashlib
 import importlib.util
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -25,7 +24,6 @@ import pytest
 from mt5quant.research.iterate import synthetic as syn
 from mt5quant.research.iterate.data import HOLDOUT_START
 from mt5quant.research.iterate.evaluator import (
-    COST_BASIS,
     PRESSURE_SCALES,
     SLIPPAGE_SENSITIVITY,
     build_costs,
