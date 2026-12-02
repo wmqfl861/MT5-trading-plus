@@ -1,0 +1,36 @@
+T236-b 父提交红测存档（脱敏）
+==============================================
+
+- 存档时间：2026-12-02T16:42Z（UTC，取自系统时钟；红测在实现开始前取得，退出码复跑核过一致）
+- 父提交：main b742ef1（分支 t236b-generator 建立于此）
+- 工作树内容：只有新增的 tests/test_t236_generator.py（实现
+  scripts/research/t236/generator.py 尚未写，scripts/research/t236/ 目录
+  还不存在）。
+- 命令（工作树根；解释器为任务说明指定的主工作区 venv，路径脱敏；
+  pytest 经互斥包装 pytest_one.py 前台串行，D125）：
+    <PYTHON>\-B <WRAPPER> tests/test_t236_generator.py -q -p no:cacheprovider
+- 等锁时间：0 秒（锁空闲）；两次运行各约 1 秒。
+- 退出码：2（收集期失败）。
+- 红因（正对）：实现模块不存在——ModuleNotFoundError: No module named
+  'scripts.research.t236'（新模块的父版红是导入失败，如实记录）。
+- 一次只跑了一个 pytest 进程；只跑了任务说明列出的文件。
+- 脱敏说明：pytest 回显里的工作树绝对路径以 <REPO> 占位；其余逐字保留。
+
+----------------------------------------------
+
+
+=================================== ERRORS ====================================
+________________ ERROR collecting tests/test_t236_generator.py ________________
+ImportError while importing test module '<REPO>\tests\test_t236_generator.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\..\..\py312\tools\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t236_generator.py:48: in <module>
+    from scripts.research.t236 import generator as gen
+E   ModuleNotFoundError: No module named 'scripts.research.t236'
+=========================== short test summary info ===========================
+ERROR tests/test_t236_generator.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.72s
