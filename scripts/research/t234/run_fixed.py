@@ -549,8 +549,11 @@ def _pending_release_entries(out_dir: Path) -> list:
 
 
 def _complete_pending_releases(out_dir: Path) -> int:
-    """**幂等完成待发布的认领**（绑定十轮·矩阵 21a/57-1）：在恢复核验
-    （链核 + 全目录内层身份核）通过之后调用——为 attest 已登记、release
+    """**幂等完成待发布的认领**（绑定十轮·矩阵 21a/57-1；**绑定十一次：
+    调用点移到原 manifest 全部 resume_plan 对账通过之后**——对账拒绝的
+    恢复零发布，裁决①）：在恢复核验（链核 + 全目录内层身份核 + 有
+    manifest 路径的原 manifest 全部对账）通过之后调用——为 attest 已登记、
+    release
     未登记的片补写发布行，再决定是否补 rep。没有这一步，最后一张真片
     （只有 attest）会让 `_complete_stage` 见 missing=[] 早退，release 永远
     不写，已核库存缺片，批末对同一条合法交付行报「D2 账本来源片不在本次
@@ -881,6 +884,50 @@ def _registered_shard_inventory(out_dir: Path) -> dict:
     return inv
 
 
+def _d2_registered_sources(out_dir: Path, sid: str) -> dict:
+    """一个条件的**已登记来源全集**（片名 → 登记摘要；**绑定十一次·
+    裁决②**）：以已核库存同一口径（每条 release 行须有前驱同名、同摘要
+    attest——孤立 release 不给登记身份），按**前驱认领行登记的条件**归属
+    （认领行语义核由链核全量执行——片头条件/阶段与登记一致），**不按
+    文件名前缀枚举**——已登记、非前缀名的片同样必须列入其条件的 D2 行
+    （漏列已登记片即拒；完整列出则由读端按全部尝试重算结论）。认领行
+    字段（条件/阶段）类型不合法即拒——错登记不给归属。"""
+    src: dict = {}
+    attested: dict = {}
+    for ln in _read_lines(out_dir, CHECKPOINT_FILE):
+        if ln.get("kind") == "attest":
+            name = ln.get("shard")
+            sha = ln.get("sha256")
+            if isinstance(name, str) and isinstance(sha, str):
+                sc, st = ln.get("scenario"), ln.get("stage")
+                if not isinstance(sc, str) or not sc or \
+                        isinstance(st, bool) or not isinstance(st, int):
+                    # 前驱认领行字段非法——其片一旦被发布即在此点名
+                    # （该行尚未被 release 引用时留给链核/库存按既有规则处理）
+                    attested[name] = None
+                else:
+                    attested[name] = (sha, sc, st)
+            continue
+        if ln.get("kind") != "release":
+            continue
+        name = ln.get("shard")
+        sha = ln.get("sha256")
+        if not isinstance(name, str) or not name or not isinstance(sha, str):
+            raise RuntimeError(
+                f"检查点发布行字段非法：shard={name!r}（绑定九轮·矩阵 "
+                "57-1：已核库存以发布行的片名与摘要为准）")
+        claim = attested.get(name)
+        if claim is None or claim[0] != sha:
+            raise RuntimeError(
+                f"孤立 release：{name} 无前驱同名、同摘要且字段合法的 "
+                "attest 认领行——正式写端只从已有 attest 生成 release，"
+                "按认领条件归属来源全集同样只认有认领依据的发布行"
+                "（绑定十一次·裁决②）")
+        if claim[1] == sid:
+            src[name] = sha
+    return src
+
+
 def _recompute_condition_conclusion(out_dir: Path, sid: str,
                                     shard_paths: list) -> dict:
     """从**显式给定的来源片**（不按前缀重新枚举）重算该条件的结论
@@ -1084,15 +1131,24 @@ def _load_d2_rows(out_dir: Path) -> dict:
             # 独立取得该条件在盘的全部片（写端 `_d2_row_sources` 同一口径，
             # 不依赖行内列表），漏列任一在盘片（含零成功键的片）即拒；
             # 只核「行里列出的片有效」挡不住"省去会改变阶段批准/完成度的
-            # 第二段片并重封行哈希"——全域主张不得靠漏列改变
+            # 第二段片并重封行哈希"——全域主张不得靠漏列改变。
+            # **绑定十一次（裁决②）**：「应列全集」不再只来自文件名前缀
+            # ——已核库存中按认领行登记条件归属的**全部登记片**并入全集
+            # （`_d2_registered_sources`，片名 → 登记摘要）：已登记、非
+            # 前缀名的片漏列即拒，完整列出则按全部尝试重算。在盘前缀枚举
+            # 保留（未登记的前缀植入片照样使行不可列全——Z4b fail-closed
+            # 不回退）；同名片以登记摘要为准（行引用在盘漂移内容仍被逐项
+            # 摘要核拒绝）。无关 JSON（未登记、非前缀名）照旧对全集不可见。
             expected_src = _d2_row_sources(out_dir, sid)
+            expected_src.update(_d2_registered_sources(out_dir, sid))
             if dict(src) != expected_src:
                 raise RuntimeError(
                     f"D2 行 {sid}（批 {b}）来源片不完整：行列 {len(src)} 片、"
-                    f"该条件在盘 {len(expected_src)} 片——读端须独立取得该"
-                    "条件的已核来源并核「行里列全了」，漏列会影响阶段批准/"
-                    "完成度的片（含零成功键的片）一律拒绝（绑定十轮·矩阵 "
-                    "57-1/57-2）")
+                    f"该条件应列 {len(expected_src)} 片（在盘枚举 ∪ 已核"
+                    "登记）——读端须独立取得该条件的已核来源并核「行里"
+                    "列全了」，漏列会影响阶段批准/完成度的片（含零成功键"
+                    "的片，无论片名是否匹配条件前缀）一律拒绝（绑定十"
+                    "一/十轮·矩阵 57-1/57-2）")
             # 绑定八轮（矩阵 57-1）：以来源片**重算**结论并核来源覆盖获准
             # 键集与角色终局——账本三结论字段必须由来源数据支撑
             got = _recompute_condition_conclusion(
@@ -1127,13 +1183,17 @@ def _require_d2_lines(out_dir: Path, required_batches: set) -> dict:
 
 def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
                        signature: str) -> dict | None:
-    """恢复顺序（绑定四轮 §3；绑定五轮收口）：任何补片**之前**先核对——
+    """恢复顺序（绑定四轮 §3；绑定五轮收口；**绑定十一次·裁决①：对账
+    先于补发布**）：任何补片与任何追加**之前**先核对——
     - **首批中断**（目录已有分片/停止凭据、manifest.json 未生成）：做
       **全目录对账**（逐片自洽 + 停止凭据扫描 + 重复完成键），不能直接
-      返回 None；
+      返回 None；首批路径的认领覆盖核已在补发布前拒绝未认领片；
     - **后续批中断**（manifest 已存在）：先核检查点链，把链核通过的
-      批中新片**补进登记副本**再交 resume_plan 对账——合法新片按原键
-      续算，不按"未登记新片"拒绝；
+      批中新片（含已核 attest 的待发布片）**在内存中补进候选登记副本**
+      再交 resume_plan 对账——合法新片按原键续算，不按"未登记新片"拒绝；
+      原 manifest 的**全部**对账（身份、丢片、额外片、原登记摘要）通过
+      **之后**才幂等补写待发布 release——被判身份或摘要不符的恢复
+      **零发布**（追加式检查点不得在对账拒绝前留下发布凭据）；
     - 对账涵盖完整运行目录（跨条件、跨阶段）、运行身份（commit、
       run_id、签件）与全部登记片；通过才允许补片。"""
     mp = out_dir / "manifest.json"
@@ -1152,24 +1212,29 @@ def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
     # 做与首批扫描同一套内层身份与资源核验（登记摘要/键/指纹核之外，
     # 内层身份、片头区间、资源 schema 与失败索引一致性不得缺席）
     _full_directory_inventory(out_dir)
-    # 绑定十轮（矩阵 21a/57-1）：合法的 attest → release 中断在恢复核验
-    # 通过后**幂等完成待发布的认领**（补写 release），再决定是否补 rep
-    # ——否则只有 attest 的真片永远进不了已核库存，同一身份再跑仍无发布
-    # 机会；同窗口中断的旧失败片先获补发布，原键补算不再被判认领歧义
-    _complete_pending_releases(out_dir)
     ext = dict(checkpoint)
     ext["shards"] = dict(checkpoint.get("shards") or {})
     # 绑定六轮（争议②）：接纳集合 = manifest 登记 ∪ 发布行 ∪ 认领行
     # （attest——片名/自哈希/完整尝试键逐项比对，绑定七轮·矩阵 21；
-    # 仅"键 ⊆ 意图"的意图行不再构成认领依据）
+    # 仅"键 ⊆ 意图"的意图行不再构成认领依据）。**绑定十一次（裁决①）**：
+    # 候选库存只在内存（ext）构造——待发布片在补发布之前就以已核 attest
+    # 的身份参与对账
     for name, info in _checkpoint_adopted_shards(
             out_dir, checkpoint.get("shards") or {}).items():
         ext["shards"].setdefault(name, info)
+    # 绑定十一次（裁决①）：原 manifest 的**全部** resume_plan 对账（身份
+    # run_id/签件、丢片、额外片、原登记摘要）先于任何追加——对账拒绝的
+    # 恢复**零发布**（追加式检查点不得在对账拒绝前留下发布凭据）
     for sid in sids:
         runner.resume_plan(out_dir, sid, stage=1,
                            expected_reps=runner.rep_range(sid, 1),
                            manifest=ext, run_id=run_id,
                            signature_sha256=signature)
+    # 绑定十轮（矩阵 21a/57-1）：对账全部通过后**幂等完成待发布的认领**
+    # （补写 release），再由调用方决定是否补 rep——否则只有 attest 的真片
+    # 永远进不了已核库存，同一身份再跑仍无发布机会；同窗口中断的旧失败
+    # 片先获补发布，原键补算不再被判认领歧义
+    _complete_pending_releases(out_dir)
     _log(f"原检查点对账通过（登记 {len(checkpoint.get('shards') or {})} 片"
          f" + 检查点补登 {len(ext['shards']) - len(checkpoint.get('shards') or {})} 片）"
          "——开始按原键补片")
