@@ -259,7 +259,8 @@ def _checkpoint_adopted_shards(out_dir: Path,
         want = {int(k) for k in it.get("keys") or []}
         for path in sorted(Path(out_dir).glob(
                 f"shard-{it['scenario']}-stage{it['stage']}-*.json")):
-            if path.name in manifest_shards or path.name in adopted:
+            # 已发布片不得再经意图路径重复接纳（released 参与守卫）
+            if path.name in manifest_shards or path.name in adopted                     or path.name in released:
                 continue
             payload = runner.load_shard(path)
             meta = payload["meta"]
