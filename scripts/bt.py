@@ -5598,6 +5598,10 @@ def cmd_gate(args) -> int:
         # 一致 / 复算失败 → None，按正式身份建新键（不误复用）。
         # T261-①：成本串/冻结摘要与编排器身份不符 → 硬拒绝（占位与写
         # runs/gates 之前，不退回新占位继续跑）；复用只认**本次 B2 装配**。
+        # T262-⑥：复用核对的帧口径 = 编排器开发视图（开发上界 + 资格起点
+        # 过滤 + 同窗口缺口清单）——复用成立时基准回测、数据摘要与首末
+        # 时间都改用该帧（gate 的计算、data SHA 与记录的首末时间对应同一
+        # 批 bar；--end 不改变核对帧）。
         _b2_reuse = None
         if resv is not None and _pre_gate_key is None and _b2_orch is not None:
             try:
@@ -5621,7 +5625,12 @@ def cmd_gate(args) -> int:
                     return 1
                 print(f"— B2 跨入口占位复用（T247）：{card.id} 沿用编排器占位 "
                       f"trial_key={_b2_reuse['trial_key'][:12]}…（同一试验身份，"
-                      "不占新额度）")
+                      "不占新额度）；帧口径 = 编排器开发视图（资格起点 "
+                      f"{pd.Timestamp(_b2_reuse['qualified_start']).date()}，"
+                      f"{len(_b2_reuse['bars'])} 根；--end 不适用于复用帧，"
+                      "T262-⑥）")
+                bars = _b2_reuse["bars"]
+                dsha = data_sha256(bars)
         data_first, data_last = pd_iso(bars["time"].iloc[0]), pd_iso(bars["time"].iloc[-1])
         common = dict(
             card_id=card.id, card_version=card.version,

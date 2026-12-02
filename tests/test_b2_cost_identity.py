@@ -439,3 +439,134 @@ class TestT261ReusePath:
                 "SELECT COUNT(*) FROM trial_reservations").fetchone()[0] == 0
 
 
+# ------------------------------- T262-⑥：复用核对的帧口径
+
+class TestT262ReuseFrame:
+    """编排器（开发侧）与 gate（复用核对）共用同一套帧口径：开发上界、
+    qualified_start、规范化与同窗口缺口清单；gate 的计算、数据摘要与记录的
+    首末时间对应同一批 bar。"""
+
+    def test_b2_reuse_sparse_prefix_library_7_to_7(
+            self, tmp_path, monkeypatch, capsys):
+        """含 2014–2016 稀疏前缀的库（T257 附带发现：两帧 41,148 vs 40,365）
+        ——复用核对改用编排器帧口径后，同一张封存卡沿用原 reservation_id、
+        用量 7→7；gate runs 行的成本串/数据摘要/首末时间与编排器行同源
+        （三处相等 + 同一批 bar）。"""
+        mod = load_bt()
+        fx = _fx(tmp_path, monkeypatch, start="2014-01-01")
+        summary = _t247_run_orchestrator(fx)
+        assert summary["prior_exposure"]["this_round_non_voided"] == 7
+        orch_payload = _t247_orch_payload(fx["ledger"])
+        assert orch_payload is not None
+        with Ledger(str(fx["ledger"])) as led:
+            orch_row = led.conn.execute(
+                "SELECT run_id, cost_model_version, data_sha256, data_first,"
+                " data_last FROM runs WHERE round_id='R247' AND card_id='H008-v1'"
+                " AND json_extract(metrics_json,'$.ok')=1 ORDER BY run_id"
+                " LIMIT 1").fetchone()
+        assert orch_row["data_first"][:4] == "2017"     # 资格起点年（非 2014）
+        before = _t247_reservations(fx["ledger"])
+        assert len(before) == 7 and all(r["stage"] == "completed" for r in before)
+        rc = mod.main(_gate_argv(fx, gates="G0"))
+        out = capsys.readouterr().out
+        assert rc in (0, 1)
+        assert "沿用编排器占位" in out
+        assert _t247_reservations(fx["ledger"]) == before          # 7→7、同 id
+        with Ledger(str(fx["ledger"])) as led:
+            gate_row = led.conn.execute(
+                "SELECT run_id, cost_model_version, data_sha256, data_first,"
+                " data_last, metrics_json FROM runs WHERE round_id='R247' AND"
+                " card_id='H008-v1' ORDER BY run_id DESC LIMIT 1").fetchone()
+        assert gate_row["run_id"] != orch_row["run_id"]
+        # 三处相等：编排器身份串 = runs 列 = metrics 执行串
+        assert orch_payload["identity"]["cost"] \
+            == gate_row["cost_model_version"] == orch_row["cost_model_version"]
+        metrics = (json.loads(gate_row["metrics_json"]) or {}).get("metrics") or {}
+        assert metrics["cost_model_version"] == gate_row["cost_model_version"]
+        assert int(metrics.get("trade_count") or 0) > 0
+        # 同一批 bar：数据摘要与首末时间 = 编排器开发视图（资格起点过滤后）
+        assert gate_row["data_sha256"] == orch_row["data_sha256"]
+        assert gate_row["data_first"] == orch_row["data_first"]
+        assert gate_row["data_last"] == orch_row["data_last"]
+        assert gate_row["data_first"][:4] == "2017"                # 非 2014 帧二
+        assert "2014" not in gate_row["data_first"]
+
+    def test_b2_reuse_2019_library_frame_is_dev_view_end_independent(
+            self, tmp_path, monkeypatch, capsys):
+        """2019 起无前缀库（T247 跨入口夹具）：复用成立；且帧口径钉在
+        编排器开发视图——换一个 --end 截止点**不**改变复用核对用的帧与
+        身份（同库仍沿用原占位；父版按 gate 装载帧现算会被 --end 改变）。"""
+        mod = load_bt()
+        fx = _fx(tmp_path, monkeypatch, history=False)
+        ident, rid = _seed_orchestrator_identity(fx)
+        rc1 = mod.main(_gate_argv(fx, gates="G0"))
+        out1 = capsys.readouterr().out
+        assert rc1 in (0, 1)
+        assert "沿用编排器占位" in out1
+        after1 = _t247_reservations(fx["ledger"])
+        assert len(after1) == 1 and after1[0]["reservation_id"] == rid
+        with Ledger(str(fx["ledger"])) as led:
+            row1 = led.conn.execute(
+                "SELECT data_sha256, data_first, data_last FROM runs WHERE"
+                " round_id='R247' AND card_id='H008-v1' ORDER BY run_id"
+                " DESC LIMIT 1").fetchone()
+        assert row1["data_sha256"] == ident["identity"]["data_sha256"]
+        rc2 = mod.main(_gate_argv(fx, gates="G0", end="2023-10-20 23:00:00"))
+        out2 = capsys.readouterr().out
+        assert rc2 in (0, 1)
+        assert "沿用编排器占位" in out2
+        assert "新建占位" not in out2
+        assert _t247_reservations(fx["ledger"]) == after1
+        with Ledger(str(fx["ledger"])) as led:
+            row2 = led.conn.execute(
+                "SELECT data_sha256, data_first, data_last FROM runs WHERE"
+                " round_id='R247' AND card_id='H008-v1' ORDER BY run_id"
+                " DESC LIMIT 1").fetchone()
+        assert row2["data_sha256"] == row1["data_sha256"]
+        assert row2["data_first"] == row1["data_first"]            # 同一批 bar
+        assert row2["data_last"] == row1["data_last"]
+
+    def test_b2_reuse_detects_price_change_in_qualified_window(
+            self, tmp_path, monkeypatch, capsys):
+        """反向必检一：改合格窗内一根价格 → 检出实质差异、不沿用旧键
+        （按现有规则走新占位）。"""
+        mod = load_bt()
+        fx = _fx(tmp_path, monkeypatch, history=False)
+        ident, _rid = _seed_orchestrator_identity(fx)
+        _mutate_last_close(fx["store"])
+        rc = mod.main(_gate_argv(fx, gates="G0"))
+        out = capsys.readouterr().out
+        assert rc in (0, 1)
+        assert "身份不一致" in out and "新建占位" in out
+        assert "沿用编排器占位" not in out
+        rows = _t247_reservations(fx["ledger"])
+        assert len(rows) == 2
+        assert rows[0]["trial_key"] == ident["trial_key"]          # 旧键原样
+
+    def test_b2_reuse_detects_gap_change(self, tmp_path, monkeypatch, capsys):
+        """反向必检二：改一处有效缺口（合格窗内 known_gaps）→ 同拒。"""
+        mod = load_bt()
+        fx = _fx(tmp_path, monkeypatch, history=False)
+        ident, _rid = _seed_orchestrator_identity(fx)
+        _mutate_gap(fx["store"])
+        rc = mod.main(_gate_argv(fx, gates="G0"))
+        out = capsys.readouterr().out
+        assert rc in (0, 1)
+        assert "身份不一致" in out and "新建占位" in out
+        rows = _t247_reservations(fx["ledger"])
+        assert len(rows) == 2
+        assert rows[0]["trial_key"] == ident["trial_key"]
+
+    def test_b2_reuse_detects_cutoff_change(self, tmp_path, monkeypatch, capsys):
+        """反向必检三：改实际截止点（开发段最后一根 bar 移除）→ 同拒。"""
+        mod = load_bt()
+        fx = _fx(tmp_path, monkeypatch, history=False)
+        ident, _rid = _seed_orchestrator_identity(fx)
+        _mutate_cutoff(fx["store"])
+        rc = mod.main(_gate_argv(fx, gates="G0"))
+        out = capsys.readouterr().out
+        assert rc in (0, 1)
+        assert "身份不一致" in out and "新建占位" in out
+        rows = _t247_reservations(fx["ledger"])
+        assert len(rows) == 2
+        assert rows[0]["trial_key"] == ident["trial_key"]
