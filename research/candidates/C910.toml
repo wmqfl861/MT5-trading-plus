@@ -27,19 +27,19 @@ original = [
   "Moskowitz, T., Ooi, Y. H. & Pedersen, L. H. (2012). Time Series Momentum. Journal of Financial Economics 104(2): 228-250（趋势族机制；58 个期货与远期品种的过去 1-12 个月收益方向预测）",
   "Nagel, S. (2012). Evaporating Liquidity. Review of Financial Studies 25(7): 2005-2039（震荡族机制：短期价格冲击后的流动性回补与做市商回摆收益）",
 ]
-replications = [
-  "Huang, D., Li, F., Yu, L. & Zhou, G. (2020). Time Series Momentum Is Not Lost. Review of Asset Pricing Studies 10(1): 33-67——组合层面延续，但逐资产信号弱（趋势族发表后证据，按逐资产口径保守折算）",
+replications = []
+rebuttals = [
+  "Huang, D., Li, J., Wang, L. & Zhou, G. (2020). Time-series momentum: Is it there? Journal of Financial Economics 135(3): 774-794（DOI 10.1016/j.jfineco.2019.08.004）——反驳/对照引文：逐资产时间序列动量证据弱（55 品种仅 8 个斜率 10% 显著、黄金行 t=1.43 不显著、样本外平均 R²_OS = −0.67%），TSM 策略盈利与不需要可预测性的历史样本均值策略（TSH）几乎相同（逐资产 55 品种仅 5 个 TSM 占优、等权组合差异不显著）。对本组合的两个角色：(a) 趋势腿的发表后证据按其逐资产弱口径保守折算；(b) 其 TSH 对照动机由第 7 槽 H014 历史均值基准承接（勘误 2026-12-02：原 replications 引文甲 'Time Series Momentum Is Not Lost, RAPS 10(1): 33-67' 未能定位，按 codex 裁决 2026-12-02 三移出；勘误前计数复现 1、反驳 0，勘误后复现 0、反驳 1）",
 ]
-rebuttals = []
-search_log = "检索 2026-11-30（登记随 B2 预注册草案一并评审，检索记录见草案 §1 与 docs/reviews/2026-11-30-b2-protocol-codex-ruling.md；H002 谱系的 Huang et al. (2020) 反驳检索见 C901）：'time series momentum post-publication decay per-asset'；'short-term reversal evaporating liquidity replication'。未从本项目任何数据取值（铁律 17）。"
-published_effect = "MOP (2012)：diversification 后 TSMOM 年化毛夏普 ≈ 0.7-1.0（58 品种组合，1965-2009）；单品种信号弱得多。Nagel (2012)：回摆收益集中在高波动期、短时界（日与日内）。Huang et al. (2020)：逐资产时间序列动量发表后几乎没有证据（C901 引为 H002 重定位依据）。"
-expected_effect = "折算（全部文献折算与设计常量，不取自本项目数据，铁律 17）：每笔毛收益按 MOP 组合口径折到单品种再按发表后衰减（McLean & Pontiff 2016：−58%）与逐资产弱证据（Huang et al. 2020）双重保守折算 ≈ 15bp；交易数按 H002 卡既有事前预期（8-15 笔/年/品种，10-40 日通道）加 20/4 有限窗出场更快、震荡族 96 根封顶的事前结构上限折中 ≈ 24 笔/年（路由只在单一状态持仓，两族不叠仓）；预期夏普按逐资产单市场、发表后折算的保守锚 ≈ 0.2。事前声明是登记值，五项预筛（含每笔毛 ≥ 3 倍来回成本、单次检验力 ≥ 50%）等 U15 成本冻结后由 bt candidate check 按声明与隐含较小者判定，签出前本候选不进轮（九步清单第 7 步）。"
+search_log = "检索 2026-11-30（登记随 B2 预注册草案一并评审，检索记录见草案 §1 与 docs/reviews/2026-11-30-b2-protocol-codex-ruling.md；H002 谱系的 Huang et al. (2020) 反驳检索见 C901）：'time series momentum post-publication decay per-asset'；'short-term reversal evaporating liquidity replication'。勘误核对 2026-12-02（T254 原文事实页 docs/research/b2-huang-h014-fact-page-2026-12-02.md；裁决 docs/reviews/2026-12-02-hline-check-codex-ruling.md 三）：原 replications 引文甲 'Huang, Li, Yu & Zhou (2020), Time Series Momentum Is Not Lost, RAPS 10(1): 33-67' 未能定位——Crossref 题名/作者检索、OpenAlex 卷期过滤、OUP 期次页完整目录等四条渠道一致，RAPS 10(1)（pp. 1-198）无此文、所引页码横跨两篇别文；可定位的最接近真实论文为 rebuttals 所引乙（DOI 10.1016/j.jfineco.2019.08.004，出版排印页 774-792 已核读）。按裁决选 B：甲移出 replications、乙列入 rebuttals（复现 0、反驳 1）；2026-11-30 的原检索记录保持不变。未从本项目任何数据取值（铁律 17）。"
+published_effect = "MOP (2012)：diversification 后 TSMOM 年化毛夏普 ≈ 0.7-1.0（58 品种组合，1965-2009）；单品种信号弱得多。Nagel (2012)：回摆收益集中在高波动期、短时界（日与日内）。Huang, Li, Wang & Zhou (2020, JFE 135(3)，rebuttals)：逐资产时间序列动量证据弱（55 品种仅 8 个 10% 显著、黄金行 t=1.43 不显著），TSM 策略盈利与不需要可预测性的历史均值（TSH）策略几乎相同（逐资产仅 5 个 TSM 占优、等权组合差异不显著）——C901 登记的反驳引文即这篇论文（C901 原文按'逐资产几乎没有证据'口径登记）。"
+expected_effect = "折算（全部文献折算与设计常量，不取自本项目数据，铁律 17）：每笔毛收益按 MOP 组合口径折到单品种再按发表后衰减（McLean & Pontiff 2016, JF 71(1): 5-32：−58%）与逐资产弱证据（Huang, Li, Wang & Zhou 2020, JFE 135(3)，rebuttals）双重保守折算 ≈ 15bp；交易数按 H002 卡既有事前预期（8-15 笔/年/品种，10-40 日通道）加 20/4 有限窗出场更快、震荡族 96 根封顶的事前结构上限折中 ≈ 24 笔/年（路由只在单一状态持仓，两族不叠仓）；预期夏普按逐资产单市场、发表后折算的保守锚 ≈ 0.2。15 bp、24 笔/年、夏普 0.2 三项全部是本项目的事前设计折算与设计常量，不能归作 Huang et al. 论文测得的任何数值——该文黄金行是月频期货横截面里的逐资产统计量（Table 2/9），不是 H1 每笔毛收益或本组合夏普的测量。ER24 路由相对无路由对照的增益没有独立复现（机制证据页 docs/research/b2-mechanism-evidence-page-2026-12-02.md §3；无路由对照是预定对照，增益判定留第 7 步与开发段评估）。事前声明是登记值，五项预筛（含每笔毛 ≥ 3 倍来回成本、单次检验力 ≥ 50%）等 U15 成本冻结后由 bt candidate check 按声明与隐含较小者判定，签出前本候选不进轮（九步清单第 7 步）。"
 
 [declared]
 events_per_year = 24                 # 事前折算：H002 卡预期 8-15 笔/年（10-40 日通道换手低）+ 20/4 有限窗出场更快 + 震荡族 96 根封顶 + 路由单一状态持仓 → 折中 24 笔/年（设计常量与卡登记预期，非样本结果）
-gross_return_per_event = 0.0015      # 15bp：MOP (2012) 组合口径折单品种 × (1−0.58)（McLean & Pontiff 2016）× 逐资产弱证据再折（Huang et al. 2020）——保守事前锚
+gross_return_per_event = 0.0015      # 15bp：MOP (2012) 组合口径折单品种 × (1−0.58)（McLean & Pontiff 2016, JF 71(1): 5-32）× 逐资产弱证据再折（Huang, Li, Wang & Zhou 2020, JFE 135(3)，rebuttals）——保守事前锚（勘误 2026-12-02：引用由讹变的引文甲改指 JFE 论文，折算值与其事前性质不变）
 window_bars = 96                     # σ 计算窗口的登记值（T84/K4），不是组合持仓上限：唐奇安的 96 根是出场通道长度（XL/XS 印），突破印可在持仓中重锚计时、持有可超过 96 根直到出场印/时间止损；震荡族 96 根才是最长持有。出处与折算见 docs/research/b2-c910-declared-2026-12-01.md（裁决 B-1：不得写成组合持仓上限）
 entry_hour_ny = 8                    # 信号驱动入场发生在全天任意小时；成本取样按伦敦-纽约重叠时段代表小时（最活跃）登记——近似声明，U15 成本冻结后由预筛按实测小时核
 exit_hour_ny = 8                     # 持仓 1-96 根 H1，出场小时随入场漂移；按同一代表小时登记（近似声明，同上）
 overnight_nights = 0.0               # B2 成本口径隔夜费为 0（点差单一口径，预注册草案 §3）；持仓可跨夜但事前不计费夜成本
-expected_sharpe = 0.2                # 文献折算：逐资产单市场 + 发表后衰减 + 逐资产弱证据（Huang et al. 2020）→ 保守锚 0.2；检验力取 min(声明, 隐含)——隐含夏普以 precheck JSON 为准
+expected_sharpe = 0.2                # 文献折算：逐资产单市场 + 发表后衰减 + 逐资产弱证据（Huang, Li, Wang & Zhou 2020, JFE 135(3)，rebuttals）→ 保守锚 0.2；检验力取 min(声明, 隐含)——隐含夏普以 precheck JSON 为准

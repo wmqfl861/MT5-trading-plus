@@ -13,6 +13,7 @@
   `tests/test_research_candidates.py::test_bt_candidate_check_fail_and_waiting_exit_codes`
   （:579-605），判定块在 `src/mt5quant/research/candidates.py:1290` 附近。
 - **分支**：`t258-prescreen-template`（自 main 顶 `a9486c6`）。
+- **勘误注记（2026-12-02，T264；codex 裁决 `docs/reviews/2026-12-02-hline-check-codex-ruling.md` 三）**：§1.1 的 C910 原件 SHA 预填已更新为**勘误后新值**（`b1f20d6`/`f2a832b0…`），旧值 `bdec0926…` 注为历史证据；§2 第 1 项预填计数改为**复现 0、反驳 1**。模板其余口径与状态（空表、未执行）不变；新旧指纹对照见事实页 §8.2 与送审包勘误节。
 
 ## 1. 四指纹索引
 
@@ -38,14 +39,20 @@
   2023-10-20 的**合成** 5,000,000 行）只是情景值，不代表任何真实成本，不进送审身份
   （汇编稿 §4.3）。
 
-### 1.1 C910 完整原件 SHA-256（预填，判定绑定用）
+### 1.1 C910 完整原件 SHA-256（预填，判定绑定用；2026-12-02 T264 勘误后更新）
 
-**`bdec09267021d445cfe8d1553de060a6ca2a30b81121bca397c9cdb6a6a1cebd`**（8,500 B；
-blob `a73fb782ac1ddf585b8090463c4bb63c4f676763`）——按
-`git show a9486c6:research/candidates/C910.toml` 原始字节复算。正式预筛的 H-08 绑定
+**`f2a832b0ae48d3f618068815a02a703cda4668e8e4fccb10fb28cf888c389344`**（10,953 B；
+blob `12b41a15e177e2ef8205dc20173753ad0e0ca83d`）——按
+`git show b1f20d6:research/candidates/C910.toml` 原始字节复算（勘误提交 `b1f20d6`，分支
+`t264-t263-citation-errata`；codex 裁决 `docs/reviews/2026-12-02-hline-check-codex-ruling.md`
+三选 B：引文甲移出 `replications`、JFE 论文入 `rebuttals`，复现 0、反驳 1——见事实页
+`docs/research/b2-huang-h014-fact-page-2026-12-02.md` §8）。**勘误前原件
+`bdec09267021d445cfe8d1553de060a6ca2a30b81121bca397c9cdb6a6a1cebd`**（8,500 B；blob
+`a73fb782ac1ddf585b8090463c4bb63c4f676763`；`git show a9486c6:…` 同值）**保留为历史证据，
+不作 H-08 绑定**。正式预筛的 H-08 绑定
 （`payload["candidate_sha256"]` = 登记文件字节 SHA，`scripts/bt.py:2692-2695`；轮次内
-运行比对当前文件哈希）即核对本值：改任何登记数字 → 新 SHA → 重新预筛后才生效
-（`docs/research/b2-c910-declared-2026-12-01.md` §3）。
+运行比对当前文件哈希）即核对**上值（新值）**：改任何登记数字 → 新 SHA → 重新预筛后才生效
+（`docs/research/b2-c910-declared-2026-12-01.md` §3；新旧指纹对照表见事实页 §8.2 与送审包勘误节）。
 
 ## 2. 五项签出模板
 
@@ -56,7 +63,7 @@ blob `a73fb782ac1ddf585b8090463c4bb63c4f676763`）——按
 
 | 项 | 定义（照裁决原文） | 判定所需输入 | 输入来源 | 预填值 | 待填值 | 判定工具与命令形态（只写形态，不运行） | 归档位置 |
 |---|---|---|---|---|---|---|---|
-| 1．文献及反驳 | 「文献及反驳」（D 表：「交文献与反驳」） | `[literature]` 的 `original`、`search_log`、`expected_effect` 非空（`replications`/`rebuttals` 记数进 JSON） | C910.toml `[literature]`（登记随 B2 预注册草案一并评审，检索记录见草案 §1 与 search_log）；T254 原文事实页与组合机制证据页（待） | `original` 2（MOP 2012 趋势族、Nagel 2012 震荡族）、`replications` 1（Huang et al. 2020）、`rebuttals` 0（空表——反驳检索记录在 search_log）、`search_log` 与 `expected_effect` 非空（硬项结构已满足） | H002/H014 可定位原文的事实页（书目冲突——C003 引 Huang, Li, Wang & Zhou, JFE 135(3)——由 A1 列明异同）；正式判定值 | `bt candidate check C910`（§2.6 形态）；判定点 `candidates.py:1122-1137` | `research/candidates/C910.precheck.json` + 台账 `candidate_checks`（§2.7） |
+| 1．文献及反驳 | 「文献及反驳」（D 表：「交文献与反驳」） | `[literature]` 的 `original`、`search_log`、`expected_effect` 非空（`replications`/`rebuttals` 记数进 JSON） | C910.toml `[literature]`（登记随 B2 预注册草案一并评审，检索记录见草案 §1 与 search_log；**勘误 2026-12-02 后原件 `b1f20d6`/`f2a832b0…`**）；T254 原文事实页与组合机制证据页（已备，勘误落地见事实页 §8） | `original` 2（MOP 2012 趋势族、Nagel 2012 震荡族）、`replications` **0**（勘误后空表——引文甲移出）、`rebuttals` **1**（Huang, Li, Wang & Zhou 2020 JFE 135(3)：逐资产弱证据与 TSH 历史均值对照；勘误前为复现 1/反驳 0，属历史记录）、`search_log` 与 `expected_effect` 非空（硬项结构已满足） | H002/H014 与该 JFE 论文的方法异同列明（草案 §9-3，**待独立 A1**——勘误只改引文身份，不改异同裁定人）；正式判定值 | `bt candidate check C910`（§2.6 形态）；判定点 `candidates.py:1122-1137` | `research/candidates/C910.precheck.json` + 台账 `candidate_checks`（§2.7） |
 | 2．预期持仓 ≥H1 | 「预期持仓 ≥H1」 | 候选 `holding` 周期 ≥ H1（秒数比较，常量 `_HOLDING_MIN="H1"`） | C910.toml 顶层 `holding` | `holding = "H1"` → 满足（硬项已满足；预填） | 无 | 同上；判定点 `candidates.py:1139-1149` | 同上 |
 | 3．事前成本倍数 | 「事前每笔**毛收益** ≥来回成本 3 倍」（硬项） | 声明毛收益、各品种来回成本（纽约小时口径）、倍数 = 毛 ÷ 来回成本 ≥ 3.0（逐品种取最紧） | 声明：C910 `[declared].gross_return_per_event`；成本：U15 冻结成本模型（经 T256 验源、T257 四入口装配对照后），代表小时 08/08 的覆盖与全天 p90 代表性一并核验 | 声明毛 15 bp（`0.0015`）→ 硬门折算 **来回成本 ≤5 bp**（b2-c910-declared §2.1）；成本值**留空** | U15 冻结后的实际来回成本、倍数、约束品种；08 时覆盖与代表性核验读数 | 同上；判定点 `candidates.py:1151-1169`（常量 `_COST_MULTIPLE_MIN=3.0` :78）、成本装配 `scripts/bt.py:2592-2602` | 同上 |
 | 4．单次检验力 | 「折算效应下单次检验力 ≥50%」（仅此项不足 → `waiting_data`） | `min(声明, 隐含)` 夏普、研究覆盖年数（工具口径）、σ（`window_bars=96`、日内按 `entry_hour_ny=8` 锚）、α=0.05 单侧、N=1；隐含 =（毛 − 来回成本）÷ σ × √每年事件数 | 声明与折算：C910 `[declared]` + `b2-c910-declared-2026-12-01.md` §1；覆盖年数：研究库覆盖工件（工具现算）；实际判定值：正式工具 | 声明 0.2；9 折实际 OOS **4.495551** 日历年（T241）；现规格单次功效上界 **11.03%**（已有件，§3） | 工具研究覆盖年数、隐含夏普与取 `min` 结果、正式功效值、独立观测假设的显式说明（T255） | 同上；判定点 `candidates.py:1171-1235`（取最短覆盖 ：1178-1182、取最弱隐含 ：1198-1201）、`power.py:72-80`、常量 `_POWER_MIN=0.5`/`_POWER_ALPHA=0.05`/`_POWER_N_TESTS=1`（`candidates.py:79-82`） | 同上 |
@@ -134,7 +141,8 @@ python -B scripts/bt.py candidate check C910 --data-root <研究库根> --ledger
   `bt candidate check`、未读任何行情或锁箱/留出段、未产生任何预筛结果；
   §2 各项「待填值」、§3 留空栏、§4 全部「结果」列均为空。
 - **数字出处**：本文件出现的全部数值均为已有件转引或按题述复算——C910 原件 SHA
-  `bdec0926…`（`git show a9486c6:research/candidates/C910.toml` 原始字节复算）、
+  `f2a832b0…`（勘误后；`git show b1f20d6:research/candidates/C910.toml` 原始字节复算；
+  勘误前 `bdec0926…` 留作历史证据）、
   D67 报告 SHA `22fb3078…`（`git show a20e9c9:<报告路径>` 复算）、视图/缺口指纹
   （冻结件原文）、4.495551 / 11.03% / 12.96% / 69.00 年 / 0.928 / 22 市场
   （b2-c910-declared §2 与预检裁决 H 线战略 2）、`301+u`/`523+u`（T241/T242 裁决
