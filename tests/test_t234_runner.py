@@ -2155,10 +2155,13 @@ def test_checkpoint_chain_detects_tampering(tmp_path):
         run_fixed._verify_checkpoint_chain(tmp_path)
 
 
-def test_d2_rows_persist_and_merge_across_batches(tmp_path):
-    """bind5：D2 行持久化到运行目录并跨批合并——批 1 十一行 + 批 2 五行
-    合并恰为十六键；全部 PASS/allowed 时 claim=True。bind7（矩阵 57）：
-    每行以 source 绑定其声称条件的在盘分片摘要、行以 line_sha256 封口。"""
+def test_bind8_d2_rows_persist_and_reject_incomplete_sources(tmp_path):
+    """bind5→bind8（矩阵 57-1）：D2 行持久化到运行目录并跨批追加——批 1
+    十一行 + 批 2 五行、每行以 source 绑定其声称条件的在盘分片摘要、行以
+    line_sha256 封口（bind7 行为保留）。bind8 收紧：16 个条件各只有 rep 0
+    的来源片支撑不了全域 PASS（项目旧目标测试接受了该形态并给出
+    claim=True）——读端必须核来源覆盖获准键集并用来源重算核对结论，
+    不完整来源即拒。"""
     from t234 import gates as t234gates
     from t234 import run_fixed
     d2 = sorted(t234gates.D2_MUST_SET)
@@ -2179,10 +2182,11 @@ def test_d2_rows_persist_and_merge_across_batches(tmp_path):
                    "signout": "allowed"} for sid in d2[11:]}
     run_fixed._append_d2_rows(tmp_path, 1, rows1)
     run_fixed._append_d2_rows(tmp_path, 2, rows2)
-    merged = run_fixed._load_d2_rows(tmp_path)
-    assert set(merged) == set(t234gates.D2_MUST_SET)
-    assert t234gates.d2_claim_ok(merged) is True
+    # 父版：读回成功且 claim=True（阻断）——修后：来源覆盖不足即拒
+    with pytest.raises(RuntimeError, match="来源|覆盖|重算|键集"):
+        run_fixed._load_d2_rows(tmp_path)
     lines = run_fixed._read_lines(tmp_path, run_fixed.D2_ROWS_FILE)
+    assert len(lines) == 2
     assert all("source" in row for ln in lines
                for row in (ln.get("rows") or {}).values())
     assert all("line_sha256" in ln for ln in lines)
@@ -2324,15 +2328,18 @@ def test_stage_inventory_rejects_duplicate_ids_by_length(tmp_path):
 def test_scan_run_directory_enforces_schema_and_identity(tmp_path):
     """bind6 阻断（矩阵 44）：首批中断（无 manifest）的全目录对账必须
     执行 schema 与内层身份核验——另一条件的成功键资源写成 failed、
-    failed_reps=[] 时，本条件不得先跑一个 50 键块才在片后核账失败。"""
+    failed_reps=[] 时，本条件不得先跑一个 50 键块才在片后核账失败。
+    （bind8：预置片按矩阵 21 先登记 release 认领依据——缺检查点文件时
+    无依据片在认领覆盖核即拒，不得遮蔽本行的判别。）"""
     from t234 import run_fixed
     out = runner.run_scenario_rep("S-6", 500)
-    runner.write_shard(tmp_path, "S-6", stage=2, rep_lo=500, rep_hi=501,
-                       records={500: out},
-                       resources={"500": {"status": "failed",
-                                          "wall_seconds": 0.1,
-                                          "peak_tracemalloc_bytes": 1,
-                                          "output_bytes": 0}})
+    p = runner.write_shard(tmp_path, "S-6", stage=2, rep_lo=500, rep_hi=501,
+                           records={500: out},
+                           resources={"500": {"status": "failed",
+                                              "wall_seconds": 0.1,
+                                              "peak_tracemalloc_bytes": 1,
+                                              "output_bytes": 0}})
+    _release_claim(tmp_path, p)
     with pytest.raises(ValueError, match="失败索引|不一致"):
         run_fixed._resume_checkpoint(tmp_path, ["S-3"], "rid", "s")
 
@@ -2401,6 +2408,9 @@ def test_main_gates_completion_for_na_unapproved_and_only(tmp_path,
                        records={500 + k: envs2[k] for k in range(500)},
                        resources={500 + k: _four_field_ok()
                                   for k in range(500)})
+    for st in (1, 2):  # bind8：预置片按矩阵 21 登记认领依据（首个 main 前）
+        for pp in runner.list_shards(d, "S-6", st):
+            _release_claim(d, pp)
     sig = runner.t234stats.git_blob_sha256(
         run_fixed.SIGNATURE_DOC_POSIX)
     monkeypatch.setattr(sys, "argv",
@@ -2433,10 +2443,12 @@ def test_diagnostic_deep_detail_validation(tmp_path):
         env["records"][0]["pairs_retained"] = retained
         return env
 
+    # bind8（矩阵 55）：好明细的 x 修正为 {−1,0,1} 内取值——方案 §3.3 的
+    # 两个二值赢标签之差只能取 −1/0/1，旧夹具的 x=3 不再是好明细
     good_pairs = [{"t": 10, "c": 12, "hour": 13, "distance": 2, "x": 1},
-                  {"t": 20, "c": 18, "hour": 17, "distance": 2, "x": 3}]
+                  {"t": 20, "c": 18, "hour": 17, "distance": 2, "x": 0}]
     good_agg = [{"day": 10, "d": 1.0, "n_pairs": 1},
-                {"day": 20, "d": 3.0, "n_pairs": 1}]
+                {"day": 20, "d": 0.0, "n_pairs": 1}]
     keys = runner.rep_range("A2-1000", 1)[:4]
     envs = {
         keys[0]: forged(keys[0], pairs=good_pairs, agg=good_agg,
@@ -2466,16 +2478,20 @@ def test_diagnostic_deep_detail_validation(tmp_path):
 def test_d2_ledger_binds_manifest_and_missing_line(tmp_path):
     """bind6/7 阻断（矩阵 56/57）：D2 账本行以 source 绑定其声称条件的
     在盘片摘要（来源被改写即拒）、区分"十六行齐其中有失败"与"账本缺行"；
-    同批重发逐字节一致幂等接纳（不一致点名拒绝）。"""
+    同批重发逐字节一致幂等接纳（不一致点名拒绝）。bind8（矩阵 57）：
+    来源片按**获准键集全量**播种（500 键）——读端以来源重算结论，
+    1 rep 的片支撑不了 PASS 行。"""
     from t234 import run_fixed
     from t234 import gates as t234gates
     d2 = sorted(t234gates.D2_MUST_SET)[:11]  # 批 1 应有的 11 个负条件
     shards = {}
     for sid in d2:
-        env = run_fixed._forge_neg_env(sid, 0, h=1)
-        p = runner.write_shard(tmp_path, sid, stage=1, rep_lo=0, rep_hi=1,
-                               records={0: env},
-                               resources={"0": _four_field_ok()})
+        spec = runner.gen.SCENARIOS[sid]
+        keys = runner.rep_range(sid, 1)
+        envs = {k: run_fixed._forge_neg_env(sid, k, h=spec.h) for k in keys}
+        p = runner.write_shard(tmp_path, sid, stage=1, rep_lo=0,
+                               rep_hi=len(keys), records=envs,
+                               resources={k: _four_field_ok() for k in keys})
         shards[sid] = p
     rows = {sid: {"complete": True, "verdict": "PASS",
                   "signout": "allowed"} for sid in d2}
@@ -2582,6 +2598,7 @@ def test_scan_rejects_missing_or_wrong_rep_fingerprints(tmp_path):
                            records={0: env}, resources={"0": _four_field_ok()})
     _rewrite_meta(p, lambda payload:
                   payload["meta"]["rep_fingerprints"].pop("0"))
+    _release_claim(d_missing, p)  # bind8：先给认领依据（矩阵 21），不遮蔽本行判别
     with pytest.raises(Exception, match="指纹缺项"):
         run_fixed._scan_run_directory(d_missing)
     with pytest.raises(Exception, match="指纹缺项"):
@@ -2592,6 +2609,7 @@ def test_scan_rejects_missing_or_wrong_rep_fingerprints(tmp_path):
                             records={0: env}, resources={"0": _four_field_ok()})
     _rewrite_meta(p2, lambda payload:
                   payload["meta"]["rep_fingerprints"].update({"0": "f" * 64}))
+    _release_claim(d_wrong, p2)
     with pytest.raises(Exception, match="指纹不符"):
         run_fixed._scan_run_directory(d_wrong)
     with pytest.raises(Exception, match="指纹不符"):
@@ -2612,8 +2630,9 @@ def test_scan_verifies_enumerated_paths_not_filename_prefix(tmp_path):
     payload["sha256"] = hashlib.sha256(
         runner._canonical_bytes(payload)).hexdigest()
     # 文件名挂在 stage2 前缀下、片头是 stage1——旧扫描按前缀枚举漏掉它
-    runner._write_payload(tmp_path / "shard-S-6-stage2-00500-00501.json",
-                          payload)
+    planted = runner._write_payload(
+        tmp_path / "shard-S-6-stage2-00500-00501.json", payload)
+    _release_claim(tmp_path, planted)  # bind8：认领依据先行（矩阵 21）
     with pytest.raises(Exception, match="失败索引|资源|不一致"):
         run_fixed._scan_run_directory(tmp_path)
 
@@ -2683,10 +2702,12 @@ def test_diagnostic_rejects_missing_retained_missing_d_duplicate_day(tmp_path):
     （其余 rep 为好明细）——`_complete_stage` 无缺可补、不触发真实补跑。"""
     from t234 import run_fixed
     base = runner.run_scenario_rep("A2-1000", 0)
+    # bind8（矩阵 55）：好明细的 x 修正为 {−1,0,1} 内取值（方案 §3.3）——
+    # 旧夹具的 x=3/d=3.0 不再是好明细
     good_pairs = [{"t": 10, "c": 12, "hour": 13, "distance": 2, "x": 1},
-                  {"t": 20, "c": 18, "hour": 17, "distance": 2, "x": 3}]
+                  {"t": 20, "c": 18, "hour": 17, "distance": 2, "x": 0}]
     good_agg = [{"day": 10, "d": 1.0, "n_pairs": 1},
-                {"day": 20, "d": 3.0, "n_pairs": 1}]
+                {"day": 20, "d": 0.0, "n_pairs": 1}]
     clean = {k: _a2_env_forged(base, k, pairs=good_pairs, agg=good_agg,
                                retained=2)
              for k in runner.rep_range("A2-1000", 1)}
@@ -2749,16 +2770,22 @@ def test_d2_row_append_idempotent_and_mismatch_named(tmp_path):
         run_fixed._append_d2_rows(tmp_path, 1, rows_bad)
 
 
-def _d2_pos_seed(tmp_path):
-    """批 2 五个 D2 正端条件的最小来源片（每条件 1 rep、摘要真实）。"""
+def _d2_pos_seed(tmp_path, sids=("P4", "P6", "P16", "P20", "P25")):
+    """批 2 D2 正端条件的来源片（bind8·矩阵 57 起按**获准键集全量**
+    播种 200 键——读端以来源重算结论，1 rep 的片支撑不了全域 PASS）。
+    `sids` 供目录里已有同名全量片的调用方跳过（固定名独占创建）。"""
     from t234 import run_fixed
     shards = {}
-    for sid in ("P4", "P6", "P16", "P20", "P25"):
-        env = run_fixed._forge_pos_env(sid, 0, h=4, h1_rejected=True,
-                                       retained=100)
-        p = runner.write_shard(tmp_path, sid, stage=1, rep_lo=0, rep_hi=1,
-                               records={0: env},
-                               resources={"0": _four_field_ok()})
+    for sid in sids:
+        spec = runner.gen.SCENARIOS[sid]
+        keys = runner.rep_range(sid, 1)
+        envs = {k: run_fixed._forge_pos_env(sid, k, h=spec.h,
+                                            h1_rejected=True,
+                                            retained=spec.planned_n)
+                for k in keys}
+        p = runner.write_shard(tmp_path, sid, stage=1, rep_lo=0,
+                               rep_hi=len(keys), records=envs,
+                               resources={k: _four_field_ok() for k in keys})
         shards[sid] = runner.load_shard(p)["sha256"]
     return shards
 
@@ -2860,14 +2887,17 @@ def test_subset_run_does_not_write_formal_d2_ledger(tmp_path, monkeypatch):
                        records=envs,
                        resources={k: _four_field_ok()
                                   for k in runner.rep_range("P4", 1)})
+    for pp in runner.list_shards(tmp_path, "P4", 1):  # bind8：认领依据（矩阵 21）
+        _release_claim(tmp_path, pp)
     sig = runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
     res = run_fixed.run_batch(2, "BIND7SUB-01", sig, only=["P4"],
                               out_root=tmp_path)
     assert res["batch_complete"] is False  # 子集不具完成资格（维持）
     assert not (tmp_path / run_fixed.D2_ROWS_FILE).exists()  # 不写正式账本
     assert res["d2_merged_rows"] == {}
-    # 随后同身份跑完整批 2 的账本写入不再遇"重复批"拒绝
-    _d2_pos_seed(tmp_path)
+    # 随后同身份跑完整批 2 的账本写入不再遇"重复批"拒绝（P4 的全量来源
+    # 片已在本用例开头播种——只补其余四条，固定名独占创建不得撞名）
+    _d2_pos_seed(tmp_path, sids=("P6", "P16", "P20", "P25"))
     run_fixed._append_d2_rows(tmp_path, 2, _d2_pos_rows())
 
 
@@ -2972,4 +3002,383 @@ def test_run_rehearsal_validates_run_id_before_mkdir(monkeypatch):
         for name in sorted(after - before):
             p = Path(name)
             if p.is_dir() and p.parent == out_root:
+                shutil.rmtree(p, ignore_errors=True)
+
+
+# ===========================================================================
+# codex 审核①第八次绑定（对 a7a13ea）——阻断项反例先红（行 21/44/55/57/58）
+# ===========================================================================
+
+
+def _four_field_failed():
+    """普通失败 rep 的四字段资源（fill_missing 失败封存形态）。"""
+    return {"status": "failed", "wall_seconds": 0.2,
+            "peak_tracemalloc_bytes": 512, "output_bytes": 0,
+            "error": "RuntimeError('普通失败（注入）')"}
+
+
+def _release_claim(out, path):
+    """测试夹具：为一张在盘片直接登记 release 认领行（绑定八轮·矩阵 21
+    之后，首批对账要求全部在盘片有认领依据；本助手不写 intent/attest，
+    只满足覆盖核，避免遮蔽各行自身的判别点）。"""
+    from t234 import run_fixed
+    path = Path(path)
+    run_fixed._append_checkpoint(out, [{"shard": path.name,
+                                        "sha256": runner.load_shard(path)
+                                        ["sha256"]}])
+
+
+def _claim_all_seeded(out):
+    """测试夹具：为目录中每个（条件, 阶段）组的全部在盘片补
+    intent → attest → release 认领链（绑定八轮·矩阵 21 的完整认领依据）。"""
+    from t234 import run_fixed
+    groups: dict = {}
+    for path in sorted(Path(out).glob("shard-*.json")):
+        meta = runner.load_shard(path)["meta"]
+        groups.setdefault((meta.get("scenario"), meta.get("stage")),
+                          []).append(path)
+    for (sid, stage) in sorted(groups, key=lambda kv: (str(kv[0]), kv[1])):
+        keys = sorted({int(k) for p in groups[(sid, stage)]
+                       for k in run_fixed._shard_attempt_keys(
+                           runner.load_shard(p))})
+        run_fixed._append_intent(out, sid, stage, keys)
+        run_fixed._append_attest(out, run_fixed._attest_entries(
+            out, sid, stage, keys))
+        run_fixed._append_checkpoint(out, run_fixed._release_entries_for_intent(
+            out, sid, stage, keys))
+
+
+# ---------------------------------------------------------- 矩阵 21：认领依据
+
+
+def test_bind8_attest_requires_full_attempt_keys_within_intent(tmp_path):
+    """bind8 阻断（矩阵 21）：`_attest_entries` 只要求成功键非空且 ⊆ 请求——
+    请求 {0} 时，成功 {0}、另含意图之外失败键 {1} 的片也能被认领。认领
+    候选必须按**完整尝试键集合**筛选（成功键、失败键都不得越出意图键），
+    且 planted 片保持在盘、真正覆盖候选枚举路径（不在调用前删除）。"""
+    from t234 import run_fixed
+    keys = [0]
+    run_fixed._append_intent(tmp_path, "S-3", 1, keys)
+    legit = runner.run_scenario_rep("S-3", 0)
+    p1 = runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                            records={0: legit},
+                            resources={"0": _four_field_ok()})
+    # 同片另含意图之外的失败键 1（fill 命名、自哈希自洽、成功键 ⊆ 请求）
+    forged_payload = runner._build_shard_payload(
+        "S-3", 1, 0, 2, {0: legit},
+        {"0": _four_field_ok(), "1": _four_field_failed()}, [1])
+    planted = runner._write_payload(
+        tmp_path / "shard-S-3-stage1-fill-00000-00002-001.json",
+        forged_payload)
+    assert planted.is_file()  # planted 片保持在盘——候选枚举真实覆盖它
+    entries = run_fixed._attest_entries(tmp_path, "S-3", 1, keys)
+    names = [e["shard"] for e in entries]
+    assert planted.name not in names  # 完整尝试键 {0,1} 越出意图 {0}——不得认领
+    assert p1.name in names           # 合法片照常认领
+
+
+def test_bind8_driver_attests_pure_failure_shard(tmp_path, monkeypatch):
+    """bind8 阻断（矩阵 21）：最后一个待补 rep 普通失败时 `fill_missing`
+    正常封存失败片并返回，驱动不得因成功键为空漏记 attest——失败片也要有
+    认领依据（attest 记录其完整键集与摘要），重启不得把自己生成的片当
+    无依据片拒。"""
+    from t234 import run_fixed
+    keys = [0]
+    run_fixed._append_intent(tmp_path, "S-3", 1, keys)
+
+    def _boom(sid, rep):
+        raise RuntimeError("普通失败（非封存类，注入）")
+
+    monkeypatch.setattr(runner, "run_scenario_rep", _boom)
+    recs = runner.fill_missing(tmp_path, "S-3", stage=1, missing=keys)
+    assert recs == {}  # 无成功键——失败片已封存（fill_missing 正常返回）
+    monkeypatch.undo()
+    failure_shards = [p for p in tmp_path.glob("shard-S-3-stage1-*.json")
+                      if not runner.load_shard(p)["records"]]
+    assert len(failure_shards) == 1  # 失败片在盘（records 空、failed_reps=[0]）
+    # 驱动序列：内容确定后登记认领 → 发布
+    run_fixed._append_attest(tmp_path, run_fixed._attest_entries(
+        tmp_path, "S-3", 1, keys))
+    entries = run_fixed._release_entries_for_intent(tmp_path, "S-3", 1, keys)
+    assert [e["shard"] for e in entries] == [failure_shards[0].name]
+    run_fixed._append_checkpoint(tmp_path, entries)
+    adopted = run_fixed._checkpoint_adopted_shards(tmp_path, {})
+    assert failure_shards[0].name in adopted  # 失败片获认领接纳
+    run_fixed._scan_run_directory(tmp_path)  # 重启对账：不得把失败片当无依据片拒
+
+
+def test_bind8_scan_rejects_planted_shards_without_checkpoint(tmp_path):
+    """bind8 阻断（矩阵 21）：首批无 manifest 且 `checkpoint.jsonl` 整个
+    缺失时认领覆盖检查直接跳过——身份、指纹与资源自洽的预置片不得进入
+    正式运行（无认领依据即拒）。"""
+    from t234 import run_fixed
+    out = runner.run_scenario_rep("S-3", 0)
+    runner.write_shard(tmp_path, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: out},
+                       resources={"0": _four_field_ok()})
+    assert not (tmp_path / "checkpoint.jsonl").exists()
+    with pytest.raises(RuntimeError, match="认领|依据|检查点"):
+        run_fixed._scan_run_directory(tmp_path)
+
+
+# ---------------------------------------------------------- 矩阵 44：manifest 恢复
+
+
+def test_bind8_manifest_resume_scans_whole_directory_inner_identity(
+        tmp_path, monkeypatch):
+    """bind8 阻断（矩阵 44）：有 manifest 的恢复走 `resume_plan`（核登记
+    摘要、键、指纹和停止记录），却没对全目录执行与首批扫描同一套内层身份
+    与资源核验——已登记的 P1 第一段片外键 0、内层 rep=1、摘要与逐 rep
+    指纹均按该内容正确计算时，恢复另一条件仍可先开始新 rep。修后：有
+    manifest 的恢复在首个新 rep 前对全目录做同一套核验。"""
+    from t234 import run_fixed
+    env = runner.run_scenario_rep("P1", 0)
+    bad = dict(env)
+    bad["records"] = [dict(env["records"][0])]
+    bad["records"][0]["rep"] = 1  # 内层 rep 与外层键不符（内容自洽）
+    p = runner.write_shard(tmp_path, "P1", stage=1, rep_lo=0, rep_hi=1,
+                           records={0: bad},
+                           resources={0: _four_field_ok()})
+    monkeypatch.setattr(runner, "run_identity", lambda: "f" * 40)
+    sig = runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
+    man = runner.build_manifest(tmp_path, commit="f" * 40, run_id="rid",
+                                signature_sha256=sig)
+    assert p.name in man["shards"]  # 登记、自哈希与逐 rep 指纹均自洽
+    runner.write_manifest(tmp_path, man)
+    with pytest.raises(Exception, match="内层|身份|rep"):
+        run_fixed._resume_checkpoint(tmp_path, ["S-3"], "rid", sig)
+
+
+# ---------------------------------------------------------- 矩阵 55：A-2 类型严格
+
+
+def test_bind8_diagnostic_type_strict_x_and_n_pairs(tmp_path):
+    """bind8 阻断（矩阵 55）：日均核验先对逐对 `x` 与日计数 `n_pairs` 取
+    `int()`——x=0.75、d=0、n_pairs=1 与 x=1、d=1、n_pairs=1.9 都被判封存；
+    x=2（整数但越出 {−1,0,1}）也曾按"好明细"放行。修后：类型严格——
+    `x` ∈ {−1,0,1}（布尔拒）、`n_pairs` 为正整数且等于逐对计数、`t`/`day`
+    严格整数——非整值即 `detail_sealed=False`。四个子例各用独立子目录，
+    按全 200 键播种（其余 rep 为好明细）。"""
+    from t234 import run_fixed
+    base = runner.run_scenario_rep("A2-1000", 0)
+    good_pairs = [{"t": 10, "c": 12, "hour": 13, "distance": 2, "x": 1},
+                  {"t": 20, "c": 18, "hour": 17, "distance": 2, "x": -1}]
+    good_agg = [{"day": 10, "d": 1.0, "n_pairs": 1},
+                {"day": 20, "d": -1.0, "n_pairs": 1}]
+    clean = {k: _a2_env_forged(base, k, pairs=good_pairs, agg=good_agg,
+                               retained=2)
+             for k in runner.rep_range("A2-1000", 1)}
+    cases = {
+        "x-float": _a2_env_forged(
+            base, 0,
+            pairs=[{"t": 10, "c": 12, "hour": 13, "distance": 2, "x": 0.75}],
+            agg=[{"day": 10, "d": 0.0, "n_pairs": 1}], retained=1),
+        "npairs-float": _a2_env_forged(
+            base, 0,
+            pairs=[{"t": 10, "c": 12, "hour": 13, "distance": 2, "x": 1}],
+            agg=[{"day": 10, "d": 1.0, "n_pairs": 1.9}], retained=1),
+        "x-out-of-range": _a2_env_forged(
+            base, 0,
+            pairs=[{"t": 10, "c": 12, "hour": 13, "distance": 2, "x": 2}],
+            agg=[{"day": 10, "d": 2.0, "n_pairs": 1}], retained=1),
+        "ok": _a2_env_forged(base, 0, pairs=good_pairs, agg=good_agg,
+                             retained=2),
+    }
+    for name, env in cases.items():
+        d = tmp_path / name
+        d.mkdir()
+        envs = dict(clean)
+        envs[0] = env
+        runner.write_shard(d, "A2-1000", stage=1, rep_lo=0,
+                           rep_hi=len(envs), records=envs,
+                           resources={k: _four_field_ok() for k in envs})
+        res = run_fixed._run_diagnostic(d, "A2-1000",
+                                        runner.gen.SCENARIOS["A2-1000"])
+        diag = res["entry"]["diagnostic"]
+        if name == "ok":
+            assert diag["detail_sealed"] is True  # 好明细（x ∈ {−1,0,1}）可复核
+        else:
+            assert diag["detail_sealed"] is False, name
+            assert 0 in diag["incomplete_detail_reps"], name
+
+
+# ------------------------------------------------- 矩阵 57：读端与收官
+
+
+def test_bind8_d2_readside_recomputes_conclusion_from_sources(tmp_path):
+    """bind8 阻断（矩阵 57-1a）：读端核来源片存在、摘要相符、片头条件正确
+    后直接返回账本三个结论字段——没有核来源是否覆盖获准的 500/1,000 或
+    200 键，也没用来源重算核对结论；`line_sha256` 能发现单改 verdict，不能
+    证明 verdict 由来源算出。16 个条件各只有 rep 0 的来源不得给出全域
+    PASS claim。"""
+    from t234 import gates as t234gates
+    from t234 import run_fixed
+    d2 = sorted(t234gates.D2_MUST_SET)
+    for sid in d2:
+        spec = runner.gen.SCENARIOS[sid]
+        if spec.role == "neg":
+            env = run_fixed._forge_neg_env(sid, 0, h=spec.h)
+        else:
+            env = run_fixed._forge_pos_env(sid, 0, h=spec.h,
+                                           h1_rejected=True,
+                                           retained=spec.planned_n or 200)
+        runner.write_shard(tmp_path, sid, stage=1, rep_lo=0, rep_hi=1,
+                           records={0: env},
+                           resources={"0": _four_field_ok()})
+    rows1 = {sid: {"complete": True, "verdict": "PASS",
+                   "signout": "allowed"} for sid in d2[:11]}
+    rows2 = {sid: {"complete": True, "verdict": "PASS",
+                   "signout": "allowed"} for sid in d2[11:]}
+    run_fixed._append_d2_rows(tmp_path, 1, rows1)
+    run_fixed._append_d2_rows(tmp_path, 2, rows2)
+    # 父版：读回成功、十六键齐、claim=True（阻断）——修后：来源覆盖不足/
+    # 重算不符即拒
+    with pytest.raises(RuntimeError, match="来源|覆盖|重算|键集"):
+        run_fixed._load_d2_rows(tmp_path)
+
+
+def test_bind8_d2_readside_rejects_duplicate_condition_keys_in_raw_json(
+        tmp_path):
+    """bind8 阻断（矩阵 57-1b）：同一 JSON `rows` 内重名条件在
+    `json.loads` 时已被末值覆盖，后面的重复检查只能看到一个——重名条件
+    必须在解析层（object_pairs_hook）就拒。手写一行账本：rows 内 "P4"
+    出现两次（PASS 与 FAIL_power），line_sha256 按解析后末值（FAIL_power）
+    计算——父版末值覆盖后一切检查照旧通过。"""
+    from t234 import run_fixed
+    _d2_pos_seed(tmp_path)
+    rows = {sid: {"complete": True, "verdict": "PASS", "signout": "allowed",
+                  "source": {p.name: runner.load_shard(p)["sha256"]
+                             for p in sorted(tmp_path.glob(
+                                 f"shard-{sid}-stage*.json"))}}
+            for sid in ("P4", "P6", "P16", "P20", "P25")}
+    body_last = {"batch": 2,
+                 "rows": {**rows, "P4": dict(rows["P4"],
+                                             verdict="FAIL_power")}}
+    line_sha = hashlib.sha256(
+        run_fixed._canonical_line(body_last)).hexdigest()
+    p4_pass = json.dumps(rows["P4"], ensure_ascii=False, sort_keys=True)
+    p4_fail = json.dumps(body_last["rows"]["P4"], ensure_ascii=False,
+                         sort_keys=True)
+    others = ", ".join(
+        json.dumps(sid) + ": " +
+        json.dumps(rows[sid], ensure_ascii=False, sort_keys=True)
+        for sid in ("P6", "P16", "P20", "P25"))
+    raw = ('{"batch": 2, "rows": {"P4": ' + p4_pass + ", " + others +
+           ', "P4": ' + p4_fail + '}, "line_sha256": "' + line_sha + '"}')
+    with open(tmp_path / run_fixed.D2_ROWS_FILE, "a", encoding="utf-8") as fh:
+        fh.write(raw + "\n")
+    with pytest.raises(RuntimeError, match="重复"):
+        run_fixed._load_d2_rows(tmp_path)
+
+
+def test_bind8_final_total_check_verifies_approved_keys_and_finality(
+        tmp_path, monkeypatch):
+    """bind8 阻断（矩阵 57-2）：收官 `delivered_conditions` 对每个条件只
+    要求一张可读、阶段 1 或 2、records 非空的片——56 个历史条件各留一张
+    1 rep 非空片时，父版收官总核返回 missing=[] 并宣告批次完成（D2 十六
+    行也齐）。修后：收官必须从同身份已核片核回每个条件的**获准键集**与
+    **角色终局**（合法 FAIL/NA 仍可交付），未核回的条件点名、批次不算
+    完成。D2 的 11+5 条与第三批派工的 A2-1000 按获准键集全量播种（账本
+    重算要求），其余 56 条各 1 rep（父版即算交付的漏洞面）。"""
+    from t234 import gates as t234gates
+    from t234 import run_fixed
+    commit = "f" * 40
+    monkeypatch.setattr(runner, "run_identity", lambda: commit)
+    sig = runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
+    # run_batch 的运行目录是 out_root 下的 `<commit>-<run_id>` 子目录——
+    # 预置片、认领链与账本都落在这个**确切目录**（与 run_batch 同目录）。
+    d = tmp_path / f"{commit}-BIND8TOTAL-01"
+    d.mkdir(parents=True)
+    d2_neg = sorted(sid for sid in t234gates.D2_MUST_SET
+                    if runner.gen.SCENARIOS[sid].role == "neg")
+    d2_pos = sorted(sid for sid in t234gates.D2_MUST_SET
+                    if runner.gen.SCENARIOS[sid].role != "neg")
+    assert len(d2_neg) == 11 and len(d2_pos) == 5
+    fully_seeded = set(d2_neg) | set(d2_pos) | {"A2-1000"}
+    for sid in d2_neg:
+        spec = runner.gen.SCENARIOS[sid]
+        run_fixed._seed_stage(
+            d, sid, 1, runner.rep_range(sid, 1),
+            lambda s, r, sp=spec: run_fixed._forge_neg_env(s, r, h=sp.h))
+    for sid in d2_pos:
+        spec = runner.gen.SCENARIOS[sid]
+        run_fixed._seed_stage(
+            d, sid, 1, runner.rep_range(sid, 1),
+            lambda s, r, sp=spec: run_fixed._forge_pos_env(
+                s, r, h=sp.h, h1_rejected=True, retained=sp.planned_n))
+    run_fixed._seed_stage(d, "A2-1000", 1, runner.rep_range("A2-1000", 1),
+                          run_fixed._forge_a2_env)
+    onerep = []
+    for sid in sorted(runner.gen.SCENARIOS):
+        if sid in fully_seeded:
+            continue
+        spec = runner.gen.SCENARIOS[sid]
+        if spec.role == "neg":
+            forge = (lambda s, r, sp=spec: run_fixed._forge_neg_env(
+                s, r, h=sp.h))
+        else:
+            forge = (lambda s, r, sp=spec: run_fixed._forge_pos_env(
+                s, r, h=sp.h, h1_rejected=True, retained=sp.planned_n))
+        run_fixed._seed_stage(d, sid, 1, [0], forge)
+        onerep.append(sid)
+    assert len(onerep) == len(runner.gen.SCENARIOS) - 17 == 56
+    _claim_all_seeded(d)  # 绑定八轮·矩阵 21：全部在盘片须有认领依据
+    rows1 = {sid: {"complete": True, "verdict": "PASS",
+                   "signout": "allowed"} for sid in d2_neg}
+    rows2 = {sid: {"complete": True, "verdict": "PASS",
+                   "signout": "allowed"} for sid in d2_pos}
+    run_fixed._append_d2_rows(d, 1, rows1)
+    run_fixed._append_d2_rows(d, 2, rows2)
+    res = run_fixed.run_batch(3, "BIND8TOTAL-01", sig, out_root=tmp_path)
+    # 父版：56 张 1 rep 非空片全部被计作交付 → batch_complete=True（阻断）
+    assert res["batch_complete"] is False  # 修后：未核回获准键集/终局即不算完成
+    named = "; ".join(res["reasons"])
+    assert "delivery_unverified" in named
+    assert "C1-200" in named and "N0-200" in named  # 点名 1 rep 条件（前 12 个）
+    for sid in ("N2-200-b3", "P4", "A2-1000"):  # 全量已核条件不得误伤
+        assert sid not in named
+    assert res["delivery_complete"] is True  # 旧口径（按片存在）不变
+
+
+# ---------------------------------------------------------- 矩阵 58：彩排隔离
+
+
+def test_bind8_rehearsal_dir_disjoint_from_formal_run_id(monkeypatch):
+    """bind8 阻断（矩阵 58）：彩排 `run_rehearsal("X")` 与正式批
+    `run_id="X-rehearsal"` 都用 `runs/<commit>-X-rehearsal`——彩排写出
+    前三个 S-3 rep 后、写 manifest 前中断，正式入口即遇行 21 的无检查点
+    接纳路径；反向彩排也可能向正式目录写片。修后：彩排目录收在独立子根，
+    与任何正式 run_id 目录不相交（探针只核路径运算：fill_missing 换成
+    探针，彩排建目录后立即中断）。"""
+    from t234 import run_fixed
+    commit = "f" * 40
+    monkeypatch.setattr(runner, "run_identity", lambda: commit)
+
+    class _RehearsalProbe(RuntimeError):
+        pass
+
+    def _stub(*a, **k):
+        raise _RehearsalProbe("fill_missing 被探针替换")
+
+    monkeypatch.setattr(runner, "fill_missing", _stub)
+    root = run_fixed.fixed_out_root()
+    before = {str(p) for p in root.rglob("*")} if root.is_dir() else set()
+    try:
+        with pytest.raises(_RehearsalProbe):
+            run_fixed.run_rehearsal("BIND8R")
+        after = {str(p) for p in root.rglob("*")} if root.is_dir() else set()
+        new_dirs = sorted(Path(x) for x in after - before
+                          if Path(x).is_dir())
+        assert new_dirs, "彩排探针应在建目录后中断"
+        formal = root / f"{commit}-BIND8R-rehearsal"
+        # 彩排目录不得与任何正式 run_id 目录重合（父版恰巧重合——阻断）
+        assert all(d != formal for d in new_dirs)
+        # 且彩排目录不在正式目录的父根下（独立子根隔离）
+        assert all(d.parent != root for d in new_dirs)
+        assert not formal.exists()  # 正式身份目录未被彩排触碰
+    finally:
+        after = {str(p) for p in root.rglob("*")} if root.is_dir() else set()
+        for name in sorted(after - before):
+            p = Path(name)
+            if p.is_dir() and p.parent == root:
                 shutil.rmtree(p, ignore_errors=True)
