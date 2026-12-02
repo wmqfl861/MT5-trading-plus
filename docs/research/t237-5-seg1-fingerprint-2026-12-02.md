@@ -93,8 +93,8 @@ code_files=)`（装载/重放侧用）：
 | 六维形状 | code/data/params/features/cost/evaluator | 相同（code 维内部结构 v2） |
 
 **当前检出的实据**（`strategy_ref = mt5quant.strategies.library.prob.level_decision_v2:
-LevelDecisionV2`，即 T237-4 策略 v2）：闭包 31 个文件（`src/mt5quant/prob/` 7 个、
-`src/mt5quant/strategies/…` 12 个、`src/mt5quant/costs/` 8 个、`backtest/engine_a.py`、
+LevelDecisionV2`，即 T237-4 策略 v2）：闭包 31 个文件（`src/mt5quant/prob/` 8 个、
+`src/mt5quant/strategies/…` 13 个、`src/mt5quant/costs/` 8 个、`backtest/engine_a.py`、
 `sizing.py` 等——与既有 P 策略经同一 `strategy_files` 解析的口径一致）；入口键
 `src/mt5quant/strategies/library/prob/level_decision_v2.py`；入口 v2 文本哈希
 `2e5dc97e317b48b781b98e7b872e2b4d108ad6afcbb8d524e91e9a45ae35db05`（= 该文件
