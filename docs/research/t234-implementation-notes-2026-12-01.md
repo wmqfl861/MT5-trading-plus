@@ -559,7 +559,7 @@ rep 指纹重算 + paths 显式参数、resume_plan 登记片角色阶段合法�
 - 未跑全量测试套件（只跑任务书点名的六个 T234 文件 + T217 静态门；单
   进程、未并行、未加负载）。
 - 无 `pip install`、无 `import MetaTrader5`、无计划任务操作、未访问
-  `C:\Users\Administrator\mt5-prod`、未推送/未合并/未改 git 配置；主工
+  `<生产根>`、未推送/未合并/未改 git 配置；主工
   作区只读（裁决原文直接读取，未改任何文件）。
 - 未重跑独立证据脚本：`t234-evidence-run-batch-2026-12-01.md` 的
   BIND5EV-002 记录仍指绑定五轮流程；本轮证据证明由套件内
