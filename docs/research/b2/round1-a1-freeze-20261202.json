@@ -1,0 +1,105 @@
+{
+  "type": "b2-round1-a1-freeze",
+  "title": "B2 首轮 A1 送审冻结件：H0xx 系内顺延编号规则、七个卡 ID 与版本、槽位映射（T244 codex 裁决 2026-12-02 问题 6 之 ④）",
+  "created_utc": "2026-12-02",
+  "status": "assembled-pending-a1-countersign",
+  "note_record_only": "本文件只作记录、不被任何代码读取（无代码消费者；编写时已核查）。被代码读取的冻结物各有其位：开发视图冻结由 verify_freeze 读视图目录内 freeze.json（存档副本 docs/research/b2/freeze-dev-view-20261201.json）；探索轮汇总 docs/research/b2/round1-2026-11-30.json 是 aee36de 历史输出；运行时卡映射经 --card-map 装载并由 validate_card_map 校验。本文件不得替代上述任何一件。",
+  "review_basis": [
+    "docs/reviews/2026-12-02-t244-cards-codex-ruling.md (问题 1：采用 H0xx 系内顺延，签认 H008-H014；问题 6 之 ④：将 H0xx 顺延、七个 ID、版本与槽位映射写入冻结件，由 A1 一并签认)",
+    "docs/reviews/2026-12-01-b2-a1-prereview-codex-ruling.md (B 节第 5、8 行)",
+    "docs/reviews/2026-11-30-b2-prereg2-codex-ruling.md (D 节九步清单第 5、8 步)"
+  ],
+  "assembled_at_commit": "a20e9c9",
+  "assembled_on_branch": "t252-a1-package",
+  "numbering_rule": {
+    "scheme": "H0xx 系内顺延（既有最大号 H007 -> H008-H014；codex 问题 1 签认该读法；另一读法全库最大号 H102 -> H103-H109 不采用）",
+    "real_cards_reuse_these_ids": true,
+    "renumbering_forbidden_because": "正式 G0 对含 -v1 的完整卡号取 crc32 作种子，换号会改变 G0 探针位置，并使已有沙盒记录失去对应关系（T244 裁决问题 1）",
+    "registration_timing": "A1 批准开轮后、算任何收益之前，真卡在登记环节补 round=首轮轮次号、candidate=\"C910\"；模板阶段 round/candidate 留空"
+  },
+  "protocol_version": "b2-round1-v3",
+  "protocol_version_source": "src/mt5quant/research/iterate/round1.py:81 PROTOCOL_VERSION（e68cb2e blob 08d6c16a63dfb98f6e00c994314fd6c9fa691538；代码常量为准，本文件不改代码）",
+  "trial_budget": 8,
+  "trial_budget_source": "src/mt5quant/research/iterate/round1.py:82 TRIAL_BUDGET（编排器核预算恰为 8，预算不符整轮拒绝）",
+  "candidate": {
+    "id": "C910",
+    "file": "research/candidates/C910.toml",
+    "file_commit": "b1f20d6",
+    "file_sha256": "f2a832b0ae48d3f618068815a02a703cda4668e8e4fccb10fb28cf888c389344",
+    "file_commit_pre_erratum": "34928c6",
+    "file_sha256_pre_erratum": "bdec09267021d445cfe8d1553de060a6ca2a30b81121bca397c9cdb6a6a1cebd",
+    "continues_families": ["H002", "H005"],
+    "lineage_rule": "正式登记后 lineage N 按候选 C910 声明取（R14 §3：候选声明 != 卡自身谱系时以声明为准；缺族/多族在读行情和占位之前拒绝）"
+  },
+  "slots": {
+    "total": 8,
+    "evaluable": 7,
+    "vacant": [
+      {
+        "slot_id": "m15_ma_control",
+        "reason": "M15 对照准则未获批准，名额空置（enabled=False；替代原 M15 基线须另核共同日期、同风险同成本的固定 5/15 对照）"
+      }
+    ],
+    "mapping": [
+      {"slot_id": "route_er035", "card_id": "H008-v1", "card_version": 1, "role": "routing 首规格", "params": {"er_threshold": [0.35]}, "strategy": "mt5quant.research.iterate.strategies:Er24Router"},
+      {"slot_id": "route_er050", "card_id": "H009-v1", "card_version": 1, "role": "routing 唯一允许的改进规格（首规格未达标且 G0 通过才评估）", "params": {"er_threshold": [0.50]}, "strategy": "mt5quant.research.iterate.strategies:Er24Router"},
+      {"slot_id": "trend_only", "card_id": "H010-v1", "card_version": 1, "role": "single_family（唐奇安 20/4 有限窗，延续 H002）", "params": {}, "strategy": "mt5quant.research.iterate.strategies:DonchianTrend"},
+      {"slot_id": "range_only", "card_id": "H011-v1", "card_version": 1, "role": "single_family（均值回归 20/2σ 有限窗，延续 H005）", "params": {}, "strategy": "mt5quant.research.iterate.strategies:RangeMeanRevert"},
+      {"slot_id": "no_route", "card_id": "H012-v1", "card_version": 1, "role": "control 预定无路由对照（先于路由候选评估）", "params": {}, "strategy": "mt5quant.research.iterate.strategies:NoRouteMerge"},
+      {"slot_id": "buy_hold", "card_id": "H013-v1", "card_version": 1, "role": "control 买入持有（恒多、无 SL/TP；试次身份 exits=[None,None] 例外）", "params": {}, "strategy": "mt5quant.strategies.library.buy_hold:BuyHold"},
+      {"slot_id": "hist_mean_baseline", "card_id": "H014-v1", "card_version": 1, "role": "control 历史均值基准（fitted，逐折训练窗重拟合；未暴露的全新对照）", "params": {}, "strategy": "mt5quant.research.iterate.strategies:HistMeanBaseline"}
+    ]
+  },
+  "cards_commit": "0d34335",
+  "card_files_sha256": {
+    "research/cards/H008-v1.toml": "0108d3d78655ebeb505e48167e517305de04193912e7dddb32928b865dec6727",
+    "research/cards/H009-v1.toml": "758ec3db51a5bee4015e0b8a99526c93649a08b468d18ca80ce0cb990503d6e5",
+    "research/cards/H010-v1.toml": "218792b7d318b3c561ac397a75b57f8f62b54cb05d6a0f95970172254bf21caf",
+    "research/cards/H011-v1.toml": "e5f43048891c7baf4058b7cf63492ef7f8763a7337d9d45a053e08a81e53291f",
+    "research/cards/H012-v1.toml": "db05f92e05f2e79b5e330af0195e99ecf109bd15c68392626b466fa56d7f8ce0",
+    "research/cards/H013-v1.toml": "afa557ceffc7380ce5d1705492a3b12bb2adf5b1cafae6085ef5cd594712fbf0",
+    "research/cards/H014-v1.toml": "48159261cfbdbf6afb144e680ec756cfc5f9304ec87b98f6fee45f859937289e"
+  },
+  "erratum_2026_12_02": {
+    "what": "T264 引文甲勘误（选 B；裁决 docs/reviews/2026-12-02-hline-check-codex-ruling.md 三）：C910 `replications` 原引文甲 'Huang, Li, Yu & Zhou (2020), Time Series Momentum Is Not Lost, RAPS 10(1): 33-67' 未能定位，移出（复现 0）；Huang, D., Li, J., Wang, L. & Zhou, G. (2020) JFE 135(3): 774-794（DOI 10.1016/j.jfineco.2019.08.004）列入 `rebuttals`（反驳 1，说明其逐资产弱证据与 TSH 历史均值对照动机）；`search_log`/`published_effect`/`expected_effect` 同步改指。H014-v1 仅 `phenomenon` 与 `graveyard_checked` 两字段改引乙的 TSH 对照动机并标明 24 个月筛选、至少 18 月、方向冻结 6 个月、单一 XAUUSD、统一执行成本属本项目定义——卡号、版本（仍 v1）、槽位与操作规则一字未动（字段级 diff 2+/2-）。",
+    "updated_utc": "2026-12-02",
+    "erratum_commit": "b1f20d6",
+    "h014_erratum_commit": "b1f20d6",
+    "cards_commit_scope_note": "cards_commit=0d34335 仍指七卡模板与映射的原冻结提交（其余六卡与 b2-round1-card-map.json 未改）；H014-v1 的勘误版见 h014_erratum_commit。",
+    "h014_sha256_pre_erratum": "9c8010d34a2aa12e14c72f30f3add277cd33da75371f84626c34eab9a39c7d6c",
+    "h014_bytes_pre_erratum": 5180,
+    "h014_bytes": 5939,
+    "candidate_bytes_pre_erratum": 8500,
+    "candidate_bytes": 10953,
+    "binding": "H-08 `candidate_sha256` 绑定本文件 candidate.file_sha256（勘误后新值）；H014 由本七卡表（card_files_sha256）绑定。旧 SHA（bdec0926…/9c8010d3…）继续指向历史证据，不作预筛绑定。",
+    "a1_signoff_note": "两处 A1 签认位（本文件 countersign 与送审包整体签认）继续留空。",
+    "fact_page": "docs/research/b2-huang-h014-fact-page-2026-12-02.md（勘误节 + 新旧指纹对照）"
+  },
+  "card_map_file": {
+    "path": "research/cards/b2-round1-card-map.json",
+    "commit": "0d34335",
+    "sha256": "6544ccd123c0e0ab299a147a45007726296bc62cf8d466d72758db108703f5d8",
+    "consumers": "运行时输入：b2_iterate.py --card-map 装载；runner.validate_card_map 要求覆盖全部 7 个可评估名额（缺一个在任何占位之前拒绝）；谱系声明按映射的卡号读卡文件再读候选 TOML 原文"
+  },
+  "evaluation_order": {
+    "fixed_order": ["no_route", "route_er035", "route_er050(按需)", "trend_only", "range_only", "buy_hold", "hist_mean_baseline"],
+    "order_rule": "对照先于路由候选（开发判定要用对照的日净夏普）；0.35 达标（经济标准+G0）即封存、过线之后不在同轮挑选；只有 G0 通过而经济条件失败才递进 0.50；候选 G0 失败不封存不递补；对照 G0 失败整轮停止推进（g0_failed:no_route）；任何 g0_failed:* 停止后禁封",
+    "source": "docs/research/b2-prereg-draft-round1-2026-11-30.md §6/§7；src/mt5quant/research/iterate/round1.py evaluation_order"
+  },
+  "first_round_trading_scope": {
+    "symbols": ["XAUUSD"],
+    "timeframe": "H1",
+    "frozen_by": "C910 holding=\"H1\"、七卡 symbols/timeframe；真实入口偏离值在读行情、占位之前被拒"
+  },
+  "fingerprints_bound_in_this_package": {
+    "data_and_gaps": "T241 冻结件：视图内容 sha256 0ca3517a387a2520f72ea58e5b09ea17031cd1fb5196848fe777c0eefdfe78f2、规范化缺口清单 sha256 8809d1d645225b180ef14083840f6cd044855aef497728cec53ecf04c6c99c8d（62 段）、逐折表 341742c18bd83d2ae07fa6abdacc5d0e1633004414cfa9d067d70ee95fa7934e（9 折、4.495551 OOS 日历年）",
+    "code": "D67 运行提交 e68cb2e 的 B2 管线 blob 列表（见送审包 docs/research/b2-a1-package-2026-12-02.md §4.3）",
+    "cost": "待 U15（用户原始 tick 验源与冻结成本模型到件后绑定；2026 年点差模型不得充当冻结成本）"
+  },
+  "g0_probe_note": "正式 G0 种子 = crc32(card.id)：H008-v1=1650622716、H010-v1=2595652003（沙盒记录 docs/research/b2-bt-sandbox-2026-12-01.md §1；codex 内存复算相符）",
+  "countersign": {
+    "required_by": "codex 2026-12-02 T244 裁决问题 6 之 ④：写入冻结件，由 A1 一并签认",
+    "a1_signoff": null,
+    "a1_signoff_utc": null
+  }
+}

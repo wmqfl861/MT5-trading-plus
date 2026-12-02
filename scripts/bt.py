@@ -2387,6 +2387,31 @@ def _merged_costs(data_root, symbols, *, spread_fraction: float,
     return merged, version
 
 
+def _b2_freeze_path(args):
+    """``--b2-freeze`` 的路径（None = 非 B2 预筛模式；T259-G3）。"""
+    p = getattr(args, "b2_freeze", None)
+    return Path(p) if p else None
+
+
+def _generic_spread_fraction(args) -> float:
+    """通用 CLI 的 --spread-fraction 解析：缺省 0.1 不变（T260-③ 只把 B2
+    基准缺省改 0；argparse 缺省收 None、在此回填，行为逐位不变）。"""
+    v = getattr(args, "spread_fraction", None)
+    return 0.1 if v is None else float(v)
+
+
+def _b2_baseline_fraction_or_reject(args, entry: str):
+    """T260-③：B2 基准的 --spread-fraction 缺省 0；显式非零（如 0.1/0.2）
+    不能签作基准 → 打印拒因并返回 None（调用方退出 1、零写入）。"""
+    v = getattr(args, "spread_fraction", None)
+    if v is None or float(v) == 0.0:
+        return 0.0
+    print(f"✗ B2 模式（{entry}）拒绝显式非零 --spread-fraction {v:g}——"
+          "B2 基准只含完整点差（额外滑点恒 0）；0.1/0.2 的敏感性属编排器"
+          "单列报告，不能混入基准签出（T260-③）")
+    return None
+
+
 def _active_mechanism_classes(candidates_dir: Path,
                               exclude_id: str) -> set[str]:
     """组合内已有活跃谱系的机制类别（蓝图 §6.2 条件 5 的"排后"依据）。
@@ -2588,15 +2613,33 @@ def cmd_candidate_check(args) -> int:
                                active_mechanisms=active,
                                research_coverage_segments=segs)
     else:
+        if _b2_freeze_path(args) is not None:
+            if _b2_baseline_fraction_or_reject(args, "candidate check") is None:
+                return 1
         try:
-            # T83/K5：点数模式隔夜费相对基准 = 研究库该品种最后收盘
-            swap_refs = _swap_ref_prices(data_root, candidate.symbols,
-                                         candidate.holding)
-            costs, cost_version = _merged_costs(
-                data_root, candidate.symbols,
-                spread_fraction=args.spread_fraction,
-                commission=args.commission, research_mode=True,
-                swap_ref_prices=swap_refs)
+            if _b2_freeze_path(args) is not None:
+                # T259-G3 / T260-②③④（2026-12-02 裁决）：B2 预筛经编排器
+                # 同一装载语义（load_spread_model(bound=HOLDOUT_START)，等于
+                # 也算越界）+ 独立冻结记录核对；成本 = 有效模型 spread-only
+                # （薄桶当缺桶、三零、额外滑点 0）。任何拒绝发生在写预筛
+                # JSON / 追加 candidate_checks 之前。
+                from mt5quant.research.iterate import b2_entry
+                declared = candidate.declared
+                hours = ((declared.entry_hour_ny, declared.exit_hour_ny)
+                         if declared is not None else None)
+                costs, cost_version = b2_entry.assemble_b2_prescreen(
+                    data_root, candidate.symbols,
+                    freeze_record_path=_b2_freeze_path(args),
+                    declared_hours=hours)
+            else:
+                # T83/K5：点数模式隔夜费相对基准 = 研究库该品种最后收盘
+                swap_refs = _swap_ref_prices(data_root, candidate.symbols,
+                                             candidate.holding)
+                costs, cost_version = _merged_costs(
+                    data_root, candidate.symbols,
+                    spread_fraction=_generic_spread_fraction(args),
+                    commission=args.commission, research_mode=True,
+                    swap_ref_prices=swap_refs)
         except Exception as e:
             print(f"✗ 成本模型装配失败：{type(e).__name__}: {e}")
             return 1
@@ -4515,6 +4558,14 @@ def _h_coverage_report(ctx):
 def cmd_screen(args) -> int:
     if _reject_ops_ack(args):                 # R6/C6：研究命令拒绝运维豁免
         return 1
+    if getattr(args, "b2", False):
+        # T260-③：B2 基准缺省 --spread-fraction 0；显式非零不能签作基准
+        frac = _b2_baseline_fraction_or_reject(args, "screen")
+        if frac is None:
+            return 1
+        args.spread_fraction = frac
+    elif getattr(args, "spread_fraction", None) is None:
+        args.spread_fraction = 0.1            # 通用缺省不变（T260-③）
     path = _card_path(args.card, Path(args.cards_dir))
     try:
         card = cards.load_card(path)
@@ -4639,18 +4690,30 @@ def cmd_screen(args) -> int:
                 # 每个品种的运行都被记进**最后一个**品种的成本身份（P-06
                 # 跨品种复用实例；试验七元组的 cost_model_version 串号）
                 cost_version_by_sym = {}
-                for sym in card.symbols:
-                    costs_by_sym[sym], cost_version_by_sym[sym] = build_costs(
-                        data_root, sym, args.spread_fraction,
-                        args.commission, sessions_sha=sess_sha,
-                        research_store=research_mode,
-                        # T83/R13-K5：点数模式隔夜费相对价格基准 = 该品种
-                        # 研究库序列最后收盘（与 CLI 主路径同一约定——研究
-                        # 路径不再按快照时代绝对额对早年价格放大隔夜费）
-                        swap_ref_price=float(
-                            bars_by_sym[sym]["close"].iloc[-1]))
-                    policy_by_sym[sym] = entry_policy_for(
-                        costs_by_sym[sym], sym, sess_policy)
+                if getattr(args, "b2", False):
+                    # T260-②③④（2026-12-02 裁决）：B2 screen 与编排器共用
+                    # 同一装载语义（bound=HOLDOUT_START）与有效模型（薄桶当
+                    # 缺桶、平仓回退有效小时最大 p90、装配级三零断言、slip 0）
+                    from mt5quant.research.iterate import b2_entry
+                    asm = b2_entry.assemble_b2_costs(data_root, card.symbols)
+                    for sym in card.symbols:
+                        costs_by_sym[sym] = asm[sym]["costs"]
+                        cost_version_by_sym[sym] = asm[sym]["version"]
+                        policy_by_sym[sym] = entry_policy_for(
+                            costs_by_sym[sym], sym, sess_policy)
+                else:
+                    for sym in card.symbols:
+                        costs_by_sym[sym], cost_version_by_sym[sym] = build_costs(
+                            data_root, sym, args.spread_fraction,
+                            args.commission, sessions_sha=sess_sha,
+                            research_store=research_mode,
+                            # T83/R13-K5：点数模式隔夜费相对价格基准 = 该品种
+                            # 研究库序列最后收盘（与 CLI 主路径同一约定——研究
+                            # 路径不再按快照时代绝对额对早年价格放大隔夜费）
+                            swap_ref_price=float(
+                                bars_by_sym[sym]["close"].iloc[-1]))
+                        policy_by_sym[sym] = entry_policy_for(
+                            costs_by_sym[sym], sym, sess_policy)
             else:
                 cost_version_by_sym = {sym: "zero-v0" for sym in card.symbols}
                 costs_by_sym = {sym: ZeroCosts() for sym in card.symbols}
@@ -5031,6 +5094,14 @@ def cmd_gate(args) -> int:
     """关卡 G0–G5：基准运行入台账，逐关卡评估写 gates 表。"""
     if _reject_ops_ack(args):                 # R6/C6：研究命令拒绝运维豁免
         return 1
+    if getattr(args, "b2", False):
+        # T260-③：B2 基准缺省 --spread-fraction 0；显式非零不能签作基准
+        frac = _b2_baseline_fraction_or_reject(args, "gate")
+        if frac is None:
+            return 1
+        args.spread_fraction = frac
+    elif getattr(args, "spread_fraction", None) is None:
+        args.spread_fraction = 0.1            # 通用缺省不变（T260-③）
     path = _card_path(args.card, Path(args.cards_dir))
     try:
         card = cards.load_card(path)
@@ -5261,16 +5332,28 @@ def cmd_gate(args) -> int:
                 # 复用循环尾变量，基准运行只跑首品种却被记进**末品种**的
                 # 成本版本（gate 的 cost_model_version 串号）
                 cost_version_by_sym = {}
-                for sym in card.symbols:
-                    costs_by_sym[sym], cost_version_by_sym[sym] = build_costs(
-                        data_root, sym, args.spread_fraction,
-                        args.commission, sessions_sha=sess_sha,
-                        research_store=research_mode,
-                        # T83/R13-K5：与 screen 同一约定——研究库序列最后收盘
-                        swap_ref_price=float(
-                            bars_by_sym[sym]["close"].iloc[-1]))
-                    policy_by_sym[sym] = entry_policy_for(
-                        costs_by_sym[sym], sym, sess_policy)
+                if getattr(args, "b2", False):
+                    # T260-②③④（2026-12-02 裁决）：B2 gate 与编排器共用
+                    # 同一装载语义（bound=HOLDOUT_START）与有效模型（薄桶当
+                    # 缺桶、平仓回退有效小时最大 p90、装配级三零断言、slip 0）
+                    from mt5quant.research.iterate import b2_entry
+                    asm = b2_entry.assemble_b2_costs(data_root, card.symbols)
+                    for sym in card.symbols:
+                        costs_by_sym[sym] = asm[sym]["costs"]
+                        cost_version_by_sym[sym] = asm[sym]["version"]
+                        policy_by_sym[sym] = entry_policy_for(
+                            costs_by_sym[sym], sym, sess_policy)
+                else:
+                    for sym in card.symbols:
+                        costs_by_sym[sym], cost_version_by_sym[sym] = build_costs(
+                            data_root, sym, args.spread_fraction,
+                            args.commission, sessions_sha=sess_sha,
+                            research_store=research_mode,
+                            # T83/R13-K5：与 screen 同一约定——研究库序列最后收盘
+                            swap_ref_price=float(
+                                bars_by_sym[sym]["close"].iloc[-1]))
+                        policy_by_sym[sym] = entry_policy_for(
+                            costs_by_sym[sym], sym, sess_policy)
             else:
                 cost_version_by_sym = {sym: "zero-v0" for sym in card.symbols}
                 costs_by_sym = {sym: ZeroCosts() for sym in card.symbols}
@@ -5522,6 +5605,11 @@ def cmd_gate(args) -> int:
             else:
                 summary = summarize(base, cost_version=cost_version)
             _, summary = _prob_run_fields(fit_ctx, params, summary)
+            if getattr(args, "b2", False) and args.costs == "auto":
+                # T260-④：gate 对**有成交记录**再核三零（与装配级断言互为
+                # 印证——装配说三零而记录说非零 = 快照/calibrated 值混入执行）
+                from mt5quant.research.iterate import b2_entry
+                b2_entry.assert_fill_records_three_zero(summary)
             if h_ctx is not None:
                 summary["runtime_coverage"] = h_ctx["coverage"]
                 summary["usable_events"] = h_ctx.get("usable_events")
@@ -6051,7 +6139,18 @@ def build_parser() -> argparse.ArgumentParser:
     pc.add_argument("--ledger", default=None,
                     help="台账路径；缺省 data/research/ledger.sqlite"
                          "（研究库模式）或 {data-root}/research/ledger.sqlite")
-    pc.add_argument("--spread-fraction", type=float, default=0.1)
+    pc.add_argument("--spread-fraction", type=float, default=None,
+                    help="额外滑点比例（每侧 ×p90）；通用缺省 0.1 不变——"
+                         "--b2-freeze（B2 预筛）下缺省 0 且显式非零拒绝"
+                         "（T260-③：B2 基准只含完整点差）")
+    pc.add_argument("--b2-freeze", default=None,
+                    help="T259-G3/T260：B2 预筛模式——预筛实际消费经 "
+                         "load_spread_model(bound=HOLDOUT_START) 的同一份模型"
+                         "（等于也算越界），并对独立冻结记录 JSON（三摘要+"
+                         "水位+上界，spread_input.freeze_record 产出）逐项"
+                         "核对；等界/越界/改水位/换快照均拒绝且不写预筛 "
+                         "JSON、不追加 candidate_checks；成本=有效模型 "
+                         "spread-only（薄桶当缺桶、三零、slip 0）")
     pc.add_argument("--commission", type=float, default=0.0)
     pc.add_argument("--split", default=None,
                     help="概率模式预筛的分界日期（月初；缺省自动 "
@@ -6258,7 +6357,14 @@ def build_parser() -> argparse.ArgumentParser:
                           help="fomc_calendar 必选成对：主段窗终点（不含；"
                                "R3 主段 = 2021-05-17）")
     p_screen.add_argument("--initial-capital", type=float, default=10_000.0)
-    p_screen.add_argument("--spread-fraction", type=float, default=0.1)
+    p_screen.add_argument("--spread-fraction", type=float, default=None,
+                          help="额外滑点比例（每侧 ×p90）；通用缺省 0.1 不变——"
+                               "--b2 下缺省 0 且显式非零拒绝（T260-③）")
+    p_screen.add_argument("--b2", action="store_true",
+                          help="T259/T260：B2 screen——成本经编排器同一装载"
+                               "语义（bound=HOLDOUT_START）与有效模型装配"
+                               "（薄桶当缺桶、三零、slip 0）；基准缺省 "
+                               "--spread-fraction 0")
     p_screen.add_argument("--commission", type=float, default=0.0)
     p_screen.add_argument("--actor", default="bt-screen", help="台账 actor 字段")
     p_screen.add_argument("--specimen", action="store_true",
@@ -6318,7 +6424,14 @@ def build_parser() -> argparse.ArgumentParser:
                         help="按风险定手数的单笔风险比例（缺省 0.005；0=固定手数；"
                              "与 --volume-lots 同时显式给且>0 会拒绝）")
     p_gate.add_argument("--initial-capital", type=float, default=10_000.0)
-    p_gate.add_argument("--spread-fraction", type=float, default=0.1)
+    p_gate.add_argument("--spread-fraction", type=float, default=None,
+                        help="额外滑点比例（每侧 ×p90）；通用缺省 0.1 不变——"
+                             "--b2 下缺省 0 且显式非零拒绝（T260-③）")
+    p_gate.add_argument("--b2", action="store_true",
+                        help="T259/T260：B2 gate——成本经编排器同一装载语义"
+                             "（bound=HOLDOUT_START）与有效模型装配（薄桶当"
+                             "缺桶、三零、slip 0），有成交记录再核三零；基准"
+                             "缺省 --spread-fraction 0")
     p_gate.add_argument("--commission", type=float, default=0.0)
     p_gate.add_argument("--actor", default="bt-gate", help="台账 actor 字段")
     p_gate.add_argument("--specimen", action="store_true",
