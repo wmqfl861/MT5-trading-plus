@@ -169,5 +169,54 @@ E   Failed: DID NOT RAISE ValueError
 FAILED tests/test_t236_sparse.py::test_frozen_guard_lower_signed_zero_bit_equality
 1 failed, 40 deselected in 0.84s
 
+============================================================
+S5 带实际核值的直存回退 —— 父版红（测试提交 d4489da + 修正 053186b）
+============================================================
+背景：裁决三-1(c) 表行一（`lower_gross` 有、`frozen` null 是合法生产路径）
+与 S5——参考实现补直存路径的核验函数（版本 v2a-k1 先核、`lower_gross` 有限、
+`a ≤ lower_gross ≤ max(b_o)`）。父版没有任何直存入口：`frozen=null` 一律被
+「须为非空 dict」拒绝，版本门也无从谈起。核实际返回值用探针脚本从 main 的
+`mt5quant.prob.d61_v2a`（按文件路径加载、只用合成行）取回并写死为常量：
+400 计划日格 lower/guard=`0x1.2e724f684da45p-7`、radius=`0x1.1b4636c25ec97p-1`、
+center/mean_w=9/16——与裁决三-1(c) 手例（核下界 `0x1.2e724f684da45p-7`、
+导出半径复得 `0x1.2e724f684da40p-7`、相差 5 ulp）逐位一致。
+
+命令（互斥包装，前台串行；两段：首跑 d4489da 上 3 failed，其中第三例
+`test_both_paths_clamp_at_a_four_key_path_usable` 的 KeyError 是测试笔误
+（断言误写 core["lower"]，该函数只含四键）——修正提交 053186b 后重跑，
+2 failed + 1 passed；第二次运行等锁约 720 秒，下面保留首尾等待行）：
+  <venv> <pytest_one> tests/test_t236_sparse.py -p no:cacheprovider -q --tb=short
+    -k "direct_store or core_values_double_write or clamp_at_a"
+（运行目录 <工作树>；父提交 `053186b` = S4 实现提交 + S5 测试先行/修正提交，
+此时 `scripts/research/t236/sparse.py` 未改。两例红都是行为红：直存核验函数
+不存在（`assert None is not None` 断言失败 / 属性缺失 AttributeError）；
+`test_both_paths_clamp_at_a_four_key_path_usable` 在父版即绿——按设计如此：
+它钉的是「两条路径都截在 a 且位等时四键路径仍可使用」的既有合格行为，
+是 S5 改动必须存续的验收锚（同 S1 的拒绝面守卫），不是红测驱动项。）
+
+下面的运行输出原样（053186b 上；pytest 输出内不含本机绝对路径；
+命令行路径占位写法同上；等待行共 16 行，此处折叠为两行）：
+
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+……
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 720s)...
+FF.                                                                      [100%]
+================================== FAILURES ===================================
+_________ test_direct_store_path_accepts_core_lower_and_version_gated _________
+tests\test_t236_sparse.py:927: in test_direct_store_path_accepts_core_lower_and_version_gated
+    assert validate is not None             # 父版没有直存路径核验函数
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert None is not None
+_______ test_four_key_path_with_core_values_double_write_rejected_5ulp ________
+tests\test_t236_sparse.py:971: in test_four_key_path_with_core_values_double_write_rejected_5ulp
+    assert sp.validate_direct_lower_gross("v2a-k1", lower_core,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 't236c_sparse' has no attribute 'validate_direct_lower_gross'
+=========================== short test summary info ===========================
+FAILED tests/test_t236_sparse.py::test_direct_store_path_accepts_core_lower_and_version_gated
+FAILED tests/test_t236_sparse.py::test_four_key_path_with_core_values_double_write_rejected_5ulp
+2 failed, 1 passed, 41 deselected in 0.85s
+
+
 
 

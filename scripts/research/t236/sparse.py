@@ -16,10 +16,13 @@
   保留、不混入 v1 键空间；主线旧写端模板 `opp:{卡版本}:{时点Z串}:{动作}`
   （D127 四）按已知旧记录格式识别、原串保留、可原样重建核对，其余一切
   `opp:` 前缀串拒绝不降级；跨版联结凭完整 15 字段键，拒绝前缀/片段；
-- `d61.frozen` 按版本白名单（12-01 裁决第 2 项的 T236-c 提案）：v2a-k1 只
-  收 `center/mean_w/guard/radius` 四个有限数，额外键、缺失键、非法类型与
-  白名单外版本一律拒绝；冻结量路径按核的口径（精确有理数算术 + binary64
-  定向舍入）复得毛下界，双路径须复得同一定向下界。
+- `d61.frozen` 按版本白名单（12-01 裁决第 2 项提案，D127 三-1 签准）：
+  v2a-k1 只收 `center/mean_w/guard/radius` 四个有限数（整数须能无损转
+  binary64），额外键、缺失键、非法类型与白名单外版本一律拒绝；冻结量路径
+  按核的口径（精确有理数算术 + binary64 定向舍入）复得毛下界，位等判等
+  （8 字节，差一 ulp、零的符号位不同均拒）；直存路径（只存核返回的
+  `lower_gross`、`frozen=null`）先核版本再核支持范围
+  `a ≤ lower_gross ≤ max(b_o)`；双写须两位等。
 
 边界（D45/D62 与任务书）：本模块是**研究侧参考实现**，只依赖标准库、不
 import `mt5quant`、不读行情、不连终端、不联网；`src/mt5quant/prob/` 的生产
@@ -968,3 +971,46 @@ def check_frozen_consistency(version, frozen: Mapping, support_a, *,
                 "位等（差一 ulp、零的符号位不同也拒；只存 lower_gross 的生产"
                 "路径不受影响）")
     return lower, guard
+
+
+def validate_direct_lower_gross(version, lower_gross,
+                                support: Mapping[str, tuple[float, float]]
+                                ) -> tuple[float, float]:
+    """直存路径核验（D127 三-1(c) 表行一 + S5）：只存核实际返回的
+    `lower_gross`（`frozen` 为 null）是合法生产路径——但**版本先核**：
+    `v2a-k1` 之外的版本拒，即使 `frozen` 为 null（裁决三-1(a)「只存
+    `lower_gross` 也须核版本」）。`lower_gross` 须为有限 binary64（类型门
+    同四键）；`a = min(bounds[o][0])` 与 `max(b_o) = max(bounds[o][1])`
+    取自调用方传入的支持契约（**不得写死 −2**），核 `a ≤ lower_gross ≤
+    max(b_o)`。返回 `(a, max(b_o))` 供调用方记账。不要求持有原始计划行、
+    补四键或再跑估计器（裁决明示直存是合法生产路径；核没有中心时
+    `frozen=null、lower_gross=a` 同样过此门）。"""
+    if not isinstance(version, str) or version not in D61_FROZEN_VERSIONS:
+        raise ValueError(
+            f"d61.version 须在白名单 {sorted(D61_FROZEN_VERSIONS)} 内——"
+            f"只存 lower_gross 也须核版本（frozen 为 null 不豁免），收到 "
+            f"{version!r}")
+    value = _require_finite_binary64(lower_gross, "lower_gross")
+    if not isinstance(support, Mapping):
+        raise ValueError(f"支持契约须为映射，收到 {type(support).__name__}")
+    if set(support) != set(OUTCOMES):
+        raise ValueError(
+            f"支持契约须恰好覆盖 {OUTCOMES}，收到 "
+            f"{sorted(str(k) for k in support)!r}")
+    lows = []
+    highs = []
+    for outcome in OUTCOMES:
+        lo, hi = support[outcome]
+        lo_v = _require_finite_binary64(lo, f"support[{outcome!r}] 下端")
+        hi_v = _require_finite_binary64(hi, f"support[{outcome!r}] 上端")
+        if lo_v > hi_v:
+            raise ValueError(
+                f"support[{outcome!r}] 下端须 ≤ 上端，收到 {(lo_v, hi_v)!r}")
+        lows.append(lo_v)
+        highs.append(hi_v)
+    a, b_max = min(lows), max(highs)
+    if not a <= value <= b_max:
+        raise ValueError(
+            f"lower_gross {value!r} 越出支持契约范围 [{a!r}, {b_max!r}]"
+            "（核要求 a ≤ lower_gross ≤ max(b_o)——D127 三-1(c) 表行一）")
+    return a, b_max
