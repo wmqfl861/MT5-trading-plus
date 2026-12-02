@@ -80,9 +80,9 @@ _U2_PROBS = (_F(17, 80), _F(17, 80), _F(3, 80), _F(3, 80), _F(1, 4), _F(1, 4))
 
 # a v3 §3.2 冻结的手算值：配额与 meanW = center。
 _U2_FIX_EXPECTED = {
-    200: ((43, 42, 8, 7, 50, 50), _F(10205, 20000)),   # .51025
-    400: ((85, 85, 15, 15, 100, 100), _F(409, 1600)),  # .51125
-    800: ((170, 170, 30, 30, 200, 200), _F(409, 1600)),
+    200: ((43, 42, 8, 7, 50, 50), _F(10205, 20000)),  # .51025
+    400: ((85, 85, 15, 15, 100, 100), _F(409, 800)),  # .51125
+    800: ((170, 170, 30, 30, 200, 200), _F(409, 800)),
 }
 
 _LOOSE = Fraction(1, 10) ** 12
@@ -127,9 +127,9 @@ def test_day_drivers_shared_across_parent_cells():
                 cum += prob
             else:
                 raise AssertionError(f"outcome {row.outcome!r} not in cell support")
-            assert lo < hi or (lo == hi and row.outcome == "time" and hi == 1)
+        assert lo < hi, f"day {day_id}: 四格单驱动区间交为空 [{lo}, {hi})"
         u = _F(drivers[day_id])
-        assert lo <= u <= hi, f"day {day_id}: driver {u} outside shared interval [{lo}, {hi}]"
+        assert lo <= u < hi, f"day {day_id}: driver {u} outside shared interval [{lo}, {hi})"
 
 
 def test_ar1_recursion_exact_and_stationary_start():
@@ -367,7 +367,7 @@ def test_k0_has_no_missing_rows():
 def test_kt_transform_truth_and_visible_mix():
     """KT 真值 = 变换后 p' = (p_win/2, p_loss/2, p_time/2+1/2)；变换前真值仅
     诊断保存；可见结局混合 ≈ p'。"""
-    cond = _cond(block="T", k_level="KT", r_level="low", n_days=2000)
+    cond = _cond(block="T", b=0.5, k_level="KT", r_level="low", n_days=2000)
     bundle = gen.generate(cond, 0)
     cell = bundle.truth.cell(("S1", "A1"), "f0")
     assert cell.probabilities == (_F(1, 4), _F(17, 80), _F(43, 80))
@@ -386,7 +386,7 @@ def test_kt_transform_truth_and_visible_mix():
 def test_ks_hides_half_keeping_planned_rows():
     """KS：独立以 .5 概率隐藏全部日标签；隐藏行保留计划日标记
     (outcome, gross_r) = (None, None)；目标仍是潜在完整日 EV。"""
-    cond = _cond(block="T", k_level="KS", r_level="low", n_days=2000)
+    cond = _cond(block="T", b=0.5, k_level="KS", r_level="low", n_days=2000)
     bundle = gen.generate(cond, 0)
     rows = bundle.sample.rows
     hidden = [r for r in rows if r.outcome is None]
@@ -403,7 +403,7 @@ def test_ks_hides_half_keeping_planned_rows():
 def test_ki_hides_by_original_outcome():
     """KI：按原结局 win/loss/time 以 .75/.25/.50 概率隐藏；可见率
     = .25·.5 + .75·.425 + .5·.075 = .48125；真值仍为潜在完整日 EV。"""
-    cond = _cond(block="T", k_level="KI", r_level="low", n_days=6000)
+    cond = _cond(block="T", b=0.5, k_level="KI", r_level="low", n_days=6000)
     bundle = gen.generate(cond, 0)
     rows = bundle.sample.rows
     visible = [r for r in rows if r.outcome is not None]
@@ -530,7 +530,7 @@ def test_analytic_theta_hand_values():
 def test_r_level_does_not_move_theta():
     """R 三档只改结局内分布，结局均值与解析 EV 不变（原设计 §4）。"""
     for level in ("low", "high", "end"):
-        cond = _cond(block="T", r_level=level, k_level="K0", n_days=4)
+        cond = _cond(block="T", b=0.5, r_level=level, k_level="K0", n_days=4)
         cell = gen.analytic_cell_truth(cond, ("S1", "A1"), "f0")
         assert cell.means == _MEANS
         assert cell.theta == _THETA_Q05
@@ -586,8 +586,11 @@ def test_estimator_sample_carries_no_truth():
     sample, truth = bundle.sample, bundle.truth
     assert {f.name for f in fields(gen.EstimatorSample)} == {
         "rows", "support", "condition_key", "rep"}
-    truth_fields = {f.name for f in fields(gen.TruthSet)}
-    assert not truth_fields & {f.name for f in fields(gen.EstimatorSample)}
+    # 真值承载字段（cells/costs/is_null/kt_pre_cells）一个也不得出现在估计
+    # 输入上；condition_key/rep 是两类型共有的身份元数据，不是真值。
+    truth_only = {f.name for f in fields(gen.TruthSet)} - {"condition_key", "rep"}
+    sample_fields = {f.name for f in fields(gen.EstimatorSample)}
+    assert not truth_only & sample_fields
     assert type(sample) is not type(truth)
     stack = [sample]
     while stack:
