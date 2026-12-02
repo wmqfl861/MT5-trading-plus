@@ -1786,6 +1786,12 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
     g0 = g0_result if g0_result is not None else vlook.run_g0(
         strategy, bars, params,
         card_id=card.id)   # T240-B：缺省补算也用各自卡的种子（crc32）
+    # T247 第 0 项（裁决 2026-12-02 问题 4 选 (a)）：V3 行 checks.G0 保留
+    # passed，并从**本次实际 G0 的返回值**转录 seed/probes/probes_run——
+    # 显式 G0（g0_result = 本次 --gates G0 的落账原文）与缺省补算（上面的
+    # run_g0 返回）两条路都经此转录：不重新推导、不直接填常量。
+    g0_check = {"passed": bool(g0["passed"]), "seed": int(g0["seed"]),
+                "probes": int(g0["probes"]), "probes_run": int(g0["probes_run"])}
     if ctx.get("mode") == "event":
         from mt5quant.validation import events as vevents
         kind = ctx["kind"]
@@ -1875,7 +1881,7 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
             "n_composition": comp, "veto": verdict["veto"],
             "failed_vetoes": verdict["failed_vetoes"],
             "diagnostics": diagnostics,
-            "checks": {"G0": {"passed": bool(g0["passed"])},
+            "checks": {"G0": g0_check,
                        "primary": {"passed": bool(primary["passed"])},
                        "cost_scale_x15": {"passed": bool(cost_scale["passed"])},
                        "delay_1_bar": {"passed": bool(delay["passed"])},
@@ -1957,7 +1963,7 @@ def _v3_gate_evaluate(ledger, card, *, cfg, ctx, cards_dir, strategy, spec,
         "n_composition": comp, "veto": verdict["veto"],
         "failed_vetoes": verdict["failed_vetoes"],
         "diagnostics": diagnostics,
-        "checks": {"G0": {"passed": bool(g0["passed"])},
+        "checks": {"G0": g0_check,
                    "primary": {"passed": bool(primary["passed"])},
                    "cost_scale_x15": {"passed": bool(cost_scale["passed"])},
                    "delay_1_bar": {"passed": bool(delay["passed"])},
