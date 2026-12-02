@@ -1,0 +1,627 @@
+"""T236-c：稀疏格计划行、机会 ID 联结与 `d61.frozen` 白名单的定点测试。
+
+被测对象是本分支新增的参考实现 `scripts/research/t236/sparse.py`（生产端在
+`src/mt5quant/prob/` 的落点按 D45 归主会话，见接口文档）。验收口径（codex
+2026-12-02 并行开工裁决的 T236-c 行）：
+- 验 `N∈{1,2,99,100}×H` 边界；
+- 按信号根 UTC 开盘日事前建计划行，核日期到 ordinal、缺失语义（计划行有、
+  结局无 / 结局有、计划行无 / 同日多信号）、毛 R、同机会日等权成本分子分母
+  （同一机会日内的信号共享同一份成本分母，不按信号数放大）；
+- 机会 ID `opp:tk-v1:<SHA-256>`：规范化规则逐字写死并有手算向量，生产端与
+  读端同一函数，旧可读串原样保留、跨版联结凭完整键；
+- `d61.frozen` 按版本白名单：非法条目拒绝，双路径复得同一定向下界。
+全部只用定点小样例（隔离合成输入；不读行情、不连终端、不联网）。
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import math
+import sys
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+_SPARSE_PATH = ROOT / "scripts" / "research" / "t236" / "sparse.py"
+
+_spec = importlib.util.spec_from_file_location("t236c_sparse", _SPARSE_PATH)
+sp = importlib.util.module_from_spec(_spec)
+sys.modules["t236c_sparse"] = sp
+_spec.loader.exec_module(sp)
+
+
+# --------------------------------------------------------------- 手算向量
+
+# 15 个经规范化的 trade_key 字段（向量 1；全 ASCII）。规范化规则见接口文档：
+# 两个时间字段统一 UTC `Z` 串；数值型 sl_rule/tp_rule 归一为 float 且正负零
+# 统一写 0.0；键序 = 规范 JSON 字节序（sort_keys）；UTF-8、紧凑分隔符。
+BASE_FIELDS = {
+    "symbol": "XAUUSD",
+    "card_version": "P001-v1",
+    "timepoint_utc": "2026-12-01T13:00:00Z",
+    "side": 1,
+    "entry_kind": "market_next_open",
+    "entry_rule_hash": "er:v1:market_next_open",
+    "entry_policy_hash": "ep:h-0001",
+    "atr_ref_bar_time": "2026-12-01T12:00:00Z",
+    "sl_rule": 1.0,
+    "tp_rule": 2.0,
+    "horizon_bars": 24,
+    "expiry_rule": "signal_flat_at_k",
+    "cancel_rule": "none",
+    "gap_rule": "skip_gap_open",
+    "reentry_rule": "after_signal_change",
+}
+
+# 向量 1 的规范化串（逐字节）与 SHA-256（独立复算过，任何 SHA-256 工具可核）。
+CANON1 = (
+    '{"atr_ref_bar_time":"2026-12-01T12:00:00Z","cancel_rule":"none",'
+    '"card_version":"P001-v1","entry_kind":"market_next_open",'
+    '"entry_policy_hash":"ep:h-0001","entry_rule_hash":"er:v1:market_next_open",'
+    '"expiry_rule":"signal_flat_at_k","gap_rule":"skip_gap_open",'
+    '"horizon_bars":24,"reentry_rule":"after_signal_change","side":1,'
+    '"sl_rule":1.0,"symbol":"XAUUSD","timepoint_utc":"2026-12-01T13:00:00Z",'
+    '"tp_rule":2.0}'
+)
+ID1 = "opp:tk-v1:118fb15cb245820f1ecfae9cc02bda2281c60cd86e387f1a8c32e712f14df571"
+
+# 向量 2：仅 entry_rule_hash 换成含非 ASCII 的串（钉 ensure_ascii=False 的
+# UTF-8 编码；若实现改成 ensure_ascii=True，此哈希即失配）。
+FIELDS_UNICODE = dict(BASE_FIELDS, entry_rule_hash="er:v1:待入场-回踩0.25ATR")
+CANON_UNICODE = (
+    '{"atr_ref_bar_time":"2026-12-01T12:00:00Z","cancel_rule":"none",'
+    '"card_version":"P001-v1","entry_kind":"market_next_open",'
+    '"entry_policy_hash":"ep:h-0001",'
+    '"entry_rule_hash":"er:v1:待入场-回踩0.25ATR",'
+    '"expiry_rule":"signal_flat_at_k","gap_rule":"skip_gap_open",'
+    '"horizon_bars":24,"reentry_rule":"after_signal_change","side":1,'
+    '"sl_rule":1.0,"symbol":"XAUUSD","timepoint_utc":"2026-12-01T13:00:00Z",'
+    '"tp_rule":2.0}'
+)
+ID_UNICODE = "opp:tk-v1:dad6e5b49c427bc28be1d07244da7e700390d1e1bff5485e3f287091a808e925"
+
+
+def _day(i: int) -> str:
+    """从 2027-01-04 起第 i 天的 ISO 日期串（合成日历，含周末——合成条件
+    不做真实交易日历过滤，见接口文档）。"""
+    return (date(2027, 1, 4) + timedelta(days=i)).isoformat()
+
+
+def _register_cell_days(book, n: int, *, situation="S1", action="A1",
+                        feature="f0", start: int = 0):
+    for i in range(n):
+        book.register(_day(start + i) + "T13:00:00Z",
+                      situation=situation, action=action, feature=feature)
+
+
+# --------------------------------------------------------------- A. N×H 边界
+
+def test_sparse_conditions_grid_is_exactly_n_times_h():
+    conds = sp.sparse_conditions()
+    assert len(conds) == 16
+    assert tuple(dict.fromkeys(c.planned_days for c in conds)) \
+        == sp.SPARSE_PLANNED_DAYS
+    assert tuple(dict.fromkeys(c.hetero for c in conds)) == sp.HETERO_PARAMS
+    # 确定性：两次调用逐项相等（顺序稳定，可作矩阵行清单）
+    assert conds == sp.sparse_conditions()
+
+
+def test_sparse_planned_days_rejects_non_boundary_values():
+    for n in sp.SPARSE_PLANNED_DAYS:
+        assert sp.validate_sparse_planned_days(n) == n
+    for bad in (0, 3, 98, 101, -1, True):
+        with pytest.raises(ValueError):
+            sp.validate_sparse_planned_days(bad)
+
+
+def test_hetero_param_rejects_unknown_values():
+    for h in sp.HETERO_PARAMS:
+        assert sp.validate_hetero(h) == h
+    for bad in ("HOM", 50, "4", True, None):
+        with pytest.raises(ValueError):
+            sp.validate_hetero(bad)
+
+
+def test_condition_book_constructs_exactly_n_distinct_planned_days():
+    for n in sp.SPARSE_PLANNED_DAYS:
+        cond = next(c for c in sp.sparse_conditions() if c.planned_days == n)
+        book = sp.build_condition_book(cond, start_day_id=_day(0))
+        rows = book.rows()
+        assert len(rows) == n
+        days = {r.day_id for r in rows}
+        assert len(days) == n
+        counts = book.counts(situation="S1", action="A1", feature="f0")
+        assert counts.planned_days == n
+        finalized = book.finalize()
+        assert len({row["day_id"] for row in finalized}) == n
+
+
+def test_expected_layer_boundary_99_vs_100_and_none():
+    # 99 个可见计划日：cell/parent（同格行）都不足 100 → action 池；
+    # 100 个可见计划日 → cell（骑在冻结阈值上，稀疏区间的上边界）；
+    # 池可见 0（全缺失）→ none。
+    full = sp.PlanBook()
+    _register_cell_days(full, 100)
+    for i in range(100):
+        full.settle(i, "win", 1.0)
+    assert full.expected_layer(situation="S1", action="A1", feature="f0") \
+        == "cell"
+    sparse99 = sp.PlanBook()
+    _register_cell_days(sparse99, 99)
+    for i in range(99):
+        sparse99.settle(i, "win", 1.0)
+    assert sparse99.expected_layer(situation="S1", action="A1",
+                                   feature="f0") == "action"
+    empty = sp.PlanBook()
+    _register_cell_days(empty, 2)
+    assert empty.expected_layer(situation="S1", action="A1",
+                                feature="f0") == "none"
+
+
+def test_expected_layer_missing_day_drops_cell_to_parent():
+    # 缺一日把目标格可见日数从 100 压到 99：cell 层让位给父层
+    # （父层 = f0∪f1 ≥ 100 可见日接住）；f1 格自身 150 可见日仍是 cell。
+    book = sp.PlanBook()
+    _register_cell_days(book, 100, feature="f0")
+    _register_cell_days(book, 150, feature="f1", start=200)
+    for i in range(1, 100):
+        book.settle(i, "win", 1.0)
+    for i in range(100, 250):
+        book.settle(i, "time", 0.0)
+    book.settle_missing(0, "purge")
+    counts = book.counts(situation="S1", action="A1", feature="f0")
+    assert (counts.planned_days, counts.visible_days, counts.missing_count) \
+        == (100, 99, 1)
+    assert book.expected_layer(situation="S1", action="A1", feature="f0") \
+        == "parent"
+    assert book.expected_layer(situation="S1", action="A1", feature="f1") \
+        == "cell"
+
+
+# --------------------------------------------------------------- B. 日期到 ordinal
+
+def test_utc_open_date_and_ordinal_hand_example_from_ruling():
+    # 12-01 T237 待定问题裁决第 12 项的手例：2026-12-02T03:00:00+05:00
+    # → 外部 2026-12-01、核内 739951。
+    assert sp.utc_open_date("2026-12-02T03:00:00+05:00") == "2026-12-01"
+    assert sp.day_ordinal("2026-12-01") == 739951
+    assert sp.date_from_ordinal(739951) == "2026-12-01"
+    # tz-aware datetime 输入同一结果；UTC 零点取当日。
+    dt = datetime(2026, 12, 2, 3, 0, tzinfo=timezone(timedelta(hours=5)))
+    assert sp.utc_open_date(dt) == "2026-12-01"
+    assert sp.utc_open_date("2026-12-01T00:00:00Z") == "2026-12-01"
+    # 往返：date_from_ordinal(day_ordinal(d)) == d（定点样例）。
+    for d in ("2026-12-01", "2027-01-04", "2020-05-01"):
+        assert sp.date_from_ordinal(sp.day_ordinal(d)) == d
+
+
+def test_utc_open_date_rejects_naive_and_malformed():
+    for bad in ("2026-12-01T13:00:00", datetime(2026, 12, 1, 13, 0),
+                "2026-13-01", "20261201", 42, "not-a-time", ""):
+        with pytest.raises(ValueError):
+            sp.utc_open_date(bad)
+    with pytest.raises(ValueError):
+        sp.day_ordinal("2026-12-1")
+
+
+def test_day_id_follows_signal_root_not_later_events():
+    # 信号根 2026-12-01T23:00:00Z，决策/成交跨到 12-02：跨 UTC 日必须被认出，
+    # day_id 仍取信号根开盘日（裁决第 12 项的误取日期回归探测）。
+    signal = "2026-12-01T23:00:00Z"
+    decision = "2026-12-02T00:30:00Z"
+    assert sp.signal_event_crosses_utc_day(signal, decision) is True
+    assert sp.signal_event_crosses_utc_day(signal, "2026-12-01T23:30:00Z") \
+        is False
+    book = sp.PlanBook()
+    rid = book.register(signal, situation="S1", action="A1", feature="f0")
+    assert book.rows()[rid].day_id == "2026-12-01"
+    assert book.rows()[rid].day_ordinal == sp.day_ordinal("2026-12-01")
+
+
+# --------------------------------------------------------------- C. 计划行与缺失语义
+
+def test_plan_rows_persist_without_settlement_as_missing():
+    book = sp.PlanBook()
+    r0 = book.register("2027-01-04T13:00:00Z", situation="S1", action="A1",
+                       feature="f0")
+    r1 = book.register("2027-01-05T13:00:00Z", situation="S1", action="A1",
+                       feature="f0")
+    # 不结算直接 finalize：行保留、(outcome, gross_r) = (None, None)，
+    # 日计入计划、不计入可见——缺失标记不删行（T236-a §6.1 P3）。
+    finalized = book.finalize()
+    assert len(finalized) == 2
+    assert all(row["outcome"] is None and row["gross_r"] is None
+               for row in finalized)
+    counts = book.counts(situation="S1", action="A1", feature="f0")
+    assert (counts.row_count, counts.planned_days, counts.visible_days,
+            counts.missing_count) == (2, 2, 0, 2)
+    rows = book.rows()
+    assert rows[r0].settled is False and rows[r1].settled is False
+    # 显式缺失标记须用已签原因词表。
+    with pytest.raises(ValueError):
+        book.settle_missing(r0, "lost_in_transit")
+    book.settle_missing(r0, "purge")
+    assert book.rows()[r0].missing_reason == "purge"
+    assert book.finalize()[0]["outcome"] is None
+
+
+def test_settlement_without_plan_row_rejected_and_audited():
+    book = sp.PlanBook()
+    _register_cell_days(book, 2)                     # 2027-01-04/05
+    with pytest.raises(IndexError):
+        book.settle(99, "win", 1.0)
+    # 结局有、计划行无：审计函数认出无计划行的结算键——不得入样本、不得事后建行。
+    foreign = [("2027-03-01", "S1", "A1", "f0")]
+    violators = sp.audit_settlement_keys_against_plan(book, foreign)
+    assert violators == tuple(foreign)
+    known = [(_day(0), "S1", "A1", "f0"), (_day(1), "S1", "A1", "f0")]
+    assert sp.audit_settlement_keys_against_plan(book, known) == ()
+    assert len(book.rows()) == 2                     # 审计不产生事后行
+    with pytest.raises(TypeError):
+        sp.audit_settlement_keys_against_plan(book, [("2027-03-01", "S1", "A1")])
+
+
+def test_settlement_validation_and_single_use():
+    book = sp.PlanBook()
+    rid = book.register("2027-01-04T13:00:00Z", situation="S1", action="A1",
+                        feature="f0")
+    book.settle(rid, "win", 1.0)
+    with pytest.raises(ValueError):                  # 一次触发只结算一次
+        book.settle(rid, "loss", -1.0)
+    rid2 = book.register("2027-01-05T13:00:00Z", situation="S1", action="A1",
+                         feature="f0")
+    for outcome, gross in (("scratch", 1.0), ("WIN", 1.0), ("win", float("nan")),
+                           ("win", "1.0"), ("win", True)):
+        with pytest.raises(ValueError):
+            book.settle(rid2, outcome, gross)
+    rid3 = book.register("2027-01-06T13:00:00Z", situation="S1", action="A1",
+                         feature="f0")
+    book.settle_missing(rid3, "end_of_data")
+    with pytest.raises(ValueError):                  # 缺失行不得再结算
+        book.settle(rid3, "win", 1.0)
+
+
+def test_same_day_multiple_signals_share_one_planned_day():
+    book = sp.PlanBook()
+    same = _day(0)
+    book.register(same + "T13:00:00Z", situation="S1", action="A1",
+                  feature="f0")
+    book.register(same + "T14:00:00Z", situation="S1", action="A2",
+                  feature="f0")
+    book.register(_day(1) + "T13:00:00Z", situation="S1", action="A1",
+                  feature="f0")
+    book.settle(0, "win", 2.0)
+    book.settle(1, "loss", -1.0)
+    book.settle(2, "time", 0.0)
+    # 同日多信号：各记一行，日只计一个计划日（核按全局 day_id 聚合）。
+    counts_a1 = book.counts(situation="S1", action="A1", feature="f0")
+    counts_a2 = book.counts(situation="S1", action="A2", feature="f0")
+    assert counts_a1.row_count == 2 and counts_a2.row_count == 1
+    finalized = book.finalize()
+    assert {row["day_id"] for row in finalized} \
+        == {sp.day_ordinal(same), sp.day_ordinal(_day(1))}
+    assert len([r for r in finalized if r["day_id"] == sp.day_ordinal(same)]) == 2
+    assert counts_a1.visible_days == 2               # 两天各有一个可见行
+    assert counts_a1.outcome_counts == (1, 0, 1)     # A1 格可见：win + time
+
+
+def test_conflicting_feature_same_cell_day_rejected():
+    book = sp.PlanBook()
+    book.register(_day(0) + "T13:00:00Z", situation="S1", action="A1",
+                  feature="f0")
+    # 同（局面, 动作, 日）特征冲突：核的聚合前置规则（冲突即拒，不静默合并）。
+    with pytest.raises(ValueError):
+        book.register(_day(0) + "T14:00:00Z", situation="S1", action="A1",
+                      feature="f1")
+    # 同特征同日多信号不冲突（多行共用同日）。
+    book.register(_day(0) + "T15:00:00Z", situation="S1", action="A1",
+                  feature="f0")
+    assert len(book.rows()) == 2
+    with pytest.raises(ValueError):                  # 词表外的局面/动作/特征
+        book.register(_day(1) + "T13:00:00Z", situation="S3", action="A1",
+                      feature="f0")
+    with pytest.raises(ValueError):
+        book.register(_day(1) + "T13:00:00Z", situation="S1", action="A5",
+                      feature="f0")
+    with pytest.raises(ValueError):
+        book.register(_day(1) + "T13:00:00Z", situation="S1", action="A1",
+                      feature="f9")
+
+
+# --------------------------------------------------------------- D. 毛 R
+
+def test_gross_r_reconciliation_hand_example():
+    # S3 对账式：扣费前毛利 = gross + slippage_cost + spread_cost（引擎的
+    # gross 已含点差与滑点）；毛 R = 扣费前毛利 ÷ 初始风险金额；
+    # 引擎净额 = gross − commission + swap。
+    gross_r, net_r = sp.gross_r_from_engine_trade(
+        gross=-90.0, slippage_cost=-5.0, spread_cost=-5.0,
+        commission=10.0, swap=2.0, initial_risk=100.0)
+    assert gross_r == -1.0                           # (−90−5−5)/100
+    assert net_r == -0.98                            # (−90−10+2)/100
+    assert sp.gross_r_exact(-100.0, 100.0) == -1.0
+    assert sp.gross_r_exact(0.0, 250.0) == 0.0
+
+
+def test_gross_r_rejects_bad_risk_and_nonfinite():
+    for risk in (0.0, -1.0, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError):
+            sp.gross_r_exact(10.0, risk)
+    with pytest.raises(ValueError):
+        sp.gross_r_exact(float("nan"), 100.0)
+    with pytest.raises(ValueError):
+        sp.gross_r_from_engine_trade(gross=float("inf"), slippage_cost=0.0,
+                                     spread_cost=0.0, commission=0.0,
+                                     swap=0.0, initial_risk=100.0)
+
+
+def test_visible_gross_r_support_boundary_inclusive_stop_no_clip():
+    support = dict(sp.DEFAULT_SUPPORT)
+    # 边界含端点（核为闭区间）。
+    for outcome, value in (("win", 4.0), ("loss", -2.0), ("time", -1.0),
+                           ("win", 0.0), ("time", 1.0)):
+        sp.check_support(outcome, value, support)    # 不抛即过
+    for outcome, value in (("win", 4.5), ("loss", -2.5), ("time", 1.5),
+                           ("loss", 0.5)):
+        with pytest.raises(ValueError) as ei:
+            sp.check_support(outcome, value, support)
+        assert repr(value) in str(ei.value)          # 保留原值、不裁剪
+    with pytest.raises(ValueError):
+        sp.check_support("scratch", 0.0, support)
+    # 逐格支持契约随书注入：越界结算在结算处即停。
+    book = sp.PlanBook()
+    rid = book.register("2027-01-04T13:00:00Z", situation="S1", action="A1",
+                        feature="f0")
+    with pytest.raises(ValueError):
+        book.settle(rid, "win", 5.0)
+    assert book.rows()[rid].settled is False         # 拒绝后行保持未结算
+    with pytest.raises(ValueError):                  # 支持契约必须三结局齐
+        sp.PlanBook(support={"win": (0.0, 4.0)})
+
+
+# --------------------------------------------------------------- E. 成本分子分母
+
+def test_day_equal_weight_cost_numerator_denominator_hand_example():
+    # 机会日 D1 有 3 个信号（各 .05R）、D2 有 1 个信号（.07R）：分子 =
+    # 逐日平均成本之和 = .05 + .07 = .12R，分母 = 2 个 UTC 日，c = .06R。
+    # 按行平均（.055R）是错误口径——同日信号不得放大分母。
+    costs = {_day(0): [0.05, 0.05, 0.05], _day(1): [0.07]}
+    result = sp.day_equal_weight_cost(costs)
+    assert result.denominator == 2
+    assert result.numerator == pytest.approx(0.12, abs=1e-12)
+    assert result.c == pytest.approx(0.06, abs=1e-12)
+    assert result.day_ids == (_day(0), _day(1))
+    assert result.per_day_means[0] == pytest.approx(0.05, abs=1e-12)
+    row_weighted = math.fsum(costs[_day(0)] + costs[_day(1)]) / 4
+    assert abs(result.c - row_weighted) > 1e-3       # 日权 ≠ 行权
+    assert result.c == pytest.approx(result.numerator / result.denominator)
+
+
+def test_day_equal_weight_cost_single_day_and_day_mean():
+    result = sp.day_equal_weight_cost({_day(0): [0.02, 0.06]})
+    assert result.denominator == 1
+    assert result.numerator == pytest.approx(0.04, abs=1e-12)
+    assert result.c == pytest.approx(0.04, abs=1e-12)
+    assert result.per_day_means == (pytest.approx(0.04, abs=1e-12),)
+    # 同一机会日多信号共享同一份分母：加一个信号不改分母，只改该日均值。
+    wider = sp.day_equal_weight_cost({_day(0): [0.02, 0.06, 0.04]})
+    assert wider.denominator == 1
+    assert wider.numerator == pytest.approx(0.04, abs=1e-12)
+
+
+def test_day_equal_weight_cost_rejects_empty_and_bad_values():
+    with pytest.raises(ValueError):
+        sp.day_equal_weight_cost({})
+    with pytest.raises(ValueError):
+        sp.day_equal_weight_cost({_day(0): []})
+    for bad in ({_day(0): [-0.01]}, {_day(0): [float("nan")]},
+                {_day(0): [True]}, {_day(0): ["0.05"]},
+                {"2027/01/04": [0.05]}, {_day(0) + "T13:00:00Z": [0.05]}):
+        with pytest.raises(ValueError):
+            sp.day_equal_weight_cost(bad)
+
+
+def test_denominator_id_binds_exact_day_set():
+    days = [_day(0), _day(1)]
+    a = sp.denominator_id_for_days(days)
+    b = sp.denominator_id_for_days(list(reversed(days)))
+    assert a == b                                    # 集合同序不敏感
+    assert a.startswith("d61c-days-v1:")
+    assert a != sp.denominator_id_for_days(days + [_day(2)])
+    assert a != sp.denominator_id_for_days([_day(0)])
+    with pytest.raises(ValueError):
+        sp.denominator_id_for_days(["2027/01/04"])
+    # 计价层 denominator_id 与机会日集合可复算对上（裁决第 4 项）。
+    result = sp.day_equal_weight_cost({_day(0): [0.05], _day(1): [0.07]})
+    assert sp.denominator_id_for_days(result.day_ids) == a
+
+
+# --------------------------------------------------------------- F. 机会 ID
+
+def test_opportunity_id_v1_hand_vector():
+    canon = sp.canonical_trade_key_fields(BASE_FIELDS)
+    assert json.dumps(canon, sort_keys=True, ensure_ascii=False,
+                      separators=(",", ":"), allow_nan=False) == CANON1
+    assert sp.opportunity_id_v1(BASE_FIELDS) == ID1
+    # 向量 2（非 ASCII，钉 UTF-8 / ensure_ascii=False）。
+    canon_u = sp.canonical_trade_key_fields(FIELDS_UNICODE)
+    assert json.dumps(canon_u, sort_keys=True, ensure_ascii=False,
+                      separators=(",", ":"), allow_nan=False) == CANON_UNICODE
+    assert sp.opportunity_id_v1(FIELDS_UNICODE) == ID_UNICODE
+
+
+def test_opportunity_id_normalization_equivalences():
+    # 键插入序不影响（编码按字节序）；int 归一为 float；带偏移时间与 aware
+    # datetime 折叠为同一 UTC Z 串。
+    reordered = {k: BASE_FIELDS[k] for k in reversed(list(BASE_FIELDS))}
+    int_rule = dict(BASE_FIELDS, tp_rule=2)
+    offset_time = dict(BASE_FIELDS,
+                       timepoint_utc="2026-12-01T08:00:00-05:00",
+                       atr_ref_bar_time="2026-12-01T07:00:00-05:00")
+    aware = dict(BASE_FIELDS,
+                 timepoint_utc=datetime(2026, 12, 1, 13, 0,
+                                        tzinfo=timezone.utc))
+    for variant in (reordered, int_rule, offset_time, aware):
+        assert sp.opportunity_id_v1(variant) == ID1
+    # 数值型规则的正负零统一写 0.0：+0.0 / −0.0 / int 0 同键。
+    base_zero = dict(BASE_FIELDS, sl_rule=0.0)
+    for zero_variant in (dict(BASE_FIELDS, sl_rule=-0.0),
+                         dict(BASE_FIELDS, sl_rule=0)):
+        assert sp.opportunity_id_v1(zero_variant) \
+            == sp.opportunity_id_v1(base_zero)
+        assert sp.opportunity_id_v1(zero_variant) \
+            != sp.opportunity_id_v1(BASE_FIELDS)
+
+
+def test_opportunity_id_rejects_incomplete_or_illtyped_fields():
+    missing = dict(BASE_FIELDS)
+    del missing["symbol"]
+    with pytest.raises(ValueError):
+        sp.canonical_trade_key_fields(missing)
+    for bad in (
+        dict(BASE_FIELDS, extra="x"),                # 多余字段
+        dict(BASE_FIELDS, side=True),                # bool 顶替 int
+        dict(BASE_FIELDS, side=0),                   # 方向只 +1/−1
+        dict(BASE_FIELDS, sl_rule=True),             # bool 顶替数
+        dict(BASE_FIELDS, sl_rule=float("nan")),     # 非有限数
+        dict(BASE_FIELDS, timepoint_utc="2026-12-01T13:00:00"),  # 无偏移
+        dict(BASE_FIELDS, symbol=""),                # 空串
+        dict(BASE_FIELDS, horizon_bars=True),
+        dict(BASE_FIELDS, horizon_bars=0),
+        dict(BASE_FIELDS, entry_kind="limit"),       # 词表外入场种类
+        dict(BASE_FIELDS, entry_policy_hash=None),   # 无缺失编码：缺一即拒
+    ):
+        with pytest.raises(ValueError):
+            sp.canonical_trade_key_fields(bad)
+
+
+def test_verify_same_function_produces_and_checks():
+    # 生产端与读端一致：verify 与 produce 走同一规范化与同一哈希。
+    sp.verify_opportunity_id(ID1, BASE_FIELDS)       # 不抛即过
+    sp.verify_opportunity_id(sp.opportunity_id_v1(FIELDS_UNICODE),
+                             FIELDS_UNICODE)
+    with pytest.raises(ValueError):
+        sp.verify_opportunity_id(ID1, dict(BASE_FIELDS, horizon_bars=25))
+    with pytest.raises(ValueError):
+        sp.verify_opportunity_id("opp:tk-v1:short", BASE_FIELDS)
+    with pytest.raises(ValueError):
+        sp.verify_opportunity_id(ID_UNICODE, BASE_FIELDS)
+
+
+def test_legacy_readable_string_identified_and_preserved():
+    legacy = "S1/A3/2026-12-01T13Z/XAUUSD"
+    kind, kept = sp.classify_opportunity_id(legacy)
+    assert kind == "legacy" and kept == legacy       # 原样保留
+    assert kept.startswith("opp:") is False          # 不混入 v1 键空间
+    kind_v1, hexpart = sp.classify_opportunity_id(ID1)
+    assert kind_v1 == "v1"
+    assert hexpart == ID1.split(":", 2)[2]
+    assert len(hexpart) == 64
+    with pytest.raises(TypeError):
+        sp.classify_opportunity_id(42)
+
+
+def test_malformed_opp_prefixed_strings_rejected():
+    hex64 = "a" * 64
+    for bad in ("opp:tk-v2:" + hex64,                # 未知版本
+                "opp:tk-v1:" + "a" * 63,             # 短哈希
+                "opp:tk-v1:" + "g" * 64,             # 非 hex
+                "opp:tk-v1:" + hex64.upper(),        # 大写不接受（冻结小写）
+                "opp:", "opp:tk-v1:", "OPP:tk-v1:" + hex64):
+        with pytest.raises(ValueError):
+            sp.classify_opportunity_id(bad)
+
+
+def test_cross_version_join_requires_complete_key():
+    legacy_id = "S1/A3/2026-12-01T13Z/XAUUSD"
+    bridge = sp.bridge_legacy_to_v1([(legacy_id, BASE_FIELDS)])
+    assert bridge[legacy_id] == ID1
+    # 凭完整键联结：同一完整键可从桥两端复得同一 ID。
+    assert sp.join_by_full_key(bridge, BASE_FIELDS) == ID1
+    assert sp.join_by_full_key(bridge, dict(BASE_FIELDS, sl_rule=1)) == ID1
+    # 前缀/可读片段不得联结：字段子集一律拒绝。
+    partial = {k: BASE_FIELDS[k] for k in ("symbol", "timepoint_utc")}
+    with pytest.raises(ValueError):
+        sp.join_by_full_key(bridge, partial)
+    with pytest.raises(ValueError):
+        sp.join_by_full_key({}, BASE_FIELDS)
+    # 桥的键必须是旧可读串；重复旧 ID 绑不同完整键 → 拒绝。
+    with pytest.raises(ValueError):
+        sp.bridge_legacy_to_v1([(ID1, BASE_FIELDS)])
+    with pytest.raises(ValueError):
+        sp.bridge_legacy_to_v1([(legacy_id, BASE_FIELDS),
+                                (legacy_id, dict(BASE_FIELDS, symbol="EURUSD"))])
+
+
+# --------------------------------------------------------------- G. d61.frozen 白名单
+
+def _frozen(center=0.75, mean_w=0.75, guard=0.5, radius=0.25):
+    return {"center": center, "mean_w": mean_w, "guard": guard,
+            "radius": radius}
+
+
+def test_frozen_whitelist_accepts_v2a_k1_required_keys():
+    frozen = _frozen()
+    checked = sp.frozen_whitelist_check("v2a-k1", frozen)
+    assert checked == frozen
+    assert set(sp.D61_FROZEN_REQUIRED) \
+        == set(sp.D61_FROZEN_VERSIONS["v2a-k1"])
+
+
+def test_frozen_whitelist_rejects_illegal_entries():
+    good = _frozen()
+    for bad in (
+        dict(good, extra_key=1.0),                   # 额外键拒绝
+        {k: v for k, v in good.items() if k != "guard"},   # 缺必填键拒绝
+        dict(good, center="0.75"),                   # 字符串不是数值键的类型
+        dict(good, center=True),
+        dict(good, mean_w={"x": 1.0}),
+        dict(good, radius=float("nan")),
+        dict(good, radius=float("inf")),
+        {},                                          # 空 dict
+    ):
+        with pytest.raises(ValueError):
+            sp.frozen_whitelist_check("v2a-k1", bad)
+    for bad_version in ("v2a-k9", "", None, 1):
+        with pytest.raises(ValueError):              # 版本外一律拒绝
+            sp.frozen_whitelist_check(bad_version, good)
+
+
+def test_frozen_recompute_exact_hand_vector_bit_equality():
+    # 精确手例：center = mean_w = .75、radius = .25、a = −2.0
+    # → lower = guard = max(−2, .75 − 0 − .25) = .5（binary64 精确可表）。
+    lower, guard = sp.recompute_lower_guard_from_frozen(_frozen(), -2.0)
+    assert lower == 0.5 and guard == 0.5
+    out = sp.check_frozen_consistency("v2a-k1", _frozen(), -2.0,
+                                      lower_gross=0.5)
+    assert out == (0.5, 0.5)
+    # 双路径须复得同一定向下界：差一 ulp 即拒。
+    bumped = math.nextafter(0.5, math.inf)
+    with pytest.raises(ValueError):
+        sp.check_frozen_consistency("v2a-k1", _frozen(), -2.0,
+                                    lower_gross=bumped)
+    with pytest.raises(ValueError):
+        sp.check_frozen_consistency("v2a-k1", _frozen(guard=bumped), -2.0,
+                                    lower_gross=0.5)
+    # 有界方向：支持端点 a 压过复算值时取 a。
+    lower2, guard2 = sp.recompute_lower_guard_from_frozen(
+        _frozen(center=-5.0, mean_w=-5.0, guard=-2.0, radius=0.25), -2.0)
+    assert lower2 == -2.0 and guard2 == -2.0
+
+
+def test_frozen_recompute_d400_display_sanity_and_display_rejection():
+    # U2-fix D=400 的九位显示值（方案 §3.2）：meanW = center = .51125、
+    # 半径 .553270065、guard = lower ≈ −.042020065。
+    display = _frozen(center=0.51125, mean_w=0.51125, guard=-0.042020065,
+                      radius=0.553270065)
+    lower, guard = sp.recompute_lower_guard_from_frozen(display, -2.0)
+    assert abs(lower - (-0.042020065)) <= 1e-9       # 量级对得上（显示级 sanity）
+    assert abs(guard - (-0.042020065)) <= 1e-9
+    # 但显示值不能逐位判等（方案原话）：拿显示值当冻结 guard 做位等一致性
+    # 核对会被拒——只能存 lower_gross 的生产路径不受影响。
+    with pytest.raises(ValueError):
+        sp.check_frozen_consistency("v2a-k1", display, -2.0)
+    # 直接保存 lower_gross 仍合法（裁决第 2 项）：不供 frozen 不经此门。
+    assert sp.recompute_lower_guard_from_frozen is not None
