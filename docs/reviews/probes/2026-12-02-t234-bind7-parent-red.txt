@@ -1,0 +1,24 @@
+# T234 审核①绑定七轮 · 父提交红存档（脱敏）
+- 提交：本轮红测提交（基于 68e920f9a267c33620c3b0024b6f539be8b49698，阻断反例 15 条）
+- 命令：python -B -m pytest tests/test_t234_calendar.py tests/test_t234_gates.py tests/test_t234_generator.py tests/test_t234_matcher.py tests/test_t234_runner.py tests/test_t234_stats.py -q -p no:cacheprovider --tb=no -rf（单进程，未并行）
+- 结果：15 failed / 250 passed in 495.90s——阻断反例全部先红、既有 250 条不受影响（矩阵 21 同键异内容接纳+无认领依据不拒 1、44a 逐 rep 指纹缺项/值错 1、44b 错名片逃过 schema 核 1、45 正端/A-2 第二段不拒+带 manifest 已登记 P1 第二段不拒 2、55 缺 pairs_retained/缺 d/日聚合重复漏日 1、56 同批重发无条件重复批拒 1、57 只改 verdict 翻 claim/少行不报错/S-3 支撑 N2-200-b3/重复批 update 覆盖 4、争议④ 子集先写正式账本 1、66/57 E3 三次 only 不具完成资格 1、58 派生 ID 先写盘才拒+彩排未验名先建目录 2）
+
+=========================== short test summary info ===========================
+FAILED tests/test_t234_runner.py::test_intent_claim_rejects_same_keys_different_content
+FAILED tests/test_t234_runner.py::test_scan_rejects_missing_or_wrong_rep_fingerprints
+FAILED tests/test_t234_runner.py::test_scan_verifies_enumerated_paths_not_filename_prefix
+FAILED tests/test_t234_runner.py::test_positive_and_diagnostic_reject_second_stage_on_disk
+FAILED tests/test_t234_runner.py::test_manifest_resume_rejects_registered_illegal_role_stage
+FAILED tests/test_t234_runner.py::test_diagnostic_rejects_missing_retained_missing_d_duplicate_day
+FAILED tests/test_t234_runner.py::test_d2_row_append_idempotent_and_mismatch_named
+FAILED tests/test_t234_runner.py::test_d2_ledger_rejects_tampered_verdict - F...
+FAILED tests/test_t234_runner.py::test_d2_append_rejects_incomplete_condition_key_set
+FAILED tests/test_t234_runner.py::test_d2_ledger_rejects_foreign_source_shard
+FAILED tests/test_t234_runner.py::test_d2_ledger_rejects_duplicate_batch_and_update_overwrite
+FAILED tests/test_t234_runner.py::test_subset_run_does_not_write_formal_d2_ledger
+FAILED tests/test_t234_runner.py::test_run_evidence_third_batch_formal_complete
+FAILED tests/test_t234_runner.py::test_run_evidence_validates_derived_ids_before_writes
+FAILED tests/test_t234_runner.py::test_run_rehearsal_validates_run_id_before_mkdir
+15 failed, 250 passed in 495.90s (0:08:15)
+
+附注：test_manifest_resume_rejects_registered_illegal_role_stage 的夹具在红档录制后补写 manifest.json 落盘（原夹具漏 write_manifest，走了首批扫描路径、以消息不匹配失败）——修正后用父版 runner.py 单测复核仍红：DID NOT RAISE（原检查点对账通过、恢复接受已登记的 P1 第二段），行为红成立。
