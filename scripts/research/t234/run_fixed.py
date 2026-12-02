@@ -59,6 +59,23 @@
   任何正式 run_id 的运行目录不相交；证据夹具的预置片同样走 intent →
   attest → release 认领链（与真实片同规）。
 
+绑定九轮（2026-12-02 裁决）要点：
+- **认领语义核验（矩阵 21a）**：恢复端按**原始整数键**核回认领对应意图行
+  的条件、阶段与键集——账本键列表（意图 keys、认领 keys/failed_keys/
+  attempt_keys）类型严格，0.75、布尔、字符串不经 `int()` 一律拒；attest ↔
+  片名/摘要/片头条件阶段/成功∪失败∪停止完整键集逐项相等；attest 完整尝试
+  键 ⊆ 前驱对应意图行键集；两张未发布片完整尝试键集相同即**拒绝歧义**
+  （枚举端不列候选；恢复端只认与 attest 摘要相符的一张，另一张按无认领
+  依据拒）。
+- **D2 来源归属（矩阵 57-1）**：读端把每行来源片名与摘要核回当前运行的
+  **已核库存**（检查点 release 登记行，与写端同一套登记片身份与摘要），
+  不在库存内或摘要不符即拒——同目录未登记的普通文件名不得支撑全域
+  claim；合法 FAIL/NA 行仍可交付。
+- **未获准第二段完成规则两端一致（矩阵 57-2）**：读端镜像分支与写端
+  `_run_neg` 同一规则——存在未经 extend 批准的第二段来源时 `complete`
+  一律 False（第三批收官 73 条总核经同一函数独立核回）；合法 FAIL/NA
+  交付资格不变。
+
 角色分流：负条件走负端首段门 + （仅 extend 获准时）终局门；正端
 （must/report_only/power_insufficient）只走 `positive_report`（完整
 保全 verdict/signout/warns，含 overdetect WARN）；A-2 单列诊断。
@@ -273,6 +290,81 @@ def _shard_attempt_keys(payload: dict) -> set:
     return attempts
 
 
+def _strict_int_keys(value, what: str) -> list:
+    """账本键列表的**原始整数键**严格核（绑定九轮·矩阵 21a）：每个元素必须
+    是 int 且不是 bool——非整值（0.75、"0"、true 一类）**不经 int() 折算**
+    一律拒绝（父版先 int() 会让登记 attempt_keys=[0.75] 的认领行与实际片键
+    {0} 判为匹配）。"""
+    if not isinstance(value, list):
+        raise RuntimeError(
+            f"{what}须为整数键列表，得到 {type(value).__name__}"
+            "（绑定九轮·矩阵 21a：账本键类型严格，不经 int()）")
+    for k in value:
+        if isinstance(k, bool) or not isinstance(k, int):
+            raise RuntimeError(
+                f"{what}含非整数键 {k!r}（绑定九轮·矩阵 21a：账本键类型严格"
+                "——0.75、布尔、字符串之类不经 int() 折算，一律拒绝）")
+    return sorted(value)
+
+
+def _attest_row_semantic_check(out_dir: Path, ln: dict, intent_keys) -> dict:
+    """单条认领行的语义核验（绑定九轮·矩阵 21a 收口）：① 账本三套键列表
+    类型严格（原始整数，不经 int()）；② 片在盘、自哈希与登记一致、**片头
+    条件/阶段与登记一致**——复送应证明本次封片与认领记录相符；③ 成功键/
+    失败键/完整尝试键（成功∪封存失败∪停止）与片内容逐项相等；④ 完整尝试
+    键 ⊆ 前驱对应意图行的键集（无意图行或键集不覆盖即拒——认领必须回核
+    意图的条件/阶段/键集）。返回片 payload。"""
+    sid = ln.get("scenario")
+    stage = ln.get("stage")
+    name = ln.get("shard")
+    if not isinstance(sid, str) or not sid or isinstance(stage, bool) \
+            or not isinstance(stage, int) or not isinstance(name, str) \
+            or not name:
+        raise RuntimeError(
+            f"认领行字段非法：shard={name!r} scenario={sid!r} "
+            f"stage={stage!r}（绑定九轮·矩阵 21a：认领必须回核意图的条件/"
+            "阶段/键集）")
+    att_keys = _strict_int_keys(ln.get("keys"), f"认领行 {name} 的成功键")
+    att_failed = _strict_int_keys(ln.get("failed_keys"),
+                                  f"认领行 {name} 的失败键")
+    att_attempts = _strict_int_keys(ln.get("attempt_keys"),
+                                    f"认领行 {name} 的完整尝试键")
+    path = Path(out_dir) / name
+    if not path.is_file():
+        raise RuntimeError(f"检查点登记的分片丢失：{name}")
+    payload = runner.load_shard(path)
+    if payload["sha256"] != ln.get("sha256"):
+        raise RuntimeError(
+            f"认领依据不符：{name} 摘要与登记不一致（同条件同键异内容的片"
+            "必须拒绝，绑定七轮·矩阵 21）")
+    meta = payload["meta"]
+    meta_stage = meta.get("stage")
+    if meta.get("scenario") != sid or isinstance(meta_stage, bool) \
+            or not isinstance(meta_stage, int) or meta_stage != stage:
+        raise RuntimeError(
+            f"认领依据不符：{name} 片头条件/阶段"
+            f"（{meta.get('scenario')!r}/stage{meta_stage!r}）与登记"
+            f"（{sid!r}/stage{stage!r}）不一致——复送应证明本次封片与认领"
+            "记录相符（绑定九轮·矩阵 21a）")
+    if sorted(int(k) for k in payload["records"]) != att_keys or \
+            sorted(int(r) for r in meta.get("failed_reps") or []) != \
+            att_failed or \
+            sorted(_shard_attempt_keys(payload)) != att_attempts:
+        raise RuntimeError(
+            f"认领依据不符：{name} 成功键/失败键/完整尝试键集合与片内容"
+            "不一致（绑定七/八轮·矩阵 21）")
+    if intent_keys is None:
+        raise RuntimeError(
+            f"认领依据不符：{name}（{sid} stage{stage}）之前无对应意图行"
+            "——认领必须回核意图的条件/阶段/键集（绑定九轮·矩阵 21a）")
+    if not set(att_attempts) <= set(intent_keys):
+        raise RuntimeError(
+            f"认领依据不符：{name} 完整尝试键 {att_attempts} 越出前驱意图行"
+            f"键集 {sorted(intent_keys)}——attest 与 intent 的键集不符即拒"
+            "（绑定九轮·矩阵 21a）")
+    return payload
+
+
 def _attest_entries(out_dir: Path, sid: str, stage: int,
                     keys: list[int]) -> list[dict]:
     """片内容确定后、发布前的**认领登记**（绑定七轮·矩阵 21；**绑定八轮·
@@ -301,6 +393,22 @@ def _attest_entries(out_dir: Path, sid: str, stage: int,
                     "keys": sorted(int(k) for k in payload["records"]),
                     "failed_keys": sorted(failed_keys),
                     "attempt_keys": sorted(attempts)})
+    # 绑定九轮（矩阵 21a）：两张未发布片的**完整尝试键集相同**（同条件同
+    # 阶段）时不得都列为候选——认领行是"片名+自哈希+键集"的证据绑定，键集
+    # 相同而内容不同即无法证明哪张是真实补片结果。取"拒绝歧义"（恢复端则
+    # 只认与 attest 摘要相符的一张，另一张按无认领依据拒——两态行为均有
+    # 用例钉住）：枚举时还没有 attest 摘要可比，唯一安全的动作是拒绝登记。
+    seen_attempt_sets: dict = {}
+    for e in out:
+        sig = tuple(e["attempt_keys"])
+        twin = seen_attempt_sets.get(sig)
+        if twin is not None:
+            raise RuntimeError(
+                f"认领歧义：{twin} 与 {e['shard']} 的完整尝试键集相同"
+                f"（{list(sig)}）但内容不同——未发布片不得都列为认领候选，"
+                "拒绝登记（绑定九轮·矩阵 21a；恢复端只认与 attest 摘要相符"
+                "的一张）")
+        seen_attempt_sets[sig] = e["shard"]
     return out
 
 
@@ -341,47 +449,51 @@ def _release_entries_for_intent(out_dir: Path, sid: str, stage: int,
 
 def _checkpoint_adopted_shards(out_dir: Path,
                                manifest_shards: dict) -> dict:
-    """重启接纳集合（绑定六轮·争议②；**绑定七轮·矩阵 21 收口**）：发布行
-    采纳其分片；**认领行（attest）**逐项比对后采纳（片名、自哈希、完整
-    尝试键与盘上分片一致）——仅"键 ⊆ 意图"的**意图行不再构成认领依据**，
-    同条件、同键、内容不同但自哈希自洽的片一律拒绝；与登记/发布/认领均
-    不相符的片不接纳（由 resume_plan 按"未登记新片"拒绝）。"""
+    """重启接纳集合（绑定六轮·争议②；**绑定七/八轮·矩阵 21 收口**；**绑定
+    九轮·矩阵 21a 语义核验**）：发布行采纳其分片；**认领行（attest）**经
+    `_attest_row_semantic_check` 逐项比对与语义核验后采纳（片名、自哈希、
+    片头条件/阶段、成功/失败/完整尝试键与盘上分片一致，且完整尝试键 ⊆
+    前驱对应意图行键集——账本键原始整数、不经 int()）——仅"键 ⊆ 意图"的
+    **意图行不再构成认领依据**，同条件、同键、内容不同但自哈希自洽的片
+    一律拒绝；与登记/发布/认领均不相符的片不接纳（由 resume_plan 按"未
+    登记新片"拒绝）。"""
     adopted: dict = {}
     lines = _read_lines(out_dir, CHECKPOINT_FILE)
     released = {ln["shard"] for ln in lines if ln.get("kind") == "release"}
+    # 按链序为每条认领行维护"其前最近一条同（条件,阶段）意图行"的严格
+    # 整数键集（绑定九轮·矩阵 21a）
+    last_intent: dict = {}
     for ln in lines:
-        if ln.get("kind") == "release" and ln["shard"] not in manifest_shards:
-            payload = runner.load_shard(Path(out_dir) / ln["shard"])
-            adopted[ln["shard"]] = {
-                "sha256": payload["sha256"],
-                "keys": sorted(int(k) for k in payload["records"]),
-                "scenario": payload["meta"].get("scenario"),
-                "stage": payload["meta"].get("stage")}
-    for ln in lines:
+        if ln.get("kind") == "intent":
+            sid_i = ln.get("scenario")
+            st_i = ln.get("stage")
+            if not isinstance(sid_i, str) or not sid_i \
+                    or isinstance(st_i, bool) or not isinstance(st_i, int):
+                raise RuntimeError(
+                    f"意图行字段非法：scenario={sid_i!r} stage={st_i!r}"
+                    "（绑定九轮·矩阵 21a）")
+            last_intent[(sid_i, st_i)] = frozenset(_strict_int_keys(
+                ln.get("keys"), f"意图行（{sid_i} stage{st_i}）的 keys"))
+            continue
+        if ln.get("kind") == "release":
+            if ln["shard"] not in manifest_shards:
+                payload = runner.load_shard(Path(out_dir) / ln["shard"])
+                adopted[ln["shard"]] = {
+                    "sha256": payload["sha256"],
+                    "keys": sorted(int(k) for k in payload["records"]),
+                    "scenario": payload["meta"].get("scenario"),
+                    "stage": payload["meta"].get("stage")}
+            continue
         if ln.get("kind") != "attest":
             continue
         # 已发布/已登记/已采纳的片不再经认领行重复接纳（released 参与守卫，
-        # CI #623 语义守卫保留）
+        # CI #623 语义守卫保留；已发布片的认领行语义核验由
+        # _verify_checkpoint_chain 全量执行）
         if ln["shard"] in manifest_shards or ln["shard"] in adopted                 or ln["shard"] in released:
             continue
-        payload = runner.load_shard(Path(out_dir) / ln["shard"])
-        if payload["sha256"] != ln["sha256"]:
-            raise RuntimeError(
-                f"认领依据不符：{ln['shard']} 摘要与登记不一致（同条件同键"
-                "异内容的片必须拒绝，绑定七轮·矩阵 21）")
-        if sorted(int(k) for k in ln.get("keys") or []) != \
-                sorted(int(k) for k in payload["records"]) or \
-                sorted(int(k) for k in ln.get("failed_keys") or []) != \
-                sorted(int(r) for r in payload["meta"].get("failed_reps")
-                       or []):
-            raise RuntimeError(
-                f"认领依据不符：{ln['shard']} 成功键/失败键集合与登记不一致"
-                "（成功↔失败组成互换的片必须拒绝，绑定八轮·矩阵 21）")
-        if sorted(_shard_attempt_keys(payload)) != \
-                sorted(int(k) for k in ln.get("attempt_keys") or []):
-            raise RuntimeError(
-                f"认领依据不符：{ln['shard']} 完整尝试键集合与登记不一致"
-                "（绑定七轮·矩阵 21）")
+        payload = _attest_row_semantic_check(
+            out_dir, ln, last_intent.get((ln.get("scenario"),
+                                          ln.get("stage"))))
         adopted[ln["shard"]] = {
             "sha256": payload["sha256"],
             "keys": sorted(int(k) for k in payload["records"]),
@@ -433,10 +545,13 @@ def _append_checkpoint(out_dir: Path, entries: list[dict]) -> None:
 
 def _verify_checkpoint_chain(out_dir: Path) -> list:
     """核检查点链：prev 前驱哈希逐行相接、release 行分片在盘且摘要相符、
-    **attest 行逐项比对**（片在盘、自哈希与完整尝试键与登记一致——绑定
-    七轮·矩阵 21）；断裂/篡改/同键异内容即 RuntimeError。"""
+    **attest 行语义核验**（`_attest_row_semantic_check`——账本键原始整数
+    不经 int()、片头条件/阶段与登记一致、成功/失败/完整尝试键与片内容
+    逐项相等、完整尝试键 ⊆ 前驱对应意图行键集；绑定九轮·矩阵 21a 收口）；
+    断裂/篡改/同键异内容即 RuntimeError。"""
     lines = _read_lines(out_dir, CHECKPOINT_FILE)
     prev = "genesis"
+    last_intent: dict = {}
     for ln in lines:
         if ln.get("prev") != prev:
             raise RuntimeError(
@@ -444,24 +559,28 @@ def _verify_checkpoint_chain(out_dir: Path) -> list:
                 f"得到 {ln.get('prev')!r}（前驱校验，绑定六轮）")
         prev = hashlib.sha256(_canonical_line(ln)).hexdigest()
         if ln.get("kind") == "intent":
-            continue  # 意图行无分片可核
+            # 意图行无分片可核；键类型严格核并记录，供后续认领行回核
+            # （绑定九轮·矩阵 21a）
+            sid_i = ln.get("scenario")
+            st_i = ln.get("stage")
+            if not isinstance(sid_i, str) or not sid_i \
+                    or isinstance(st_i, bool) or not isinstance(st_i, int):
+                raise RuntimeError(
+                    f"意图行字段非法：scenario={sid_i!r} stage={st_i!r}"
+                    "（绑定九轮·矩阵 21a）")
+            last_intent[(sid_i, st_i)] = frozenset(_strict_int_keys(
+                ln.get("keys"), f"意图行（{sid_i} stage{st_i}）的 keys"))
+            continue
         path = Path(out_dir) / ln["shard"]
         if not path.is_file():
             raise RuntimeError(f"检查点登记的分片丢失：{ln['shard']}")
         payload = runner.load_shard(path)
         if payload["sha256"] != ln["sha256"]:
             raise RuntimeError(f"检查点登记的分片摘要不符：{ln['shard']}")
-        if ln.get("kind") == "attest" and (
-                sorted(int(k) for k in ln.get("keys") or []) !=
-                sorted(int(k) for k in payload["records"]) or
-                sorted(int(k) for k in ln.get("failed_keys") or []) !=
-                sorted(int(r) for r in payload["meta"].get("failed_reps")
-                       or []) or
-                sorted(_shard_attempt_keys(payload)) !=
-                sorted(int(k) for k in ln.get("attempt_keys") or [])):
-            raise RuntimeError(
-                f"认领依据不符：{ln['shard']} 成功键/失败键/完整尝试键集合"
-                "与登记不一致（绑定七/八轮·矩阵 21）")
+        if ln.get("kind") == "attest":
+            _attest_row_semantic_check(
+                out_dir, ln, last_intent.get((ln.get("scenario"),
+                                              ln.get("stage"))))
     return lines
 
 
@@ -554,14 +673,41 @@ def _d2_row_sources(out_dir: Path, sid: str) -> dict:
     return src
 
 
+def _registered_shard_inventory(out_dir: Path) -> dict:
+    """当前运行的**已核库存**（绑定九轮·矩阵 57-1）：检查点 release 登记
+    行的（片名 → 摘要）。写端按本目录正式片生成 D2 source——每张正式片
+    发布前都有 release 登记行（驱动 `_complete_stage` 与证据夹具
+    `_claim_seeded` 同规）；读端据此把每行来源片名与摘要核回本次运行的
+    已核库存：不在库存内的片名、或摘要与登记不符，一律拒绝——同目录一个
+    未登记的普通文件名不得支撑全域 claim。"""
+    inv: dict = {}
+    for ln in _read_lines(out_dir, CHECKPOINT_FILE):
+        if ln.get("kind") != "release":
+            continue
+        name = ln.get("shard")
+        sha = ln.get("sha256")
+        if not isinstance(name, str) or not name or not isinstance(sha, str):
+            raise RuntimeError(
+                f"检查点发布行字段非法：shard={name!r}（绑定九轮·矩阵 "
+                "57-1：已核库存以发布行的片名与摘要为准）")
+        if name in inv and inv[name] != sha:
+            raise RuntimeError(
+                f"检查点发布行重复且摘要不符：{name}（绑定九轮·矩阵 57-1）")
+        inv[name] = sha
+    return inv
+
+
 def _recompute_condition_conclusion(out_dir: Path, sid: str,
                                     shard_paths: list) -> dict:
     """从**显式给定的来源片**（不按前缀重新枚举）重算该条件的结论
-    （绑定八轮·矩阵 57）：负端按获准阶段重算门结论（首段 500——首段判
-    extend 后 500+500；来源含未获准第二段时镜像 `_run_neg` 送门核出
-    `complete=False`）；正端 200 键重算检出结论。返回 {complete, verdict,
-    signout, n_keys}；来源覆盖不足（缺 rep）即 RuntimeError——读端不得
-    从不完整来源得到全域 claim，收官不得把不完整来源计作交付。"""
+    （绑定八轮·矩阵 57；**绑定九轮·矩阵 57-2 完成规则两端一致**）：负端
+    按获准阶段重算门结论（首段 500——首段判 extend 后 500+500；来源含
+    **未经 extend 批准**的第二段时镜像 `_run_neg`：送门核出并**强制
+    complete=False**——写端在统计门外强制处理未获准第二段，读端同一规则，
+    无论门给不给 completion_reason）；正端 200 键重算检出结论。返回
+    {complete, verdict, signout, n_keys}；来源覆盖不足（缺 rep）即
+    RuntimeError——读端不得从不完整来源得到全域 claim，收官不得把不完整
+    来源计作交付。"""
     spec = gen.SCENARIOS[sid]
     by_stage: dict[int, list] = {}
     for p in shard_paths:
@@ -584,6 +730,7 @@ def _recompute_condition_conclusion(out_dir: Path, sid: str,
         head = t234gates.false_positive_report(flat1, m_min=spec.m_min,
                                                rep_keys=keys1,
                                                must_verify=True)
+        approved_stage2 = True
         if head["stage1_decision"] == "extend" and spec.appendable:
             s2 = runner.rep_range(sid, 2)
             try:
@@ -600,8 +747,10 @@ def _recompute_condition_conclusion(out_dir: Path, sid: str,
             final = t234gates.false_positive_report(
                 flat, m_min=spec.m_min, rep_keys=keys, must_verify=True)
         elif by_stage.get(2):
-            # 未获 extend 的第二段来源——镜像 `_run_neg`：送门核出
-            # complete=False（stage1_pass_with_full_stage2_keys 一类）
+            # 未获 extend 的第二段来源——镜像 `_run_neg`：送门核出并
+            # **强制 complete=False**（绑定九轮·矩阵 57-2：写端在统计门外
+            # 强制处理未获准第二段，读端同一完成规则——父版只送门、门对
+            # na+满二段无 completion_reason 时误得 complete=True）
             extra = sorted({int(k) for p in by_stage[2]
                             for k in runner.load_shard(p)["records"]})
             merged2 = runner.merge_shards(by_stage[2], expected_reps=extra)
@@ -611,10 +760,12 @@ def _recompute_condition_conclusion(out_dir: Path, sid: str,
                 + [merged2[k] for k in sorted(merged2)], keys=keys)
             final = t234gates.false_positive_report(
                 flat, m_min=spec.m_min, rep_keys=keys, must_verify=True)
+            approved_stage2 = False
         else:
             final = head
             keys = keys1
-        return {"complete": final["completion_reason"] is None,
+        return {"complete": (final["completion_reason"] is None
+                             and approved_stage2),
                 "verdict": final["verdict"], "signout": final["signout"],
                 "n_keys": len(keys)}
     # 正端（must/report_only/power_insufficient）
@@ -671,14 +822,18 @@ def _append_d2_rows(out_dir: Path, batch_id: int, rows: dict) -> dict:
 
 
 def _load_d2_rows(out_dir: Path) -> dict:
-    """读端逐行核（绑定七轮·矩阵 57 收口）：① 行哈希（只改 verdict 不得
-    改变 claim——改了即"账本行被篡改"拒绝）；② 每批**应有的条件键集合**
-    （11、5、0——少一条条件行报错，不是只得到 claim=False）；③ 结果行的
-    **来源片摘要与条件键**逐项核（来源片在盘、摘要一致、片头条件与行所
-    称条件一致——S-3 片支撑不了 N2-200-b3）；④ 重复批行/重复条件不得以
-    update 覆盖。返回跨批合并行。"""
+    """读端逐行核（绑定七轮·矩阵 57 收口；**绑定九轮·矩阵 57-1 来源归
+    属**）：① 行哈希（只改 verdict 不得改变 claim——改了即"账本行被篡改"
+    拒绝）；② 每批**应有的条件键集合**（11、5、0——少一条条件行报错，
+    不是只得到 claim=False）；③ 结果行的**来源片摘要与条件键**逐项核——
+    先把片名与摘要核回**本次运行的已核库存**（`_registered_shard_inventory`
+    = 检查点 release 登记行），不在库存内即拒，再核来源片在盘、摘要一致、
+    片头条件与行所称条件一致——S-3 片支撑不了 N2-200-b3，同目录未登记的
+    普通文件名支撑不了全域 claim；④ 重复批行/重复条件不得以 update 覆盖。
+    返回跨批合并行。"""
     merged: dict = {}
     seen_batches: set = set()
+    registered = _registered_shard_inventory(out_dir)
     for line in _read_lines(out_dir, D2_ROWS_FILE):
         b = line.get("batch")
         if b not in (1, 2, 3):
@@ -712,6 +867,20 @@ def _load_d2_rows(out_dir: Path) -> dict:
                     f"D2 行 {sid}（批 {b}）未绑定来源片摘要与条件键"
                     "（绑定七轮·矩阵 57）")
             for shard, sha in src.items():
+                # 绑定九轮（矩阵 57-1）：来源片名与摘要先核回本次运行的
+                # **已核库存**——不在库存内的片名、或摘要与 release 登记
+                # 不符，一律拒绝（未登记副本不得替代正式片支撑全域 claim）
+                reg = registered.get(shard)
+                if reg is None:
+                    raise RuntimeError(
+                        f"D2 账本来源片不在本次运行已核库存：{shard}"
+                        f"（行 {sid}；读端须把来源片名与摘要核回当前运行的"
+                        "已核库存——检查点 release 登记行；未登记的普通文件"
+                        "名不得支撑全域 claim，绑定九轮·矩阵 57-1）")
+                if reg != sha:
+                    raise RuntimeError(
+                        f"D2 账本来源片摘要与已核库存登记不符：{shard}"
+                        f"（行 {sid}；绑定九轮·矩阵 57-1）")
                 path = Path(out_dir) / shard
                 if not path.is_file():
                     raise RuntimeError(

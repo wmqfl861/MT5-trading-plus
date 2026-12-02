@@ -3583,13 +3583,21 @@ def test_bind9_d2_source_must_be_in_registered_inventory(tmp_path):
     # 判别点（父版读回 P4=PASS——副本满足"在盘/摘要/片头/重算"全部既有核）
     with pytest.raises(RuntimeError, match="库存|来源|登记"):
         run_fixed._load_d2_rows(d_attack)
-    # 正例（独立子目录）：已登记正式片 + 合法 FAIL_power 行 → 可交付
+    # 正例（独立子目录）：已登记正式片（检出 0/200）+ 合法 FAIL_power 行
+    # → 可交付（重算一致，不被来源库存核误伤）
     d_legal = tmp_path / "registered-fail"
     d_legal.mkdir()
     _d2_pos_seed(d_legal, sids)
+    (d_legal / "shard-P4-stage1-00000-00200.json").unlink()
+    envs4f = {k: run_fixed._forge_pos_env("P4", k, h=1, h1_rejected=False,
+                                          retained=82) for k in keys4}
+    p4f = runner.write_shard(d_legal, "P4", stage=1, rep_lo=0, rep_hi=200,
+                             records=envs4f,
+                             resources={k: _four_field_ok() for k in keys4})
     for sid in sids:
         for p in runner.list_shards(d_legal, sid, 1):
             _release_claim(d_legal, p)
+    assert p4f.name == "shard-P4-stage1-00000-00200.json"
     rows_legal = {sid: {"complete": True, "verdict": "PASS",
                         "signout": "allowed"} for sid in sids}
     rows_legal["P4"] = {"complete": True, "verdict": "FAIL_power",
