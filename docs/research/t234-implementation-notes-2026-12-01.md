@@ -972,3 +972,119 @@ SHA `30da71bd…`）不变；T217 钉死五文件 blob 与本地 `main` 逐一�
 改动仅 `scripts/research/t234/run_fixed.py`（驱动）与
 `tests/test_t234_runner.py`（红测）——`runner.py`/`gates.py` 及其余四模块
 零改动。
+
+### 两项修复的语义对照（与裁决原文逐条）
+
+1. **阻断一（正式恢复路径：有 manifest 时，失败的恢复会推进正式库存）**——
+   修前 `_resume_checkpoint` 的顺序是 链核 → 全目录内层核 → **补发布**
+   → 构造采纳集 → 原 manifest 对账：对账被判身份（run_id/签件/commit）或
+   摘要不符的恢复**已经**为待发布片追加了 release（追加式检查点留下发布
+   凭据，独立结果审只能发现这条记录、不能把它还原成"核验失败时零发布"）。
+   修后顺序是 链核 → 全目录内层核 → **采纳集只在内存构造**（`ext`，待发布
+   片以已核 attest 的身份参与）→ 原 manifest **全部** `resume_plan` 对账
+   → **全部通过后**才幂等补发布 → 返回交调用方决定补 rep——被判身份或
+   摘要不符的恢复**零追加**，且同一拒绝点（`runner.resume_plan` 的身份/
+   丢片/额外片/原登记摘要四核）原样保留。首批无 manifest 路径不变（认领
+   覆盖核在 `_scan_run_directory` 内先于补发布拒绝未认领片——裁决原文
+   认定其安全）。合法恢复正例（attest 窗口补发布、二次恢复零新增、同窗口
+   全失败块原键补算）由 bind10 两条用例钉住，修后全部仍绿。
+2. **阻断二（D2「应列全集」仍来自文件名前缀）**——裁决二选一，本轮选
+   **读端方案**：新增 `_d2_registered_sources`（已核库存同一口径：release
+   须有前驱同名、同摘要 attest，孤立 release 拒；认领行条件/阶段字段类型
+   不合法即拒），按**前驱认领行登记的条件**归属登记片、不按片名枚举；
+   `_load_d2_rows` 的应列全集 = 在盘前缀枚举 ∪ 该条件全部登记片（同名片
+   以登记摘要为准）——省掉已登记片必须拒绝；完整列出可接受的登记片必须
+   按全部尝试重算（结论门既有，判别用例③钉住）。在盘前缀枚举保留：未
+   登记的前缀植入片照样使行不可列全（Z4b fail-closed 不回退）；无关 JSON
+   （未登记、非前缀名）对全集照旧不可见。选读端不选认领端的理由：认领端
+   只能阻止未来的错名认领，读端的前缀依赖对存量检查点依旧存在；读端对
+   任意账本（含手工构造）fail-closed，且裁决验收双向恰好都落在读端。
+
+### 测试与检查计数（分段串行，全部经互斥包装前台；无锁等待行）
+
+| 段 | 内容 | 结果 | 用时 |
+| --- | --- | --- | --- |
+| 红·判别段 | runner `-k "bind11" --tb=short`（父版 detached 树 @`6ec76ee`） | **2 failed** | 16.44s |
+| 红·全文件除 E3 | 同树 `-k "not third_batch_formal_complete"` | **2 failed / 167 passed**（既有用例含 7 条 bind10 父版全绿） | 469.06s |
+| 红·E3 | 同树必保项 | 1 passed（父版绿基线） | 533.38s |
+| 绿·判别段 | runner `-k "bind11 or bind10"` | **9 passed** | 40.33s |
+| S1 | calendar+gates+generator+matcher+stats | 121 passed | 17.14s |
+| S2a | runner 除 E3 | **169 passed**（167+2 新） | 463.20s |
+| S2b | E3 必保项 | 1 passed | 537.67s |
+| S3 | 夹具清理 + T217 + repo_hygiene | 14 passed / 3 skipped（T217 3 跳=本机无 ruff；1 条 UserWarning 为夹具按设计容错留痕） | 14.68s |
+
+T234 六文件合计 **291 passed**（上一轮 289 + 2 新；calendar 13、gates 32、
+generator 25、matcher 26、runner 170=168+2、stats 25）+ 夹具 2 + T217 1P/3S
++ repo_hygiene 11。红三段墙钟合计 1,018.88s，绿五段合计 1,073.02s。
+
+**D125 grep 清单**（改动/新增函数：`_resume_checkpoint` 调用顺序重排、
+`_load_d2_rows` 全集并入、新增 `_d2_registered_sources`、
+`_complete_pending_releases` 仅文档；均不改签名/调用方式）：
+`rg -l -F -- '<名>' tests/` 对 `_resume_checkpoint`/`_load_d2_rows`/
+`_d2_row_sources`/`_registered_shard_inventory`/`_checkpoint_adopted_shards`/
+`resume_plan` 逐一 **只在 `tests/test_t234_runner.py`**；`_complete_pending_
+releases` 与 `_d2_registered_sources` 无直接名引用（经调用方覆盖）。该文件
+在 S2a 全文件覆盖。
+
+**静态检查**：本机无 ruff（`ruff --version` 不存在）——AST 保守近似：两改动
+文件 `ast.parse` 通过（E9）；自写扫描 F401 仅命中既有 `__future__ annotations`
+（假阳性，未新增未用导入——本轮零新增 import 行）与既有 E3 用例 `rid`
+（F841 候选，非本轮引入）；改动路径由 9P/169P/1P 实跑覆盖（F821 同）。
+F401 逐个核：`run_fixed.py` 本轮 diff 无新增 import。
+
+### 可能仍有争议（自评）
+
+1. `_d2_registered_sources` 对「release 有前驱同名同摘要 attest 但该行
+   条件/阶段字段非法」给受控拒——比 `_registered_shard_inventory` 严一处
+   （后者只核名与摘要）。该形态在链核 `_attest_row_semantic_check` 处必先
+   拒，故仅在脱离链核单独调 `_load_d2_rows` 的手工账本上可达——同向兜底
+   而非新拒点，口径差异记录在案。
+2. 同名片并入应列全集时以**登记摘要**覆盖在盘枚举值：登记片在盘漂移时，
+   行引用任一版本都被既有逐项摘要核拒绝、漏列被全集核拒绝——fail-closed
+   方向不变；"全集的值在漂移场景下不是盘上可见内容"的解释记录在案。
+3. **写端 `_append_d2_rows` 的 source 绑定仍为前缀 glob（未改绑登记全集）**：
+   正式流产不出错名登记片（`_attest_entries` 只枚举前缀名片），两口径在
+   合法流恒相等；手工错名盘面下写端产出的行在读端被全集核拒绝（fail-closed）
+   而非自动列全。若评审主张写端也该绑全集，本轮未做——拒绝比自动接纳更
+   保守，记录在案。
+4. 阻断一只重排调用顺序、`resume_plan` 本身零改动：对账强度完全继承既有
+   四核；"补发布前还应逐片重跑 `_check_inventories` 级核"属防御纵深建议，
+   沿 §13.5 口径维持非阻断。
+5. 首批无 manifest 路径的补发布调用点未动：该路径的"拒绝先于发布"由认领
+   覆盖核承担（核名与 manifest 路径不同但时序性质相同）——裁决原文认定其
+   安全，本轮未新增判别用例，记录在案。
+6. 已登记但未发布（pending attest）的片不并入读端应列全集（与已核库存
+   "只认 release"口径一致）：正式路径读 D2 前必经 `_resume_checkpoint`
+   （补发布已完成），pending 片在读端窗口不存在；脱离正式路径的手工
+   "pending attest + 不列它的 D2 行"账本可过读端——该形态不可能出现在
+   正式流，记录在案。
+
+### 未做
+
+1. **跨批外部锚**（运行目录之外留存每批的运行身份、检查点行数与尾哈希、
+   manifest 与 D2 账本摘要）——**未做**（裁决维持非阻断；两项阻断均可用
+   本地已有证据判别；留固定运行留证方案一并定）。
+2. 沿袭可选项：`BIND5EV-002` 指针、Holm 测试 `cwd`、发布助手 `keys` 形参
+   ——照旧未动。
+3. 写端 D2 source 绑定改登记全集——未做（见争议③）。
+4. per-rep 归属字段等格式升级——未做（沿 §13 口径，留格式冻结评估）。
+
+### 收尾检查与合规
+
+- 红跑 detached 工作树 `%TEMP%\t234-bind11-red`（@`6ec76ee`）用后按确切
+  路径 `git worktree remove --force` + `git worktree prune` 回收；复查
+  `git worktree list` 的 `%TEMP%` 下仅剩历史残留 `t222-r2/parent-3303b29`
+  （非本轮所建，未处置，运行手册 §8 记录在案）。
+- 互斥锁 `%TEMP%\zc-pytest.lock`：八次包装运行（红三段+绿五段）全部自然
+  结束、锁均正常释放，复查不存在；无死锁目录需要处置。
+- 本轮 scratch（判别段预检与红测块的中转文件）已删除；`%TEMP%` 下既有
+  `t234-bind9-*`、`t234-clean-*`、`t234-task-tools` 为更早运行或他任务所留，
+  只记录未处置。
+- 进程层：全程无 TaskStop、无超时硬退、**未结束任何非本任务直接子进程**
+  （八次包装前台运行自然结束，python 层零残留）。
+- 未 `pip install`、未 `import MetaTrader5`、未动计划任务、未访问生产根
+  （写 `<生产根>`）、未连接任何终端、未推送/合并/改 git 配置；主工作区
+  只读（仅用其 venv 解释器与只读文档）；T217 钉死五文件、签件 v2、方案 v4、
+  Holm 宿主未改；未跑正式 73 条件矩阵、未手工运行 `--rehearsal`/`--evidence`
+  （必保项经套件内 E3 用例）；仓库文件不含本机绝对路径（生产根写
+  `<生产根>`、工作树路径一律省略或写占位）。
