@@ -5782,7 +5782,12 @@ def cmd_gate(args) -> int:
             # 绑定——参数/数据哈希/成本版本/代码指纹/冻结门槛）；
             # T151/D66：事件模式另带裁决代码指纹（bar 级 None，行为不变）
             run_trial = vgate.LockboxTrial(
-                params=rec_params, data_sha256=dsha,
+                params=rec_params,
+                # T247 评审建议①：复用路径的数据摘要与本 runs 行同一取值
+                # （编排器身份的 plain v2 摘要）——试验身份三元组（数据/成本/
+                # 代码）跨入口一致；仅影响"仅 --gates V3 无 G3"的 X-02 回退
+                # 与 G5 准入（两处皆 fail-closed，B2 封存卡不走）。
+                data_sha256=(_b2_reuse or {}).get("data_sha256") or dsha,
                 cost_model_version=(_b2_reuse or {}).get("cost_version")
                 or cost_version,
                 strategy_sha=(_b2_reuse or {}).get("strategy_sha")
