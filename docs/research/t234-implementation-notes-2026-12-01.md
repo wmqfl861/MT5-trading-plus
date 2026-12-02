@@ -804,3 +804,142 @@ rev-parse <提交>:<路径>` 逐一比对）；T217 钉死五文件、签件 v2�
 - 绿套件运行于 `e7834ea`（其后的矩阵/本文提交不触碰运行源码与测试——
   run_fixed.py 与测试文件在绿跑与哈希计算之间逐字节未变，哈希取
   `git show e7834ea:…`）。
+
+## 13. 绑定十轮（2026-12-02，对 `8460439`）：第十次绑定三个必关反例 + 孤立 release 红→绿、哈希刷新与实现者自评
+
+第十次绑定裁决（`docs/reviews/2026-12-02-t234-audit1-bind10-codex-ruling.md`，
+只读主工作区）的 **3 个必关反例（行 21a / 21a+57-1 / 57-1+57-2）+ 孤立
+release（G4c 并入 57-1）** 本轮全部闭合。提交链：红测前置 `016cba5`（7 个新
+用例 = 6 判别红 + 1 配套钉住正例 + 父红档 `docs/reviews/probes/
+2026-12-02-t234-bind10-parent-red.txt` + 既有用例夹具适配）→ 驱动收口
+`a946adf`（`run_fixed.py` + `runner.py`）→ 闭合矩阵 `ff149d9`。逐行修复位置
+与判别用例见闭合矩阵"绑定十轮更新"表。
+
+### 四项修复语义（与裁决逐点对照）
+
+1. **反例一·认领重叠（行 21a）**：认领口径定为「**一条意图行 = 一次 fill
+   授权，每个 rep 至多一次尝试**」——枚举端 `_attest_entries` 在双胞胎（键
+   集相等）之外新增**部分重叠拒绝**（候选项完整尝试键两两不相交）；恢复端
+   `_verify_checkpoint_chain` / `_checkpoint_adopted_shards` 按链序为每条
+   （条件,阶段）意图行维护"该行下已认领的完整尝试键集"，同意图行下两条认
+   领行键集重叠即拒；**新意图行重置**该集合——互不重叠多片共用一意图、只
+   尝试意图子集的失败片、后续新意图行的原键重试照常（裁决要求的三类保留
+   形态，`test_bind10_disjoint_multi_shard_and_new_intent_retry_stay_legal`
+   钉住）。
+2. **反例一·片内数值截断（行 21a）**：数值数组**转换前核原值**——驱动
+   `_shard_attempt_keys` 严格化（`failed_reps` 逐项与 `stop_records` 的 rep
+   须为严格整数（bool/float/str 拒）、records 键与资源键须为规范整数字符串
+   `str(int(s))==s`（" 0"/"+0"/"00" 别名拒）），`_attest_row_semantic_check`
+   内容比对前先过同一核；runner 侧 `_strict_attempt_indices` 接入
+   `stage_inventory` / `shard_inventory` 循环（阶段清单不再报折算出的
+   `failed_attempts=[0]`/`stopped_keys=[0]`）、`_sealed_failed_strict` 收紧
+   `_build_shard_payload` 写端。正式写端只产出规范形态，合法分片不受影响。
+3. **反例二·attest → release 中断（行 21a/57-1）**：新增
+   `_pending_release_entries` + `_complete_pending_releases`；
+   `_resume_checkpoint` 两条恢复路径（首批中断 `_scan_run_directory` 之后、
+   有 manifest 的 `_verify_checkpoint_chain` + `_full_directory_inventory`
+   之后）在核验通过后**幂等补写**待发布的认领（attest 已登记、release 未
+   登记的片），再决定是否补 rep——真片不再永远进不了已核库存（「来源片不
+   在本次运行已核库存」死锁解除）；同窗口中断的旧失败片先获补发布，原键
+   补算的新片不再触发认领歧义（旧失败片与新成功片 = **先后两条意图行各授
+   权一次尝试**，用例钉住）。方案 §5.4 的原键续算因此保住。
+4. **反例三·D2 行漏列（行 57-1/57-2）+ 孤立 release（G4c）**：`_load_d2_rows`
+   逐行在既有核（行哈希/批应有条件集/来源入库/在盘/摘要/片头/重算）之后，
+   **独立取 `_d2_row_sources` 全量在盘片与行内 source 精确比对**——漏列任一
+   在盘片（含零成功键的片）即拒，重封行哈希不得改变全域主张；G4c：
+   `_verify_checkpoint_chain` 与 `_registered_shard_inventory` 核对每条
+   release 的**前驱同名、同摘要 attest 存在且相符**，孤立 release 不给副本
+   登记身份（正式写端只从已有 attest 生成 release 的不变量两端同规）。
+
+### 测试与检查计数（分段串行，全部经互斥包装前台运行）
+
+- 父版红档（`8460439` 代码 + `016cba5` 测试文件，detached 工作树
+  `%TEMP%\t234-bind10-red`，红跑后按确切路径已回收）：**6 条不同用例全红 +
+  1 条配套钉住正例父版即绿**——判别段（`-k "bind10"`）**6F/1P 14.51s**；
+  逐条首败点段（`-k "bind10 and not disjoint" --tb=short`）**6F 15.62s**；
+  全文件除 E3 **6F/161P 451.19s**；E3 **1P 548.45s**（父版仍绿——必保项
+  基线）。每条红的首败点见红档（判别红与配套正例/夹具适配分开列）。
+  判别段首版一处夹具自身缺陷（重试半段与判别段①共用 `tmp_path`，键 0 已
+  完成被 fill 跨调用查重拒）随 `016cba5` amend 修正，修正后父版复跑仍
+  6F/1P、判别力不变（红档附注一）。
+- 修后绿（`a946adf`）：判别段 **7P 20.92s**；runner 全文件 **168P**（除
+  E3 段 167P 460.71s + E3 1P 545.44s——两段均被宿主把超长前台调用自动转
+  后台，未干预、自然结束退出 0，按运行手册口径如实记录）；五文件 + 夹具 +
+  T217 **124P/3S 20.41s**（T217 3 跳过=本机无 ruff 自带跳过条款）。合计
+  T234 六文件 **289P**（calendar 13、gates 32、generator 25、matcher 26、
+  **runner 168**、stats 25——上轮 282 + 本轮新增 7，与收集数逐文件核对
+  一致）；夹具 2P、T217 1P/3S。**必保项：不带 `--only` 顺序三批、第三批
+  合法完成（E3 用例）——父版与修后双绿**（裁决指出 E3 启动三批前已给播种
+  片全部补齐 release，夹具保持原样）。
+- ruff：本机无 ruff 且本轮禁 `pip install`——按 §10–§12 先例用 AST 保守
+  近似检查 **E9/F401/F841**（函数级 import、赋值未读、模块级未用导入；
+  F821 以 AST 解析成功为下界）于三个改动/相关 .py（`run_fixed.py`、
+  `runner.py`、`test_t234_runner.py`）：`run_fixed.py` 与 `runner.py`
+  **0 问题**；测试文件未用导入候选 **0 条**（本轮新增 import 均逐个核过）。
+  CI 真 ruff 规则集未动。
+- 钉死与签件核对：gates.py 与其余四模块 blob 与 `8460439` 逐一相同；T217
+  五文件 blob 与 main `4ba3651` 逐一相同；签件 v2（`9c951724…`）、方案 v4
+  （`1faea242…`）、Holm 宿主（`49520a8e…`）不变。
+- 收尾检查（每次运行后同一清单）：`git worktree list` 无本任务 `%TEMP%`
+  detached 树残留（红跑树 `%TEMP%\t234-bind10-red` 已按确切路径
+  `git worktree remove --force` + prune 回收）；`%TEMP%` 下本任务本轮只建
+  `t234-bind10-red` 一项、已删；互斥锁 `zc-pytest.lock` 本轮各段结束时均已
+  正常释放（不存在，无需处置）；历史残留（`t222-r2/parent-3303b29`、
+  `t234-bind9-*`、`t234-clean-x3thtjs8`、`t234_chunk*` 等非本轮所建）照旧
+  只记录、不清理。**未结束任何非自己启动的直接子进程**；两段超长前台调用
+  被宿主自动转后台后按裁决不干预、自然结束。
+
+### 哈希刷新（口径 = `git show <提交>:<路径>` 原始字节，与 `git cat-file -p` 等价）
+
+| 对象 | 绑定九轮（e7834ea = 8460439 代码态） | 绑定十轮（a946adf） |
+| --- | --- | --- |
+| 驱动 `run_fixed.py` | blob `e707659a90b67b2f82b245fca463b000a168a262`、97,570 字节、SHA `3f872d44c76185aee25275404631f36acf921fb664c97096d511d2c3cb4987de` | blob **`8fc1598f5baa533f23717eba950579171f421045`**、**110,620 字节**、SHA **`6fc048ed63ec2558505cdde16851ef8903676c01c2beef3d593555c98d4cb135`** |
+| `runner.py`（六模块中唯一改动） | blob `b5f132f25e5d7714cf8f1ebe3a8d835b60fed7a4`、91,392 字节、SHA `c8018617d2584bdaea7cb319b279e23744d094cb2a9ddb996d86afc76fc231f4` | blob **`44096e20acc2d0913c375761a6fb036d0d0548b9`**、**95,563 字节**、SHA **`26c3422f191ed321c1e7e582a7d95878fa38296d0da6a33e45c8d66a99e186e1`** |
+| gates.py / calendar / generator / matcher / stats | `d9c252cd…` / `f0d1d047…` / `84c6ec62…` / `b699d01d…` / `afb8481d…` | **不变**（blob 逐一相同，字节数 20,162 / 8,715 / 23,382 / 13,874 / 20,827） |
+| 签件 v2 / 方案 v4 / Holm 宿主 / T217 五文件 | `9c951724…` / `1faea242…` / `49520a8e…` / 与 main 一致 | **不变**（blob 逐一相同） |
+
+### 可能仍有争议（实现者自评）
+
+1. **认领口径的粒度**：「一条意图行 = 一次 fill 授权、每 rep 至多一次尝
+   试」是本轮给裁决要求的"明确定义"——枚举端按盘面候选两两不相交、恢复端
+   按同意图行已认领键集判重叠。它依赖"合法流的 intent 行都由
+   `_append_intent`/`_claim_seeded` 产出"这一写端不变量；若审核要求把
+   per-rep 归属落到 fill 内部（账本加字段/片头加 fill 代次）属格式升级，
+   本轮未做。
+2. **`_registered_shard_inventory` 的孤立 release 核只记前驱存在性**（同名
+   同摘要 attest 是否出现于该 release 之前），不重做
+   `_attest_row_semantic_check`——语义核由链核全量执行，而正式路径的
+   `_load_d2_rows` 都在 `_resume_checkpoint` 链核之后；若审核要求库存函数
+   自含语义核可再加（代价是逐行重复加载全部在盘片）。
+3. **D2「列全」口径 = `_d2_row_sources` 的前缀 glob**（`shard-{sid}-stage*`，
+   与写端同一函数）：不匹配该前缀的植入文件不在"在盘全集"内，靠认领覆盖
+   核（首批对账/恢复的 unclaimed 检查）兜底；若审核要求"按片头内容归属条
+   件"的全集口径可再收紧。
+4. **恢复端重叠核对已发布片的认领行同样计入**（`_checkpoint_adopted_shards`
+   先核重叠再判 skip）：比"只核待采纳行"更严。理论上若存在"同意图行下两
+   条重叠认领行、其一后来被合法发布"的历史链会被拒——驱动与证据夹具的合
+   法流不产生该形态（每意图行一次 attest 批次且候选已两两不相交）。
+5. **`_complete_pending_releases` 的安全性是顺序耦合**：它信任其前的链核
+   （attest 行已过语义核）与全目录内层核——不重复逐片核账。若审核要求补
+   发布前对每张待发布片当场重跑 `_check_inventories` 级核可加（成本：每片
+   一次 stage_inventory）。
+6. **E3 判别段时机**：修后判别段在实现提交前（工作树字节 = `a946adf` 提交
+   内容，7P 22.07s）与提交后（7P 20.92s）各跑过一次，入档取提交后数字；
+   `runner.py` 的 CRLF/LF 用例（`test_cross_checkout_resume_crlf_lf`）在
+   实现未提交时必然红（协议 code_hashes 取**已提交** blob 字节）——上一轮
+   的先例即"先提交驱动收口再跑全文件"，本轮沿用，未改动该用例。
+
+### 未做（与裁决/任务书对照）
+
+- **跨批外部锚（裁决可选⑤，非阻断）**：未做——需要在运行目录之外选点、
+  定格式并加消费端校验，成本不小；按裁决"若实现成本小可做，否则写未做"
+  如实记为未做，留待固定运行时随留证方案定。
+- **§21.6④ 沿袭非阻断项**：`BIND5EV-002` 指向 `98873ae`、Holm 测试缺
+  `cwd`、发布助手 `keys` 形参冗余——照旧未动（裁决维持非阻断）。
+- **§21.6③ 完成规则维护项**：两端一致已于绑定九轮闭合，剩余维护未动。
+- 未跑正式 73 条件矩阵；未手工运行 `--rehearsal`/`--evidence`（套件内 E3
+  用例覆盖三批合法完成）；未 `pip install`、未 `import MetaTrader5`、未动
+  计划任务、未访问 `C:\Users\Administrator\mt5-prod`（生产根一律写
+  `<生产根>`）、未连接任何终端、未推送/合并/改 git 配置；主工作区只读；
+  仓库文件不含本机绝对路径；**未结束任何非自己启动的直接子进程**（进程层
+  面只做只读查询）。
