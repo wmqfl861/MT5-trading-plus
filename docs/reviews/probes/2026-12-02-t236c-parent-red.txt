@@ -1,0 +1,28 @@
+T236-c 父版红测（研究子代理，2026-12-02 布置、12-03 执行；工作树 <父提交检出>，分支 `t236c-sparse`，起点 main `b742ef1`）
+
+命令（D125 互斥包装，前台串行）：
+  <venv> <pytest_one> tests/test_t236_sparse.py -q
+
+预期：父提交（main `b742ef1`，尚无 `scripts/research/t236/sparse.py`）上整文件收集失败——
+被测模块不存在，全部用例红。下面的运行输出原样，只把本机绝对路径换了写法
+（<venv>、<pytest_one>、C:\Users\<用户名>、<父提交检出>）。
+
+=================================== ERRORS ====================================
+_________________ ERROR collecting tests/test_t236_sparse.py __________________
+tests\test_t236_sparse.py:32: in <module>
+    _spec.loader.exec_module(sp)
+<frozen importlib._bootstrap_external>:995: in exec_module
+    ???
+<frozen importlib._bootstrap_external>:1132: in get_code
+    ???
+<frozen importlib._bootstrap_external>:1190: in get_data
+    ???
+E   FileNotFoundError: [Errno 2] No such file or directory: '<父提交检出>\scripts\research\t236\sparse.py'
+=========================== short test summary info ===========================
+ERROR tests/test_t236_sparse.py - FileNotFoundError: [Errno 2] No such file o...
+!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.72s
+
+exit: 2
+
+（同次运行经互斥包装取得锁即执行，未观察到等待输出；实现绿测与守卫回归见接口文档的哈希表所指提交。）
