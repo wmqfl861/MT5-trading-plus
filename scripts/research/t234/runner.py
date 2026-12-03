@@ -739,7 +739,8 @@ def resume_plan(out_dir: Path, scenario_id: str, stage: int,
                 signature_sha256: str | None = None) -> dict:
     """续算前核对（审核①绑定二轮 B；绑定三轮·链2 收紧；**绑定四轮升为
     运行级续算**）：续算以 **原 manifest 的落盘读回值**为准——同身份可
-    续；方案/Holm 哈希、续算协议（原生 build_manifest 产物直接可用）、
+    续；方案/Holm 哈希、续算协议（原生 build_manifest 产物直接可用；
+    **顶层登记恒核、嵌套 `protocol` 并存须一致——绑定十四次·阻断 B3**）、
     运行身份（**commit vs run_identity、run_id、signature_v2_sha256**）
     不符、已登记分片丢失、分片摘要与登记不符、出现未登记分片、完成键
     集合与登记不符、rep 指纹缺项或值不符、登记片不属该角色的合法阶段
@@ -773,13 +774,11 @@ def resume_plan(out_dir: Path, scenario_id: str, stage: int,
                 manifest.get("signature_v2_sha256") != str(signature_sha256):
             raise ProtocolMismatchError(
                 "manifest 的签件 v2 SHA-256 与当前不一致（另立运行身份）")
-        man_proto = manifest.get("protocol")
-        if not isinstance(man_proto, dict):
-            man_proto = {k: manifest.get(k) for k in
-                         ("seed_base", "version", "rng",
-                          "software_versions", "code_hashes")}
-        if man_proto != protocol:
-            raise ProtocolMismatchError("manifest 的续算协议与当前不一致")
+        # **绑定十四次（阻断 B3）**：顶层登记恒核、嵌套 protocol 并存须一致
+        # （`check_manifest_protocol`——父版只要有字典型 protocol 就优先用
+        # 它、顶层五字段一字不核，正确的嵌套协议遮蔽缺失或错误的顶层驱动
+        # 登记）
+        check_manifest_protocol(manifest, protocol)
         # 绑定四轮：登记项与磁盘枚举都按**完整运行目录**核（不按
         # 条件+阶段过滤——跨条件、跨阶段的丢片/新片不可见即非无漂移）。
         # **绑定十三次（阻断1）**：shards 容器规则改走两入口共用的
@@ -1883,6 +1882,41 @@ def manifest_registration_owner(entry: dict, name: str, scenario,
             f"（{scenario!r}/stage{stage!r}）不一致——原清单已声明的条件"
             "和阶段须核回片头（绑定十四次·阻断 B1：矛盾归属不得取得发布"
             "凭据）。拒绝恢复：不复制登记、不做任何追加、不留下发布凭据")
+
+
+_PROTOCOL_FIELDS = ("seed_base", "version", "rng", "software_versions",
+                    "code_hashes")
+_NESTED_PROTOCOL_ABSENT = object()
+
+
+def check_manifest_protocol(manifest: dict, protocol: dict) -> None:
+    """原清单续算协议的两处表示核（绑定十四次·阻断 B3；两个恢复入口共用
+    ——正式入口的候选清单 `ext` 同交 `resume_plan`）：
+    ① **顶层登记恒核**——`seed_base`/`version`/`rng`/`software_versions`/
+    `code_hashes` 五个顶层字段须与当前协议逐字段相等。原生 `build_manifest`
+    只写这一种表示；锚工具 `extract_identity_hashes` 只读顶层
+    `code_hashes['run_fixed.py']`——正式运行身份必须具有可供留锚核验的
+    **顶层登记**（登记值须是 blob 口径的驱动哈希，CRLF 实体哈希即错）。
+    ② 键 `protocol` 存在时（另一种表示）须为 JSON 对象且与当前协议相等
+    ——两种协议表示并存时须一致；非对象不作「未声明」。
+    父版只要有字典型 `protocol` 就优先用它、顶层五字段一字不核：顶层缺
+    `run_fixed.py` 键、缺整张 `code_hashes` 表、顶层填 CRLF 实体哈希，各加
+    一份正确的七键 `protocol` 即被两个恢复入口接受并补发布（锚工具对同一
+    份清单实际拒绝）；顶层诚实而嵌套为 `null`/数组时被静默忽略。旧六键
+    材料（清单或分片的 `code_hashes` 无驱动键）数据可读性不受影响
+    （`read_manifest`/`load_shard`/`merge_shards` 不经本函数），续算依既有
+    规则受控拒。"""
+    top = {k: manifest.get(k) for k in _PROTOCOL_FIELDS}
+    if top != protocol:
+        raise ProtocolMismatchError(
+            "manifest 的续算协议与当前不一致（顶层登记须与当前协议逐字段"
+            "一致——含 code_hashes['run_fixed.py'] 驱动登记；另立运行身份）")
+    nested = manifest.get("protocol", _NESTED_PROTOCOL_ABSENT)
+    if nested is not _NESTED_PROTOCOL_ABSENT and (
+            not isinstance(nested, dict) or nested != protocol):
+        raise ProtocolMismatchError(
+            "manifest 的嵌套 protocol 与顶层登记的续算协议不一致（两种协议"
+            "表示并存时须一致、非对象不作未声明；另立运行身份）")
 
 
 def default_output_dir() -> Path:
