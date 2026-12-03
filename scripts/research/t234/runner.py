@@ -94,13 +94,18 @@ def rep_key(scenario_id: str, hypothesis_id: int, rep: int) -> list:
 
 
 def _module_hashes() -> dict:
-    """六个模块的代码哈希——**Git 原始字节**（blob；评审 F6：与
+    """六个模块**与驱动**的代码哈希——**Git 原始字节**（blob；评审 F6：与
     hash_semantics 声明一致，检出行尾配置无关，跨检出续算不误拒；git 以
-    仓库根执行、fail-closed）。"""
+    仓库根执行、fail-closed）。**绑定十三次（写端 ii）**：驱动
+    `run_fixed.py` 以签件 v2 的 Git blob 原始字节 SHA-256 口径登记进
+    `code_hashes["run_fixed.py"]`（与六模块同一口径、同一身份链；驱动
+    路径钉 `text eol=lf`——受控检出里工作树原始字节与 blob 相等）。"""
     out = {}
     for name in MODULE_NAMES:
         out[f"{name}.py"] = t234stats.git_blob_sha256(
             f"scripts/research/t234/{name}.py")
+    out["run_fixed.py"] = t234stats.git_blob_sha256(
+        "scripts/research/t234/run_fixed.py")
     return out
 
 
@@ -136,8 +141,10 @@ def run_identity() -> str:
 def default_protocol() -> dict:
     """续算协议（方案 §5.3、第六份裁决"续算先核协议、代码、软件版本和
     已完成集合"）：种子基、运行版本、RNG、**软件版本**（Python/numpy/
-    pandas——任一变化即另立运行身份）、六模块代码哈希。`resume_plan`
-    对整个 dict 逐字段核对。"""
+    pandas——任一变化即另立运行身份）、六模块与驱动的代码哈希（绑定
+    十三次·写端 ii：驱动入表，manifest/续算协议/片内协议三处同一
+    `_module_hashes`——顶层增键不让诚实续算误拒）。`resume_plan` 对整个
+    dict 逐字段核对。"""
     return {"seed_base": gen.SEED_BASE, "version": gen.VERSION,
             "rng": gen.RNG_NAME, "software_versions": software_versions(),
             "code_hashes": _module_hashes()}
@@ -1727,7 +1734,8 @@ def build_manifest(out_dir: Path | None = None, commit: str | None = None,
                          " 的规范 JSON（ASCII、紧凑分隔、无空白）→ SHA-256 前 16 字节大端",
         "fixed_utc_offset": t234cal.FIXED_UTC_OFFSET,
         "software_versions": software_versions(),
-        "hash_semantics": "git_blob_raw_bytes：方案/Holm/实现哈希均为 "
+        "hash_semantics": "git_blob_raw_bytes：方案/Holm/实现哈希（含驱动 "
+                          "run_fixed.py，绑定十三次·写端 ii）均为 "
                           "git cat-file blob HEAD:<路径> 的原始字节 SHA-256"
                           "（审核①裁决第 7 项）",
         "failure_convention": FAILURE_CONVENTION,

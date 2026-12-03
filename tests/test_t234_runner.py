@@ -444,12 +444,15 @@ def test_manifest_and_family_run_from_non_repo_cwd(clean_checkout, patch_repo_ro
 
 def test_cross_checkout_resume_crlf_lf(tmp_path):
     """F6(c)（评审）：code_hashes = blob 字节（检出行尾无关）——同内容的
-    CRLF 检出与 LF 检出协议逐字段一致，分片互相续算不误拒。"""
+    CRLF 检出与 LF 检出协议逐字段一致，分片互相续算不误拒。
+    **绑定十三次（写端 ii）**：驱动 `run_fixed.py` 同口径入表（路径已钉
+    `text eol=lf`——检出不产生 CRLF 实体，归一仍恒等）。"""
     _write_two_shards(tmp_path)
     protocol = runner.default_protocol()
     # "LF 检出视角"：工作树（CRLF）字节按 LF 归一后哈希 == blob 哈希
     lf_hashes = {}
-    for name in ("calendar", "generator", "matcher", "stats", "gates", "runner"):
+    for name in ("calendar", "generator", "matcher", "stats", "gates",
+                 "runner", "run_fixed"):
         raw = (Path("scripts") / "research" / "t234" / f"{name}.py").read_bytes()
         lf_hashes[f"{name}.py"] = hashlib.sha256(
             raw.replace(b"\r\n", b"\n")).hexdigest()
