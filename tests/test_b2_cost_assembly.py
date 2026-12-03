@@ -6,10 +6,11 @@
   Ask 腿完整 p90、薄桶/缺桶平仓回退到最大有效 p90；cost_version 对模型与水位变化敏感；
   ×1.5/×2/0.1 滑点变体常量；ScaledCosts 对零成本是空操作（--costs zero 下 ×1.5 否决
   空转的机理）；领取闸凭证无成本字段、生产缺表 fail-fast。
-- 红（xfail(strict=True) 钉住现状不符合 B2，修接线后须删 xfai 改断言）：
-  零成本装配（ZeroCosts）丢失薄桶禁入——属 T261（reserve 前强校验、B2 拒
-  `--costs zero`），保留 xfail。薄桶平仓回退那条的红钉已随 T260-② 删除
-  （主仓 build_costs 装配有效模型，2026-12-02 裁决②）。
+- T261（2026-12-02 裁决⑤，原 xfail 红钉的落点）：正式 B2 入口拒
+  `--costs zero`（零新增占位/运行/关卡，端到端）；合法 B2 模式的禁入 =
+  薄桶 ∪ 缺桶 ∪ sessions 禁入窗（并集在装配层完成；通用 ZeroCosts 类的
+  改造不做——它不再是合法的 B2 装配路径）。薄桶平仓回退那条的红钉已随
+  T260-② 删除（主仓 build_costs 装配有效模型，裁决②）。
 
 全部合成输入（synthetic.synth_spread_payload 的合成点差缓存 + 最小 meta 哨兵）+
 临时目录；不读真实行情/锁箱/留出段/生产台账；不连终端。
@@ -177,19 +178,114 @@ def test_mainline_costs_thin_hour_exit_should_fall_back_to_max_valid_p90(tmp_pat
         == pytest.approx(HWIDE_REL * PRICE)   # 修后 = 回退 6e-5×PRICE（原自身 4e-5）
 
 
-@pytest.mark.xfail(strict=True, reason="T257 矩阵四.6：--costs zero 的 ZeroCosts 无"
-                   " spread 属性，entry_policy_for 不并缺桶/薄桶小时——薄桶禁入"
-                   "丢失；不符合 B2（禁入是可交易性规则，不依赖成本模型）；修接线"
-                   "后删 xfail")
-def test_mainline_zero_costs_should_keep_thin_hour_entry_ban():
-    """B2 期望（当前红）：零成本装配下禁入策略仍应并入点差模型的缺统计/薄桶
-    小时（sessions.toml [costs] missing_hour_policy=forbid + min_days=20）。"""
+def test_mainline_zero_costs_should_keep_thin_hour_entry_ban(tmp_path):
+    """B2 期望（T261-⑤ 修后绿；原 T257 红钉 xfail(strict=True) 已删——裁决⑤
+    把「零成本丢禁入」落实为正式入口拒零）：正式 B2 入口不再有零成本装配
+    路径（--costs zero 在占位与写 runs/gates 之前拒绝，见下一条端到端）；
+    合法 B2 模式的禁入 = 薄桶 ∪ 缺桶 ∪ sessions 禁入窗，并集在装配层完成
+    ——薄桶/缺桶名单只在快照的有效模型里，通用 ZeroCosts（无 spread 属性）
+    提供不了，sessions 单独只有政策与阈值（通用 ZeroCosts 类的改造不做，
+    只封 B2 入口）。"""
     rb = _load_run_backtest()
     from mt5data.sessions import load_session_policy
+    from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+    assert getattr(rb.ZeroCosts(), "spread", None) is None   # ZeroCosts 无名单
     policy = load_session_policy(str(REPO / "config" / "sessions.toml"))
-    merged = rb.entry_policy_for(rb.ZeroCosts(), "XAUUSD", policy)
+    base_banned = policy.forbidden_hours_ny.get("XAUUSD", frozenset())
+    assert THIN_HOUR not in base_banned and MISSING_HOUR not in base_banned
+    _write_spread_cache(tmp_path)
+    per = assemble_b2_costs(str(tmp_path), ["XAUUSD"])
+    merged = rb.entry_policy_for(per["XAUUSD"]["costs"], "XAUUSD", policy)
     banned = merged.forbidden_hours_ny.get("XAUUSD", frozenset())
-    assert THIN_HOUR in banned and MISSING_HOUR in banned   # 实测恒空 → 红
+    assert THIN_HOUR in banned and MISSING_HOUR in banned   # 原 xfail 断言，修后真过
+
+
+def test_b2_gate_rejects_costs_zero_formal_entry(tmp_path, monkeypatch, capsys):
+    """正式 B2 gate（非复用路径，显式 --b2）拒 --costs zero（T261-⑤；原
+    T257 红钉 xfail 的正式入口落点）：拒绝发生在装配、占位与写 runs/gates
+    之前——零新增占位、零运行、零关卡（裁决⑤验收）。"""
+    from tests.test_research_bt_script import load_bt, patch_card_git, write_card
+    mod = load_bt()
+    root = tmp_path / "store"
+    _write_spread_cache(root)
+    _write_min_store(root)
+    cards_dir = write_card(tmp_path)
+    patch_card_git(monkeypatch, mod)
+    argv = ["gate", "--card", "H099", "--cards-dir", str(cards_dir),
+            "--data-root", str(root), "--ledger", str(tmp_path / "led.sqlite"),
+            "--strategy", "mt5quant.strategies.library.buy_hold:BuyHold",
+            "--gates", "G0", "--costs", "zero", "--b2",
+            "--volume-lots", "0.01", "--params", "{}",
+            "--allow-unbounded-data", "--allow-no-round"]
+    rc = mod.main(argv)
+    assert rc == 1
+    assert "拒零" in capsys.readouterr().out
+    from mt5quant.research.ledger import Ledger
+    with Ledger(str(tmp_path / "led.sqlite")) as led:
+        assert led.conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+        assert led.conn.execute("SELECT COUNT(*) FROM gates").fetchone()[0] == 0
+        assert led.conn.execute(
+            "SELECT COUNT(*) FROM trial_reservations").fetchone()[0] == 0
+
+
+def _write_min_store(root: Path) -> None:
+    """最小合成研究库样式根（恒价 H1 bars + specs；成本缓存由
+    _write_spread_cache 另写）——正式入口端到端用，全部合成数据。"""
+    import pandas as pd
+    times = pd.date_range("2023-06-01 11:00", periods=24, freq="h")
+    df = pd.DataFrame({"time": times, "open": PRICE, "high": PRICE + 0.5,
+                       "low": PRICE - 0.5, "close": PRICE, "tick_volume": 1,
+                       "spread": 0, "real_volume": 0})
+    d = root / "bars" / "XAUUSD" / "H1"
+    d.mkdir(parents=True, exist_ok=True)
+    df.to_parquet(d / "data.parquet")
+    (root / "specs").mkdir(parents=True, exist_ok=True)
+    (root / "specs" / "latest.json").write_text(json.dumps(
+        {"XAUUSD": {"contract_size": 100.0, "volume_min": 0.01,
+                    "volume_step": 0.01, "volume_max": 200.0}}),
+        encoding="utf-8")
+
+
+def test_b2_entry_ban_union_thin_missing_and_sessions_window(tmp_path):
+    """合法 B2 模式的禁入 = 薄桶 ∪ 缺桶 ∪ sessions 禁入窗（裁决⑤：并集在
+    装配层完成——sessions 单独只有政策和阈值，提供不了快照的薄桶名单）。
+    同一份合成行情（M5 网格覆盖纽约 02:30–18:05，EDT）证明：薄桶小时（3）
+    不开仓、缺桶小时（17）不开仓、sessions 禁入窗（16:55–18:00 NY）不开仓、
+    并集之外的合法小时开仓（含 18:00 整点——窗终点排他）。"""
+    from mt5data.sessions import load_session_policy
+    from mt5quant.research.iterate.b2_entry import assemble_b2_costs
+    from mt5quant.research.iterate.evaluator import (
+        fixed_signals, make_spec, run)
+    from mt5quant.strategies.base import ExitRules
+    import pandas as pd
+    rb = _load_run_backtest()
+    _write_spread_cache(tmp_path)
+    per = assemble_b2_costs(str(tmp_path), ["XAUUSD"])
+    costs = per["XAUUSD"]["costs"]
+    policy = rb.entry_policy_for(
+        costs, "XAUUSD",
+        load_session_policy(str(REPO / "config" / "sessions.toml")))
+    banned = policy.forbidden_hours_ny.get("XAUUSD", frozenset())
+    assert {THIN_HOUR, MISSING_HOUR} <= banned
+    # 换日窗 [16:55, 18:00) NY = [20:55, 22:00) UTC；整点/5 分钟网格
+    times = pd.date_range("2023-06-01 06:30", "2023-06-01 22:05", freq="5min")
+    bars = pd.DataFrame({"time": times, "open": PRICE, "high": PRICE + 0.5,
+                         "low": PRICE - 0.5, "close": PRICE, "tick_volume": 1,
+                         "spread": 0, "real_volume": 0})
+    spec = make_spec(None, symbol="XAUUSD", timeframe="M5",
+                     contract_size=100.0, volume_lots=0.01,
+                     initial_capital=10_000.0, session_policy=policy)
+    res = run(spec, bars, costs,
+              strategy=fixed_signals([1] * len(bars),
+                                     ExitRules(time_stop_bars=2)))
+    assert len(res.trades) > 0
+    entries = pd.to_datetime(res.trades["entry_time"]).dt.tz_localize("UTC") \
+        .dt.tz_convert("America/New_York")
+    assert not entries.dt.hour.isin([THIN_HOUR, MISSING_HOUR]).any()
+    tod = entries.dt.hour * 60 + entries.dt.minute
+    assert not ((tod >= 16 * 60 + 55) & (tod < 18 * 60)).any()   # sessions 窗
+    assert (entries.dt.hour == 16).any()                         # 窗前合法小时
+    assert ((entries.dt.hour == 18) & (entries.dt.minute == 0)).any()  # 终点排他
 
 
 # ------------------------------------------------- 入口④：领取闸无成本装配

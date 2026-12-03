@@ -1,0 +1,222 @@
+T236-c 定向补件（codex 裁决 D127「合入的是修正版」五项）父版红测证据；研究子代理 2026-12-02 执行；工作树 <工作树>，分支 `t236c-sparse`。每次运行都是「先提交该项测试（sparse.py 未动）→ 经 D125 互斥包装前台串行只跑该项新用例 → 原样摘录输出」。命令行路径一律占位写法：<venv>＝分支工作树共用的虚拟环境解释器、<pytest_one>＝互斥包装脚本、<工作树>＝分支工作树目录；pytest 输出内路径为仓库相对路径，原样保留。
+
+============================================================
+S1 真实旧串的识别与桥接 —— 父版红（测试提交 77d06b9）
+============================================================
+背景：主线策略真实写出的旧 ID 也以 `opp:` 开头（main `level_decision_v2.py:852-853` 的
+f"opp:{tk.card_version}:{tk.timepoint_utc}:{quote.action}"），父版 `classify_opportunity_id`
+把一切非严格 v1 的 `opp:` 前缀串拒绝（fail-closed 无误），但不认识真实旧模板——裁决要求
+按已知旧记录格式识别、原串保留、可原样重建核对，其余 `opp:` 串继续拒绝不降级。
+
+命令（互斥包装，前台串行；本次取得锁前无等待行）：
+  <venv> <pytest_one> tests/test_t236_sparse.py -p no:cacheprovider -q --tb=short
+    -k "real_legacy_template or legacy_template_bridge or synthetic_legacy_report or legacy_without_full_key"
+（运行目录 <工作树>；父提交 `77d06b9` = `49748a3` + 并入 main + 仅测试先行提交，
+此时 `scripts/research/t236/sparse.py` 未改）
+
+预期：四条新用例都红——父版对真实旧模板串 `opp:P001-v1:2026-12-01T13:00:00Z:A1`
+抛 ValueError（应判 legacy 原样保留），建桥三元组记录项在父版按二元组解包失败。
+四条都是行为红（父版实现抛出/解包失败，非收集或导入错误）。
+
+下面的运行输出原样（无等待行；pytest 输出内不含本机绝对路径）：
+
+FFFF                                                                     [100%]
+================================== FAILURES ===================================
+_______ test_real_legacy_template_recognized_and_bad_variants_rejected ________
+tests\test_t236_sparse.py:595: in test_real_legacy_template_recognized_and_bad_variants_rejected
+    kind, kept = sp.classify_opportunity_id(REAL_LEGACY_A)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:676: in classify_opportunity_id
+    return ("v1", _split_v1(value))
+                  ^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:642: in _split_v1
+    raise ValueError(f"机会 ID 须以 {OPPORTUNITY_ID_PREFIX!r} 开头，"
+E   ValueError: 机会 ID 须以 'opp:tk-v1:' 开头，收到 'opp:P001-v1:2026-12-01T13:00:00Z:A1'
+________ test_legacy_template_bridge_reconstruction_join_and_ambiguity ________
+tests\test_t236_sparse.py:643: in test_legacy_template_bridge_reconstruction_join_and_ambiguity
+    bridge = sp.bridge_legacy_to_v1([(REAL_LEGACY_A, BASE_FIELDS, "A1")])
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:694: in bridge_legacy_to_v1
+    for legacy_id, fields in records:
+        ^^^^^^^^^^^^^^^^^
+E   ValueError: too many values to unpack (expected 2)
+___________ test_synthetic_legacy_report_bridge_and_join_acceptance ___________
+tests\test_t236_sparse.py:686: in test_synthetic_legacy_report_bridge_and_join_acceptance
+    kind, kept = sp.classify_opportunity_id(legacy)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:676: in classify_opportunity_id
+    return ("v1", _split_v1(value))
+                  ^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:642: in _split_v1
+    raise ValueError(f"机会 ID 须以 'opp:tk-v1:' 开头，"
+E   ValueError: 机会 ID 须以 'opp:tk-v1:' 开头，收到 'opp:P001-v1:2026-12-01T13:00:00Z:A1'
+__________ test_legacy_without_full_key_displayable_but_not_joinable __________
+tests\test_t236_sparse.py:700: in test_legacy_without_full_key_displayable_but_not_joinable
+    kind, kept = sp.classify_opportunity_id(REAL_LEGACY_A)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:676: in classify_opportunity_id
+    return ("v1", _split_v1(value))
+                  ^^^^^^^^^^^^^^^^
+scripts\research\t236\sparse.py:642: in _split_v1
+    raise ValueError(f"机会 ID 须以 'opp:tk-v1:' 开头，"
+E   ValueError: 机会 ID 须以 'opp:tk-v1:' 开头，收到 'opp:P001-v1:2026-12-01T13:00:00Z:A1'
+=========================== short test summary info ===========================
+FAILED tests/test_t236_sparse.py::test_real_legacy_template_recognized_and_bad_variants_rejected
+FAILED tests/test_t236_sparse.py::test_legacy_template_bridge_reconstruction_join_and_ambiguity
+FAILED tests/test_t236_sparse.py::test_synthetic_legacy_report_bridge_and_join_acceptance
+FAILED tests/test_t236_sparse.py::test_legacy_without_full_key_displayable_but_not_joinable
+4 failed, 34 deselected in 1.13s
+
+============================================================
+S2 `mean_w` 的口径订正 —— 父版红（测试提交 afd3485）
+============================================================
+背景：裁决三-1(b) 签准稿订正 `mean_w` 统计口径为「目标格全部计划日的等权毛
+均值」（每计划日内可见行取毛 R、缺失行取全局支持下端 a、按该日全部计划行求
+均值、再对全部目标格计划日等权平均；回退层也取目标格 mean_w），接口文档的
+「可见日毛均值」须改正；父版参考实现没有四键签准含义表（`D61_FROZEN_MEANINGS`
+不存在），白名单常量注释仍写旧口径「mean_w（可见日毛均值）」。
+
+命令（互斥包装，前台串行；本次取得锁前无等待行）：
+  <venv> <pytest_one> tests/test_t236_sparse.py -p no:cacheprovider -q --tb=short -k "mean_w_definition"
+（运行目录 <工作树>；父提交 `afd3485` = S1 实现提交 + 仅测试先行提交，
+此时 `scripts/research/t236/sparse.py` 未改；用例在父版停在没有含义表的
+断言失败——行为红，非收集/导入错误。）
+
+下面的运行输出原样（无等待行；pytest 输出内不含本机绝对路径）：
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+______ test_frozen_mean_w_definition_is_planned_days_equal_weight_gross _______
+tests\test_t236_sparse.py:734: in test_frozen_mean_w_definition_is_planned_days_equal_weight_gross
+    assert meanings is not None                # 父版没有四键签准含义表
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert None is not None
+=========================== short test summary info ===========================
+FAILED tests/test_t236_sparse.py::test_frozen_mean_w_definition_is_planned_days_equal_weight_gross
+1 failed, 38 deselected in 0.93s
+
+============================================================
+S3 四键的类型与半径拒绝面 —— 父版红（测试提交 379a344）
+============================================================
+背景：裁决三-1(a) 签准稿钉死四键类型面——值只收有限 binary64 数，JSON 整数
+能**无损**转为 binary64（绝对值 ≤ 2**53）才接收，转换溢出或有损的整数拒绝；
+`radius` 在有目标计划日且支持区间严格递增时须大于零。父版 `_require_finite`
+把任意非 bool 整数（含 2**53+1 这类转换有损整数）都收下，也不核半径正性。
+
+命令（互斥包装，前台串行；互斥锁由另一并行运行持有，等锁约 450 秒，
+下面前 10 行是包装器的每 45 秒等待行）：
+  <venv> <pytest_one> tests/test_t236_sparse.py -p no:cacheprovider -q --tb=short -k "value_type_and_radius"
+（运行目录 <工作树>；父提交 `379a344` = S2 实现提交 + 仅测试先行提交，
+此时 `scripts/research/t236/sparse.py` 未改；用例停在父版接受 2**53+1 的
+DID NOT RAISE——行为红，非收集/导入错误。）
+
+下面的运行输出原样（pytest 输出内不含本机绝对路径；命令行路径占位写法同上）：
+
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 45s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 90s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 135s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 180s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 225s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 270s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 315s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 360s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 405s)...
+F                                                                        [100%]
+================================== FAILURES ===================================
+__________________ test_frozen_value_type_and_radius_surface __________________
+tests\test_t236_sparse.py:785: in test_frozen_value_type_and_radius_surface
+    with pytest.raises(ValueError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ValueError
+=========================== short test summary info ===========================
+FAILED tests/test_t236_sparse.py::test_frozen_value_type_and_radius_surface
+1 failed, 39 deselected in 0.87s
+
+============================================================
+S4 D61 的有符号零位等 —— 父版红（测试提交 edfc4fd）
+============================================================
+背景：裁决三-1(a)——`frozen.guard` 必须与复算 `G` 的 8 字节相同、
+`lower_gross` 在场时必须与 `L` 的 8 字节相同（可用 `struct.pack(">d", x)`
+比较；差一 ulp、零的符号位不同均拒）。父版 `check_frozen_consistency` 的
+两处 `!=` 把 `+0.0` 与 `−0.0` 判成相同——guard 存 `−0.0` 而复算 `+0.0`
+（或 lower_gross 同情形）会被放行。
+
+命令（互斥包装，前台串行；互斥锁由另一并行运行持有约 21 分钟（1260 秒），
+下面摘掉大段重复等待行、保留首尾等待行各若干；取得锁后实际运行 0.84 秒）：
+  <venv> <pytest_one> tests/test_t236_sparse.py -p no:cacheprovider -q --tb=short -k "signed_zero"
+（运行目录 <工作树>；父提交 `edfc4fd` = S3 实现提交 + 仅测试先行提交，
+此时 `scripts/research/t236/sparse.py` 未改；用例停在父版放行 `−0.0` guard
+的 DID NOT RAISE——行为红，非收集/导入错误。）
+
+下面的运行输出原样（pytest 输出内不含本机绝对路径；命令行路径占位写法同上；
+等待行共 28 行，中间以「……」折叠）：
+
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+……
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 450s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 495s)...
+……
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 1260s)...
+F                                                                        [100%]
+================================== FAILURES ===================================
+______________ test_frozen_guard_lower_signed_zero_bit_equality _______________
+tests\test_t236_sparse.py:847: in test_frozen_guard_lower_signed_zero_bit_equality
+    with pytest.raises(ValueError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ValueError
+=========================== short test summary info ===========================
+FAILED tests/test_t236_sparse.py::test_frozen_guard_lower_signed_zero_bit_equality
+1 failed, 40 deselected in 0.84s
+
+============================================================
+S5 带实际核值的直存回退 —— 父版红（测试提交 d4489da + 修正 053186b）
+============================================================
+背景：裁决三-1(c) 表行一（`lower_gross` 有、`frozen` null 是合法生产路径）
+与 S5——参考实现补直存路径的核验函数（版本 v2a-k1 先核、`lower_gross` 有限、
+`a ≤ lower_gross ≤ max(b_o)`）。父版没有任何直存入口：`frozen=null` 一律被
+「须为非空 dict」拒绝，版本门也无从谈起。核实际返回值用探针脚本从 main 的
+`mt5quant.prob.d61_v2a`（按文件路径加载、只用合成行）取回并写死为常量：
+400 计划日格 lower/guard=`0x1.2e724f684da45p-7`、radius=`0x1.1b4636c25ec97p-1`、
+center/mean_w=9/16——与裁决三-1(c) 手例（核下界 `0x1.2e724f684da45p-7`、
+导出半径复得 `0x1.2e724f684da40p-7`、相差 5 ulp）逐位一致。
+
+命令（互斥包装，前台串行；两段：首跑 d4489da 上 3 failed，其中第三例
+`test_both_paths_clamp_at_a_four_key_path_usable` 的 KeyError 是测试笔误
+（断言误写 core["lower"]，该函数只含四键）——修正提交 053186b 后重跑，
+2 failed + 1 passed；第二次运行等锁约 720 秒，下面保留首尾等待行）：
+  <venv> <pytest_one> tests/test_t236_sparse.py -p no:cacheprovider -q --tb=short
+    -k "direct_store or core_values_double_write or clamp_at_a"
+（运行目录 <工作树>；父提交 `053186b` = S4 实现提交 + S5 测试先行/修正提交，
+此时 `scripts/research/t236/sparse.py` 未改。两例红都是行为红：直存核验函数
+不存在（`assert None is not None` 断言失败 / 属性缺失 AttributeError）；
+`test_both_paths_clamp_at_a_four_key_path_usable` 在父版即绿——按设计如此：
+它钉的是「两条路径都截在 a 且位等时四键路径仍可使用」的既有合格行为，
+是 S5 改动必须存续的验收锚（同 S1 的拒绝面守卫），不是红测驱动项。）
+
+下面的运行输出原样（053186b 上；pytest 输出内不含本机绝对路径；
+命令行路径占位写法同上；等待行共 16 行，此处折叠为两行）：
+
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+……
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 720s)...
+FF.                                                                      [100%]
+================================== FAILURES ===================================
+_________ test_direct_store_path_accepts_core_lower_and_version_gated _________
+tests\test_t236_sparse.py:927: in test_direct_store_path_accepts_core_lower_and_version_gated
+    assert validate is not None             # 父版没有直存路径核验函数
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   assert None is not None
+_______ test_four_key_path_with_core_values_double_write_rejected_5ulp ________
+tests\test_t236_sparse.py:971: in test_four_key_path_with_core_values_double_write_rejected_5ulp
+    assert sp.validate_direct_lower_gross("v2a-k1", lower_core,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: module 't236c_sparse' has no attribute 'validate_direct_lower_gross'
+=========================== short test summary info ===========================
+FAILED tests/test_t236_sparse.py::test_direct_store_path_accepts_core_lower_and_version_gated
+FAILED tests/test_t236_sparse.py::test_four_key_path_with_core_values_double_write_rejected_5ulp
+2 failed, 1 passed, 41 deselected in 0.85s
+
+
+
+

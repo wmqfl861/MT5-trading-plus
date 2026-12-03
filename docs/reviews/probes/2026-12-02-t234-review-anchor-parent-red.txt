@@ -1,0 +1,58 @@
+T234 跨批外部锚工具 · 父提交红存档（脱敏）
+================================================
+
+- 日期：2026-12-02（系统时钟 UTC 2026-12-02T18:52:11Z 记录）
+- 分支/工作树：`t234-review-anchor`（起点 = main 顶
+  `2ffc002a9fde5eb903ad52a4f4903a921e9d9146`，`git status --porcelain` 为空
+  后新增本红档对应的测试文件）。
+- 父版代码态：起点 `2ffc002`（main）——`scripts/ops/t234_review_anchor.py`
+  尚不存在；测试文件 `tests/test_t234_review_anchor.py` 已在本工作树（本红
+  档同批入库的父版）。
+- 父版红的定义（任务书 D118）：**整文件收集失败**——测试文件在模块顶层按
+  文件路径加载被测模块，父提交无该文件，导入即在收集期失败；实现后同一
+  文件放行转绿。
+- 方式：pytest 经互斥包装 `%TEMP%\zc-disk\pytest_one.py` **前台串行**（一次
+  一个、不后台）；等锁约 855 秒（其它子代理的长测试占锁，属正常等待）后
+  自然执行，收集即红（0.82s）；运行目录 = 本工作树根（占位符 `<工作树>`）。
+- 输入边界：无任何真实运行目录参与；被测模块缺位即红，与输入无关。
+
+命令（pytest 参数统一 `-p no:cacheprovider`）：
+
+    cd <工作树>
+    PYTHONDONTWRITEBYTECODE=1 <venv>\Scripts\python.exe %TEMP%\zc-disk\pytest_one.py tests/test_t234_review_anchor.py -p no:cacheprovider
+
+结果（脱敏摘录，原样保留判定行）：
+
+    ============================= test session starts =============================
+    platform win32 -- Python 3.12.10, pytest-9.1.1, pluggy-1.7.0
+    rootdir: <工作树>
+    configfile: pyproject.toml
+    plugins: anyio-4.15.1
+    collected 0 items / 1 error
+
+    =================================== ERRORS ====================================
+    ______________ ERROR collecting tests/test_t234_review_anchor.py ______________
+    ImportError while importing test module 'tests/test_t234_review_anchor.py'.
+    Hint: make sure your test modules/packages have valid Python names.
+    Traceback:
+    tests\test_t234_review_anchor.py:48: in <module>
+        raise ImportError(
+    E   ImportError: scripts/ops/t234_review_anchor.py 不存在（父提交尚未实现）
+        ——本测试文件整体收集失败（父版红，D118）；实现后此处放行
+    =========================== short test summary info ===========================
+    ERROR tests/test_t234_review_anchor.py
+    !!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+    ============================== 1 error in 0.82s ===============================
+
+读数：`1 error during collection`（整文件收集失败，0 collected）；失败点 =
+`tests/test_t234_review_anchor.py` 第 48 行的顶层加载守卫（被测模块
+`scripts/ops/t234_review_anchor.py` 缺位）。绿跑（实现后同文件 + 同批点名的
+回归文件）成绩见实现说明与提交 2 之后的复跑记录，不在本档范围内。
+
+附注：
+
+- 红跑只跑 `tests/test_t234_review_anchor.py` 单文件一次；不跑正式矩阵、
+  彩排、证据驱动；不改 pyproject、conftest 或任何既有文件。
+- 本档中的本机绝对路径一律以 `<工作树>`、`%TEMP%`、`<venv>` 占位；占位符
+  之外无账号、服务器名、主机名。
+- 红跑为互斥包装下的前台自然结束（无 TaskStop、无超时硬退、无残留进程）。

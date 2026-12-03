@@ -401,11 +401,14 @@ def _t247_fixture(tmp_path, monkeypatch, *, history=True):
 
 
 def _t247_gate_argv(fx, *, gates="G0,G3,V3", store=None):
+    # T261-⑤（2026-12-02 裁决⑤）：正式 B2 gate 两路径拒 --costs zero——
+    # 复用路径（本夹具）与显式 --b2 的非复用路径都只认 B2 装配；历史 R247
+    # 证据（零成本形态）保持原样入档，新运行按 --b2 --costs auto。
     return ["gate", "--card", str(fx["card"]),
             "--strategy", "mt5quant.research.iterate.strategies:Er24Router",
             "--gates", gates, "--cards-dir", str(fx["cards"]),
             "--data-root", str(store or fx["store"]), "--ledger", str(fx["ledger"]),
-            "--volume-lots", "0.01", "--costs", "zero",
+            "--volume-lots", "0.01", "--costs", "auto", "--b2",
             "--end", "2023-10-23 23:00:00"]
 
 
@@ -629,7 +632,9 @@ def test_cross_entry_identity_change_takes_new_placeholder(tmp_path, monkeypatch
             "SELECT cost_model_version FROM runs WHERE round_id='R247' AND"
             " card_id='H008-v1' ORDER BY run_id").fetchall()
     assert len(gate_rows) == 2
-    assert gate_rows[1][0] == "zero-v0"          # 正式身份自己的成本串（未复用）
+    # 正式身份自己的成本串（未复用）——B2 装配的 spread-only 串（T261-⑤：
+    # --costs zero 已被正式 B2 gate 拒绝，不再产生 zero-v0 的新占位行）
+    assert gate_rows[1][0].startswith("spread-only(")
 
 
 def test_cross_entry_voided_reservation_revives_under_existing_rules(

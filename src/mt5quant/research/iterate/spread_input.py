@@ -123,7 +123,13 @@ def effective_model(model: SpreadModel, symbol: str, *,
 
 
 def _require_nonzero_effective_p90(model: SpreadModel, symbol: str) -> None:
-    """有效小时 p90 的最大值必须为正（T259-⑧：全零点差拒装，恰零判据）。"""
+    """有效小时 p90 必须非负且最大值为正。
+
+    - T261-3a①（2026-12-02 独立评审非阻断观察①）：任一**有效桶** p90 < 0
+      即拒装——负点差是负成本（Ask 腿"实扣"变"返还"），fail-closed；
+      薄桶已在 ``effective_model`` 剔除、不在判据里。
+    - T259-⑧：全零点差拒装（恰零判据，不设任意 bp 底价）。
+    """
     p90s = []
     for h in range(24):
         try:
@@ -133,6 +139,12 @@ def _require_nonzero_effective_p90(model: SpreadModel, symbol: str) -> None:
     if not p90s:
         raise SpreadInputError(
             f"{symbol} 的点差模型没有任何有效小时——拒绝装配成本（T259-⑧）")
+    negative = sorted(p for p in p90s if p < 0)
+    if negative:
+        raise SpreadInputError(
+            f"{symbol} 的点差模型有 {len(negative)} 个有效小时的 p90 为负"
+            f"（最小 {negative[0]:g}）——负点差不是可用的成本输入（负成本），"
+            "拒绝装配（T261-3a①：任一有效桶 p90 < 0 即拒装、零写入）")
     if not (max(p90s) > 0.0):
         raise SpreadInputError(
             f"{symbol} 的点差模型全部 {len(p90s)} 个有效小时的 p90 为零"
