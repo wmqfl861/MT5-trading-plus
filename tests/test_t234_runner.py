@@ -4534,3 +4534,262 @@ def test_bind12_d2_cross_prefix_shard_owned_by_registration_not_underlisted(
     d_plant = _variant("unregistered-planted", _plant)
     with pytest.raises(RuntimeError, match="来源|不完整|列全|应列|登记"):
         run_fixed._load_d2_rows(d_plant)
+
+
+# ===========================================================================
+# codex 审核①第十三次绑定（对 20fe4c8，本轮起点 9ef6f1a）——两项绑定阻断
+# ＋写端两项（规范行字节、登记驱动哈希）各带直接父版行为红测
+# ===========================================================================
+
+
+def _bind13_pending_true_shard(d, env0):
+    """已 attest、尚未 release 的 S-3 真片（成功键 {0}）——合法的
+    attest → release 中断窗口（bind13 manifest 各盘面共用）。"""
+    from t234 import run_fixed
+    p = runner.write_shard(d, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                           records={0: env0},
+                           resources={"0": _four_field_ok()})
+    run_fixed._append_intent(d, "S-3", 1, [0])
+    run_fixed._append_attest(d, run_fixed._attest_entries(d, "S-3", 1, [0]))
+    return p
+
+
+def test_bind13_manifest_explicit_null_shards_rejected_by_both_entries(
+        tmp_path, monkeypatch):
+    """bind13 阻断一（裁决反例）：落盘 `shards` 为**显式 JSON null**、同一
+    张待发布真片（成功键 {0}、已有 intent/attest 的两行检查点）——父版
+    正式入口的 `checkpoint.get("shards") is None` 把缺键与显式 null 合并：
+    恢复通过且为真片补写 1 条 release（2 行变 3 行）；同一份清单原样交
+    `resume_plan` 却拒（消息不含 shards）——同一原清单两个 API 一过一拒。
+    修后：两入口共用 `runner.manifest_shards_container`——缺键可缺省、键
+    在则值必须为 JSON 对象（null 一律拒），正式入口在任何追加前受控拒绝、
+    检查点逐字节不变，`resume_plan` 同拒。真正缺键的正例（视同 {}）由
+    `test_bind13_manifest_missing_key_and_reconciliation_controls_zero_append`
+    钉住不回退。"""
+    from t234 import run_fixed
+    commit = "f" * 40
+    monkeypatch.setattr(runner, "run_identity", lambda: commit)
+    sig = runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
+    env0 = runner.run_scenario_rep("S-3", 0)
+    base = tmp_path / "base"
+    base.mkdir()
+    _bind13_pending_true_shard(base, env0)
+    d = tmp_path / "explicit-null"
+    shutil.copytree(base, d)
+    man = runner.build_manifest(d, commit=commit, run_id="rid",
+                                signature_sha256=sig)
+    man["shards"] = None
+    runner.write_manifest(d, man)
+    cp_before = (d / run_fixed.CHECKPOINT_FILE).read_bytes()
+    # 判别点（父版红：正式入口放行并为待发布真片补 1 条 release）
+    with pytest.raises(RuntimeError, match="shards"):
+        run_fixed._resume_checkpoint(d, ["S-3"], "rid", sig)
+    assert (d / run_fixed.CHECKPOINT_FILE).read_bytes() == cp_before
+    # 同一份原清单，`resume_plan` 一侧同拒（两入口共用同一规则、同点名
+    # shards；父版以「磁盘出现原 manifest 未登记的分片」拒——消息不含
+    # shards，一拒一过）
+    with pytest.raises(RuntimeError, match="shards"):
+        runner.resume_plan(d, "S-3", stage=1,
+                           expected_reps=runner.rep_range("S-3", 1),
+                           manifest=runner.read_manifest(
+                               d / "manifest.json"),
+                           run_id="rid", signature_sha256=sig)
+
+
+def test_bind13_manifest_falsy_shards_rejected_by_both_entries(
+        tmp_path, monkeypatch):
+    """bind13 阻断一（裁决反例·空盘隔离容器判断）：`shards` 为 `[]`、
+    `false`、`0`、`""`（空假值）——父版 `resume_plan` 的
+    `manifest.get("shards") or {}` 把四者全吞成 {}（四者均通过）；正式入口
+    （is None 只合并缺键与 null）对四者受控拒绝。修后：两入口共用同一
+    规则——键在则必须为 JSON 对象，四者同拒（resume 侧判别红；正式入口
+    两版同拒，钉住不回退）。"""
+    from t234 import run_fixed
+    commit = "f" * 40
+    monkeypatch.setattr(runner, "run_identity", lambda: commit)
+    sig = runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
+    for i, falsy in enumerate(([], False, 0, "")):
+        d = tmp_path / f"falsy-{i}"
+        d.mkdir()
+        man = runner.build_manifest(d, commit=commit, run_id="rid",
+                                    signature_sha256=sig)
+        man["shards"] = falsy
+        runner.write_manifest(d, man)
+        # 判别点（父版红：`or {}` 吞空假值——四者均通过）
+        with pytest.raises(RuntimeError, match="shards"):
+            runner.resume_plan(d, "S-3", stage=1,
+                               expected_reps=runner.rep_range("S-3", 1),
+                               manifest=runner.read_manifest(
+                                   d / "manifest.json"),
+                               run_id="rid", signature_sha256=sig)
+        # 正式入口同一规则（父版已受控拒，两版同拒）
+        with pytest.raises(RuntimeError, match="shards"):
+            run_fixed._resume_checkpoint(d, ["S-3"], "rid", sig)
+
+
+def test_bind13_manifest_duplicate_members_rejected_from_raw_bytes(
+        tmp_path, monkeypatch):
+    """bind13 阻断一（裁决反例·重复对象成员）：从**原始 JSON 字节**构造
+    同一片名出现两次的原清单（第一项错摘要、第二项真摘要）——父版
+    `read_manifest` 用普通 `json.loads`，首项在容器检查前消失：错前真后
+    两入口都通过（正式入口还为真片补 1 条 release），颠倒顺序后两路才都
+    拒（拒在摘要门，解析层仍静默）；嵌套层级的重复成员同样保留末值。
+    修后：`read_manifest` 在**解析层**拒绝任何层级的重复对象成员（受控
+    RuntimeError、与驱动 `_no_duplicate_json_keys` 同口径），两个入口在读
+    清单时即拒、零追加、不留下发布凭据。"""
+    from t234 import run_fixed
+    commit = "f" * 40
+    monkeypatch.setattr(runner, "run_identity", lambda: commit)
+    sig = runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
+    env0 = runner.run_scenario_rep("S-3", 0)
+    base = tmp_path / "base"
+    base.mkdir()
+    p = _bind13_pending_true_shard(base, env0)
+    true_sha = runner.load_shard(base / p.name)["sha256"]
+    wrong = json.dumps({p.name: {"sha256": "0" * 64, "keys": [0]}},
+                       sort_keys=True, separators=(",", ":"))
+    truth = json.dumps({p.name: {"sha256": true_sha, "keys": [0]}},
+                       sort_keys=True, separators=(",", ":"))
+
+    def _dup_dir(name, first, second):
+        d = tmp_path / name
+        shutil.copytree(base, d)
+        raw = ('{"commit":"' + commit + '","run_id":"rid",'
+               '"signature_v2_sha256":"' + sig + '","shards":' + first
+               + ',"shards":' + second + '}')
+        (d / "manifest.json").write_text(raw, encoding="utf-8")
+        return d
+
+    # ① 错在前、真在后（裁决反例顺序）：解析层即拒（父版返回 dict、末值
+    # 保留，正式入口放行并补 1 条 release——判别红）
+    d1 = _dup_dir("dup-wrong-first", wrong, truth)
+    with pytest.raises(RuntimeError, match="重复"):
+        runner.read_manifest(d1 / "manifest.json")
+    n1 = len(run_fixed._read_lines(d1, run_fixed.CHECKPOINT_FILE))
+    with pytest.raises(RuntimeError, match="重复"):
+        run_fixed._resume_checkpoint(d1, ["S-3"], "rid", sig)
+    assert len(run_fixed._read_lines(
+        d1, run_fixed.CHECKPOINT_FILE)) == n1  # 逐行不变（零追加）
+    # 同一份原清单原样交 `resume_plan`：同拒（读层拒绝先于一切对账）
+    with pytest.raises(RuntimeError, match="重复"):
+        runner.resume_plan(
+            d1, "S-3", stage=1, expected_reps=runner.rep_range("S-3", 1),
+            manifest=runner.read_manifest(d1 / "manifest.json"),
+            run_id="rid", signature_sha256=sig)
+
+    # ② 真在前、错在后（颠倒顺序）：同样在读层拒（父版两路才拒在摘要门，
+    # 解析层静默——判别红）
+    d2 = _dup_dir("dup-truth-first", truth, wrong)
+    with pytest.raises(RuntimeError, match="重复"):
+        runner.read_manifest(d2 / "manifest.json")
+    n2 = len(run_fixed._read_lines(d2, run_fixed.CHECKPOINT_FILE))
+    with pytest.raises(RuntimeError, match="重复"):
+        run_fixed._resume_checkpoint(d2, ["S-3"], "rid", sig)
+    assert len(run_fixed._read_lines(d2, run_fixed.CHECKPOINT_FILE)) == n2
+
+    # ③ 嵌套层级的重复成员（至少一例）：shard 登记对象内 `keys` 出现两次
+    # ——解析层同样拒（父版保留末值后返回）
+    d3 = tmp_path / "dup-nested"
+    shutil.copytree(base, d3)
+    raw3 = ('{"commit":"' + commit + '","shards":{"' + p.name + '":'
+            '{"sha256":"' + true_sha + '","keys":[0],"keys":[0,0]}}}')
+    (d3 / "manifest.json").write_text(raw3, encoding="utf-8")
+    with pytest.raises(RuntimeError, match="重复"):
+        runner.read_manifest(d3 / "manifest.json")
+
+
+def test_bind13_manifest_missing_key_and_reconciliation_controls_zero_append(
+        tmp_path, monkeypatch):
+    """bind13 阻断一正例钉（不回退）：真正缺 `shards` 键仍视同 {}——合法
+    恢复经已核 attest 补登（首次 +1 条 release、再次 +0，第十四轮行为）；
+    第十三次裁决复核过的五个对账负对照（未登记外来片 / run_id 不符 /
+    待发布片登记不同摘要 / 登记片丢失 / 对另一已发布片登记不同摘要）继续
+    「先对账拒绝、检查点逐字节零追加」。"""
+    from t234 import run_fixed
+    commit = "f" * 40
+    monkeypatch.setattr(runner, "run_identity", lambda: commit)
+    sig = runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
+    env0 = runner.run_scenario_rep("S-3", 0)
+    env1 = runner.run_scenario_rep("S-3", 1)
+
+    # 正例：缺键视同 {}（行为与修前一致——首次 +1、再次 +0）
+    d0 = tmp_path / "missing-key"
+    d0.mkdir()
+    p0 = _bind13_pending_true_shard(d0, env0)
+    man0 = runner.build_manifest(d0, commit=commit, run_id="rid",
+                                 signature_sha256=sig)
+    man0.pop("shards")
+    runner.write_manifest(d0, man0)
+    run_fixed._resume_checkpoint(d0, ["S-3"], "rid", sig)
+    lines0 = run_fixed._read_lines(d0, run_fixed.CHECKPOINT_FILE)
+    assert [ln["shard"] for ln in lines0
+            if ln.get("kind") == "release"] == [p0.name]
+    n0 = len(lines0)
+    run_fixed._resume_checkpoint(d0, ["S-3"], "rid", sig)
+    assert len(run_fixed._read_lines(d0, run_fixed.CHECKPOINT_FILE)) == n0
+
+    base = tmp_path / "base"
+    base.mkdir()
+    _bind13_pending_true_shard(base, env0)
+
+    def _control(name, fixup, run_id="rid"):
+        d = tmp_path / name
+        shutil.copytree(base, d)
+        man = runner.build_manifest(d, commit=commit, run_id="rid",
+                                    signature_sha256=sig)
+        fixup(d, man)
+        runner.write_manifest(d, man)
+        before = (d / run_fixed.CHECKPOINT_FILE).read_bytes()
+        with pytest.raises(RuntimeError):
+            run_fixed._resume_checkpoint(d, ["S-3"], run_id, sig)
+        assert (d / run_fixed.CHECKPOINT_FILE).read_bytes() == before
+
+    # 对照①：盘上另有一张自洽、未登记的外来片（成功键 {1}）
+    _control("extra-shard", lambda d, man: runner.write_shard(
+        d, "S-3", stage=1, rep_lo=1, rep_hi=2, records={1: env1},
+        resources={"1": _four_field_ok()}))
+    # 对照②：原 manifest 的 run_id 不符
+    _control("run-id-mismatch", lambda d, man: None, run_id="other")
+    # 对照③：原 manifest 对待发布片本身登记了不同摘要
+    def _wrong_pending(d, man):
+        man["shards"][runner.list_shards(d, "S-3", 1)[0].name] = \
+            {"sha256": "0" * 64, "keys": [0]}
+    _control("wrong-pending-digest", _wrong_pending)
+    # 对照④：登记片丢失（manifest 登记两张、盘上删一张）
+    def _lost(d, man):
+        p2 = runner.write_shard(d, "S-3", stage=1, rep_lo=1, rep_hi=2,
+                                records={1: env1},
+                                resources={"1": _four_field_ok()})
+        man2 = runner.build_manifest(d, commit=commit, run_id="rid",
+                                     signature_sha256=sig)
+        man.clear()
+        man.update(man2)
+        (d / p2.name).unlink()
+    _control("registered-lost", _lost)
+    # 对照⑤：对另一张**已发布**片登记不同摘要（真片全链 + 待发布片）
+    d5 = tmp_path / "released-wrong-digest"
+    d5.mkdir()
+    rel = runner.write_shard(d5, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                             records={0: env0},
+                             resources={"0": _four_field_ok()})
+    run_fixed._append_intent(d5, "S-3", 1, [0])
+    run_fixed._append_attest(d5, run_fixed._attest_entries(
+        d5, "S-3", 1, [0]))
+    run_fixed._append_checkpoint(d5, run_fixed._release_entries_for_intent(
+        d5, "S-3", 1, [0]))
+    runner.write_shard(d5, "S-3", stage=1, rep_lo=1, rep_hi=2,
+                       records={1: env1},
+                       resources={"1": _four_field_ok()})
+    run_fixed._append_intent(d5, "S-3", 1, [1])
+    run_fixed._append_attest(d5, run_fixed._attest_entries(
+        d5, "S-3", 1, [1]))
+    man5 = runner.build_manifest(d5, commit=commit, run_id="rid",
+                                 signature_sha256=sig)
+    man5["shards"][rel.name] = {"sha256": "0" * 64, "keys": [0]}
+    runner.write_manifest(d5, man5)
+    before5 = (d5 / run_fixed.CHECKPOINT_FILE).read_bytes()
+    with pytest.raises(RuntimeError):
+        run_fixed._resume_checkpoint(d5, ["S-3"], "rid", sig)
+    assert (d5 / run_fixed.CHECKPOINT_FILE).read_bytes() == before5
+
+

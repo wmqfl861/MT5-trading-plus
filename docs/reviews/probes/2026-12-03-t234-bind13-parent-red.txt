@@ -1,0 +1,40 @@
+# T234 审核①绑定十三次（第十三次绑定）· 父提交红存档（脱敏）
+
+- 父版代码：`9ef6f1a`（本轮起点 = 上轮送审顶 `20fe4c8` + 合并 main
+  `93d9600`）——判别跑在 `%TEMP%\t234-bind13-red` **detached 工作树**
+  （`git worktree add --detach … 9ef6f1a`；驱动与六模块、锚工具均保持父版
+  字节），测试文件取自本轮工作树 `t234-impl` 的
+  `tests/test_t234_runner.py` 原样复制入树（每次段前刷新——随红测提交
+  逐项追加），红跑即父版代码行为；`-k` 选择只点本段用例（bind13 四段：
+  `bind13_manifest` / `bind13_d2` / `bind13_writer` /
+  `bind13_driver_hash`），其余既有用例不进入本档。
+- 方式：pytest 全部经互斥包装 `<TEMP>\zc-disk\pytest_one.py` **前台串行**
+  （一次一个、不后台；工具把超长前台调用自动转后台时不干预，等锁不绕过），
+  环境带 `PYTHONDONTWRITEBYTECODE=1`，`-p no:cacheprovider`。
+- 四项各自的首败断言与读数见下四段；行号为**测试源码行号**。
+
+## 段一　阻断一（落盘原清单仍可丢失登记信息）——`-k bind13_manifest`
+
+命令对象：runner 文件 `-k bind13_manifest`（**3 failed / 1 passed**，
+15.44s；等锁 495s 后起跑——互斥锁先被另一代理的长测试占用）。
+
+- `test_bind13_manifest_explicit_null_shards_rejected_by_both_entries`：
+  首败断言 = 正式入口的 `pytest.raises(RuntimeError, match="shards")`
+  **DID NOT RAISE**（行 4585）——显式 `null` 被父版 `checkpoint.get("shards")
+  is None` 合并进缺键：恢复**通过且为待发布真片补写 1 条 release**（捕获
+  stdout：「幂等补写 1 条待发布 release」「登记 0 片 + 检查点补登 1 片」
+  ——2 行变 3 行，与裁决盘面一致）。
+- `test_bind13_manifest_falsy_shards_rejected_by_both_entries`：首败断言 =
+  `resume_plan` 一侧的 `pytest.raises(RuntimeError, match="shards")`
+  **DID NOT RAISE**（行 4619，`[]` 子例）——父版 `manifest.get("shards")
+  or {}` 把空假值吞成 `{}`（空盘四者均通过，与裁决盘面一致）。
+- `test_bind13_manifest_duplicate_members_rejected_from_raw_bytes`：首败
+  断言 = 解析层的 `pytest.raises(RuntimeError, match="重复")` **DID NOT
+  RAISE**（行 4666，错前真后子例）——父版普通 `json.loads` 末值保留后
+  返回 dict，读层静默。
+- `test_bind13_manifest_missing_key_and_reconciliation_controls_zero_append`
+  **父版即绿**（非判别红）：真正缺键视同 `{}` 的正例（首次 +1、再次 +0）
+  与五个对账负对照（零追加）在父版行为不变——本段唯一 passed，钉住
+  不回退。
+
+
