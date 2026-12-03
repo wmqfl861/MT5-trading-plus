@@ -1,0 +1,25 @@
+D127 生产端第四批④（行生产适配器）父版红测（主会话，2026-12-03 执行；父提交 `52a4f99` 的独立检出，即分支 `d127-batch4-rows` 的起点；被测文件 `tests/test_prob_plan_rows.py` 为最终提交版原样拷入）
+
+命令（D125 互斥包装，前台串行）：
+  <venv> <pytest_one> tests/test_prob_plan_rows.py -q -p no:cacheprovider --tb=short
+
+预期：父提交（`52a4f99`，尚无 `src/mt5quant/prob/plan_rows.py`）上整文件收集失败——被测模块不存在，全部用例红。因是全新模块，父版红只能是收集错误，没有逐例的行为红可取；逐例的判别力由实现说明里的变异自查与独审承担。下面的运行输出原样，只把本机路径换了写法（<venv>、<pytest_one>、<工作树>＝父提交检出、<标准库>）。取锁即执行，未等待。
+
+```
+
+=================================== ERRORS ====================================
+________________ ERROR collecting tests/test_prob_plan_rows.py ________________
+ImportError while importing test module '<工作树>/tests/test_prob_plan_rows.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+../../.<标准库>/Lib/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_prob_plan_rows.py:27: in <module>
+    from mt5quant.prob import plan_rows as pr
+E   ImportError: cannot import name 'plan_rows' from 'mt5quant.prob' (<工作树>/src/mt5quant/prob/__init__.py)
+=========================== short test summary info ===========================
+ERROR tests/test_prob_plan_rows.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.96s
+```
