@@ -566,6 +566,38 @@ def test_finalize_rows_are_kernel_rows_with_builtin_int_ordinals():
     assert _bits(row.gross_r) == _bits(0.25)
 
 
+def test_finalize_keeps_registration_order_with_distinguishable_rows():
+    # 行序是调用方可观察的契约：多行、内容可区分，登记序既不是按日序也不是按格序
+    plan = [  # (计划日序号, 局面, 动作, 特征, 结算)
+        (4, "S2", "A2", "f0", ("win", 1.5)),
+        (1, "S1", "A1", "f0", ("loss", -0.5)),
+        (4, "S1", "A1", "f1", ("missing", "purge")),
+        (2, "S2", "A1", "na", ("win", 0.25)),
+        (1, "S2", "A2", "f0", ("time", 0.0)),
+    ]
+    book = pr.PlanBook(support=SUPPORT)
+    ids = [book.register(_signal(day), situation=s, action=a, feature=f)
+           for day, s, a, f, _ in plan]
+    assert ids == [0, 1, 2, 3, 4]
+    for rid, (_, _, _, _, (kind, value)) in zip(ids, plan):
+        if kind == "missing":
+            book.settle_missing(rid, value)
+        else:
+            book.settle(rid, kind, value)
+    rows = book.rows()
+    assert [r.day_id for r in rows] == [_day(4), _day(1), _day(4), _day(2), _day(1)]
+    assert [(r.situation, r.action, r.feature) for r in rows] == [(s, a, f) for _, s, a, f, _ in plan]
+    assert [(r.outcome, r.gross_r, r.missing_reason) for r in rows] == [
+        ("win", 1.5, None), ("loss", -0.5, None), (None, None, "purge"),
+        ("win", 0.25, None), ("time", 0.0, None)]
+    finalized = book.finalize()
+    assert [(r.day_id, r.situation, r.action, r.feature, r.outcome, r.gross_r) for r in finalized] == [
+        (rows[i].day_ordinal, s, a, f, rows[i].outcome, rows[i].gross_r)
+        for i, (_, s, a, f, _) in enumerate(plan)]
+    assert finalized != finalized[::-1]                       # 反转登记序的变异必须被拒
+    assert finalized != tuple(sorted(finalized, key=lambda r: (r.day_id, r.situation, r.feature)))
+
+
 def test_planned_days_not_derived_from_enter_records():
     # 三天都登记了计划行，只有一天有可见结局：训练分母（计划日数）仍是 3
     book = pr.PlanBook(support=SUPPORT)

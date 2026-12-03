@@ -2,6 +2,8 @@
 
 主会话（D45，`src/mt5quant/prob/` 唯一写者）。分支 `d127-batch4-rows`，起点 `52a4f99`（第三批③的顶；第三批合入 main 之后本批才合入）。
 
+**模型留痕（D129；codex 2026-12-03 裁决 Q7，`docs/reviews/2026-12-03-d129-plan-codex-ruling.md`）**：实现与本文——主会话（GLM-5.4、思考等级 max）。首次独立评审记录 `docs/reviews/2026-12-03-d127-batch4-review.md`（`3d5a7b6`）由 GLM-5.3-Flash／思考等级 max 完成，原文保留，按裁决不作为合入依据；GLM-5.4／max 的复审记录另见 `docs/reviews/2026-12-03-d127-batch4-review-glm54.md`。
+
 ## 0. 依据、范围与提交
 
 **依据**（codex 2026-12-02 裁决 D127，`docs/reviews/2026-12-02-t236c-sign-codex-ruling.md` 第四节批次表第四批，原文）：「实现合成可验的行生产适配器。白名单放行并进入标签流程的触发事前登记，`day_id` 只取信号根 UTC 开盘日，用 `date.fromisoformat(day_id).toordinal()` 转核内整数，验决策或成交跨日。按 D-1 留缺失、按 S3 对账毛 R，构造真正的 `d61_v2a.PlanRow` 后交 `estimate_v2a`。训练分母不得从 `enter` 记录倒推。真实产品产数仍归 T236-g。」
@@ -14,6 +16,7 @@
 | `14f5fab` | 实现 `src/mt5quant/prob/plan_rows.py`（新，385 行） | 只加一个文件 |
 | `1221c5a` | 变异自查后补两条测试（§5） | 只改测试 |
 | （本文所在提交） | 实现说明 | 只加本文 |
+| （勘误提交，2026-12-03） | 按 codex 裁决 Q5 与 Flash 评审 N3–N5：补一条多行登记序测试（§5 末）、本文勘误（§9）与模型留痕 | 只改测试与本文；`plan_rows.py` 零改动 |
 
 **不做**：真实产品产数（T236-g）；合成域默认支持契约（`PlanBook(support=…)` 必填）；`plan_rows.py` 之外 `src/` 零改动；核 `d61_v2a.py`、`decision_v2.py`、T217 钉死五文件零改动（blob 与 main 逐一相同，见 §8）；没有生产调用方接入。
 
@@ -55,6 +58,7 @@
 | 变异自查 | `14f5fab` | 20 个变异 18 杀 2 存活（§5） | 12-03 00:06–00:08 |
 | 补测后的实现版＋三守卫 | `1221c5a` | 237 过 3 跳（新文件 157 过） | 12-03 00:09:37–00:10:10 |
 | 两个存活变异复验 | `1221c5a` | 各 1 红 | 12-03 00:10:10–00:10:15 |
+| 补测（勘误提交；codex 裁决 Q5、Flash 评审 N5） | 勘误提交的工作树 | 158 过（新增 1 例）；反转 `finalize()` 登记序的变异在该例上 1 败 / 157 过（`git archive` 临时副本，用后删除） | 12-03 02:13:33–02:13:40 |
 
 回归集文件：`tests/test_prob_plan_rows.py`、`tests/test_prob_model_v2.py`、`tests/test_prob_d61_whitelist.py`、`tests/test_prob_label_end_of_data.py`、`tests/test_prob_day_cost.py`、`tests/test_prob_opportunity_id.py`、`tests/test_d61_v2a.py`、`tests/test_prob_decision_v2.py`、`tests/test_t237_1_p2v2_fixtures.py`、`tests/test_t237_4_acceptance.py`，加 `tests/test_repo_hygiene.py`、`tests/test_t209_terminal_guard.py`、`tests/test_t217_static_gate.py`。全部经互斥包装前台串行。
 
@@ -64,6 +68,8 @@
 2. `test_s2_a1_rows_register_and_pool_but_are_not_queryable` 最初把 `S1:A1` 的三行登记在 `S2:A1` 已占用的日 0–2 上，期望动作层可见日 `123`；核的 `_aggregate` 按计划日跨局面合并，同日只计一个可见日，实际 `120`。改成登记在不相交的日 200–202 上，并另立 `test_action_layer_days_are_shared_across_situations_in_kernel` 把核的这个现状钉住。
 
 父红是在这两处修正**之后**、用最终提交的测试文件重取的。
+
+**两处自报读数的分列（Flash 评审 N4；codex 裁决 Q5）**：①变异 m1 的「首败位置」——自报「11 过后首败」，独审复跑为 85 过后首败；首败用例相同，差异来自 `-x` 首败即停的计数口径；原始输出未存档，**无法核实**。②实现版首跑「153 过 2 败」合计 155，与修正后的 156 例之间有 1 例缺口；原始输出未存档，**无法核实**（修正两处笔误时是否另增一例不能排除）。两处都以最终受控版本的独立复跑为准（下表与复审记录）。
 
 ## 4. 与参考实现的差异
 
@@ -84,6 +90,7 @@
 | schema 类拒绝的异常 | 裸 `ValueError` | `ModelSchemaError`（`ValueError` 子类，与 `model_v2` 同口径）；越界 `row_id` 仍是 IndexError、形状错误仍是 TypeError（与参考实现相同） |
 | 时刻比较 | 无时刻比较 | 用解析后的 datetime，不用规范串的字典序——带亚秒与不带亚秒的规范串，字典序与时间序不一致（`…00.500Z` 字典序小于 `…00Z`，时间上却更晚） |
 | 溢出 | 大整数在 `math.isfinite` 处抛 `OverflowError`；金额相加溢出不拦 | 都受控收为 ModelSchemaError |
+| `check_support` 的核验范围 | 只核所查结局的端点——所查结局缺键时 `ValueError`，其它结局的键与端点不核 | 每次调用都对**全部结局**核验支持契约（恰含 win/loss/time、每项严格递增的闭区间、端点有限 binary64）——残缺或非法的 support 直调即拒，合法端点可取（收紧方向；Flash 评审 N3、codex 裁决 Q5 核销表） |
 
 ## 5. 变异自查
 
@@ -116,6 +123,8 @@
 
 没有做的等价变异（说明理由）：`settle` 存原值还是存 `check_support` 的返回值——对被接受的 int／float 输入两者数值相同，核的 `_number` 两种都收，行为等价。
 
+**评审自加变异 x6（反转 `finalize()` 的登记序）的补测**（勘误提交；codex 裁决 Q5、Flash 评审 N5）：行序是调用方可观察的契约，核聚合逐位相同只回答了数值后果。新增 `test_finalize_keeps_registration_order_with_distinguishable_rows`——五行、内容可区分（计划日 4/1/4/2/1、两个局面、三种特征，win／loss／缺失／time 结算都有），登记序既不是按日序也不是按格序；同时断言 `rows()` 与 `finalize()` 的逐位顺序，以及与反转序列、按（日, 局面, 特征）排序的序列都不等。变异体（`for e in reversed(self._entries)`）上恰 1 败 / 157 过（02:13:36–02:13:40 UTC，`git archive` 临时副本）。
+
 ## 6. 自报争议（请独审逐条裁）
 
 1. **S3 手例里滑点、点差的符号**：T236-c §2.4 的签定向量把滑点、点差写成 −5、−5；引擎 A 实际把它们记成**正的**拆分金额（`slippage_cost = (入场滑点 + 出场滑点) × 手数 × 合约大小`，已含在 `gross` 内）。公式 `gross + slippage_cost + spread_cost` 是签定的，本批照录；按引擎的真实符号，同一公式把成本加回（`…_adds_back_costs_once_in_engine_sign`）。签件向量按引擎口径读相当于「负的成本金额」，物理上不会出现。建议在接口文档给手例加一句符号说明（纯文档，改不改请裁）；本批没有动签件文档。
@@ -141,3 +150,17 @@
 | `src/mt5quant/prob/model_v2.py`（未改，与第三批顶同） | `1221c5a` | `deb02e0d…022e73` | 106,874 | `9b81cc02c57a6ad20f8c3c2a88e205fcaf7cfb46725176eb98fe5176de80f5c1` |
 
 T217 钉死五文件在 `1221c5a` 的 blob 前缀：`level_decision.py` `ce0b9541`、`tables.py` `892666e4`、`decision.py` `d68326a7`、`candidates.py` `861a8b23`、`prob_mode.py` `49520a8e`——与 main 逐一相同。
+
+勘误提交不改 `plan_rows.py`：`src/mt5quant/prob/plan_rows.py` 相对 `14f5fab` 零改动。
+
+## 9. 勘误（2026-12-03；codex 裁决 Q5 与 Flash 评审 `3d5a7b6` 的非阻断项）
+
+| 来源 | 处置 |
+| --- | --- |
+| Flash 评审 N1（S3 手例的符号） | 由 codex 裁决 Q5 第 2 项闭合：T236-c 接口 §2.4 加日期勘误——「−5／−5、swap +2」是带符号的算术校验向量；引擎 A 的 `slippage_cost`、`spread_cost` 是已含在 `gross` 内的拆分成本金额，按引擎口径以 `gross + slippage_cost + spread_cost` 还原扣费前毛利、以 `gross − commission + swap` 得净额，再分别除以风险额。签件手例的 `−1.0R／−0.98R` 与引擎正量手例的 `1.0R／0.75R` 都保留；本文 §2 的两个手例不变。 |
+| Flash 评审 N2（动作层按日跨局面合并） | codex 裁决 Q5 第 4 项认领现核行为：同一动作在同一全局计划日的跨局面行共用一个动作层日权重，该日有可见行则动作层计一个可见日；判别例（两局面合计 10 行、5 个计划日、5 个可见日）由 T236-d 在接口说明与独审读数中明列，由 e 在行定义与输出中区分原查询格与实际回退层；`C_all` 始终对原查询格的 θ 判覆盖。本文 §2 末条（动作层按日跨局面合并）与 `test_action_layer_days_are_shared_across_situations_in_kernel` 不变。 |
+| Flash 评审 N3（`check_support` 全量核验） | 保留（收紧方向）；§4 差异表补列一行。 |
+| Flash 评审 N4（两处自报读数无档案） | §3 分列两处读数，缺原始载体的原因记「无法核实」；以最终受控版本的独立复跑为准。 |
+| Flash 评审 N5（`finalize()` 按登记序无多行用例） | §5 末补一条多行、内容可区分的登记序断言，确认反转 `finalize()` 的变异 x6 被杀。 |
+| 本文 §6 自报争议 2（`register` 的时刻序核验超出签件） | codex 裁决 Q5 第 3 项：保留——对实际提供的时刻核「信号根开盘 ≤ 决策 ≤ 成交」，只给成交时核「信号根开盘 ≤ 成交」，允许相等与合法跨日；比较解析后的 UTC 时刻，倒序原子拒绝，`day_id` 始终取信号根 UTC 开盘日。实现与既有用例不变。 |
+| S1（机会 ID 变体收紧，不属本批） | codex 裁决 Q5 第 1 项：生产与研究参考读端对新机会 ID 命名空间同步收紧，单列小提交、共用同一预期表。另立，不在本批。 |
