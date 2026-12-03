@@ -351,6 +351,49 @@ def test_register_rejects_fill_before_decision():
     assert len(book.rows()) == 1
 
 
+def test_register_time_order_compares_moments_not_canonical_strings():
+    # 时刻序按解析后的时刻比较，不按规范串的字典序：带亚秒的规范串
+    # 「…T23:00:00.500000Z」在字典序上排在「…T23:00:00Z」之前（"." < "Z"），
+    # 时刻上却晚半秒——必须放行；真正更早的亚秒时刻照旧拒。
+    book = pr.PlanBook(support=SUPPORT)
+    book.register("2026-12-01T23:00:00Z", situation="S1", action="A1", feature="f0",
+                  decision_utc="2026-12-01T23:00:00.500000Z")      # 亚秒决策晚于整秒信号根
+    book.register("2026-12-01T23:00:00Z", situation="S2", action="A2", feature="f0",
+                  fill_utc="2026-12-01T23:00:00.500000Z")         # 只给成交：亚秒成交晚于整秒信号根
+    book.register("2026-12-01T23:00:00Z", situation="S1", action="A2", feature="f0",
+                  decision_utc="2026-12-01T23:00:00.500000Z",
+                  fill_utc="2026-12-01T23:00:00.500000Z")         # 成交与亚秒决策同时刻放行
+    assert len(book.rows()) == 3
+    with pytest.raises(ModelSchemaError, match="早于"):
+        book.register("2026-12-01T23:00:00.500000Z", situation="S2", action="A1", feature="f0",
+                      decision_utc="2026-12-01T23:00:00Z")        # 整秒决策早于半秒信号根——拒
+    assert len(book.rows()) == 3
+
+
+@pytest.mark.parametrize("cell", [
+    ("S3", "A1", "f0"), ("S1", "A3", "f0"), ("S1", "A1", "f2"), ("", "A1", "f0"),
+    ("s1", "A1", "f0"), (1, "A1", "f0"), ("S1", None, "f0"), ("S1", "A1", None),
+])
+def test_counts_rejects_non_whitelisted(cell):
+    # 参考实现对未知格返回全零计数；生产端 fail-closed——白名单之外的格不可查询
+    book = pr.PlanBook(support=SUPPORT)
+    book.register(_signal(0), situation="S1", action="A1", feature="f0")
+    with pytest.raises(ModelSchemaError):
+        book.counts(situation=cell[0], action=cell[1], feature=cell[2])
+
+
+def test_register_feature_conflict_leaves_feature_table_unpolluted():
+    # 特征冲突被拒后特征表未被污染：原特征仍可再登记，冲突特征再登记仍被拒
+    book = pr.PlanBook(support=SUPPORT)
+    book.register(_signal(3), situation="S1", action="A1", feature="f0")
+    with pytest.raises(ModelSchemaError, match="特征冲突"):
+        book.register(_signal(3, 14), situation="S1", action="A1", feature="f1")
+    book.register(_signal(3, 15), situation="S1", action="A1", feature="f0")    # 原特征可再登记
+    with pytest.raises(ModelSchemaError, match="特征冲突"):
+        book.register(_signal(3, 16), situation="S1", action="A1", feature="f1")  # 冲突特征仍被拒
+    assert [r.feature for r in book.rows()] == ["f0", "f0"]
+
+
 def test_register_signature_has_no_outcome_and_no_day_id():
     params = inspect.signature(pr.PlanBook.register).parameters
     assert list(params) == ["self", "signal_bar_open_utc", "situation", "action", "feature",

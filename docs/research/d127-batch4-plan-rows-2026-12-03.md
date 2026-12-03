@@ -17,6 +17,7 @@
 | `1221c5a` | 变异自查后补两条测试（§5） | 只改测试 |
 | （本文所在提交） | 实现说明 | 只加本文 |
 | （勘误提交，2026-12-03） | 按 codex 裁决 Q5 与 Flash 评审 N3–N5：补一条多行登记序测试（§5 末）、本文勘误（§9）与模型留痕 | 只改测试与本文；`plan_rows.py` 零改动 |
+| （第二次勘误提交，2026-12-03） | 按 GLM-5.4／max 复审记录（`docs/reviews/2026-12-03-d127-batch4-review-glm54.md`，`7b50533`）的 R1–R4：补三条测试——亚秒时刻序、`counts()` 拒未知格、特征冲突后特征表未污染（§5 末）；更正 §3 的 N4 段并补首败用例（§9）；§4、§8、§9 的补充 | 只改测试与本文；`plan_rows.py` 零改动 |
 
 **不做**：真实产品产数（T236-g）；合成域默认支持契约（`PlanBook(support=…)` 必填）；`plan_rows.py` 之外 `src/` 零改动；核 `d61_v2a.py`、`decision_v2.py`、T217 钉死五文件零改动（blob 与 main 逐一相同，见 §8）；没有生产调用方接入。
 
@@ -59,6 +60,7 @@
 | 补测后的实现版＋三守卫 | `1221c5a` | 237 过 3 跳（新文件 157 过） | 12-03 00:09:37–00:10:10 |
 | 两个存活变异复验 | `1221c5a` | 各 1 红 | 12-03 00:10:10–00:10:15 |
 | 补测（勘误提交；codex 裁决 Q5、Flash 评审 N5） | 勘误提交的工作树 | 158 过（新增 1 例）；反转 `finalize()` 登记序的变异在该例上 1 败 / 157 过（`git archive` 临时副本，用后删除） | 12-03 02:13:33–02:13:40 |
+| 补测（第二次勘误提交；GLM-5.4／max 复审 R1–R3） | 第二次勘误提交的工作树 | 168 过（新增 10 例：1 + 8 + 1）；复审存活的四个变异 y4、y4b、y5、y6a 在该测试文件上分别 1 败／167 过、1 败／167 过、4 败／164 过、1 败／167 过（`%TEMP%` 临时副本，用后删除） | 12-03 04:56:51；04:57:59–04:58:10 |
 
 回归集文件：`tests/test_prob_plan_rows.py`、`tests/test_prob_model_v2.py`、`tests/test_prob_d61_whitelist.py`、`tests/test_prob_label_end_of_data.py`、`tests/test_prob_day_cost.py`、`tests/test_prob_opportunity_id.py`、`tests/test_d61_v2a.py`、`tests/test_prob_decision_v2.py`、`tests/test_t237_1_p2v2_fixtures.py`、`tests/test_t237_4_acceptance.py`，加 `tests/test_repo_hygiene.py`、`tests/test_t209_terminal_guard.py`、`tests/test_t217_static_gate.py`。全部经互斥包装前台串行。
 
@@ -69,7 +71,7 @@
 
 父红是在这两处修正**之后**、用最终提交的测试文件重取的。
 
-**两处自报读数的分列（Flash 评审 N4；codex 裁决 Q5）**：①变异 m1 的「首败位置」——自报「11 过后首败」，独审复跑为 85 过后首败；首败用例相同，差异来自 `-x` 首败即停的计数口径；原始输出未存档，**无法核实**。②实现版首跑「153 过 2 败」合计 155，与修正后的 156 例之间有 1 例缺口；原始输出未存档，**无法核实**（修正两处笔误时是否另增一例不能排除）。两处都以最终受控版本的独立复跑为准（下表与复审记录）。
+**两处自报读数的分列（Flash 评审 N4；codex 裁决 Q5）**：①变异 m1 的「首败位置」——自报「11 过后首败」，独审复跑为 85 过后首败；两个自报数字各自为真，差异来自变异放置而非 `-x` 计数口径——改 `day_ordinal()` 时 11 过后首败于 `test_day_ordinal_ruling_hand_example`，改 `register` 时 85 过后首败于 `test_register_returns_sequential_ids_and_rows_snapshot`（GLM-5.4／max 复审 R4 更正；本句原文「首败用例相同，差异来自 `-x` 首败即停的计数口径」不实，见 §9）；原始输出未存档。②实现版首跑「153 过 2 败」合计 155，与修正后的 156 例之间有 1 例缺口；原始输出未存档，**无法核实**（修正两处笔误时是否另增一例不能排除）。两处都以最终受控版本的独立复跑为准（下表与复审记录）。
 
 ## 4. 与参考实现的差异
 
@@ -91,6 +93,8 @@
 | 时刻比较 | 无时刻比较 | 用解析后的 datetime，不用规范串的字典序——带亚秒与不带亚秒的规范串，字典序与时间序不一致（`…00.500Z` 字典序小于 `…00Z`，时间上却更晚） |
 | 溢出 | 大整数在 `math.isfinite` 处抛 `OverflowError`；金额相加溢出不拦 | 都受控收为 ModelSchemaError |
 | `check_support` 的核验范围 | 只核所查结局的端点——所查结局缺键时 `ValueError`，其它结局的键与端点不核 | 每次调用都对**全部结局**核验支持契约（恰含 win/loss/time、每项严格递增的闭区间、端点有限 binary64）——残缺或非法的 support 直调即拒，合法端点可取（收紧方向；Flash 评审 N3、codex 裁决 Q5 核销表） |
+| `counts()` 的格核验 | 不核格键是否在白名单内——未知格返回全零计数 | 先过 `_require_cell`（白名单之外 `ModelSchemaError`，收紧方向；复审 R7 补列；`test_counts_rejects_non_whitelisted`） |
+| `check_support` 的返回值 | 返回 `None` | 返回 binary64 值（`settle` 存的就是它；复审 R7 补列） |
 
 ## 5. 变异自查
 
@@ -125,6 +129,8 @@
 
 **评审自加变异 x6（反转 `finalize()` 的登记序）的补测**（勘误提交；codex 裁决 Q5、Flash 评审 N5）：行序是调用方可观察的契约，核聚合逐位相同只回答了数值后果。新增 `test_finalize_keeps_registration_order_with_distinguishable_rows`——五行、内容可区分（计划日 4/1/4/2/1、两个局面、三种特征，win／loss／缺失／time 结算都有），登记序既不是按日序也不是按格序；同时断言 `rows()` 与 `finalize()` 的逐位顺序，以及与反转序列、按（日, 局面, 特征）排序的序列都不等。变异体（`for e in reversed(self._entries)`）上恰 1 败 / 157 过（02:13:36–02:13:40 UTC，`git archive` 临时副本）。
 
+**复审存活的四个变异的补测**（第二次勘误提交；GLM-5.4／max 复审 R1–R3）：y4、y4b——`register` 的时刻序核验改用规范串字典序；y5——`counts()` 去掉格核验；y6a——特征表在冲突核验之前被改写。新增 `test_register_time_order_compares_moments_not_canonical_strings`、`test_counts_rejects_non_whitelisted`（8 个参数）、`test_register_feature_conflict_leaves_feature_table_unpolluted`；四个变异体上分别 1 败／167 过、1 败／167 过、4 败／164 过、1 败／167 过（04:57:59–04:58:10 UTC）。§5 表的编号没有 m20：自查时 m20 是「结算键类型放宽」、与 m8 重复，合并进 m8 后编号未重排（复审 R7）。
+
 ## 6. 自报争议（请独审逐条裁）
 
 1. **S3 手例里滑点、点差的符号**：T236-c §2.4 的签定向量把滑点、点差写成 −5、−5；引擎 A 实际把它们记成**正的**拆分金额（`slippage_cost = (入场滑点 + 出场滑点) × 手数 × 合约大小`，已含在 `gross` 内）。公式 `gross + slippage_cost + spread_cost` 是签定的，本批照录；按引擎的真实符号，同一公式把成本加回（`…_adds_back_costs_once_in_engine_sign`）。签件向量按引擎口径读相当于「负的成本金额」，物理上不会出现。建议在接口文档给手例加一句符号说明（纯文档，改不改请裁）；本批没有动签件文档。
@@ -153,6 +159,8 @@ T217 钉死五文件在 `1221c5a` 的 blob 前缀：`level_decision.py` `ce0b954
 
 勘误提交不改 `plan_rows.py`：`src/mt5quant/prob/plan_rows.py` 相对 `14f5fab` 零改动。
 
+勘误提交 `a3a5934`：`tests/test_prob_plan_rows.py` blob `47a329bb…`、本文 blob `3d5bda95…`（复审记录 §3.5 已补；复审 R11）。第二次勘误提交：`tests/test_prob_plan_rows.py` blob `abb6ab43…`；本文 blob 以合入提交为准。
+
 ## 9. 勘误（2026-12-03；codex 裁决 Q5 与 Flash 评审 `3d5a7b6` 的非阻断项）
 
 | 来源 | 处置 |
@@ -164,3 +172,10 @@ T217 钉死五文件在 `1221c5a` 的 blob 前缀：`level_decision.py` `ce0b954
 | Flash 评审 N5（`finalize()` 按登记序无多行用例） | §5 末补一条多行、内容可区分的登记序断言，确认反转 `finalize()` 的变异 x6 被杀。 |
 | 本文 §6 自报争议 2（`register` 的时刻序核验超出签件） | codex 裁决 Q5 第 3 项：保留——对实际提供的时刻核「信号根开盘 ≤ 决策 ≤ 成交」，只给成交时核「信号根开盘 ≤ 成交」，允许相等与合法跨日；比较解析后的 UTC 时刻，倒序原子拒绝，`day_id` 始终取信号根 UTC 开盘日。实现与既有用例不变。 |
 | S1（机会 ID 变体收紧，不属本批） | codex 裁决 Q5 第 1 项：生产与研究参考读端对新机会 ID 命名空间同步收紧，单列小提交、共用同一预期表。另立，不在本批。 |
+| 复审 R4（§3 的 N4 段表述不实） | 更正：m1 按变异放置有两种读数（改 `day_ordinal()` 时 11 过后首败于 `test_day_ordinal_ruling_hand_example`；改 `register` 时 85 过后首败于 `test_register_returns_sequential_ids_and_rows_snapshot`），两个自报数字各自为真；codex Q5 要求的首败用例同时补上。 |
+| 复审 R1–R3（测试强度缺口） | 补三条测试（§5 末），复审存活的 y4、y4b、y5、y6a 全部被杀；`plan_rows.py` 零改动。 |
+| 复审 R7（§4 差异表漏列、§5 编号跳号） | §4 补 `counts()` 的格核验与 `check_support` 的返回值两行；§5 说明没有 m20 的原因。 |
+| 复审 R8（只给成交且早于信号根时的消息措辞） | 记录备查，本批不改：消息把信号根开盘时刻称作「决策时刻」（`plan_rows.py` `register` 的成交序分支）；措辞修正归后续批次。 |
+| 复审 R11（§8 未录勘误提交的 blob） | §8 补 `a3a5934` 与第二次勘误提交的测试文件 blob。 |
+| 复审 R13（合入次序） | 按 codex Q3：最终代码独签（`7b50533`，绑 `a3a5934`；第二次勘误只改测试与本文）→ 并入最新 main → 在待合入的固定提交上过分支 CI → 主会话合入并做集成回归与旧卡逐位回归。 |
+| 复审 R6、R9、R10（除法上溢、`_normalize_timepoint` 的宽松、`-0.0` 毛 R） | 记录备查；R6 建议跟进批或 T236-g 接线前给两个商加 `math.isfinite` 守卫或在文档写明范围；R10 是否延伸到毛 R 由跟进批裁。 |
