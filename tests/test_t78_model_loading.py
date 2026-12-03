@@ -705,13 +705,14 @@ def test_fix2_nonfittable_volume_overflow_keeps_guarded_evidence(
 
 # ===================================================================
 # T237-5 第一段（分支 t237-5-v2-fingerprint）：P 线专用 v2 指纹（现在就能绿）
-# + 依赖 scripts/live_runner.py::load_live_strategy 的 v2 接线的合成红测
-# （strict xfail 钉住；第二段由主会话待机会 ID 统一后接线并转绿）。
+# + 依赖 scripts/live_runner.py::load_live_strategy 的 v2 接线的合成用例
+# （第一段以 strict xfail 钉住；第二段主会话接线——先去 xfail 成父红，再实现转绿）。
 # 依据：docs/reviews/2026-12-02-pline-parallel-codex-ruling.md（三项验收）、
 # docs/reviews/2026-12-01-t237-open-questions-codex-ruling.md 第 10 项、
 # docs/research/t237-p2-offline-engineering-spec-2026-12-01.md §7 T237-5 行。
-# 本段不改 scripts/live_runner.py 与任何既有文件的既有行；行情/模型/卡全部
-# 为隔离合成夹具；装载期禁止 fit。
+# 第一段不改 scripts/live_runner.py 与任何既有文件的既有行；第二段只动本段
+# 追加的用例段（去 xfail、装配指纹换 v2 绑定）；行情/模型/卡全部为隔离合成
+# 夹具；装载期禁止 fit。
 # ===================================================================
 
 from mt5quant.prob.artifact import _canonical_bytes
@@ -724,6 +725,9 @@ from mt5quant.prob.model_v2 import (
     save_model_v2,
 )
 from mt5quant.strategies import RequiredData
+from mt5quant.strategies.library.prob.fingerprint_v2 import (
+    experiment_fingerprint_v2,
+)
 from mt5quant.strategies.library.prob.level_decision_v2 import (
     LevelDecisionV2,
     run_to_jsonable,
@@ -735,8 +739,6 @@ from tests.p2v2_synthetic import (
     synthetic_marker,
 )
 
-#: 第二段（主会话接线）完成前钉住现状的统一 reason。
-XFAIL_REASON = "T237-5 第二段：live_runner 接线待机会 ID 统一后由主会话完成"
 #: v2 指纹用例绑定的真实入口模块（策略类定义模块 = level_decision_v2.py）。
 V2_ENTRY_REF = ("mt5quant.strategies.library.prob.level_decision_v2:"
                 "LevelDecisionV2")
@@ -749,7 +751,8 @@ V2_NOW = datetime(2025, 1, 31, 2, 0, 7)   # 晚于夹具 fit_window.end（合成
 V2_COST_SOURCE = "synthetic-cost-v1 handwritten (T237-5 seg1 fixtures)"
 
 V2_CARD = f'''id = "{V2_CARD_ID}"
-version = 1
+version = 2
+parent = "P978-v1"
 strategy = "{V2_T78_REF}"
 symbols = ["XAUUSD"]
 timeframe = "H1"
@@ -875,14 +878,19 @@ def frozen_model_v2(*, strategy_ref=V2_T78_REF, warmup_bars=2100,
 
 
 def v2_experiment_sha(model, card_bytes, cfg):
-    """装配指纹占位值（暂用 v1 六维算法复算）。第二段接线时改为 v2 指纹绑定
-    （见 docs/research/t237-5-seg1-fingerprint-2026-12-02.md 交接清单）。"""
-    return experiment_fingerprint(
+    """装配指纹（v2 指纹绑定：与装载端同一算法、同一组组件）——逐文件文本哈希
+    闭包 + 卡号 + 冻结模型 + 运行参数与卡字节哈希 + 特征 + 数据/成本元信息
+    （见 docs/research/t237-5-seg1-fingerprint-2026-12-02.md §7 第 3 条）。
+    特征名取类常量而非模型字段：交叉 schema 用例会拿 v1 工件来算。"""
+    return experiment_fingerprint_v2(
         strategy_ref=cfg["strategy"], card=V2_CARD_ID, model_dict=model,
+        bars_meta=cfg["experiment"]["bars_meta"],
+        cost_version=cfg["experiment"]["cost_version"],
+        sessions_sha=cfg["experiment"]["sessions_sha"],
         params={"strategy_params": cfg.get("params", {}),
                 "card_sha256": hashlib.sha256(card_bytes).hexdigest()},
         features=["trend_sma200", "atr_pct_2000"],
-        **cfg["experiment"])["sha256"]
+        evaluator_sha=cfg["experiment"].get("evaluator_sha"))["sha256"]
 
 
 def make_v2_config(tmp_path, *, model=None):
@@ -1160,14 +1168,12 @@ def test_t237_5_seg1_v2_online_fittable_refusal_precedes_artifact_reads(
 
 
 # ---------------------------------------------------------------
-# T237-5 第二段·红测（strict xfail 钉住现状）：依赖
-# scripts/live_runner.py::load_live_strategy 的 v2 分支——今天对所有 v2
-# 配置一律"仅支持 LevelDecisionV1 策略族"拒绝，以下用例断言的都是 v2
-# 分支落地后的行为，故逐一失败在接线未存在的点上（父档红测）。
+# T237-5 第二段·合成用例（依赖 scripts/live_runner.py::load_live_strategy 的
+# v2 分支与 mt5live.runner.SignalRunner 的 v2 运行记录）：接线落地前，以下
+# 用例一律失败在"仅支持 LevelDecisionV1 策略族"（父红）；落地后转绿。
 # ---------------------------------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
 def test_t237_5_seg2_v2_model_paper_offline_end_to_end(tmp_path, monkeypatch,
                                                        runner):
     """临时根 + 合成 bars + 冻结 wald-v1 外层 v2 模型走 --paper --dry-run
@@ -1191,7 +1197,6 @@ def test_t237_5_seg2_v2_model_paper_offline_end_to_end(tmp_path, monkeypatch,
     assert not Path(cfg["data_root"]).exists()
 
 
-@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
 def test_t237_5_seg2_with_model_v2_new_instance_and_fit_free(tmp_path,
                                                              monkeypatch,
                                                              runner):
@@ -1228,7 +1233,6 @@ def test_t237_5_seg2_with_model_v2_new_instance_and_fit_free(tmp_path,
     assert len(attached) == 1
 
 
-@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
 def test_t237_5_seg2_paper_records_byte_identical_with_research_replay(
         tmp_path, monkeypatch, runner):
     """同一输入下，paper 路径记录的信号与决策须与研究侧重放逐字节一致：
@@ -1250,7 +1254,6 @@ def test_t237_5_seg2_paper_records_byte_identical_with_research_replay(
         payload.encode("utf-8")).hexdigest()
 
 
-@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
 def test_t237_5_seg2_wrong_card_rejected(tmp_path, monkeypatch, runner, capsys):
     """错卡（卡与模型/策略绑定不符）拒载且无副作用。"""
     path, cfg, _ = make_v2_config(tmp_path)
@@ -1260,7 +1263,6 @@ def test_t237_5_seg2_wrong_card_rejected(tmp_path, monkeypatch, runner, capsys):
     assert "card" in capsys.readouterr().out
 
 
-@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
 def test_t237_5_seg2_wrong_model_bytes_rejected(tmp_path, monkeypatch, runner,
                                                 capsys):
     """错模型字节（声明 SHA-256 与文件不符）拒载且无副作用。"""
@@ -1271,7 +1273,6 @@ def test_t237_5_seg2_wrong_model_bytes_rejected(tmp_path, monkeypatch, runner,
     assert "哈希" in capsys.readouterr().out
 
 
-@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
 def test_t237_5_seg2_wrong_experiment_fingerprint_rejected(tmp_path,
                                                            monkeypatch,
                                                            runner, capsys):
@@ -1283,7 +1284,6 @@ def test_t237_5_seg2_wrong_experiment_fingerprint_rejected(tmp_path,
     assert "experiment_sha256" in capsys.readouterr().out
 
 
-@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
 def test_t237_5_seg2_missing_closure_rejected(tmp_path, monkeypatch, runner,
                                               capsys):
     """闭包缺失（策略代码闭包不可复算）拒载且无副作用——rehash 也不行。"""
@@ -1294,7 +1294,6 @@ def test_t237_5_seg2_missing_closure_rejected(tmp_path, monkeypatch, runner,
     assert "闭包" in capsys.readouterr().out
 
 
-@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
 def test_t237_5_seg2_cross_schema_rejected(tmp_path, monkeypatch, runner,
                                            capsys):
     """交叉 schema（v1 工件装到 V2 策略）拒载且不静默回退。"""
@@ -1310,7 +1309,6 @@ def test_t237_5_seg2_cross_schema_rejected(tmp_path, monkeypatch, runner,
     assert "schema" in capsys.readouterr().out
 
 
-@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
 def test_t237_5_seg2_warmup_declaration_mismatch_rejected(tmp_path,
                                                           monkeypatch, runner,
                                                           capsys):
@@ -1321,7 +1319,6 @@ def test_t237_5_seg2_warmup_declaration_mismatch_rejected(tmp_path,
     assert "预热" in capsys.readouterr().out
 
 
-@pytest.mark.xfail(strict=True, reason=XFAIL_REASON)
 def test_t237_5_seg2_unsupported_v2a_estimator_rejected(tmp_path, monkeypatch,
                                                         runner, capsys):
     """未支持的 v2a 估计器（只实现 Wald 的策略入口显式拒绝把 v2a 装成可决策

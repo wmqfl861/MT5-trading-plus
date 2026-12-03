@@ -1,0 +1,77 @@
+T237-5 第二段父红：去 xfail 后的 10 条用例在 main c3afab3 + 本红测提交上跑 tests/test_t78_model_loading.py（实现未改）——全部失败在「仅支持 LevelDecisionV1 策略族」
+
+```
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+........................................................................ [ 37%]
+........................................................................ [ 75%]
+.....................................FFFFFFFFFF                          [100%]
+================================== FAILURES ===================================
+E   AssertionError: assert 2 == 0
+     +  where 2 = <function main at 0x000001E0E9E43F60>(((['--config', '%TEMP%/pytest-of-<n>/pytest-5055//test_t237_5_seg2_v2_model_pape0//config//live-v2.toml', '--once', '--dry-run', '--offline', '--paper'] + ['--data-dir', '%TEMP%/pytest-of-<n>/pytest-5055//test_t237_5_seg2_v2_model_pape0//paper-data']) + ['--risk-config', '%TEMP%/pytest-of-<n>/pytest-5055//test_t237_5_s...al//Temp//pytest-of-<n>//pytest-5055//test_t237_5_seg2_v2_model_pape0//sessions-v2.toml', '--no-spread-gate']))
+     +    where <function main at 0x000001E0E9E43F60> = <module 't78_live_runner' from '<工作树>/scripts//live_runner.py'>.main
+     +    and   ['--config', '%TEMP%/pytest-of-<n>/pytest-5055//test_t237_5_seg2_v2_model_pape0//config//live-v2.toml', '--once', '--dry-run', '--offline', '--paper'] = offline_args(WindowsPath('%TEMP%/pytest-of-<n>/pytest-5055/test_t237_5_seg2_v2_model_pape0/config/live-v2.toml'))
+---------------------------- Captured stdout call -----------------------------
+模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族
+<工作树>/tests/test_t78_model_loading.py:1190: AssertionError: assert 2 == 0
+E   AssertionError: assert 2 == 0
+     +  where 2 = <function main at 0x000001E0EB0D8AE0>(((['--config', '%TEMP%/pytest-of-<n>/pytest-5055//test_t237_5_seg2_with_model_v20//config//live-v2.toml', '--once', '--dry-run', '--offline', '--paper'] + ['--data-dir', '%TEMP%/pytest-of-<n>/pytest-5055//test_t237_5_seg2_with_model_v20//paper-data']) + ['--risk-config', '%TEMP%/pytest-of-<n>/pytest-5055//test_t237_5_s...al//Temp//pytest-of-<n>//pytest-5055//test_t237_5_seg2_with_model_v20//sessions-v2.toml', '--no-spread-gate']))
+     +    where <function main at 0x000001E0EB0D8AE0> = <module 't78_live_runner' from '<工作树>/scripts//live_runner.py'>.main
+     +    and   ['--config', '%TEMP%/pytest-of-<n>/pytest-5055//test_t237_5_seg2_with_model_v20//config//live-v2.toml', '--once', '--dry-run', '--offline', '--paper'] = offline_args(WindowsPath('%TEMP%/pytest-of-<n>/pytest-5055/test_t237_5_seg2_with_model_v20/config/live-v2.toml'))
+---------------------------- Captured stdout call -----------------------------
+模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族
+<工作树>/tests/test_t78_model_loading.py:1231: AssertionError: assert 2 == 0
+E   AssertionError: assert 2 == 0
+     +  where 2 = <function main at 0x000001E0EB0D9C60>(((['--config', '%TEMP%/pytest-of-<n>/pytest-5055//test_t237_5_seg2_paper_records0//config//live-v2.toml', '--once', '--dry-run', '--offline', '--paper'] + ['--data-dir', '%TEMP%/pytest-of-<n>/pytest-5055//test_t237_5_seg2_paper_records0//paper-data']) + ['--risk-config', '%TEMP%/pytest-of-<n>/pytest-5055//test_t237_5_s...al//Temp//pytest-of-<n>//pytest-5055//test_t237_5_seg2_paper_records0//sessions-v2.toml', '--no-spread-gate']))
+     +    where <function main at 0x000001E0EB0D9C60> = <module 't78_live_runner' from '<工作树>/scripts//live_runner.py'>.main
+     +    and   ['--config', '%TEMP%/pytest-of-<n>/pytest-5055//test_t237_5_seg2_paper_records0//config//live-v2.toml', '--once', '--dry-run', '--offline', '--paper'] = offline_args(WindowsPath('%TEMP%/pytest-of-<n>/pytest-5055/test_t237_5_seg2_paper_records0/config/live-v2.toml'))
+---------------------------- Captured stdout call -----------------------------
+模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族
+<工作树>/tests/test_t78_model_loading.py:1244: AssertionError: assert 2 == 0
+E   AssertionError: assert 'card' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+     +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='').out
+     +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='') = readouterr()
+     +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001E0A9BDE360>.readouterr
+<工作树>/tests/test_t78_model_loading.py:1262: AssertionError: assert 'card' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+E   AssertionError: assert '哈希' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+     +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='').out
+     +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='') = readouterr()
+     +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001E0A9BDF260>.readouterr
+<工作树>/tests/test_t78_model_loading.py:1272: AssertionError: assert '哈希' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+E   AssertionError: assert 'experiment_sha256' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+     +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='').out
+     +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='') = readouterr()
+     +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001E0A9C408C0>.readouterr
+<工作树>/tests/test_t78_model_loading.py:1283: AssertionError: assert 'experiment_sha256' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+E   AssertionError: assert '闭包' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+     +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='').out
+     +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='') = readouterr()
+     +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001E0A9C416D0>.readouterr
+<工作树>/tests/test_t78_model_loading.py:1293: AssertionError: assert '闭包' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+E   AssertionError: assert 'schema' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+     +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='').out
+     +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='') = readouterr()
+     +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001E0A9C41B80>.readouterr
+<工作树>/tests/test_t78_model_loading.py:1308: AssertionError: assert 'schema' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+E   AssertionError: assert '预热' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+     +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='').out
+     +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='') = readouterr()
+     +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001E0A9B80500>.readouterr
+<工作树>/tests/test_t78_model_loading.py:1318: AssertionError: assert '预热' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+E   AssertionError: assert 'v2a' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+     +  where '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n' = CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='').out
+     +    where CaptureResult(out='模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n', err='') = readouterr()
+     +      where readouterr = <_pytest.capture.CaptureFixture object at 0x000001E0A9B83D70>.readouterr
+<工作树>/tests/test_t78_model_loading.py:1340: AssertionError: assert 'v2a' in '模型策略预检失败：T78 冻结模型装载仅支持 LevelDecisionV1 策略族/n'
+=========================== short test summary info ===========================
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_v2_model_paper_offline_end_to_end
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_with_model_v2_new_instance_and_fit_free
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_paper_records_byte_identical_with_research_replay
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_wrong_card_rejected
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_wrong_model_bytes_rejected
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_wrong_experiment_fingerprint_rejected
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_missing_closure_rejected
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_cross_schema_rejected
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_warmup_declaration_mismatch_rejected
+FAILED tests/test_t78_model_loading.py::test_t237_5_seg2_unsupported_v2a_estimator_rejected
+10 failed, 181 passed in 132.48s (0:02:12)
+```
