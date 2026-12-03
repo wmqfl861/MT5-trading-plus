@@ -4946,3 +4946,107 @@ def test_bind13_d2_readback_rejects_only_fake_foreign_registration(
     _bind13_assert_readback_flip_or_block(d, ("片头", "不一致", "认领"))
 
 
+def test_bind13_writer_canonical_lines_pass_anchor_write_and_check(
+        tmp_path, monkeypatch):
+    """bind13 写端 (i)（裁决第 6 点·检查点规范字节落盘）：intent、attest、
+    release 与 D2 行的**实际写端产出**必须是 UTF-8 紧凑、排序键的规范行体
+    ＋显式 LF 分行（与锚工具 `canonical_line_bytes` 同一口径；`prev` 链仍
+    按前一行解析体的规范字节计算）。父红**单独越过驱动哈希门**——manifest
+    注入 `code_hashes["run_fixed.py"]`（写端 (ii) 之前的口径），使命中的
+    拒点是锚工具的「非规范尾行」拒点：父版写端产出的检查点字节过不了锚
+    工具 `write`；绿版用写端实际产出的字节通过 `write` 和下一批的
+    `check`，D2 的 `line_sha256` 与整份文件的原始字节锚（锚记 `d2_sha256`）
+    两算了然分明，旧快照原字节保留（只追加、不重写）。"""
+    import importlib.util
+    from t234 import run_fixed
+    commit = "f" * 40
+    monkeypatch.setattr(runner, "run_identity", lambda: commit)
+    sig = runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
+    tool_path = Path(__file__).resolve().parents[1] / "scripts" / "ops" / \
+        "t234_review_anchor.py"
+    spec = importlib.util.spec_from_file_location(
+        "t234_review_anchor_bind13", tool_path)
+    anchor = importlib.util.module_from_spec(spec)
+    sys.modules["t234_review_anchor_bind13"] = anchor
+    spec.loader.exec_module(anchor)
+
+    d = tmp_path / f"{commit}-bind13w"
+    d.mkdir()
+    env0 = runner.run_scenario_rep("S-3", 0)
+    runner.write_shard(d, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: env0},
+                       resources={"0": _four_field_ok()})
+    run_fixed._append_intent(d, "S-3", 1, [0])
+    run_fixed._append_attest(d, run_fixed._attest_entries(d, "S-3", 1, [0]))
+    run_fixed._append_checkpoint(d, run_fixed._release_entries_for_intent(
+        d, "S-3", 1, [0]))
+    d2_line = run_fixed._append_d2_rows(d, 1, {
+        sid: {"complete": True, "verdict": "PASS", "signout": "allowed"}
+        for sid in sorted(run_fixed._d2_expected_conditions(1))})
+    man = runner.build_manifest(d, commit=commit, run_id="bind13w",
+                                signature_sha256=sig)
+    # 单独越过驱动哈希门：注入驱动登记（写端 (ii) 之前的 manifest 口径）
+    driver_path = Path(runner.t234stats.REPO_ROOT) / "scripts" / \
+        "research" / "t234" / "run_fixed.py"
+    man["code_hashes"]["run_fixed.py"] = hashlib.sha256(
+        driver_path.read_bytes()).hexdigest()
+    runner.write_manifest(d, man)
+
+    # ① 检查点行体必须是规范字节＋显式 LF（父版红：json.dumps 默认分隔符
+    # 的非规范体；断言失败即字节对照可读）
+    cp_raw = (d / run_fixed.CHECKPOINT_FILE).read_bytes()
+    cp_lines = [ln for ln in cp_raw.split(b"\n") if ln.strip()]
+    assert cp_lines[-1] == anchor.canonical_line_bytes(
+        json.loads(cp_lines[-1]))
+    assert cp_raw.endswith(b"\n") and not cp_raw.endswith(b"\r\n")
+    # ② D2 行体同口径
+    d2_raw = (d / run_fixed.D2_ROWS_FILE).read_bytes()
+    d2_lines = [ln for ln in d2_raw.split(b"\n") if ln.strip()]
+    assert len(d2_lines) == 1
+    assert d2_lines[0] == anchor.canonical_line_bytes(
+        json.loads(d2_lines[0]))
+    assert d2_raw.endswith(b"\n")
+    # ③ 锚工具 write：写端实际产出的字节必须通过（父版红：命中「非规范
+    # 尾行」拒点——驱动哈希门已被注入的登记越过）
+    anchors = tmp_path / "anchors"
+    result = anchor.write_anchor(d, 1, commit, anchor_root=anchors)
+    anchor_obj = json.loads(Path(result["anchor"]).read_bytes())
+    assert anchor_obj["d2_sha256"] == hashlib.sha256(d2_raw).hexdigest()
+    # D2 行哈希与整份文件的原始字节锚两算了然分明
+    assert d2_line["line_sha256"] != anchor_obj["d2_sha256"]
+    # ④ 下一批：只追加规范行、旧快照原字节保留 → check 通过
+    cp_before = (d / run_fixed.CHECKPOINT_FILE).read_bytes()
+    run_fixed._append_intent(d, "S-3", 1, [0])
+    cp_after = (d / run_fixed.CHECKPOINT_FILE).read_bytes()
+    assert cp_after.startswith(cp_before)
+    chk = anchor.check_anchor(d, Path(result["anchor"]))
+    assert chk["verdict"] == "pass", chk["problems"]
+
+
+def test_bind13_writer_keeps_legacy_noncanonical_snapshot_bytes(tmp_path):
+    """bind13 写端 (i)·旧快照取舍（裁决验收「保留旧快照原字节」）：已有
+    检查点里的**非规范行**（历史写端产出：默认分隔符、CRLF 行尾）不被
+    重写；新行以规范字节追加（`prev` 链按前一行**解析体**的规范字节计算
+    ——与落盘字节形态无关）；读端（`_verify_checkpoint_chain`）对旧的非
+    规范行仍按既有方式读，不新增「拒非规范」读端拒点（取舍见实现说明
+    §16：规范字节门只住在锚工具 `write` 的尾行核，读端不拒）。"""
+    from t234 import run_fixed
+    d = tmp_path / "legacy"
+    d.mkdir()
+    legacy = (b'{"kind": "intent", "scenario": "S-3", "stage": 1,'
+              b' "keys": [0], "prev": "genesis"}\r\n')
+    (d / run_fixed.CHECKPOINT_FILE).write_bytes(legacy)
+    run_fixed._append_intent(d, "S-3", 1, [0])
+    raw = (d / run_fixed.CHECKPOINT_FILE).read_bytes()
+    assert raw.startswith(legacy)  # 旧行原字节保留（只追加、不重写）
+    lines = [ln for ln in raw.split(b"\n") if ln.strip()]
+    assert len(lines) == 2
+    # 判别点（父版红：追加行仍是非规范体）：新行必须是规范字节
+    assert lines[1] == json.dumps(
+        json.loads(lines[1]), ensure_ascii=False, sort_keys=True,
+        separators=(",", ":")).encode("utf-8")
+    assert raw.endswith(b"\n") and not raw.endswith(b"\r\n")
+    # 读端对旧非规范行照常读（prev 链按解析体规范字节相接）
+    run_fixed._verify_checkpoint_chain(d)
+
+

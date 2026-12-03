@@ -58,3 +58,21 @@
   release 不足以闭合」。
 
 
+## 段三　写端 (i)（检查点规范字节落盘）——`-k bind13_writer`
+
+命令对象：runner 文件 `-k bind13_writer`（**2 failed / 181 deselected**，
+4.52s；本段无等锁）。
+
+- `test_bind13_writer_canonical_lines_pass_anchor_write_and_check`：首败
+  断言 = 行体字节对照 `assert cp_lines[-1] == anchor.canonical_line_bytes(
+  json.loads(cp_lines[-1]))` **失败**（父版实际产出
+  `b'{"kind": "r…0001.json"}\r'`——`json.dumps` 默认分隔符的非规范体＋
+  文本层 CRLF 行尾翻译 ≠ 规范字节）——父红**单独越过了驱动哈希门**：
+  manifest 已注入 `code_hashes["run_fixed.py"]`，故失败点不是锚工具的
+  驱动登记门，而是写端实际产出字节本身（同一字节喂锚工具 `write` 即命中
+  「检查点尾行不是规范 JSON」拒点）。
+- `test_bind13_writer_keeps_legacy_noncanonical_snapshot_bytes`：首败断言
+  = 追加行字节对照 `assert lines[1] == json.dumps(..., separators=(",",":"))…`
+  **失败**——父版追加行仍是非规范体；旧行原字节保留（前缀断言通过）。
+
+
