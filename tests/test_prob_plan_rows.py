@@ -323,6 +323,22 @@ def test_register_rejects_naive_or_bad_event_times_and_stays_atomic():
     assert len(book.rows()) == 1
 
 
+def test_register_rejects_decision_before_signal():
+    # 裁决第 12 项的误取日期回归探测的另一面：决策不能早于信号根开盘
+    book = pr.PlanBook(support=SUPPORT)
+    with pytest.raises(ModelSchemaError, match="早于"):
+        book.register("2026-12-01T23:00:00Z", situation="S1", action="A1", feature="f0",
+                      decision_utc="2026-12-01T22:59:59Z")
+    with pytest.raises(ModelSchemaError, match="早于"):
+        book.register("2026-12-01T23:00:00Z", situation="S2", action="A2", feature="f1",
+                      decision_utc="2026-12-01T10:00:00Z", fill_utc="2026-12-02T00:30:00Z")
+    assert book.rows() == ()
+    # 同一时刻不算早于（bar 收盘 = 下一根开盘的口径），放行
+    book.register("2026-12-01T23:00:00Z", situation="S1", action="A1", feature="f0",
+                  decision_utc="2026-12-01T23:00:00Z")
+    assert len(book.rows()) == 1
+
+
 def test_register_rejects_fill_before_decision():
     book = pr.PlanBook(support=SUPPORT)
     with pytest.raises(ModelSchemaError, match="早于"):
@@ -390,8 +406,10 @@ def test_settle_unknown_row_raises_index_error_and_adds_nothing():
     book.register(_signal(0), situation="S1", action="A1", feature="f0")
     with pytest.raises(IndexError, match="名单先于结局"):
         book.settle(5, "win", 1.0)
+    with pytest.raises(IndexError, match="名单先于结局"):
+        book.settle(1, "win", 1.0)                  # 恰为行数：同样不在计划行书里，受控消息
     assert len(book.rows()) == 1                      # 不得事后建行
-    with pytest.raises(IndexError):
+    with pytest.raises(IndexError, match="名单先于结局"):
         book.settle_missing(1, "purge")
 
 
