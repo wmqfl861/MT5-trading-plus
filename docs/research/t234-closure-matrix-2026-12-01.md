@@ -400,3 +400,52 @@ v2、方案 v4、T217 五文件不变（逐项核对见实现说明 §16）。�
   变、驱动并入同表）；旧快照（六键协议）读出按「另立运行身份」拒——协议
   变化本就如此约定，数据（分片/检查点）可读性不受影响。其余 T234 受控路
   径（六模块、测试、文档）未钉 eol，只报告不合入。
+
+## 绑定十四次更新（对 `c608be5`，2026-12-03 UTC）——第十四次拒签后的三项阻断红→绿＋N1 补测
+
+裁决：codex 审核①第十四次（拒签 `c608be51eb438d70f8718fe2c68928b936490283`；原文
+在 main 的 `70c0d23`——`docs/reviews/2026-12-03-t234-audit1-bind14-codex-ruling.md`，
+本分支祖先里没有它）。红证据：`docs/reviews/probes/2026-12-03-t234-bind14-parent-red.txt`
+——**7 条不同用例父版全红**（三段判别：bind14_manifest 2F/183 deselected
+40.03s、bind14_d2 4F/185 deselected 90.57s、bind14_nested 1F/189 deselected
+18.36s；均在各红测提交的直接父代码上取）。绿：修后判别段 bind14_manifest **9P**
+（73.45s，含 bind13_manifest／bind12／bind11／bind10 相邻清单用例）、bind14_d2
+**4P**（82.65s）＋配套补测 **1P**（24.57s）、bind14_nested **1P**（22.27s）、
+bind14_writer **3P**（4.65s，父版即绿——判别力由变异 M7／M7b 证明）；runner 全文件
+**192P**（三段 61/61/69＋E3 单跑 1P；E3 555.27s，必保项不回退）、七文件 **144P**
+（23.52s）、T217 **32P/3S**（3 跳＝本机无 ruff）；hygiene 在文档提交后复跑（读数见
+最终报告）；t209 两文件按任务书未跑。变异 14 个：B1×4、B2×5、B3×3、M7、M7b 全部
+被杀（B2-M5 由配套补测杀）。修复落点：驱动 `run_fixed.py`（blob
+`46d1a6f0…`、123,403 B）、`runner.py`（`ae75adfb…`、106,882 B）；其余五模块、Holm
+宿主、签件 v2、方案 v4、T217 五文件、锚工具及其测试、`config/gates.toml`、
+`.gitattributes` 与上一轮逐一相同（见实现说明 §17）。提交链：红1 `b1f4242` →
+绿1 `2ad9da1f` → 红2 `50ffedc1` → 绿2 `c5b9f458` → 红3 `cf83f999` → 绿3
+`71b88832` → 补测 N1 `b2f4cbdd` → 补测（B2 配套）`41ade323`（文档提交另计）。
+行号为第十四次裁决原文行号（指 `f771b33` 源码）。
+
+| 矩阵行 | 阻断项（裁决原文反例） | 修复位置 | 判别用例（红→绿） |
+|---:|---|---|---|
+| 原清单·完成键（B1） | 同一张待发布真片（`S-3 / stage 1`、成功键 {0}、intent＋attest 两行），原清单登记 `keys=[0.75]`、`[false]`、`{"0":"other"}`——`runner.py:816` 对原值逐项 `int(k)`，把 `0.75` 与 `false` 都认成整数 `0`、把对象当作键序列：`read_manifest → resume_plan` 接受且完成 `[0]`，正式 `_resume_checkpoint`（`run_fixed.py:1285/1293`）接受对账并补发布（2→3→3） | `runner.manifest_registered_keys`（新，两入口共用）：登记项须为 JSON 对象；`keys` 缺键视同空列表，键在则须为**原值整数**列表（`int` 且非 `bool`；`0.75`／`0.0`／`false`／`true`／字符串／对象／数组／`null` 与「整个值不是列表」一律受控拒，不经 `int()` 折算）；`resume_plan` 登记项对账循环改走该函数 | `test_bind14_manifest_lossy_completed_keys_rejected_by_both_entries`（父版 15/15 未受控拒：6 行两入口接受并补发布、5 行裸 TypeError、3 行裸 AttributeError、1 行拒在旧集合比对 → 修后两入口受控拒「登记完成键」、检查点逐字节不变、零 release；诚实 `keys=[0]` 两入口放行首次 +1 再次 +0） |
+| 原清单·归属（B1） | 只把该片在原清单中的归属改为 `S-6 / stage 2`（片头仍 `S-3 / stage 1`）——`runner.py:801` 取片头条件和阶段，不核回原登记已写明的条件和阶段：两入口接受并补发布 | `runner.manifest_registration_owner`（新，两入口共用）：`scenario`／`stage` **已声明**则类型与片头同构且相等（`1.0`／`true`／`"1"` 不算与 `1` 一致）；两键都没写即未声明、不作比对（bind12 ④「合法对象」口径保留） | `test_bind14_manifest_contradicting_ownership_rejected_by_both_entries`（父版 7/7 两入口接受并补发布 → 修后受控拒「登记归属…与片头不一致」、零追加；诚实声明与未声明两种合法登记对象放行） |
+| D2 归属读回（B2） | `_verify_checkpoint_chain` 在 `run_fixed.py:760` 已返回已核行，L1222 丢弃返回值；库存、外条件归属、逐条件登记在 L861、L901、L1174 重读——审核② B9 在核后、读前插入虚假登记，独立读回入口读回 16 键全 True／`d2_claim_ok=True`；完整批 L1568／L1569 两次重读采信；`--only` 跳过门、L1569 直接读，返回值／stdout／rc=2 三处外露 | 新增 `_verified_checkpoint_lines`（读端取检查点内容的唯一口径：持有本次门已核行即原样用，否则现场验链、只用其返回值）；`_registered_shard_inventory`／`_d2_registered_claims`／`_d2_registered_sources`／`_load_d2_rows` 增可选 `checkpoint_lines` 并改走该口径；`_require_d2_lines` 返回读回的合并行；`run_batch` 完整批直接取门的返回，`--only` 走同一归属核验、不强求欠批齐备、不写正式 D2 行、`batch_complete=False` | `test_bind14_d2_readback_consumes_verified_lines_not_reread`（父版门内交错读回 16 键翻转 → 修后按原已核视图拒「来源片不完整…应列 2 片」、读端零写入；带外直调静止 forged 盘面同样先验链）；`test_bind14_d2_full_batch_claim_consumes_gate_returned_rows`（父版返回 `d2_claim_ok=True` → 修后受控拒）；`test_bind14_d2_only_subset_readback_verified_and_claim_not_exposed`（父版返回值／stdout／rc=2 三处外露 → 修后受控拒、不外露；诚实盘面 `False / PASS / allowed`、rc=2、不写 D2 行）；`test_bind14_d2_only_subset_final_readback_goes_through_gate`（子集末读回先经链核门）；`test_bind14_d2_full_batch_claim_is_the_gate_return_value`（完整批 `d2_merged_rows` 就是门返回的对象——杀变异「门之后另读一遍」）。诚实跨前缀、未登记植入片、中性错名片三组对照由既有 bind11／bind12 用例钉住不回退 |
+| 续算身份（B3） | 原清单只要有字典型 `protocol`，`runner.py:774` 续算便优先用它——顶层缺 `code_hashes["run_fixed.py"]` 键、缺整张表、顶层填 CRLF 实体哈希（无嵌套时本受控拒），各加正确七键 `protocol` 即被两入口接受并补发布；锚工具 `extract_identity_hashes`（只读顶层）对同一清单实际拒绝 | `runner.check_manifest_protocol`（新，两入口共用）：顶层五字段（`seed_base`／`version`／`rng`／`software_versions`／`code_hashes`）恒与当前协议逐字段相等；`protocol` 键存在时须为 JSON 对象且与当前协议相等（并存须一致，非对象不作未声明）。旧六键材料数据可读性不变、续算依既有规则受控拒 | `test_bind14_nested_protocol_cannot_shadow_top_level_driver_registration`（父版 6/9 非法例两入口接受并补发布 → 修后全部受控拒「续算协议」、零追加；诚实原生七键与两份一致的表示放行；六键清单／分片照常读出） |
+| N1（写端逐行断言） | bind13 的 writer 用例只核检查点最后一行——attest 写端若回归文本模式，官方测试全绿（审核② M7 存活） | 测试侧补测（写端零改动）：四处写端实际产出逐行比规范字节（独立口径、锚工具 `canonical_line_bytes`、驱动 `_canonical_line` 三者相等），全文无 CR、显式 LF、无空行；`prev` 链与 D2 行内哈希各核；保留真实 `write_anchor`／`check_anchor` | `test_bind14_writer_every_line_canonical_bytes_no_cr`（父版即绿；变异 M7 首败「全文不得有 CR」、M7b 首败逐行字节对照 `b'{"kind": "attest", …'`——bind13 两条 writer 用例在 M7 下仍绿） |
+
+### 引证与说明（绑定十四次）
+
+- **父红的取法**：三段红都跑在本工作树、各红测提交的**直接父代码**上（段前核
+  HEAD＝直接父、`scripts/` 零改动、只有测试文件带新用例），未建临时工作树或
+  副本；判别器先逐行走完两个入口、把读数收齐才 `pytest.fail`，故红档能逐行
+  给出两入口读数。行号取自各红测提交自带的测试文件，其后只在文件末尾追加。
+- **B1 的「已声明」**：裁决措辞是「已声明的条件和阶段核回片头」且要求「保留
+  合法对象」——bind12 ④ 的 `{sha256, keys}` 登记对象不带 `scenario`／`stage`
+  而须放行，故未声明不作比对（见实现说明 §17 争议 1）。
+- **B2 读端缺省自验链**：裁决「读端只消费验链返回的行」对带外直调同样成立，
+  §25.8 争议一 (a) 的翻转随之关闭；代价是一条既有用例的 `match` 原位适配
+  （`test_d2_ledger_binds_manifest_and_missing_line`：拒点由读端前移到链核的
+  「摘要不符」，须拒不变）。`--only` 的验收同时看返回值、stdout 与退出码——
+  实走 `main()`（返回对象取自 `run_batch` 的返回、stdout 取实际输出）。
+- **B3 的顶层登记**：锚工具只读顶层 `code_hashes['run_fixed.py']`；实现取更严
+  的「五字段逐字段相等」，并把嵌套非对象由静默忽略改为受控拒（见实现说明
+  §17 争议 6）。
+- **§16 三处小瑕**在实现说明 §17 登记勘误、原文保留；父红档（历史红档）不改。
