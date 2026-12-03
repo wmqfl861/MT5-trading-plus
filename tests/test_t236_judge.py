@@ -38,6 +38,7 @@ from __future__ import annotations
 import inspect
 import struct
 import sys
+from decimal import Decimal, localcontext
 from fractions import Fraction
 from pathlib import Path
 
@@ -52,7 +53,7 @@ from scripts.research.t236 import generator as gen
 from scripts.research.t236 import judge as jd
 
 from mt5quant.prob.decision_v2 import ActionQuote, decide_timepoint, trade_key
-from mt5quant.prob.d61_v2a import LayerCounts, V2AResult
+from mt5quant.prob.d61_v2a import LayerCounts
 
 TIE = ("A1", "A2", "A3", "A4")
 _F = Fraction
@@ -103,10 +104,6 @@ def _theta_uniform(value=_F(1, 5)) -> dict:
     return {cell: value for cell in jd.REQUIRED_QUERY_CELLS}
 
 
-def _cost_uniform(value=0.05) -> dict:
-    return {cell: value for cell in jd.REQUIRED_QUERY_CELLS}
-
-
 def _lowers_all(value: float) -> dict:
     return {cell: value for cell in jd.REQUIRED_QUERY_CELLS}
 
@@ -116,29 +113,36 @@ def _lowers_all(value: float) -> dict:
 def test_cp_interval_hand_example_k1_n2_eps_quarter():
     lo, hi = jd.clopper_pearson(1, 2, eps_tail=_F(1, 4))
     # 手算：lower 解 1−(1−p)² = 1/4 → p = 1−√3/2；upper 解同式 → √3/2。
-    assert abs(float(lo) - (1.0 - 3.0 ** 0.5 / 2.0)) <= 1e-25
-    assert abs(float(hi) - (3.0 ** 0.5 / 2.0)) <= 1e-25
-    # 端点代回精确二项尾应回到 ε（解算精度内）。
-    assert abs(float(jd.binomial_tail_ge(1, 2, lo)) - 0.25) <= 1e-20
-    assert abs(float(jd.binomial_tail_le(1, 2, hi)) - 0.25) <= 1e-20
+    # 区间端点是精确分数，与 60 位十进制参照（精确转分数）比较。
+    with localcontext() as ctx:
+        ctx.prec = 60
+        ref_hi = Fraction(Decimal(3).sqrt() / 2)
+    ref_lo = _F(1) - ref_hi
+    assert abs(lo - ref_lo) <= _F(1, 10 ** 40)
+    assert abs(hi - ref_hi) <= _F(1, 10 ** 40)
+    # 端点代回精确二项尾应回到 ε（精确分数比较，解算宽度内）。
+    assert abs(jd.binomial_tail_ge(1, 2, lo) - _F(1, 4)) <= _F(1, 10 ** 30)
+    assert abs(jd.binomial_tail_le(1, 2, hi) - _F(1, 4)) <= _F(1, 10 ** 30)
 
 
 def test_cp_boundary_all_pass_all_fail_zero_denominator_and_exact_rational_eps():
     eps = _F(19, 20) ** 100
     lo, hi = jd.clopper_pearson(100, 100, eps_tail=eps)
-    assert abs(float(lo) - 0.95) <= 1e-25          # 100/100 覆盖下端恰 .95
+    assert abs(lo - _F(19, 20)) <= _F(1, 10 ** 30)  # 100/100 覆盖下端恰 .95
     assert hi == 1                                  # 全成上端 = 1
     lo0, hi0 = jd.clopper_pearson(0, 100, eps_tail=eps)
     assert lo0 == 0                                 # 全败下端 = 0
-    assert abs(float(hi0) - 0.05) <= 1e-25          # 0/100 误开上端恰 .05
+    assert abs(hi0 - _F(1, 20)) <= _F(1, 10 ** 30)  # 0/100 误开上端恰 .05
     lo4, hi4 = jd.clopper_pearson(4, 4, eps_tail=_F(1, 4))
     assert hi4 == 1 and 0 < lo4 < 1
     with pytest.raises(ValueError):
         jd.clopper_pearson(0, 0, eps_tail=_F(1, 4))    # 零分母
     with pytest.raises(ValueError):
         jd.clopper_pearson(3, 2, eps_tail=_F(1, 4))
+    with pytest.raises(TypeError):
+        jd.clopper_pearson(1, 2, eps_tail=0)     # ε 只收精确分数（类型门）
     with pytest.raises(ValueError):
-        jd.clopper_pearson(1, 2, eps_tail=0)
+        jd.clopper_pearson(1, 2, eps_tail=_F(0))  # 区间 (0,1) 之外拒
     with pytest.raises(TypeError):
         jd.clopper_pearson(True, 2, eps_tail=_F(1, 4))
 
@@ -308,9 +312,10 @@ def test_c_all_hand_two_reps_each_miss_a_different_cell():
     with pytest.raises(jd.K23Invalid):
         jd.coverage_indicator(
             {cell: -2.0 for cell in list(jd.REQUIRED_QUERY_CELLS)[:-1]}, thetas)
+    extra_cell_lowers = lowers_with(c1, -2.0)
+    extra_cell_lowers[("X", "Y", "z")] = 0.0
     with pytest.raises(jd.K23Invalid):
-        jd.coverage_indicator(
-            dict(lowers_with(c1, -2.0), **{("X", "Y", "z"): 0.0}), thetas)
+        jd.coverage_indicator(extra_cell_lowers, thetas)
     with pytest.raises(jd.K23Invalid):
         jd.check_coverage_cells(list(jd.REQUIRED_QUERY_CELLS) + [c1])
 
@@ -368,7 +373,7 @@ def test_control_l14_a0_and_l16_enter_below_gate():
     assert t16.final_reason == "enter_A1"
     o14 = _outcome("syn", "original", 0, t14, _lowers_all(0.0))
     o16 = _outcome("syn", "original", 1, t16, {cell: 0.16})
-    u1 = jd.u1_disclosure([o14, o16], theta_for_cell=lambda c: theta,
+    u1 = jd.u1_disclosure([o14, o16], theta_for_cell=lambda o, c: theta,
                           cost_for_cell=lambda c: costs[c])
     assert u1["opens"] == 1 and u1["open_below_gate"] == 1   # 开放未达门
     assert u1["open_and_truth_gate"] == 0
@@ -386,10 +391,10 @@ def test_control_truth_swap_decisions_identical():
     theta_b = _theta_uniform(_F(9, 10))
     outs = [_outcome("syn", "original", i, t, _lowers_all(0.16))
             for i, t in enumerate(tables)]
-    u1a = jd.u1_disclosure(outs, theta_for_cell=lambda c: theta_a[c],
-                           cost_for_cell=_cost_uniform())
-    u1b = jd.u1_disclosure(outs, theta_for_cell=lambda c: theta_b[c],
-                           cost_for_cell=_cost_uniform())
+    u1a = jd.u1_disclosure(outs, theta_for_cell=lambda o, c: theta_a[c],
+                           cost_for_cell=lambda c: 0.05)
+    u1b = jd.u1_disclosure(outs, theta_for_cell=lambda o, c: theta_b[c],
+                           cost_for_cell=lambda c: 0.05)
     assert [jd.decision_signature(t) for t in tables] == sig        # 决定不变
     assert u1a["open_and_truth_gate"] != u1b["open_and_truth_gate"]  # 计量变
     # 决策入口没有真值的落点：传 θ 即拒
@@ -428,8 +433,8 @@ def _disclosure_outcomes():
 
 def test_u1_disclosure_invariants_warmup_single_column():
     outs, thetas = _disclosure_outcomes()
-    u1 = jd.u1_disclosure(outs, theta_for_cell=lambda c: thetas[c],
-                          cost_for_cell=_cost_uniform())
+    u1 = jd.u1_disclosure(outs, theta_for_cell=lambda o, c: thetas[c],
+                          cost_for_cell=lambda c: 0.05)
     assert u1["eligible"] == 5                       # 预热不入合格分母
     assert u1["warmup"] == 1                         # 预热单列
     assert u1["opens"] == 2                          # strong + cov
@@ -444,24 +449,24 @@ def test_u1_disclosure_invariants_warmup_single_column():
     # 开放未达门：换 θ=.10 < 3c=.15，开放重复全部落"未达门"
     outs2, _ = _disclosure_outcomes()
     thetas2 = _theta_uniform(_F(1, 10))
-    u12 = jd.u1_disclosure(outs2, theta_for_cell=lambda c: thetas2[c],
-                           cost_for_cell=_cost_uniform())
+    u12 = jd.u1_disclosure(outs2, theta_for_cell=lambda o, c: thetas2[c],
+                           cost_for_cell=lambda c: 0.05)
     assert u12["opens"] == 2 and u12["open_below_gate"] == 2
     assert u12["open_and_truth_gate"] == 0
 
 
 def test_d1_d2_hand_values_and_zero_open_na():
     outs, thetas = _disclosure_outcomes()
-    d1 = jd.d1_disclosure(outs, theta_for_cell=lambda c: thetas[c])
+    d1 = jd.d1_disclosure(outs, theta_for_cell=lambda o, c: thetas[c])
     assert (d1["num"], d1["den"], d1["na"]) == (1, 2, False)  # 仅 cov 覆盖
-    d2 = jd.d2_disclosure(outs, theta_for_cell=lambda c: thetas[c],
-                          cost_for_cell=_cost_uniform())
+    d2 = jd.d2_disclosure(outs, theta_for_cell=lambda o, c: thetas[c],
+                          cost_for_cell=lambda c: 0.05)
     assert (d2["num"], d2["den"], d2["na"]) == (2, 2, False)  # strong + cov 达门
     t_closed = _decide_single(("S1", "A1", "f0"), 0.14)
     empty = [_outcome("syn", "original", 0, t_closed, _lowers_all(0.14))]
-    d1z = jd.d1_disclosure(empty, theta_for_cell=lambda c: thetas[c])
-    d2z = jd.d2_disclosure(empty, theta_for_cell=lambda c: thetas[c],
-                           cost_for_cell=_cost_uniform())
+    d1z = jd.d1_disclosure(empty, theta_for_cell=lambda o, c: thetas[c])
+    d2z = jd.d2_disclosure(empty, theta_for_cell=lambda o, c: thetas[c],
+                           cost_for_cell=lambda c: 0.05)
     assert d1z["na"] is True and d1z["den"] == 0     # 零开放 NA
     assert d2z["na"] is True and d2z["den"] == 0
 
@@ -623,6 +628,10 @@ def test_condition_run_and_summary_small_wiring():
     assert summary["role"] == "original"
     assert "e0" in summary and "k6_opens" in summary
     assert set(summary["cost_multiples"]) == {1.0, 1.5, 2.0}
+    # 成本倍数分别报 F 与开放率；倍数 1 逐项复得主决定
+    assert summary["cost_multiples"][1.0]["multiplier_1_identity"] is True
+    assert summary["cost_multiples"][1.0]["f"]["na"] is True   # 原旗标、零 null
+    assert summary["cost_multiples"][1.5]["f"]["den"] == 0
     # 手算核对 coverage k：逐重复九格 L_c ≤ θ_c（θ 取 b 的精确分数真值）
     k = 0
     for out in run.outcomes:

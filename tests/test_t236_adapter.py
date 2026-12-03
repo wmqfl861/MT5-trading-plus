@@ -244,9 +244,11 @@ def test_e0_net_rows_deduct_own_pair_cost_once():
     ]
     net = ad.e0_net_rows(rows)
     assert len(net) == 3
-    by_pair = {(r.situation, r.action): r.net_r for r in net}
-    assert _f64(by_pair[("S1", "A1")]) == _f64(2.0 - 0.05)   # 各扣各的成本
-    assert _f64(by_pair[("S1", "A2")]) == _f64(2.0 - 0.02)
+    # E0 净行仍是估计器行类型：净 r 存在样本行的 r 槽位（gross_r 字段）
+    by_pair = {(r.situation, r.action, r.outcome): r.gross_r for r in net}
+    assert _f64(by_pair[("S1", "A1", "win")]) == _f64(2.0 - 0.05)  # 各扣各的成本
+    assert _f64(by_pair[("S1", "A1", "loss")]) == _f64(-1.0 - 0.05)
+    assert _f64(by_pair[("S1", "A2", "win")]) == _f64(2.0 - 0.02)
     assert all(isinstance(r, gen.SampleRow) for r in net)     # 仍是估计器行
 
 
