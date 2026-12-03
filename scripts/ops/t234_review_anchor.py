@@ -361,7 +361,9 @@ def _rep0_attempt(payload: dict) -> tuple:
 
 def _row_from_shard(sid: str, entry: dict, payload: dict,
                     manifest: dict) -> dict:
-    """从首张已核发布片取该情景 ``rep=0`` 的资源行（裁决 (d)）。"""
+    """从一张已核发布片取该情景 ``rep=0`` 的资源行（裁决 (d)）；该片不含
+    ``rep=0`` 尝试时返回 None。同一情景多次尝试时每张片各取一行，尝试序
+    由调用方按检查点链序编号（``attempt_index``）。"""
     conditions = manifest.get("conditions") or {}
     cond = conditions.get(sid)
     if not isinstance(cond, dict):
@@ -787,10 +789,12 @@ def _rows_from_anchors(anchors_dir: Path) -> tuple:
 
 
 def build_resource_table(run_dir=None, anchors_dir=None) -> dict:
-    """出 73 行（expected 取注册表）资源表；缺行显式列出；按裁决 (d) 给
-    工期估算。行键 = (情景, attempt_index)——首败与原键恢复成功两份来源
-    都在表里；估算按情景恰计一次完整 rep（唯一 attempt_status=ok 的行）。
-    不写任何文件——输出由调用方（CLI）打印规范字节与 SHA-256。"""
+    """出资源表：``n_expected`` 取注册表的情景数（合成夹具 4、真实注册表
+    73），行数可多于情景数——同一情景每次已发布尝试一行，行键 =
+    (情景, attempt_index)，首败与原键恢复成功两份来源都在表里；缺行显式
+    列出；按裁决 (d) 给工期估算——估算按情景恰计一次完整 rep（唯一
+    attempt_status=ok 的行）。不写任何文件——输出由调用方（CLI）打印规范
+    字节与 SHA-256。"""
     rows: dict = {}
     registry: dict | None = None
     source: dict = {}
