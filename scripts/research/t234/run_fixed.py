@@ -1218,9 +1218,12 @@ def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
       批中新片（含已核 attest 的待发布片）**在内存中补进候选登记副本**
       再交 resume_plan 对账——合法新片按原键续算，不按"未登记新片"拒绝；
       **绑定十二次（阻断1）**：复制原清单登记之前先核落盘原 `shards` 的
-      容器（必须 JSON 对象——键值对数组等经 dict() 会对重复片名保留末值，
-      冲突登记在对账前消失）；原 manifest 的**全部**对账（身份、丢片、
-      额外片、原登记摘要）通过
+      容器；**绑定十三次（阻断1）**：容器规则抽为两入口共用的
+      `runner.manifest_shards_container`（缺键可缺省、键在则值必须为
+      JSON 对象——显式 null 不再与缺键合并、空假值不再被 `or {}` 吞），
+      清单本体的重复对象成员由 `runner.read_manifest` 在解析层拒绝
+      （同名片名的首项不再静默消失）；原 manifest 的**全部**对账（身份、
+      丢片、额外片、原登记摘要）通过
       **之后**才幂等补写待发布 release——被判身份或摘要不符的恢复
       **零发布**（追加式检查点不得在对账拒绝前留下发布凭据）；
     - 对账涵盖完整运行目录（跨条件、跨阶段）、运行身份（commit、
@@ -1242,21 +1245,13 @@ def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
     # 内层身份、片头区间、资源 schema 与失败索引一致性不得缺席）
     _full_directory_inventory(out_dir)
     # **绑定十二次（阻断1）**：复制原清单登记**之前**核落盘原 `shards` 的
-    # 容器——manifest 格式要求它是 JSON 对象（缺省视同空对象）。`dict()`
-    # 接受键值对数组并对重复片名保留末值：同名冲突登记会在原清单对账前
-    # 消失（正式入口放行并补发布、`resume_plan` 一侧却以 TypeError 拒——
-    # 两条路径一拒一过，第十二次裁决反例）。键值对数组、列表、字符串等
-    # 一律在此受控拒绝：不复制登记、不做任何追加、不留下发布凭据；不引入
+    # 容器；**绑定十三次（阻断1）**：规则抽为两入口共用的
+    # `runner.manifest_shards_container`（缺键可缺省、键在则值必须为 JSON
+    # 对象——显式 null 不再与缺键合并、空假值不再被 `or {}` 吞掉），两个
+    # 恢复入口对同一份原清单同拒；重复对象成员已在 `read_manifest` 解析层
+    # 拒绝。不转换、不复制登记、不做任何追加、不留下发布凭据；不引入
     # 「无损核对旧表示」的旁路。
-    shards_raw = checkpoint.get("shards")
-    if shards_raw is None:
-        shards_raw = {}
-    if not isinstance(shards_raw, dict):
-        raise RuntimeError(
-            f"原 manifest 的 shards 容器非法：{type(shards_raw).__name__}"
-            "（manifest 格式要求 JSON 对象）——键值对数组经 dict() 转换会"
-            "对重复片名保留末值，冲突登记在原清单对账前消失（绑定十二次·"
-            "阻断1）。拒绝恢复：零追加、不留下发布凭据")
+    shards_raw = runner.manifest_shards_container(checkpoint)
     ext = dict(checkpoint)
     ext["shards"] = dict(shards_raw)
     # 绑定六轮（争议②）：接纳集合 = manifest 登记 ∪ 发布行 ∪ 认领行
@@ -1280,8 +1275,8 @@ def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
     # 永远进不了已核库存，同一身份再跑仍无发布机会；同窗口中断的旧失败
     # 片先获补发布，原键补算不再被判认领歧义
     _complete_pending_releases(out_dir)
-    _log(f"原检查点对账通过（登记 {len(checkpoint.get('shards') or {})} 片"
-         f" + 检查点补登 {len(ext['shards']) - len(checkpoint.get('shards') or {})} 片）"
+    _log(f"原检查点对账通过（登记 {len(shards_raw)} 片"
+         f" + 检查点补登 {len(ext['shards']) - len(shards_raw)} 片）"
          "——开始按原键补片")
     return checkpoint
 

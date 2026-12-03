@@ -4366,9 +4366,11 @@ def test_bind12_non_object_shards_container_rejected_before_reconciliation(
     with pytest.raises(RuntimeError, match="shards"):
         run_fixed._resume_checkpoint(d1, ["S-3"], "rid", sig)  # 判别点（父版红）
     _no_append(d1, n0)
-    # 同一份原清单，`resume_plan` 一侧同样拒绝（同口径：两条路径要么都拒、
-    # 要么都不拒——父版 TypeError: unhashable type: 'list'，钉住不回退）
-    with pytest.raises(TypeError):
+    # 同一份原清单，`resume_plan` 一侧同样拒绝（**绑定十三次·阻断1 起**
+    # 两入口共用 runner.manifest_shards_container：键值对数组在容器核受控
+    # 拒绝——父版 resume_plan 一侧的裸 TypeError 由共用规则取代，两入口
+    # 同拒的裁决口径不变）
+    with pytest.raises(runner.ProtocolMismatchError, match="shards"):
         runner.resume_plan(d1, "S-3", stage=1,
                            expected_reps=runner.rep_range("S-3", 1),
                            manifest=runner.read_manifest(

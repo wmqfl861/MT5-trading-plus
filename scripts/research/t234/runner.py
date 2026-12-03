@@ -54,6 +54,11 @@ class ProtocolMismatchError(RuntimeError):
     """协议、版本或代码哈希与既有分片不一致——另立运行身份，不得续算。"""
 
 
+class ManifestFormatError(RuntimeError):
+    """原 manifest 的落盘 JSON 结构非法（重复对象成员——绑定十三次·
+    阻断1）：解析层受控拒绝，冲突登记不得靠末值覆盖静默消失。"""
+
+
 class SealedStop(RuntimeError):
     """方案 §5.4 的封存类停止——携带触发 rep、机器可读原因与资源，封存后
     终止、不得按"失败 rep"续跑（审核①四轮第 4 项；绑定二轮 B 系统化）。"""
@@ -767,8 +772,11 @@ def resume_plan(out_dir: Path, scenario_id: str, stage: int,
         if man_proto != protocol:
             raise ProtocolMismatchError("manifest 的续算协议与当前不一致")
         # 绑定四轮：登记项与磁盘枚举都按**完整运行目录**核（不按
-        # 条件+阶段过滤——跨条件、跨阶段的丢片/新片不可见即非无漂移）
-        registered = manifest.get("shards") or {}
+        # 条件+阶段过滤——跨条件、跨阶段的丢片/新片不可见即非无漂移）。
+        # **绑定十三次（阻断1）**：shards 容器规则改走两入口共用的
+        # `manifest_shards_container`——缺键可缺省；键在则必须为 JSON
+        # 对象（显式 null、数组、空假值不再被 `or {}` 吞掉）
+        registered = manifest_shards_container(manifest)
         disk_all = sorted(Path(out_dir).glob("shard-*.json")) \
             if Path(out_dir).is_dir() else []
         disk_names = {p.name for p in disk_all}
@@ -1746,8 +1754,53 @@ def write_manifest(out_dir: Path, manifest: dict) -> Path:
     return path
 
 
+def _no_duplicate_object_members(pairs):
+    """object_pairs_hook：原 manifest 的 JSON 对象在任何层级出现重复成员即
+    受控拒绝（绑定十三次·阻断1）——普通 `json.loads` 让同一片名的首项在
+    容器检查前消失，两个恢复入口都通过时，一份含冲突登记的原清单仍能拿
+    到发布凭据；本钩子不保留末值。"""
+    seen: dict = {}
+    for k, v in pairs:
+        if k in seen:
+            raise ManifestFormatError(
+                f"manifest JSON 对象出现重复成员 {k!r}——解析层拒绝，不保留"
+                "末值（绑定十三次·阻断1：同一名目的冲突登记不得静默消失；"
+                "任何层级都拒）")
+        seen[k] = v
+    return seen
+
+
 def read_manifest(path: Path) -> dict:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    """读原 manifest（绑定十三次·阻断1）：解析时**拒绝任何层级的重复对象
+    成员**（`_no_duplicate_object_members`）；两个恢复入口（`resume_plan`
+    与驱动的正式恢复）共用本读取，非法清单在读层即拒。"""
+    return json.loads(Path(path).read_text(encoding="utf-8"),
+                      object_pairs_hook=_no_duplicate_object_members)
+
+
+_SHARDS_ABSENT = object()
+
+
+def manifest_shards_container(manifest: dict) -> dict:
+    """原清单 `shards` 容器的**共用规则**（绑定十三次·阻断1；两个恢复入口
+    —— `resume_plan` 与驱动的正式恢复 —— 不得各写一套）：**缺键**按既有
+    约定视同空对象（`build_manifest` 恒写该键；缺键另有未登记外来片时
+    依旧被对账拒绝）；**键在**则值必须是 JSON 对象——显式 `null`、数组、
+    布尔、数字、字符串一律受控拒绝（父版正式入口的 `is None` 把缺键与
+    显式 `null` 合并、`resume_plan` 的 `or {}` 吞掉空数组等假值，同一原
+    清单两个 API 一过一拒）。以哨兵区分「真缺键」与「显式 null」，不转
+    换、不保留末值。"""
+    raw = manifest.get("shards", _SHARDS_ABSENT)
+    if raw is _SHARDS_ABSENT:
+        return {}
+    if not isinstance(raw, dict):
+        raise ProtocolMismatchError(
+            f"manifest 的 shards 容器非法：{type(raw).__name__}"
+            "（manifest 格式要求 JSON 对象；缺键可缺省、键在则必须为对象"
+            "——显式 null 与缺键不得合并、数组与空假值一律拒绝，绑定十三"
+            "次·阻断1）。拒绝恢复：不复制登记、不做任何追加、不留下发布"
+            "凭据")
+    return raw
 
 
 def default_output_dir() -> Path:
