@@ -506,6 +506,35 @@ def test_out_of_range_integers_are_controlled_rejections(where):
             mv.reconcile_day_pricing(_day_pricing(), BATCH, lambda opp: huge)
 
 
+@pytest.mark.parametrize("where,location", [
+    ("entry", "entry.numerator"),
+    ("construct", "cost["),
+    ("model", "cost.per_pair['S1|A3'].numerator"),
+    ("reconcile", "cost_of("),
+])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_out_of_range_rejection_names_location_and_original_value(where, location, sign):
+    """受控拒的消息须指位并带原值——Flash 评审的存活变异是删去消息里的原值
+    （codex 2026-12-03 裁决 Q5 核销表：给 F1 加轻量断言，核受控异常类型、字段和原值）。"""
+    huge = sign * 10 ** 400
+    with pytest.raises(ModelSchemaError) as info:
+        if where == "entry":
+            mv._validate_day_cost_entry(
+                {"c": huge, "numerator": huge, "denominator": 1}, "entry")
+        elif where == "construct":
+            mv.day_equal_weight_cost({D1: [huge]})
+        elif where == "model":
+            mv.validate_model_v2(_v2a_model(
+                {"c": 0.06, "n": 4, "source": MODEL_SOURCE,
+                 "numerator": huge, "denominator": 2}))
+        else:
+            mv.reconcile_day_pricing(_day_pricing(), BATCH, lambda opp: huge)
+    message = str(info.value)
+    assert type(info.value) is ModelSchemaError
+    assert message.startswith(location)
+    assert "溢出" in message and repr(huge) in message
+
+
 def test_signed_zero_cost_pair_is_rejected_even_when_the_quotient_matches():
     """`c` 与 `numerator` 同为 -0.0 时商位等成立（-0.0 / n 就是 -0.0），位等后备失效——
     须由「非负且不是负零」的门拒；行权口径的 `c` 同一口径（第三批评审 N2）。"""
