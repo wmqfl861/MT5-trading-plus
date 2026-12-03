@@ -348,3 +348,55 @@ main `974c52c` 逐字节相同）、签件 v2（`9c951724…`）、方案 v4
   测试与 `build_manifest` 产物不受影响）。`resume_plan` 一侧零改动：其对
   非字典容器本就以 `TypeError`/`AttributeError` 拒——两路同拒、口径差异
   （受控 `RuntimeError` vs 裸异常）记录在案。
+
+## 绑定十三次更新（对 `20fe4c8`，2026-12-03 UTC）——第十三次绑定两项阻断＋写端两项红→绿
+
+裁决：`docs/reviews/2026-12-02-t234-audit1-bind13-codex-ruling.md`（本工作树，
+分支 `t234-impl`，起点 `9ef6f1a` = 上轮送审顶 `20fe4c8` + 合并 main
+`93d9600`）。红证据：`docs/reviews/probes/2026-12-03-t234-bind13-parent-red.txt`
+——**10 条不同用例父版全红**（四段判别：bind13_manifest 3F/1P 15.44s、
+bind13_d2 2F 21.99s、bind13_writer 2F 4.52s、bind13_driver_hash 3F/180
+deselected 5.38s；正例钉 bind13_manifest 缺键＋五对照父版即绿，非判别红）。
+绿：修后判别段 bind13 **11P**（45.41s）、bind11+bind12 **4P**（其中 bind12
+阻断一子例①的 resume 侧断言随共用规则由 `pytest.raises(TypeError)` 改紧为
+受控 `ProtocolMismatchError, match="shards"`——裁决要求两入口共用同一规则，
+父版裸异常钉被取代，适配随实现 1/4 入库）、runner 全文件除 E3 **182P/1 deselected**（611.06s＝10:11；其中 `test_bind13_driver_hash_registered_in_code_hashes` 首跑因**工作树驱动行尾物化漂移**失败——重写提交链时的 detached 检出（绿1 态、尚无 eol 属性）把驱动重新物化为 CRLF，cherry-pick 不重物化未变文件，物理字节 ≠ blob；按 `text eol=lf` 属性重新物化后该用例与另两条 driver_hash 用例复跑 **3P**（7.62s）——工作树状态事故，非代码回归，事故与处置见实现说明 §16 收尾复核）、E3
+**1P**（626.01s＝10:26；父版基线此前为 546.70s/504.37s——本轮该用例仍绿，必保项基线不回退）、七文件（runner 本轮已由前两段覆盖）**144P**（25.14s；含 review_anchor 21 条——锚工具零改动全绿；1 条既有 clean_checkout Windows 清理告警，与既有各轮记录同型）、t209+T217+hygiene
+**80P/3S**（38.06s；3 跳＝T217 本机无 ruff，与第十二轮记录一致）。修复落点：驱动 `run_fixed.py`（blob 见实现说明 §16 刷新表：
+`fcbdd23c…`、119,604 B）、`runner.py`（`87f3af83…`、99,218 B）、
+`.gitattributes`（驱动路径钉 `text eol=lf`）；其余四模块、Holm 宿主、签件
+v2、方案 v4、T217 五文件不变（逐项核对见实现说明 §16）。提交链：红1
+`c093a7c` → 绿1 `3c2b656` → 红2 `e121634` → 绿2 `0f4c38d` → 红3 `8ded58b`
+→ 绿3 `32f7ea3` → 红4 `1a44db2` → 绿4 `9d125e0`（四组独立红→绿对，同顶
+送审）。行号为第十三次裁决原文行号（指 `20fe4c8` 源码）。
+
+| 矩阵行 | 阻断项（裁决原文反例） | 修复位置 | 判别用例（红→绿） |
+|---:|---|---|---|
+| 21a（阻断一） | 落盘 `shards` 为**显式 JSON `null`**（同一张待发布真片、两行检查点）：父版 `run_fixed.py:1251` 的 `checkpoint.get("shards")` 后 `is None` 把缺键与显式 null 合并——正式入口**通过并为真片补 1 条 release**（2 行变 3 行），原样 `resume_plan` 却拒（消息不含 shards）——同一原清单两个 API 一过一拒；`resume_plan` 的 `manifest.get("shards") or {}`（`runner.py:771`）吞掉 `[]`/`false`/`0`/`""`（空盘四者均通过）；`read_manifest`（`runner.py:1749-1750`）普通 `json.loads`——同一片名出现两次的首项在容器检查前消失（错前真后两入口都通过并补发布，颠倒顺序才拒在摘要门；嵌套层级重复成员同样静默） | `runner.read_manifest` 以 `object_pairs_hook`（`_no_duplicate_object_members`）在**解析层**拒绝任何层级的重复对象成员（受控 `ManifestFormatError`）；两入口共用新函数 `runner.manifest_shards_container`——**缺键**（哨兵区分真缺键与显式 null）视同 `{}`（既有约定不回退），**键在则必须为 JSON 对象**，其余一律受控拒；`_resume_checkpoint` 的十二次容器核改调共用函数（先于采纳/对账/任何追加，零发布凭据） | `test_bind13_manifest_explicit_null_shards_rejected_by_both_entries`（父版行 4585 DID NOT RAISE，stdout 证补写 1 条 release → 修后两入口受控拒、检查点逐字节不变）；`test_bind13_manifest_falsy_shards_rejected_by_both_entries`（父版行 4619 DID NOT RAISE——`or {}` 吞空假值 → 修后四者同拒）；`test_bind13_manifest_duplicate_members_rejected_from_raw_bytes`（父版行 4666 DID NOT RAISE——末值保留 → 修后读层即拒、零追加，错前真后/颠倒顺序/嵌套 keys 三子例）；正例钉 `test_bind13_manifest_missing_key_and_reconciliation_controls_zero_append`（缺键首次 +1 再次 +0 + 裁决复核过的五对照零追加，父版即绿不回退） |
+| 57-1/57-2（阻断二） | 未经语义核验的归属翻转十六键全域主张（裁决原文反例·按原样复现）：`N2-400-b3` 首段 500 键已通过、规范前缀 stage 2 片只含封存失败键 500；真实发布后再接一组 `S-6`/stage 2 的 intent、attest、release（同一片名、同一真摘要、prev 逐行正确），`N2-400-b3` 行漏列该片——完整 `_verify_checkpoint_chain` 拒「片头与登记不一致」（`run_fixed.py:887-938` 的 `_d2_registered_claims` 在 L927 以末次归属保留、`_load_d2_rows` 在 L1164-1169 用它删片、`_require_d2_lines` 在 L1207 直接进入读端），但父版独立读端**读回全部 16 键 True/PASS/allowed、`d2_claim_ok=True`**；「只有一组虚假外条件登记」变体同样翻转（仅拒重复 release 不足以闭合） | `_require_d2_lines` 在「缺行区分」之后、进入 `_load_d2_rows`（外条件剔除）之前，先做与正式入口**同一份** `_verify_checkpoint_chain`（prev 链、片名与摘要、前驱意图键集、片头条件与阶段、成功/失败/完整尝试键）——归属表只能来自已核通过的检查点；性能不是签出条件（裁决 §15⑤），复用同一份核验不另设快速路径 | `test_bind13_d2_readback_rejects_unverified_foreign_reassignment`＋`test_bind13_d2_readback_rejects_only_fake_foreign_registration`（父版均走完判别器内三条断言——16 键齐、逐行 True/PASS/allowed、`d2_claim_ok=True`——后 pytest.fail 点名，行 4886 判别点 → 修后在返回 D2 行前拒「片头与登记不一致」；诚实跨前缀列全、全局未登记植入片、中性错名片三行对照由既有 bind11/bind12 用例钉住不回退） |
+| 写端 (i)（规范行字节） | 三种现行写端（intent/attest/release）与 D2 行的落盘行体均与 `_canonical_line` 不同（`json.dumps` 默认分隔符＋文本层 CRLF 行尾翻译）——真实写端产物过不了锚工具 `write` 的「非规范尾行」拒点（父红**单独越过驱动哈希门**：manifest 注入 `code_hashes["run_fixed.py"]` 后命中尾行拒点） | 四处写端（`_append_intent`/`_append_attest`/`_append_checkpoint`/`_append_d2_rows`）统一二进制追加 `_canonical_line(line) + b"\n"`（UTF-8 紧凑、排序键——与锚工具 `canonical_line_bytes` 同口径，不另写一套；显式 LF，不经文本层行尾翻译）；prev 链仍按前一行解析体的规范字节计算（旧非规范快照可续接、照常读）；D2 行内 `line_sha256` 与整份文件原始字节锚（锚记 `d2_sha256`）两算分明 | `test_bind13_writer_canonical_lines_pass_anchor_write_and_check`（父版首败于行体字节对照断言——`b'{"kind": "r…}\r'` vs 规范字节 → 修后写端实际产出过锚工具 `write`、下一批 `check=pass`、D2 两算分明、旧快照前缀逐字节保留）；`test_bind13_writer_keeps_legacy_noncanonical_snapshot_bytes`（父版追加行仍非规范 → 修后新行规范、旧行原字节保留、读端照常读——规范字节门只住在锚工具，读端不拒非规范行，取舍见实现说明 §16） |
+| 写端 (ii)（登记驱动哈希并钉行尾） | 驱动 `run_fixed.py` 不在 `code_hashes`（缺登记：父版六键清单与父版协议一致——对账放行）；行尾未钉——CRLF 实体字节与 blob 失配无从分辨（裁决读数：LF 118,429 B → CRLF 120,500 B，SHA-256 `aec11be2…fa18`） | `_module_hashes` 把驱动以签件 v2 的 Git blob 原始字节 SHA-256 口径登记进 `code_hashes["run_fixed.py"]`（与六模块同口径）；`default_protocol`/`build_manifest`/分片 `meta.protocol` 三处同一来源（顶层增键不让诚实续算误拒）；`.gitattributes` 对驱动路径钉 `text eol=lf`（本工作树复核 `i/lf w/lf`、`git status` 干净、工作树原始字节 == blob == `95cb3a43…`；锚工具 CLI `write --repo` 与下一批 `check` 在隔离 LOCALAPPDATA 下通过） | `test_bind13_driver_hash_registered_in_code_hashes`（父版行 5081 成员断言 AssertionError → 修后 blob 口径登记、工作树==blob、CRLF 实体可分辨、三处协议一致＋诚实续算放行）；`test_bind13_driver_hash_resume_rejects_missing_registration`（父版行 5117 DID NOT RAISE → 修后缺登记拒）；`test_bind13_driver_hash_resume_rejects_crlf_entity_bytes`（父版行 5135 成员断言 AssertionError → 修后 CRLF 实体哈希与 blob 失配拒）；配套 `test_cross_checkout_resume_crlf_lf` 的 LF 归一循环并入驱动（口径适配） |
+
+### 引证与说明（绑定十三次）
+
+- **阻断一的哨兵**：`manifest.get("shards")` 无法区分「真缺键」与「显式
+  null」——共用函数以哨兵 `_SHARDS_ABSENT` 取缺省值，缺键视同 `{}`（§24
+  A6/§15② 的既有约定不回退），显式 null 落入「键在则必须为对象」受控拒。
+  实现首轮误用 `is None` 判缺键、被本轮红测（同用例双路径判别器）当场
+  抓住后修正——红测判别力经绿版复核。
+- **bind12 子例①的断言适配**：父版 `resume_plan` 一侧对键值对数组抛裸
+  `TypeError`，bind12 曾钉「不回退」；裁决本轮闭合验收要求两入口**共用**
+  「缺键可缺省、键在则必须为对象」的规则——共用规则取代单侧裸异常（受控
+  `ProtocolMismatchError` 点名 shards），两入口同拒口径不变。适配随实现
+  1/4 入库并在提交说明里注明。
+- **阻断二的门位**：核验加在 `_require_d2_lines`（裁决点名的独立读回入
+  口）而非 `_load_d2_rows`——绕过 `_require_d2_lines` 直接调
+  `_load_d2_rows` 的带外调用方不在门内（见实现说明 §16 争议）。
+- **写端 (i) 的读端取舍**：旧检查点里的非规范行不被重写、读端照常读
+  （`_read_lines`/`_verify_checkpoint_chain` 从解析体取规范字节算 prev，
+  与落盘字节形态无关）；「拒非规范」只住在锚工具 `write` 的尾行核（外部
+  工具，本轮不改）。旧快照可读性与新写锚并存，无冲突。
+- **写端 (ii) 的口径**：沿用签件 v2 的 Git blob 原始字节（六模块口径不
+  变、驱动并入同表）；旧快照（六键协议）读出按「另立运行身份」拒——协议
+  变化本就如此约定，数据（分片/检查点）可读性不受影响。其余 T234 受控路
+  径（六模块、测试、文档）未钉 eol，只报告不合入。

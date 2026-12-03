@@ -1318,3 +1318,204 @@ S2a 段）。
   ；未跑正式 73 条件矩阵、未手工运行 `--rehearsal`/`--evidence`；仓库
   文件不含本机绝对路径、账号、服务器名、主机名（红档与说明中命令行路径
   一律写 `%TEMP%` 一类占位）。
+
+## 16. 绑定十三次（2026-12-03，对 `20fe4c8`，起点 `9ef6f1a`）：第十三次绑定两项阻断＋写端两项（规范行字节、登记驱动哈希）红→绿、哈希刷新与实现者自评
+
+裁决：codex 第十三次绑定（本工作树
+`docs/reviews/2026-12-02-t234-audit1-bind13-codex-ruling.md`）——仍不签
+`20fe4c8`，固定三批暂缓；两项绑定阻断（阻断一：落盘原清单仍可丢失登记
+信息；阻断二：未经语义核验的归属翻转十六键全域主张）＋第 6 点写端两项
+（规范行字节、登记驱动哈希并钉行尾——固定第一批启动前的硬前置）同顶送
+审。本轮四组独立红→绿提交对（红测＋父红档段 → 实现），其余五模块、Holm
+宿主、签件 v2、方案 v4、T217 钉死五文件零改动；`scripts/ops/`（锚工具）
+零改动；审核记录（审核人的文件）零改动。
+
+### 哈希刷新（哈希对象 = **Git blob 原始字节**；`git show HEAD:<路径>` +
+`git hash-object --stdin` 复算；驱动与 runner 单列；文档哈希在文档提交
+后由主会话/审核复算同一口径）
+
+| 对象 | 字节 | Git blob ID | 原始字节 SHA-256 | 对照上一轮（`20fe4c8`） |
+| --- | ---: | --- | --- | --- |
+| **驱动 `run_fixed.py`** @本轮代码收口 `9d125e0` | **119,604** | `fcbdd23cefd483eb4e5647960cf136fb68c347fe` | `95cb3a43e4d3a36ff7832acadd597f1439f645c0caa742a01612ddd1b18fa7fc` | 118,429 B / `7f887b1e…` / `9695d5c8…`——本轮刷新 |
+| **`runner.py`** | **99,218** | `87f3af83427f905421d482487be23f5937e8a58a` | `9b0498cb530c0898411593569d7fcd62780c0145bac16f1b176796efc360162b` | 95,563 B / `44096e20…` / `26c3422f…`——本轮刷新 |
+| `.gitattributes` | 1,839 | `ae3bcbdf1ab13a42b6a38939a52526e812e773e8` | `11798f6cc30493983f5a8309475590585efff6db91cfa2ab8b21b2e66a8a2502` | 驱动路径钉 `text eol=lf`（一行＋注释） |
+| `calendar.py` | 8,715 | `f0d1d047d21ea654e41f9047a25883f3381f370f` | `61fcfe20f510f79e6fc5dd629b2ced8aabe9810189d8861d14508de9a6978b02` | 不变 |
+| `generator.py` | 23,382 | `84c6ec62624797c5512d420068fdfa3332c20da6` | `d7b95d209fdd74358e845ca6f7c259c9315efbc6d6e0c4bf2610c757e802873d` | 不变 |
+| `matcher.py` | 13,874 | `b699d01d0bb7a21911c04f24c17af9b1094e0f18` | `b18a48181dac4f27dcc7be07941caba525a095742db105bfd762ed644b0bb30c` | 不变 |
+| `stats.py` | 20,827 | `afb8481d7fbe8ef6fee7564be48b4ae4f655e66e` | `fbf85325d7b1e1d4cf3e985e7a0d13eb1850190c71becabaa4b3eb31fca65e1f` | 不变 |
+| `gates.py` | 20,162 | `d9c252cdd5dfc007abbfad02bf6cb4bc9d154efb` | `61c6c40dfabdcfdefdfac3145aeb991441dc63c501b7d69dac4a92d038a227f9` | 不变 |
+
+Holm 宿主 `prob_mode.py`（25,211 B / `49520a8e…` / `30da71bd…`）、签件 v2、
+方案 v4、T217 钉死五文件与第十三次裁决所列 blob 逐一相同（收尾复核见本
+节末）。`tests/test_t234_runner.py` 268,111 B / `52ff4174…`；本轮父红档
+6,251 B / `8a7fb5f4…`。
+
+### 四项修复语义（与裁决闭合验收逐条）
+
+1. **阻断一（落盘原清单仍可丢失登记信息）**——裁决要求「从原始 JSON 字节
+   开始：读取清单时拒绝重复对象成员，两个入口共用『缺键可缺省、键在则
+   值必须为对象』的规则」。修后：`runner.read_manifest` 挂
+   `object_pairs_hook`（`_no_duplicate_object_members`），**任何层级**的
+   重复对象成员在读层受控拒绝（`ManifestFormatError`，RuntimeError 家族
+   ——与驱动 `_no_duplicate_json_keys` 同口径，不保留末值）；两入口共用
+   新函数 `runner.manifest_shards_container`：**缺键**以哨兵
+   `_SHARDS_ABSENT` 与显式 null 区分，真缺键视同 `{}`（`build_manifest`
+   恒写该键；缺键另有未登记外来片时依旧被对账拒绝——§24 A6/§15② 既有
+   约定不回退），**键在则必须为 JSON 对象**——显式 null、数组、布尔、
+   数字、字符串一律受控拒（`ProtocolMismatchError` 点名 shards）。父版
+   正式入口 `is None` 把缺键与显式 null 合并（null 加待发布真片恢复通过
+   并补 1 条 release）、`resume_plan` 的 `or {}` 吞空假值（空盘四者均通
+   过）、`json.loads` 静默保留重复成员末值（错前真后两入口都通过并补发
+   布）——三个缺口同闭。修后非法清单两路均拒，正式入口检查点逐字节不
+   变，合法对象保留首次 +1、再次 +0；裁决复核过的五个对账负对照继续零
+   追加。实现首轮的共用函数误用 `is None` 判缺键（把 null 又并回缺键）
+   ——被本轮同用例双路径判别器当场抓住（绿版首跑 1F），改哨兵后全绿。
+2. **阻断二（未经语义核验的归属翻转十六键全域主张）**——裁决要求「读端
+   只从同一份已通过链和认领语义核验的检查点取得归属，再执行外条件剔除…
+   单组虚假外归属、同名同摘要改归属均须在返回 D2 行前拒绝」。修后：
+   `_require_d2_lines` 在「缺行区分」之后、进入 `_load_d2_rows`（其
+   `_d2_registered_claims` 以末次归属剔除"已核登记给另一条件"的片）之前
+   ，先执行与正式入口**同一份**的 `_verify_checkpoint_chain`（prev 链、
+   release 片名与摘要、attest 认领语义核验——前驱意图键集、片头条件与
+   阶段、成功/失败/完整尝试键、同组尝试键两两不相交）——虚假外归属
+   （`S-6`/stage 2 同片名同摘要改归属、或只有一组虚假外登记）在链核的
+   片头核即拒，读回前返回。裁决原文反例按原样复现（16 键整数账、规范前
+   缀 stage 2 片只含封存失败键 500、行漏列）：父版读回 16 键全
+   True/PASS/allowed、`d2_claim_ok=True`（判别器内三条断言全过后
+   pytest.fail 点名）；变体（只有一组虚假外登记）同样翻转、同样闭合。
+   诚实跨前缀列全（bind12）、全局未登记植入片（bind12 ④）、中性错名片
+   三行对照（bind11）由既有用例钉住不回退。
+3. **写端 (i)（检查点规范字节落盘）**——四处写端（intent、attest、
+   release、D2 行）统一为二进制追加 `_canonical_line(line) + b"\n"`：
+   UTF-8 紧凑、排序键（`_canonical_line` 与锚工具
+   `canonical_line_bytes` 逐字同口径——实现对照读锚工具后未另写规范化）
+   ＋显式 LF（二进制追加不经文本层行尾翻译；父版 `json.dumps` 默认分隔
+   符 + `chr(10)`/`"\n"` 在 Windows 文本模式落成「非规范体＋CRLF」）。
+   `prev` 链仍按前一行**解析体**的规范字节计算——链口径与落盘字节形态
+   无关，旧非规范快照可直接续接。D2 的行内 `line_sha256`（无该字段
+   body 的规范字节）与锚工具对整份文件的原始字节锚（`d2_sha256`）两个
+   口径各自成立、绿测双双核到。锚工具本身零改动。
+4. **写端 (ii)（登记驱动哈希并钉行尾）**——`_module_hashes` 把驱动
+   `run_fixed.py` 登记进 `code_hashes["run_fixed.py"]`，口径为**签件 v2
+   的 Git blob 原始字节 SHA-256**（读签件与现有实现确认六模块现为
+   `git cat-file blob HEAD:<路径>` 口径，驱动并入同表、不另立口径）；
+   `default_protocol`/`build_manifest`/分片 `meta.protocol` 三处协议同源
+   （同一 `_module_hashes`）——顶层增键不让诚实续算误拒（绿测核三处相等
+   ＋带登记原清单对账放行）；`.gitattributes` 对
+   `scripts/research/t234/run_fixed.py` 钉 `text eol=lf`。其余 T234 受控
+   路径（六模块、`tests/`、`docs/`）**未钉**——按任务书只报告不合入。
+
+### 读端对旧非规范行的取舍（写端 (i) 验收「保留旧快照原字节」）
+
+- 写端只追加、不重写：旧检查点里的非规范行（历史写端产出）原字节保留
+  （绿测断言新文件字节以旧字节为前缀）。
+- 读端不新增「拒非规范」拒点：`_read_lines`/`_verify_checkpoint_chain`
+  按既有方式逐行解析，prev 链按解析体的规范字节计算——旧快照与新规范
+  行混存时链核照常通过（绿测钉住）。规范字节的门只住在锚工具 `write`
+  的尾行核（外部工具，本轮不改）；`check` 的前缀核只比锚记行数的规范
+  SHA，不受旧行形态影响。
+- 取舍理由：读端拒非规范会拒绝一切历史快照（fail-closed 伤害合法流），
+  而新链一致性由「prev 按解析体规范字节」保证——两条需求无冲突，故读
+  端不动；争议备查见下。
+
+### `code_hashes` 口径变化与旧快照可读性（写端 (ii)）
+
+- 六模块口径**不变**（Git blob 原始字节，评审 F6）；驱动并入同表——
+  续算协议的 `code_hashes` 由六键变七键。协议字典变化 = 运行身份变化：
+  旧快照（六键协议的 manifest/分片）在新代码下续算按既有
+  `ProtocolMismatchError`（「续算协议与当前不一致」）拒绝、另立运行身份
+  ——这是任何协议变化的既定语义，不是新增拒点；旧分片/检查点作为数据
+  仍可读（`load_shard`/`_read_lines` 不核协议键集）。本轮之后的固定第一
+  批在新口径下全链一致。
+- 驱动钉 `text eol=lf` 后，受控检出里工作树原始字节 == blob（本工作树
+  复核 `git ls-files --eol` = `i/lf w/lf`、`git status` 干净；绿测断言
+  `_module_hashes()["run_fixed.py"] == sha256(工作树字节)`）。CRLF 实体
+  字节（内存把 LF 改 CRLF 再算哈希）与 blob 失配 → 续算拒（裁决实体读数
+  118,429→120,500、`aec11be2…` 口径在绿测中同法复现分辨力）。
+- `.gitattributes` 的效应边界照 S8b 注记：只防未来检出行尾漂移，不检测
+  也不修复既有 CRLF 工作树字节（本树内驱动已按新属性重新物化为 LF）。
+
+### 测试与检查计数
+
+- 新增 11 条 `test_bind13_*`（manifest 4、d2 2、writer 2、driver_hash 3）
+  ＋判别器/播种/账本写盘共用助手 5 个；适配 2 处既有用例：bind12 子例①
+  resume 侧 `TypeError` → 受控 `ProtocolMismatchError, match="shards"`
+  （裁决共用规则取代父版裸异常钉，随实现 1/4 入库并在提交说明注明）、
+  `test_cross_checkout_resume_crlf_lf` 的 LF 归一循环并入驱动（写端 (ii)
+  口径适配，随实现 4/4 入库）。六个测试源定义数变化仅 runner 测试文件
+  （其余五源零改动）。
+- 本轮测试战役（互斥包装、前台串行、`-p no:cacheprovider`、
+  `PYTHONDONTWRITEBYTECODE=1`，工作树目录内）：判别段 bind13 **11P**
+  （45.41s）、bind11+bind12 **4P**（48.21s）；runner 全文件除 E3 runner 全文件除 E3 **182P/1 deselected**（611.06s＝10:11；其中 `test_bind13_driver_hash_registered_in_code_hashes` 首跑因**工作树驱动行尾物化漂移**失败——重写提交链时的 detached 检出（绿1 态、尚无 eol 属性）把驱动重新物化为 CRLF，cherry-pick 不重物化未变文件，物理字节 ≠ blob；按 `text eol=lf` 属性重新物化后该用例与另两条 driver_hash 用例复跑 **3P**（7.62s）——工作树状态事故，非代码回归，事故与处置见实现说明 §16 收尾复核）；
+  E3 单独 **1P**（626.01s＝10:26；父版基线此前为 546.70s/504.37s——本轮该用例仍绿，必保项基线不回退）；七文件（calendar/fixture_cleanup/gates/generator/
+  matcher/review_anchor/stats——runner 已由前两段覆盖）**144P**（25.14s；含 review_anchor 21 条——锚工具零改动全绿；1 条既有 clean_checkout Windows 清理告警，与既有各轮记录同型）；
+  t209+T217+hygiene **80P/3S**（38.06s；3 跳＝T217 本机无 ruff，与第十二轮记录一致）。
+
+### D125 grep 清单（对每个被改函数 `rg -l -F -- '<函数名>' tests/`）
+
+被改函数：`runner.read_manifest`、`runner._module_hashes`、
+`runner.resume_plan`、`runner.default_protocol`、
+`runner.manifest_shards_container`（新）、
+`runner._no_duplicate_object_members`（新）、
+`runner.ManifestFormatError`（新）、`run_fixed._resume_checkpoint`、
+`run_fixed._require_d2_lines`、`run_fixed._append_intent`、
+`run_fixed._append_attest`、`run_fixed._append_checkpoint`、
+`run_fixed._append_d2_rows`、
+`tests.test_cross_checkout_resume_crlf_lf`。grep 结果：直接引用**仅
+`tests/test_t234_runner.py`**（上列每个名字）；新符号
+`_no_duplicate_object_members`/`ManifestFormatError` 无直接引用——经调
+用方 `read_manifest`（`test_bind13_manifest_*`、`test_d2_ledger_*` 等）
+与别名 `runner.ProtocolMismatchError` 覆盖；其余五个测试源、T209、T217、
+hygiene 零引用。经别名/替身引用补查（`from t234 import runner` 后调
+`resume_plan`/`read_manifest`/`_module_hashes`/`_require_d2_lines`/
+`_resume_checkpoint`/`_append_*`）：同为一文件。已跑文件：runner 测试全
+文件（判别段＋除 E3＋E3 三段覆盖）。
+
+### 可能仍有争议
+
+- **带外 `_load_d2_rows` 调用方不在阻断二门内**：核验加在
+  `_require_d2_lines`（裁决点名的入口）；若有工具绕过它直调
+  `_load_d2_rows`，归属表不经链核。fail-closed 一侧是「把核验下推到
+  `_load_d2_rows`」，代价是正式路径双重链核＋改变既有带外用例的语义；
+  本轮按裁决点名选了门位，列为争议备查。
+- **读端对旧非规范行**：不拒（取舍见上）；若审核要求读端也拒非规范行，
+  旧快照将整体不可读，需迁移协议——本轮未做。
+- **`code_hashes` 七键化**：旧六键协议快照续算一律「另立运行身份」拒；
+  若审核要求旧快照可续算需引入兼容旁路（与「不引入旁路」的一贯约定相
+  悖）——本轮未做。
+- **其余 T234 受控路径未钉 eol**：六模块/测试/文档仍随 `core.autocrlf`
+  物化 CRLF（blob 均 LF、哈希口径不受影响）；任务书限定本轮只钉驱动，
+  未钉路径只报告。
+- **锚工具资源表函数 (d)**（首败补记）按裁决留工具侧另立分支，本轮未触。
+
+### 未做
+
+- 不跑正式矩阵、彩排、证据驱动（E3 为既有测试件，随套件运行）；不改
+  `src/`、`scripts/ops/`、其余五模块、T217 五文件；不改锚工具与审核记录
+  ；不推送、不合并。真实受控检出里的正式复核与合入提交的绿色 CI 由主会
+  话在合入后做。锚工具 `write --repo`/`check` 的绿版核验在隔离 `%TEMP%`
+  目录完成（`LOCALAPPDATA` 重定向自建目录，用后按确切路径删除）。
+
+### 收尾复核记录
+
+- 四组红→绿提交对：红1 `c093a7c` → 绿1 `3c2b656`（含 bind12 断言适配）→
+  红2 `e121634` → 绿2 `0f4c38d` → 红3 `8ded58b` → 绿3 `32f7ea3` → 红4
+  `1a44db2` → 绿4 `9d125e0`（文档提交另计）。
+- `git ls-files --eol`：驱动 `i/lf w/lf`（attr `text eol=lf`）；runner
+  与六模块 `i/lf w/crlf`（blob 均 LF，哈希口径不受影响）。
+- 锚工具 CLI `write --repo`（隔离 `LOCALAPPDATA`＋锚根均在 `%TEMP%` 自建
+  目录，用后删除）：rc=0；下一批追加后 `check` verdict=pass
+  （old_chain_prefix/d2_prefix 均 true）。工作树驱动原始字节 SHA-256 ==
+  `git show HEAD:scripts/research/t234/run_fixed.py` 的 SHA-256 ==
+  `_module_hashes` 登记（`95cb3a43…fa7fc`）。
+- 父版红跑环境：`%TEMP%` 下 detached 工作树（`9ef6f1a`，测试文件原样复
+  制、驱动与六模块父版字节），用后 `git worktree remove --force` + prune
+  整树删除零残留。
+- **工作树物化事故与处置（bind13_driver_hash 首跑 1F 的根因）**：本轮为把
+  bind12 断言适配落进实现 1/4，曾 detach 到绿1 态并 cherry-pick 重写提交链
+  ——detach 检出把驱动按**当时尚无的属性**物化为 CRLF，cherry-pick 不重
+  物化未变文件，物理字节 ≠ blob（clean filter 使 `git status` 仍显示干
+  净）。处置：按工作树 `.gitattributes` 重新物化（rm + checkout，i/lf
+  w/lf），driver_hash 三例复跑 3P。`write --repo` 类核验（工作树原始字节
+  == blob）必须以 `git ls-files --eol` 读数为准，不得以 `git status`
+  干净替代。
