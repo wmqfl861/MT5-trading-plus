@@ -535,6 +535,42 @@ def test_out_of_range_rejection_names_location_and_original_value(where, locatio
     assert "溢出" in message and repr(huge) in message
 
 
+@pytest.mark.parametrize("where", ["entry", "pair", "cost", "model", "reconcile"])
+@pytest.mark.parametrize("huge", [10 ** 400, 2 ** 1024])
+def test_huge_denominator_is_a_controlled_rejection(where, huge):
+    """`denominator` 只过 `_require_int`（≥ 1 的整数）；超范围整数随后在 `numerator / denominator`
+    处抛 OverflowError——五条路径都须收为 ModelSchemaError、指位并带原值（GLM-5.4／max 复审 N1）。"""
+    entry = {"c": 0.0, "n": 4, "source": SOURCE, "numerator": 0.0, "denominator": huge}
+    with pytest.raises(ModelSchemaError) as info:
+        if where == "entry":
+            mv._validate_day_cost_entry(entry, "entry")
+        elif where == "pair":
+            mv.cost_pair(c=0.0, n=4, source=SOURCE, numerator=0.0, denominator=huge)
+        elif where == "cost":
+            mv._validate_cost(_cost_block(entry))
+        elif where == "model":
+            mv.validate_model_v2(_v2a_model(entry))
+        else:
+            mv.reconcile_day_pricing(_day_pricing(), BATCH, _cost_of(), source=MODEL_SOURCE,
+                                     model={"cost": _cost_block(dict(entry, source=MODEL_SOURCE))})
+    message = str(info.value)
+    assert type(info.value) is ModelSchemaError
+    assert "denominator" in message
+    assert "溢出" in message and repr(huge) in message
+
+
+def test_negative_numerator_with_matching_quotient_is_rejected():
+    """「非负」的门独立于负零位等门：`c` 与 `numerator` 同为负数时商位等成立，须由
+    `numerator < 0.0` 拒（GLM-5.4／max 复审 N2：去掉该比较的变异此前存活）。"""
+    for c, numerator, denominator in ((-0.12, -0.12, 1), (-0.04, -0.12, 3)):
+        with pytest.raises(ModelSchemaError, match="numerator 须 ≥ 0"):
+            mv.cost_pair(c=c, n=4, source=SOURCE, numerator=numerator,
+                         denominator=denominator)
+        with pytest.raises(ModelSchemaError, match="e.numerator 须 ≥ 0"):
+            mv._validate_day_cost_entry({"c": c, "numerator": numerator,
+                                         "denominator": denominator}, "e")
+
+
 def test_signed_zero_cost_pair_is_rejected_even_when_the_quotient_matches():
     """`c` 与 `numerator` 同为 -0.0 时商位等成立（-0.0 / n 就是 -0.0），位等后备失效——
     须由「非负且不是负零」的门拒；行权口径的 `c` 同一口径（第三批评审 N2）。"""

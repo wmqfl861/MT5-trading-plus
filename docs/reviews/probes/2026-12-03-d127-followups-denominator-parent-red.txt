@@ -1,0 +1,7 @@
+# D127 跟进批 · GLM-5.4／max 复审 N1（`denominator` 位 OverflowError 外泄）· 直接父版红存档（脱敏）
+
+- 父版代码：`31f2ec3`（跟进批顶：`e0e92d2` → 勘误 `a50d5b9` → 复审记录 `31f2ec3`；`src/mt5quant/prob/model_v2.py` 自 `e0e92d2` 起未改）。
+- 测试文件：本分支工作树的 `tests/test_prob_day_cost.py`——新增 `test_huge_denominator_is_a_controlled_rejection`（五条入口 `_validate_day_cost_entry` 直调、`cost_pair`、`_validate_cost`、`validate_model_v2`、`reconcile_day_pricing(model=…)` × 两个超范围整数 `10**400`、`2**1024`；断言异常类型恰为 `ModelSchemaError`、消息含 `denominator`、「溢出」与原值 repr）与 `test_negative_numerator_with_matching_quotient_is_rejected`（复审 N2：去掉 `numerator < 0.0` 的变异此前存活）。
+- 方式：pytest 经互斥包装前台串行（一次一份、不后台），`-p no:cacheprovider`、`PYTHONDONTWRITEBYTECODE=1`；`-k "huge_denominator or negative_numerator" --tb=line`。
+- 读数（2026-12-03 05:05:51–05:07:38 UTC）：**10 failed / 1 passed / 183 deselected**。十个 `test_huge_denominator_is_a_controlled_rejection[…]` 全部以 `OverflowError: int too large to convert to float` 失败（`src/mt5quant/prob/model_v2.py:711`，`numerator / denominator` 一行）；`test_negative_numerator_with_matching_quotient_is_rejected` 在父版即绿（测试强度补测，不是判别红）。
+- 复审人（GLM-5.4／max，记录 `docs/reviews/2026-12-03-d127-followups-review-glm54.md` §五 N1）在 `a50d5b9` 副本上的同型读数：五入口各 5 failed（`:711`）；父版 `9755d38` 副本 5 failed（`:707`）。
