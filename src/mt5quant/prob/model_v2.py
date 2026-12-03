@@ -262,9 +262,12 @@ def _require_str(value, name: str) -> str:
 
 def _require_finite(value, name: str) -> float:
     """decision_v2 的有限数校验（拒绝 bool/NaN/Inf）；错误统一为
-    ModelSchemaError。"""
+    ModelSchemaError。超出 binary64 范围的整数在 `math.isfinite` 处抛的是
+    OverflowError，一并收进来（fail-closed 的错误类型不外溢）。"""
     try:
         return _finite_raw(value, name)
+    except OverflowError as e:
+        raise _err(f"{name} 的整数超出 binary64 范围（溢出），收到 {value!r}") from e
     except ValueError as e:
         raise _err(str(e)) from e
 
@@ -685,8 +688,8 @@ def _validate_cost(cost: dict) -> None:
         day = cost["weighting"] == "day"
         _keys(entry, DAY_COST_KEYS if day else ROW_COST_KEYS, f"cost.per_pair[{pair!r}]")
         c = _num_at(entry, "c", f"cost.per_pair[{pair!r}]")
-        if c < 0.0:
-            raise _err(f"cost.per_pair[{pair!r}].c 须 ≥ 0，收到 {c!r}")
+        if c < 0.0 or _same_binary64(c, -0.0):
+            raise _err(f"cost.per_pair[{pair!r}].c 须 ≥ 0 且不得为 -0.0，收到 {c!r}")
         _int_at(entry, "n", f"cost.per_pair[{pair!r}]", minimum=1)
         _require_str(entry["source"], f"cost.per_pair[{pair!r}].source")
         if day:
@@ -697,10 +700,11 @@ def _validate_day_cost_entry(entry: dict, where: str) -> None:
     """日权 `per_pair` 的分子分母（D127 三-3）：`numerator` 是非负有限 R 数（允许
     小数和零；同一机会集合逐日平均成本之和）；`denominator` 是实际参与的不同 UTC
     日数（正整数，拒 bool）；`c` 须等于所存分子除以分母的 binary64 商（8 字节
-    相同）——禁止从 `c*n` 补造。"""
+    相同）——禁止从 `c*n` 补造。负零按 8 字节拒：`c` 与 `numerator` 同为 -0.0 时
+    商位等成立（-0.0 / n 就是 -0.0），位等拦不住，须由这里拒。"""
     numerator = _require_finite(entry["numerator"], f"{where}.numerator")
-    if numerator < 0.0:
-        raise _err(f"{where}.numerator 须 ≥ 0，收到 {numerator!r}")
+    if numerator < 0.0 or _same_binary64(numerator, -0.0):
+        raise _err(f"{where}.numerator 须 ≥ 0 且不得为 -0.0，收到 {numerator!r}")
     denominator = _require_int(entry["denominator"], f"{where}.denominator",
                                minimum=1)
     c = _require_finite(entry["c"], f"{where}.c")
