@@ -60,6 +60,7 @@
 - `gross_r_exact(profit, initial_risk)`：毛 R = 扣费前毛利（账户货币）÷ 初始风险金额；风险金额须 > 0、有限。
 - `gross_r_from_engine_trade(gross, slippage_cost, spread_cost, commission, swap, initial_risk)`（S3 对账式）：`扣费前毛利 = gross + slippage_cost + spread_cost`（引擎 `Trade.gross` 已含点差与滑点）、`引擎净额 = gross − commission + swap`；各除以初始风险金额。手例：gross −90、滑点 −5、点差 −5、佣金 10、swap 2、风险 100 → 毛 R = **−1.0R**、净 R = **−0.98R**（测试 `test_gross_r_reconciliation_hand_example`）。止损越幅损失属毛收益负向部分、成本只扣一次（S3 原文口径）。
 - `check_support(outcome, gross_r, support)`：可见收益须在结局的**闭区间** [a_o, b_o] 内；越界即停（ValueError 带原值、不裁剪——照录核 `_validate` 现状）。默认合成域契约 `DEFAULT_SUPPORT`（U3 登记 §1.2；全局下端 a=−2R）；真实支持集须由产品执行与成本责任方给出可审硬约束（S4），给不出则核限于合成域、产品接线继续受阻（S5）。
+- **日期勘误（2026-12-03；codex 裁决 `docs/reviews/2026-12-03-d129-plan-codex-ruling.md` Q5 第 2 项批准，主会话落笔）**：本节 `−5／−5、swap +2` 是带符号的算术校验向量。引擎 A 的 `slippage_cost`、`spread_cost` 记录已含在 `gross` 内的拆分成本金额，按引擎口径以 `gross + slippage_cost + spread_cost` 还原扣费前毛利，以 `gross − commission + swap` 得净额，再分别除以风险额。签件手例的 `−1.0R／−0.98R` 与引擎正量手例的 `1.0R／0.75R` 都保留（生产端 `src/mt5quant/prob/plan_rows.py` 的 `gross_r_from_engine_trade` 与其两条手例测试）。本项由文档勘误闭合（生产端第四批 Flash 评审 N1）；以上原文保留不改。
 
 ### 2.5 同机会日等权成本分子分母【规则（裁决第 4 项）+ 已验证】
 
