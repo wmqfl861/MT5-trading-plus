@@ -251,6 +251,8 @@ def load_live_strategy(cfg: LiveConfig, *, strategy_cls=None):
 
     This checks assembly identity, not research approval. main separately refuses
     every online fittable launch; no production model has an independent release.
+    V2 strategies (LevelDecisionV2) take the schema v2 branch,
+    `_load_live_strategy_v2`; the v1 path below is unchanged (T237-5 segment 2).
     """
     cls = strategy_cls if strategy_cls is not None else load_strategy(cfg.strategy)
     strategy = cls()
@@ -261,6 +263,11 @@ def load_live_strategy(cfg: LiveConfig, *, strategy_cls=None):
         return strategy
     if cfg.model_path is None:
         raise ValueError("fittable 策略必须显式配置 model_path/model_sha256 及卡/实验绑定")
+
+    from mt5quant.strategies.library.prob.level_decision_v2 import LevelDecisionV2
+    if isinstance(strategy, LevelDecisionV2):
+        # T237-5 第二段：V2 策略族走 schema v2 分支；以下为 v1 原路径（零改动）
+        return _load_live_strategy_v2(cfg, strategy)
 
     from mt5quant.prob.artifact import load_model
     from mt5quant.research.cards import validate_card
@@ -378,6 +385,110 @@ def load_live_strategy(cfg: LiveConfig, *, strategy_cls=None):
     loaded = strategy.with_model(model)       # immutable protocol: retain NEW instance
     if loaded is strategy or type(loaded) is not type(strategy):
         raise ValueError("with_model 必须返回同策略类型的新实例")
+    validate_live_strategy(loaded)
+    loaded._check_exit_rules_consistency()
+    return loaded
+
+
+def _load_live_strategy_v2(cfg: LiveConfig, strategy):
+    """T237-5 第二段：schema v2 冻结模型的只读预检（LevelDecisionV2 策略族）。
+
+    顺序（任一步失败即拒，不进下一步）：模型字节哈希 → JSON → `schema_version`
+    恰为整数 2（v1 工件装到 V2 策略拒，不回退）→ 估计器须 `wald-v1`（v2a 尚无
+    决策入口，12-01 裁决第 3 项）→ schema v2 全量校验（即 `load_model_v2` 的校验
+    步；拆开只为让前两条拒绝指位）→ 策略/模型/配置身份 → 卡字节解析与
+    卡↔模型↔策略交叉核对 → v2 闭包三处 `strategy_sha` 核对 → v2 装配指纹与
+    `experiment_sha256` 比对 → `with_model_v2` 新实例 → 实盘出场校验 → 出场一致性。
+    全程不 fit、不读行情、不取锁、不写心跳（在线 fittable 的拒绝在 main 之前段）。
+    """
+    from mt5quant.prob.artifact import load_model
+    from mt5quant.prob.model_v2 import validate_model_v2
+    from mt5quant.research.cards import validate_card
+    from mt5quant.strategies.library.prob.fingerprint_v2 import (
+        experiment_fingerprint_v2, verify_strategy_sha_v2,
+    )
+    from mt5quant.strategies.library.prob.level_decision import parse_hypothesis_pairs
+
+    raw = load_model(cfg.model_path, expected_sha256=cfg.model_sha256)
+    version = raw.get("schema_version") if isinstance(raw, dict) else None
+    if isinstance(version, bool) or not isinstance(version, int) or version != 2:
+        raise ValueError(
+            "交叉 schema 拒载：V2 策略只装载 schema_version=2 的模型工件，收到 "
+            f"schema_version={version!r}（v1 工件走 V1 策略入口，不静默回退）")
+    estimator = raw.get("estimator")
+    estimator_name = estimator.get("name") if isinstance(estimator, dict) else None
+    if estimator_name != "wald-v1":
+        raise ValueError(
+            f"未支持的估计器 estimator.name={estimator_name!r}：V2 策略入口只实现 "
+            "Wald（wald-v1），v2a 模型不得装成可决策策略（12-01 裁决第 3 项）")
+    validate_model_v2(raw)
+    model = raw
+    params = strategy.validate_params(dict(cfg.params))
+    if cfg.lookback_bars < strategy.required_data.lookback_bars:
+        raise ValueError("lookback_bars 小于策略声明的预热下限")
+    _require_model_equal("strategy.SYMBOLS", strategy.SYMBOLS, [cfg.symbol])
+    _require_model_equal("strategy.TIMEFRAME", strategy.TIMEFRAME, cfg.timeframe.upper())
+    _require_model_equal("required_data.timeframe", strategy.required_data.timeframe,
+                         cfg.timeframe.upper())
+    _require_model_equal("model.symbols", model["symbols"], [cfg.symbol])
+    _require_model_equal("model.timeframe", model["timeframe"], cfg.timeframe.upper())
+
+    # 卡字节只读一次：解析核对与进指纹的是同一份字节
+    card_path = Path(cfg.card_path)
+    card_bytes = card_path.read_bytes()
+    card = validate_card(tomllib.loads(card_bytes.decode("utf-8")), source=str(card_path))
+    if card.id != card_path.stem or not card.strategy:
+        raise ValueError("card 文件名须与 id 一致，并显式绑定 strategy")
+    for key, actual, want in (
+            ("strategy", card.strategy, cfg.strategy),
+            ("symbols", card.symbols, [cfg.symbol]),
+            ("timeframe", card.timeframe, cfg.timeframe.upper()),
+            ("evaluation_mode", card.evaluation_mode, "standard"),
+            ("segment", card.segment, "validation"),
+            ("id ↔ model.card", model.get("card"), card.id)):
+        _require_model_equal(f"card.{key}", actual, want)
+    if set(card.params) != set(params) or any(
+            not any(_model_equal(value, candidate) for candidate in card.params[name])
+            for name, value in params.items()):
+        raise ValueError("params 与显式卡参数网格不符")
+    prob = card.prob
+    if not isinstance(prob, dict):
+        raise ValueError("card 缺 [prob] 决策配置")
+    card_expected = {
+        "bracket": {"sl_atr": strategy.SL_ATR, "tp_atr": strategy.TP_ATR,
+                    "horizon_bars": strategy.HORIZON_BARS},
+        "situations": strategy.SITUATIONS,
+        "features": strategy.FEATURES,
+        "level_grid": strategy.LEVEL_GRID or {},
+        "approach": asdict(strategy.APPROACH),
+        "breakout_atr": strategy.BREAKOUT_ATR,
+        "retest_window_bars": strategy.RETEST_WINDOW_BARS,
+        "prior_strength": strategy.PRIOR_STRENGTH,
+        "min_cell": strategy.MIN_CELL,
+        "lb_z": strategy.LB_Z,
+    }
+    for key, value in card_expected.items():
+        _require_model_equal(f"card.prob.{key}", prob.get(key), value)
+    if parse_hypothesis_pairs(prob["hypotheses"]) != set(strategy._allowed_pairs_constant()):
+        raise ValueError("card hypotheses 与策略常量的获准 allowed 集合不一致")
+
+    verify_strategy_sha_v2(model=model, strategy_ref=cfg.strategy)
+    fingerprint = experiment_fingerprint_v2(
+        strategy_ref=cfg.strategy, card=card.id, model_dict=model,
+        bars_meta=cfg.experiment["bars_meta"],
+        cost_version=cfg.experiment["cost_version"],
+        sessions_sha=cfg.experiment["sessions_sha"],
+        params={"strategy_params": params,
+                "card_sha256": hashlib.sha256(card_bytes).hexdigest()},
+        features=model["features"]["names"],
+        evaluator_sha=cfg.experiment.get("evaluator_sha"))
+    if not fingerprint["components"]["code"]["files"]:
+        raise ValueError("experiment 策略闭包身份不可复算")
+    if fingerprint["sha256"] != cfg.experiment_sha256:
+        raise ValueError("experiment_sha256 与卡/策略/参数/冻结模型的 v2 装配指纹不符")
+    loaded = strategy.with_model_v2(model)     # 不可变协议：保留新实例
+    if loaded is strategy or type(loaded) is not type(strategy):
+        raise ValueError("with_model_v2 必须返回同策略类型的新实例")
     validate_live_strategy(loaded)
     loaded._check_exit_rules_consistency()
     return loaded
