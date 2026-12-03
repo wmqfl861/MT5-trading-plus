@@ -699,19 +699,27 @@ def _validate_cost(cost: dict) -> None:
 def _validate_day_cost_entry(entry: dict, where: str) -> None:
     """日权 `per_pair` 的分子分母（D127 三-3）：`numerator` 是非负有限 R 数（允许
     小数和零；同一机会集合逐日平均成本之和）；`denominator` 是实际参与的不同 UTC
-    日数（正整数，拒 bool）；`c` 须等于所存分子除以分母的 binary64 商（8 字节
-    相同）——禁止从 `c*n` 补造。负零按 8 字节拒：`c` 与 `numerator` 同为 -0.0 时
-    商位等成立（-0.0 / n 就是 -0.0），位等拦不住，须由这里拒。"""
+    日数（正整数，拒 bool；超出 binary64 范围的整数在算商时受控拒）；`c` 须等于
+    所存分子除以分母的 binary64 商（8 字节相同）——禁止从 `c*n` 补造。负零按
+    8 字节拒：`c` 与 `numerator` 同为 -0.0 时商位等成立（-0.0 / n 就是 -0.0），
+    位等拦不住，须由这里拒。"""
     numerator = _require_finite(entry["numerator"], f"{where}.numerator")
     if numerator < 0.0 or _same_binary64(numerator, -0.0):
         raise _err(f"{where}.numerator 须 ≥ 0 且不得为 -0.0，收到 {numerator!r}")
     denominator = _require_int(entry["denominator"], f"{where}.denominator",
                                minimum=1)
     c = _require_finite(entry["c"], f"{where}.c")
-    if not _same_binary64(c, numerator / denominator):
+    try:
+        quotient = numerator / denominator
+    except OverflowError as e:
+        # 超范围整数转 float 失败（int too large to convert to float）——与
+        # `_require_finite` 的溢出同一口径：受控拒、指位、带原值，不外泄。
+        raise _err(f"{where}.denominator 的整数超出 binary64 范围（溢出），收到 "
+                   f"{denominator!r}") from e
+    if not _same_binary64(c, quotient):
         raise _err(
             f"{where}.c={c!r} 须等于所存分子除以分母的 binary64 商"
-            f"（{numerator!r} / {denominator} = {numerator / denominator!r}）"
+            f"（{numerator!r} / {denominator} = {quotient!r}）"
             "——禁止从 c*n 补造")
 
 
