@@ -85,3 +85,22 @@
   验收·非判别红）：首败于 `assert state["fired"] == 1`（行 5658）——
   「`--only` 子集末的读回未经链核门」：父版该路径在恢复核验之后没有任何
   链核，门触发计数为 0（读端对静止盘面按列全门拒，但未经门）。
+
+## 段三　阻断 B3（嵌套协议遮蔽缺失或错误的顶层驱动登记）——`-k bind14_nested`
+
+命令对象：runner 文件 `-k bind14_nested`（**1 failed / 189 deselected**，
+18.36s；无等锁；2026-12-03 21:09:30–21:09:50 UTC；直接父 `c5b9f458`＝B2
+修后提交）。底账与两个入口同段一（只改原清单的协议表示）。
+
+- `test_bind14_nested_protocol_cannot_shadow_top_level_driver_registration`：
+  判别点＝helper `_bind14_assert_rows_rejected` 的 `pytest.fail`（行 5276，
+  调用点行 5734）——**6/9 个非法例两入口均接受**、formal **2→3→3** 并补
+  1 条 release（驱动日志「幂等补写 1 条待发布 release」）：
+  - 裁决点名的三种——顶层缺 `code_hashes["run_fixed.py"]` 键、缺整张
+    `code_hashes` 表、顶层填 CRLF 实体哈希，各加正确的七键嵌套
+    `protocol`（plain 均接受、完成 `[0]`）；
+  - 同型的另外三种——顶层缺 `rng`＋正确嵌套；顶层诚实而嵌套为 `null`／
+    `[]`（父版对非字典型 `protocol` 静默忽略、改用顶层）。
+  - 其余 3 行父版即受控拒（非判别红·回归）：顶层诚实＋嵌套六键、顶层
+    CRLF＋嵌套 CRLF、顶层缺整张表＋嵌套 `null`——父版优先用嵌套表示，
+    嵌套≠当前协议即拒「续算协议与当前不一致」。

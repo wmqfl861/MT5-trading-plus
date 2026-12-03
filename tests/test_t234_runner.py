@@ -5658,3 +5658,112 @@ def test_bind14_d2_only_subset_final_readback_goes_through_gate(
     assert state["fired"] == 1, "`--only` 子集末的读回未经链核门"
     assert "不完整" in str(ei.value) and "应列 2 片" in str(ei.value)
     assert (d / run_fixed.CHECKPOINT_FILE).read_bytes() == state["cp_after"]
+
+
+def test_bind14_nested_protocol_cannot_shadow_top_level_driver_registration(
+        tmp_path, monkeypatch):
+    """bind14 阻断 B3（裁决 Q1 第 4 点·续算身份前置）：父版 `resume_plan`
+    只要原清单有字典型 `protocol` 就优先用它、顶层五字段一字不核——仅删
+    顶层 `code_hashes["run_fixed.py"]`、删整张 `code_hashes` 表、或顶层填
+    CRLF 实体哈希（三者无嵌套时本受控拒），各加一份正确的七键 `protocol`
+    即被两个恢复入口接受并补发布（2→3→3）；锚工具
+    `extract_identity_hashes` 只读顶层 `code_hashes['run_fixed.py']`，对同
+    一份清单实际拒绝。修后（裁决 Q2.4）：**正式运行身份以顶层登记为准**
+    ——顶层五字段恒与当前协议逐字段相等；`protocol` 键存在时须为 JSON
+    对象且与当前协议相等（两种协议表示并存时须一致；非对象不作「未
+    声明」——父版静默忽略 null／数组）。诚实原生七键与两份一致的表示放
+    行；旧六键材料保留数据可读性（`read_manifest`／`load_shard`／
+    `merge_shards` 不受影响），续算依既有规则受控拒。"""
+    import copy
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    logs = []
+    monkeypatch.setattr(run_fixed, "_log", lambda msg: logs.append(msg))
+    env0 = runner.run_scenario_rep("S-3", 0)
+    base, p, man = _bind14_pending_ledger(tmp_path, env0)
+    proto = runner.default_protocol()
+    assert "run_fixed.py" in proto["code_hashes"]  # 前提自证：当前协议七键
+    crlf_sha = _bind13_driver_crlf_sha256()
+    assert crlf_sha != proto["code_hashes"]["run_fixed.py"]
+
+    def _six(q):
+        q = copy.deepcopy(q)
+        q["code_hashes"].pop("run_fixed.py")
+        return q
+
+    def _crlf(q):
+        q = copy.deepcopy(q)
+        q["code_hashes"]["run_fixed.py"] = crlf_sha
+        return q
+
+    def _nested(value):
+        return lambda m: m.__setitem__("protocol", copy.deepcopy(value))
+
+    def _drop_driver(m):
+        m["code_hashes"].pop("run_fixed.py")
+
+    def _drop_table(m):
+        m.pop("code_hashes")
+
+    def _crlf_top(m):
+        m["code_hashes"]["run_fixed.py"] = crlf_sha
+
+    def _drop_rng(m):
+        m.pop("rng")
+
+    def _both(first, second):
+        def _fix(m):
+            first(m)
+            second(m)
+        return _fix
+
+    bad = [("顶层缺驱动键＋正确嵌套（裁决）", _both(_drop_driver, _nested(proto))),
+           ("顶层缺整张 code_hashes＋正确嵌套（裁决）", _both(_drop_table, _nested(proto))),
+           ("顶层 CRLF 哈希＋正确嵌套（裁决）", _both(_crlf_top, _nested(proto))),
+           ("顶层缺 rng＋正确嵌套", _both(_drop_rng, _nested(proto))),
+           ("顶层缺整张表＋嵌套 null", _both(_drop_table, _nested(None))),
+           ("顶层诚实＋嵌套 null（被静默忽略）", _nested(None)),
+           ("顶层诚实＋嵌套 []（被静默忽略）", _nested([])),
+           ("顶层诚实＋嵌套六键（两份不一致）", _nested(_six(proto))),
+           ("顶层 CRLF＋嵌套 CRLF（两份一致但都错）", _both(_crlf_top, _nested(_crlf(proto))))]
+    rows = []
+    for i, (label, fixup) in enumerate(bad):
+        d = _bind14_row_dir(tmp_path, base, f"proto-{i}", man, fixup)
+        rows.append((label, _bind14_read_both_entries(d, logs)))
+    # 判别点：非法例在两个入口受控拒绝、检查点逐字节不变、零 release
+    _bind14_assert_rows_rejected(rows, "续算协议", "B3 顶层登记恒核")
+    # 正例钉（不回退）：诚实原生七键、两份一致的表示——两个入口放行
+    good = []
+    for label, name2, fixup in (
+            ("诚实原生七键（无嵌套）", "native", lambda m: None),
+            ("两份一致的表示", "dual", _nested(proto))):
+        d = _bind14_row_dir(tmp_path, base, name2, man, fixup)
+        good.append((label, _bind14_read_both_entries(d, logs)))
+    _bind14_assert_rows_accepted(good, "B3 诚实/一致表示")
+    # 旧六键材料保留数据可读性（续算依既有规则受控拒）
+    d6 = tmp_path / "legacy-six"
+    d6.mkdir()
+    man6 = _six(man)
+    man6["shards"] = {}
+    mp6 = runner.write_manifest(d6, man6)
+    read6 = runner.read_manifest(mp6)
+    assert len(read6["code_hashes"]) == 6 \
+        and "run_fixed.py" not in read6["code_hashes"]
+    payload = runner._build_shard_payload("S-3", 1, 0, 1, {0: env0},
+                                          {"0": _four_field_ok()}, None)
+    payload["meta"]["protocol"]["code_hashes"].pop("run_fixed.py")
+    payload.pop("sha256", None)
+    payload["sha256"] = hashlib.sha256(
+        runner._canonical_bytes(payload)).hexdigest()
+    six_shard = runner._write_payload(
+        d6 / "shard-S-3-stage1-00000-00001.json", payload)
+    assert set(runner.load_shard(six_shard)["meta"]["protocol"][
+        "code_hashes"]) == set(proto["code_hashes"]) - {"run_fixed.py"}
+    assert set(runner.merge_shards([six_shard], expected_reps=[0])) == {0}
+    with pytest.raises(runner.ProtocolMismatchError, match="续算协议"):
+        runner.resume_plan(d6, "S-3", stage=1,
+                           expected_reps=[0], manifest=read6,
+                           run_id="rid", signature_sha256=_bind14_signature())
+    with pytest.raises(runner.ProtocolMismatchError, match="分片协议"):
+        runner.resume_plan(d6, "S-3", stage=1, expected_reps=[0],
+                           shard_paths=[six_shard])
