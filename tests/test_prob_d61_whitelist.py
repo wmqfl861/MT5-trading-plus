@@ -144,7 +144,8 @@ def _model(res, d61, *, bounds=TEST_BOUNDS) -> dict:
                   "unavailable": "A0"},
         estimator=estimator,
         cost={"unit": "R", "weighting": "day",
-              "per_pair": {"S1|A3": cost_pair(c=0.05, n=200, source=SOURCE)}},
+              "per_pair": {"S1|A3": cost_pair(
+                  c=0.4 / 8, n=200, source=SOURCE, numerator=0.4, denominator=8)}},
         support=support, prob_table=_PROB_TABLE)
 
 

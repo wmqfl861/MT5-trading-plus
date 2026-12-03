@@ -17,7 +17,8 @@ purge；`created_utc` 放引用模型 SHA 的旁置 manifest）；第六份裁�
   `target_cell` + `d40`（D40 概率行：p/se/r 冻结行 + 版本/层/行数或日数/
   成本单位与来源）+ `d61`（D61 毛下界：所用下界或冻结重算量 + 版本/层/日数/
   成本单位与来源；wald 路径显式全空）；
-- `cost`      单位 R、加权口径（row｜day）、逐对 `c_j` 与来源；
+- `cost`      单位 R、加权口径（row｜day）、逐对 `c_j` 与来源；日权另带分子
+  `numerator`（逐日平均成本之和）与日数 `denominator`，商即 `c_j`（D127 三-3）；
 - `support`   支持契约：三结局上下界、越幅归属（kept=保留越幅且须落界内）、
   来源哈希——进哈希（wald 路径显式 null）；
 - `prob_table`      v1 `ProbTable.to_dict()` 原样；v2 下无 `na` 格；
@@ -54,8 +55,9 @@ import json
 import math
 import re
 import struct
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 
@@ -133,6 +135,16 @@ EXCLUSION_REASONS: tuple[str, ...] = ("A0_catalog_excluded",)
 
 #: 计价层的加权口径（§5.1：row=按行平均、day=T236-a K10 的按日加权）。
 WEIGHTINGS: tuple[str, str] = ("row", "day")
+
+#: 日权成本分母标识（D127 三-3）：`d61c-days-v1:` + 去重升序 UTC 机会日清单（UTF-8
+#: 紧凑 JSON 数组）的 SHA-256 前 16 位；计价记录声明 `weighting == "day"` 时须给
+#: 合格 ID（全串匹配）。
+DAYS_ID_PREFIX = "d61c-days-v1:"
+DAYS_ID_RE = r"d61c-days-v1:[0-9a-f]{16}"
+_DAYS_ID = re.compile(DAYS_ID_RE)
+#: cost.per_pair 每个值的键集（按加权口径恰收其一；D127 三-3）。
+ROW_COST_KEYS = ("c", "n", "source")
+DAY_COST_KEYS = ("c", "n", "source", "numerator", "denominator")
 
 #: D61 核版本白名单（D127）：`v2a-k1` 绑定现核的 ln 900 半径；改核须另立版本、
 #: 种子基与独审，其余名称在另签前一律拒绝（只存 `lower_gross` 也须核版本）。
@@ -670,20 +682,139 @@ def _validate_cost(cost: dict) -> None:
             raise _err(f"cost.per_pair 键须为 '<局面>|<动作>'，收到 {pair!r}")
         if not isinstance(entry, dict):
             raise _err(f"cost.per_pair[{pair!r}] 须为 dict")
-        _keys(entry, ("c", "n", "source"), f"cost.per_pair[{pair!r}]")
+        day = cost["weighting"] == "day"
+        _keys(entry, DAY_COST_KEYS if day else ROW_COST_KEYS, f"cost.per_pair[{pair!r}]")
         c = _num_at(entry, "c", f"cost.per_pair[{pair!r}]")
         if c < 0.0:
             raise _err(f"cost.per_pair[{pair!r}].c 须 ≥ 0，收到 {c!r}")
         _int_at(entry, "n", f"cost.per_pair[{pair!r}]", minimum=1)
         _require_str(entry["source"], f"cost.per_pair[{pair!r}].source")
+        if day:
+            _validate_day_cost_entry(entry, f"cost.per_pair[{pair!r}]")
+
+
+def _validate_day_cost_entry(entry: dict, where: str) -> None:
+    """日权 `per_pair` 的分子分母（D127 三-3）：`numerator` 是非负有限 R 数（允许
+    小数和零；同一机会集合逐日平均成本之和）；`denominator` 是实际参与的不同 UTC
+    日数（正整数，拒 bool）；`c` 须等于所存分子除以分母的 binary64 商（8 字节
+    相同）——禁止从 `c*n` 补造。"""
+    numerator = _require_finite(entry["numerator"], f"{where}.numerator")
+    if numerator < 0.0:
+        raise _err(f"{where}.numerator 须 ≥ 0，收到 {numerator!r}")
+    denominator = _require_int(entry["denominator"], f"{where}.denominator",
+                               minimum=1)
+    c = _require_finite(entry["c"], f"{where}.c")
+    if not _same_binary64(c, numerator / denominator):
+        raise _err(
+            f"{where}.c={c!r} 须等于所存分子除以分母的 binary64 商"
+            f"（{numerator!r} / {denominator} = {numerator / denominator!r}）"
+            "——禁止从 c*n 补造")
 
 
 # --------------------------------------------------------------- 构造助手
 
 
-def cost_pair(*, c: float, n: int, source: str) -> dict:
-    """cost.per_pair 的一个值：`c_j`（平均来回成本，R）、样本/分母 `n`、来源。"""
-    return {"c": c, "n": n, "source": source}
+def cost_pair(*, c: float, n: int, source: str, numerator=None,
+              denominator=None) -> dict:
+    """cost.per_pair 的一个值：`c_j`（平均来回成本，R）、样本/分母 `n`、来源。
+
+    日权口径（D127 三-3）另给 `numerator`（逐日平均成本之和，R）与 `denominator`
+    （参与的 UTC 日数），须成对出现，`c` 须等于分子除以分母的 binary64 商；行权
+    不给这两项。"""
+    if (numerator is None) != (denominator is None):
+        raise _err("cost_pair 的 numerator 与 denominator 须成对出现（日权口径）")
+    entry = {"c": c, "n": n, "source": source}
+    if numerator is not None:
+        entry.update(numerator=numerator, denominator=denominator)
+        _validate_day_cost_entry(entry, "cost_pair")
+    return entry
+
+
+def validate_day_id(value) -> str:
+    """严格往返一致的 `YYYY-MM-DD`（D127 三-3）：`date.fromisoformat` 后
+    `isoformat()` 须得原串——基本格式 `20270104`、带时间的串、空白、非字符串一律拒。"""
+    if not isinstance(value, str) or len(value) != 10:
+        raise _err(f"机会日须为 'YYYY-MM-DD' 字符串，收到 {value!r}")
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError as e:
+        raise _err(f"机会日不是合法日期：{value!r}（{e}）") from e
+    if parsed.isoformat() != value:
+        raise _err(f"机会日须严格往返一致（'YYYY-MM-DD'），收到 {value!r}")
+    return value
+
+
+def denominator_id_for_days(day_ids) -> str:
+    """计价层 `denominator_id`（D127 三-3）：输入为实际参与日权成本的非空 UTC 机会日
+    集合；去重、升序，按 UTF-8 紧凑 JSON 数组编码，取 SHA-256 `hexdigest()` 前 16
+    个字符。集合同序不敏感、增删一日即变；短哈希不能证明日内信号相同——对账另由
+    :func:`reconcile_day_pricing` 按机会批次核。"""
+    if isinstance(day_ids, (str, bytes)) or not isinstance(day_ids, Iterable):
+        raise _err("机会日集合须为可迭代的 'YYYY-MM-DD' 序列，收到 "
+                   f"{type(day_ids).__name__}")
+    try:
+        days = sorted({validate_day_id(d) for d in day_ids})
+    except TypeError as e:
+        raise _err(f"机会日集合不可迭代：{e}") from e
+    if not days:
+        raise _err("机会日集合为空——日权成本须有参与日")
+    payload = json.dumps(days, ensure_ascii=False,
+                         separators=(",", ":")).encode("utf-8")
+    return DAYS_ID_PREFIX + hashlib.sha256(payload).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class DayEqualCost:
+    """日等权成本（T236-a K10；D127 三-3）：`numerator` = 同一机会集合内逐日平均
+    成本之和（R）；`denominator` = 参与日等权平均的 UTC 日数（正整数）；
+    `c = numerator / denominator` 可复算；`day_ids` 升序，`per_day_means` 与之对齐。"""
+
+    numerator: float
+    denominator: int
+    c: float
+    day_ids: tuple[str, ...]
+    per_day_means: tuple[float, ...]
+
+
+def _fsum_exact(values, where: str) -> float:
+    """`math.fsum`；有限输入的精确和也可能超出 binary64 范围，溢出转 ModelSchemaError。"""
+    try:
+        return math.fsum(values)
+    except OverflowError as e:
+        raise _err(f"{where} 的精确和溢出 binary64 范围（{e}）") from e
+
+
+def day_equal_weight_cost(costs_by_day) -> DayEqualCost:
+    """按机会日等权聚合成本：**每个 UTC 日只贡献一份权重**（该日各信号成本的
+    平均值），不按信号数放大分母——同日多信号共享同一份分母。求和用 `math.fsum`
+    （结果与输入顺序无关）。空映射、空日、负成本、非有限数、bool、非严格日期键全拒。"""
+    if not isinstance(costs_by_day, Mapping) or not costs_by_day:
+        raise _err("costs_by_day 须为非空映射（机会日 → 该日各信号成本）")
+    per_day: list[tuple[str, float]] = []
+    for day_id, costs in costs_by_day.items():
+        validate_day_id(day_id)
+        if isinstance(costs, (str, bytes)) or not isinstance(costs, Sequence) \
+                or not costs:
+            raise _err(f"机会日 {day_id!r} 的成本须为非空数值序列")
+        values = [_require_finite(x, f"cost[{day_id!r}]") for x in costs]
+        for x in values:
+            if x < 0.0:
+                raise _err(f"机会日 {day_id!r} 的成本须 ≥ 0，收到 {x!r}")
+        per_day.append((day_id, _fsum_exact(values, f"cost[{day_id!r}]") / len(values)))
+    per_day.sort(key=lambda item: item[0])
+    day_ids = tuple(d for d, _ in per_day)
+    means = tuple(m for _, m in per_day)
+    numerator = _fsum_exact(means, "逐日平均成本之和")
+    return DayEqualCost(numerator=numerator, denominator=len(day_ids),
+                        c=numerator / len(day_ids), day_ids=day_ids,
+                        per_day_means=means)
+
+
+def day_cost_pair(costs_by_day, *, n: int, source: str) -> dict:
+    """由机会日成本映射直接产出日权 `per_pair` 值（分子、分母、商出自同一映射）。"""
+    dec = day_equal_weight_cost(costs_by_day)
+    return cost_pair(c=dec.c, n=n, source=source, numerator=dec.numerator,
+                     denominator=dec.denominator)
 
 
 def d40_row(*, version: str, selected_layer: str, n_rows=None,
@@ -1753,10 +1884,19 @@ class PricingRecord:
                 raise _err(
                     "lower_net_uncond 在场时 c_opportunity 必须同在场"
                     "（门上成本与下界同一机会分母——裁决③）")
-            _require_str(self.denominator_id, "denominator_id")
             if self.weighting not in WEIGHTINGS:
                 raise _err(f"weighting 须为 {WEIGHTINGS} 之一（下界和门上成本"
                            f"同一机会分母及权重），收到 {self.weighting!r}")
+            if self.weighting == "day":
+                # D127 三-3：日权的分母标识须是机会日集合的复算 ID（全串匹配）
+                if not isinstance(self.denominator_id, str) \
+                        or not _DAYS_ID.fullmatch(self.denominator_id):
+                    raise _err(
+                        "日权计价记录的 denominator_id 须形如 "
+                        f"{DAYS_ID_PREFIX}<16 位小写十六进制>（D127 三-3），收到 "
+                        f"{self.denominator_id!r}")
+            else:
+                _require_str(self.denominator_id, "denominator_id")
         counts = (self.n_planned, self.n_visible, self.n_missing,
                   self.n_filled, self.n_confirmed_nofill)
         if any(c is None for c in counts) \
@@ -1863,6 +2003,93 @@ def _reject_non_finite_json_text(data: bytes) -> None:
     except ValueError as e:
         raise _err(f"记录不是合法 JSON：{e}") from e
     _reject_non_finite(obj, "record")
+
+
+def reconcile_day_pricing(pricing: PricingRecord, opportunities, cost_of, *,
+                          source: str | None = None,
+                          model: dict | None = None) -> DayEqualCost:
+    """计价侧分母对账（D127 三-3）——能取得源机会集合的生产或对账入口在这里核：
+
+    1. `pricing` 是日权（`weighting == "day"`）的已计价记录；
+    2. `opportunities` 是同一批机会：非空列表、逐个 `Opportunity`、ID 不重复、同属
+       一个 局面|动作，且 `pricing.opportunity_id` 在其中；
+    3. 逐日聚合由这批机会自己驱动：每个机会经 `cost_of(opportunity)` 出一份成本
+       （非负有限 R 数），按 `day_id` 归日——短哈希不能证明日内信号相同，所以日数
+       与日内信号数都取自这批机会，不由调用方另给；
+    4. `pricing.denominator_id` 须等于这批机会日集合的复算 ID，
+       `pricing.c_opportunity` 须与复算的 `numerator / denominator` 8 字节相同；
+    5. 给了 `source` 时须为非空字符串；给了 `model` 时模型须是日权口径且含该对
+       条目，条目的 `source`（在给了 `source` 时）、`numerator`、`denominator`、`c`
+       都须与复算相符。
+
+    返回复算的 `DayEqualCost`；任一不符即 `ModelSchemaError`。逐桶分子分母（点差、
+    滑点、佣金各自）由调用方按 `day_equal_weight_cost` 分桶复算，`source` 追到桶。
+    """
+    if not isinstance(pricing, PricingRecord):
+        raise TypeError(f"pricing 须为 PricingRecord，收到 {type(pricing).__name__}")
+    if not callable(cost_of):
+        raise TypeError("cost_of 须为 Opportunity → 成本（R）的可调用对象")
+    if pricing.weighting != "day":
+        raise _err("计价侧分母对账只核日权（weighting == 'day'）的记录，收到 "
+                   f"weighting={pricing.weighting!r}")
+    if not isinstance(opportunities, (list, tuple)) or not opportunities:
+        raise _err("机会批次须为非空列表（同一批机会）")
+    ids: set[str] = set()
+    pairs: set[str] = set()
+    for opp in opportunities:
+        if not isinstance(opp, Opportunity):
+            raise TypeError(f"机会批次须逐个为 Opportunity，收到 "
+                            f"{type(opp).__name__}")
+        if opp.opportunity_id in ids:
+            raise _err(f"机会批次内 opportunity_id 重复：{opp.opportunity_id!r}")
+        ids.add(opp.opportunity_id)
+        pairs.add(f"{opp.situation}|{opp.action}")
+    if len(pairs) != 1:
+        raise _err(f"同一批机会须属同一个 局面|动作，收到 {sorted(pairs)!r}")
+    if pricing.opportunity_id not in ids:
+        raise _err(f"计价记录的 opportunity_id={pricing.opportunity_id!r} 不在这批"
+                   "机会里——对账须用同一批机会")
+    costs_by_day: dict[str, list[float]] = {}
+    for opp in opportunities:
+        cost = _require_finite(cost_of(opp), f"cost_of({opp.opportunity_id!r})")
+        if cost < 0.0:
+            raise _err(f"机会 {opp.opportunity_id!r} 的成本须 ≥ 0，收到 {cost!r}")
+        costs_by_day.setdefault(opp.day_id, []).append(cost)
+    dec = day_equal_weight_cost(costs_by_day)
+    expected_id = denominator_id_for_days(dec.day_ids)
+    if pricing.denominator_id != expected_id:
+        raise _err(f"计价记录的 denominator_id={pricing.denominator_id!r} 与这批"
+                   f"机会日的复算 ID {expected_id!r} 不符——错误日集合")
+    if not _same_binary64(_require_finite(pricing.c_opportunity, "c_opportunity"),
+                          dec.c):
+        raise _err(f"计价记录的 c_opportunity={pricing.c_opportunity!r} 与这批机会"
+                   f"逐日聚合的商 {dec.c!r} 不符")
+    if source is not None:
+        _require_str(source, "source")
+    if model is not None:
+        cost = model.get("cost") if isinstance(model, dict) else None
+        if not isinstance(cost, dict) or cost.get("weighting") != "day":
+            raise _err("模型 cost.weighting 须为 'day'——日权对账须对日权模型")
+        # 成本块先全量校验（键集、单位、逐对条目的键集与分子分母商）：残缺、行权形、
+        # 带额外键的条目一律 ModelSchemaError——不向下取键而泄漏 KeyError／AttributeError
+        _validate_cost(cost)
+        entry = cost["per_pair"].get(next(iter(pairs)))
+        if not isinstance(entry, dict):
+            raise _err(f"模型 cost.per_pair 须含 {next(iter(pairs))!r} 的日权条目")
+        if source is not None and source != entry.get("source"):
+            raise _err(f"source={source!r} 与模型 cost.per_pair 的 source="
+                       f"{entry.get('source')!r} 不是同一个成本桶")
+        if not (_same_binary64(_require_finite(entry["c"], "c"), dec.c)
+                and _same_binary64(_require_finite(entry["numerator"], "numerator"),
+                                   dec.numerator)
+                and type(entry["denominator"]) is int
+                and entry["denominator"] == dec.denominator):
+            raise _err(
+                f"模型 cost.per_pair 的 numerator={entry.get('numerator')!r}、"
+                f"denominator={entry.get('denominator')!r}、c={entry.get('c')!r} 与"
+                f"这批机会的复算（{dec.numerator!r}、{dec.denominator}、{dec.c!r}）"
+                "不符")
+    return dec
 
 
 def link_records(opportunity: Opportunity, *, label: LabelRecord | None = None,

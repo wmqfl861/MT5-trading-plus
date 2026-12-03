@@ -182,9 +182,12 @@ def _estimator_v2a(**over) -> dict:
 
 
 def _cost(**over) -> dict:
-    base = {"unit": "R", "weighting": "row",
-            "per_pair": {"S1|A3": cost_pair(
-                c=0.05, n=412, source="synthetic:flat-0.05R")}}
+    weighting = over.pop("weighting", "row")
+    # D127 三-3：日权 per_pair 恰收 c,n,source,numerator,denominator，c = 分子/分母。
+    entry = (cost_pair(c=0.4 / 8, n=412, source="synthetic:flat-0.05R",
+                       numerator=0.4, denominator=8) if weighting == "day"
+             else cost_pair(c=0.05, n=412, source="synthetic:flat-0.05R"))
+    base = {"unit": "R", "weighting": weighting, "per_pair": {"S1|A3": entry}}
     base.update(over)
     return base
 
@@ -319,7 +322,7 @@ def _pricing(**over) -> PricingRecord:
         cond_denominator=190,
         lower_net_uncond=0.12,
         c_opportunity=0.05,
-        denominator_id="denom-synth-day",
+        denominator_id="d61c-days-v1:87d9aaf7c6519a54",   # {2027-01-04, 2027-01-05}
         weighting="day",
         n_planned=200,
         n_visible=190,

@@ -1,0 +1,461 @@
+D127 第三批③ 校准后的父版红：在测试校准提交 3c6a0a1（实现未改）上跑 tests/test_prob_day_cost.py（2026-12-02 22:56 UTC）
+
+```
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 45s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 90s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 135s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 180s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 225s)...
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 270s)...
+FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF [ 45%]
+FFFF.FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF.F....FFFFFFFFFFF...FFFFFF [ 91%]
+FFFFFFFFFFFFF                                                            [100%]
+================================== FAILURES ===================================
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'DAYS_ID_PREFIX'
+<工作树>/tests/test_prob_day_cost.py:68: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'DAYS_ID_PREFIX'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:74: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:74: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:74: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:74: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:74: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+<工作树>/tests/test_prob_day_cost.py:84: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'validate_day_id'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:88: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:96: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+<工作树>/tests/test_prob_day_cost.py:111: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'denominator_id_for_days'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:115: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:126: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:132: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:138: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:147: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:157: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:165: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:171: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+<工作树>/tests/test_prob_day_cost.py:186: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_equal_weight_cost'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:205: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:216: Failed: DID NOT RAISE ModelSchemaError
+E   mt5quant.prob.model_v2.ModelSchemaError: cost.per_pair['S1|A3'] 键集不符（缺 []，多 ['denominator', 'numerator']）——schema v2 冻结键集，fail-closed
+<工作树>/src/mt5quant/prob/model_v2.py:185: mt5quant.prob.model_v2.ModelSchemaError: cost.per_pair['S1|A3'] 键集不符（缺 []，多 ['denominator', 'numerator']）——schema v2 冻结键集，fail-closed
+E   mt5quant.prob.model_v2.ModelSchemaError: cost.per_pair['S1|A3'] 键集不符（缺 []，多 ['denominator', 'numerator']）——schema v2 冻结键集，fail-closed
+<工作树>/src/mt5quant/prob/model_v2.py:185: mt5quant.prob.model_v2.ModelSchemaError: cost.per_pair['S1|A3'] 键集不符（缺 []，多 ['denominator', 'numerator']）——schema v2 冻结键集，fail-closed
+E   mt5quant.prob.model_v2.ModelSchemaError: cost.per_pair['S1|A3'] 键集不符（缺 []，多 ['denominator', 'numerator']）——schema v2 冻结键集，fail-closed
+<工作树>/src/mt5quant/prob/model_v2.py:185: mt5quant.prob.model_v2.ModelSchemaError: cost.per_pair['S1|A3'] 键集不符（缺 []，多 ['denominator', 'numerator']）——schema v2 冻结键集，fail-closed
+E   mt5quant.prob.model_v2.ModelSchemaError: cost.per_pair['S1|A3'] 键集不符（缺 []，多 ['denominator', 'numerator']）——schema v2 冻结键集，fail-closed
+<工作树>/src/mt5quant/prob/model_v2.py:185: mt5quant.prob.model_v2.ModelSchemaError: cost.per_pair['S1|A3'] 键集不符（缺 []，多 ['denominator', 'numerator']）——schema v2 冻结键集，fail-closed
+E   mt5quant.prob.model_v2.ModelSchemaError: cost.per_pair['S1|A3'] 键集不符（缺 []，多 ['denominator', 'numerator']）——schema v2 冻结键集，fail-closed
+<工作树>/src/mt5quant/prob/model_v2.py:185: mt5quant.prob.model_v2.ModelSchemaError: cost.per_pair['S1|A3'] 键集不符（缺 []，多 ['denominator', 'numerator']）——schema v2 冻结键集，fail-closed
+E   mt5quant.prob.model_v2.ModelSchemaError: cost.per_pair['S1|A3'] 键集不符（缺 []，多 ['denominator', 'numerator']）——schema v2 冻结键集，fail-closed
+<工作树>/src/mt5quant/prob/model_v2.py:185: mt5quant.prob.model_v2.ModelSchemaError: cost.per_pair['S1|A3'] 键集不符（缺 []，多 ['denominator', 'numerator']）——schema v2 冻结键集，fail-closed
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:56: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:260: Failed: DID NOT RAISE ModelSchemaError
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:265: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_cost_pair'. Did you mean: 'cost_pair'?
+<工作树>/tests/test_prob_day_cost.py:278: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'day_cost_pair'. Did you mean: 'cost_pair'?
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:312: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:324: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:324: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:324: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:324: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:324: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:324: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:324: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:324: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:324: Failed: DID NOT RAISE ModelSchemaError
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:324: Failed: DID NOT RAISE ModelSchemaError
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:355: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:364: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:364: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:364: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:369: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:374: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:381: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:386: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:399: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:405: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:411: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:411: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:411: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:411: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:411: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:411: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:411: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+<工作树>/tests/test_prob_day_cost.py:416: AttributeError: module 'mt5quant.prob.model_v2' has no attribute 'reconcile_day_pricing'
+E   TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+<工作树>/tests/test_prob_day_cost.py:420: TypeError: cost_pair() got an unexpected keyword argument 'numerator'
+=========================== short test summary info ===========================
+FAILED tests/test_prob_day_cost.py::test_day_id_constants_are_exposed - Attri...
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_accepts_strict_dates[2027-01-04]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_accepts_strict_dates[2027-12-31]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_accepts_strict_dates[2024-02-29]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_accepts_strict_dates[2000-01-01]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_accepts_strict_dates[1999-01-01]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[2027-1-4]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[20270104_0]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[27-01-04]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[2027-01-04T00:00:00Z]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[ 2027-01-04]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[2027-01-04 ]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[2027-01-04/n]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[2027-02-30]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[2027-13-01]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[2027-00-10]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[2027-01-00]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[2027-01-32]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[/uff12/uff10/uff12/uff17-/uff10/uff11-/uff10/uff14]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[2027-01-04]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[20270104_1]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[None]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[2027-01-04 x]
+FAILED tests/test_prob_day_cost.py::test_validate_day_id_rejects_non_strict[2027-01-04/]
+FAILED tests/test_prob_day_cost.py::test_denominator_id_ruling_hand_example
+FAILED tests/test_prob_day_cost.py::test_denominator_id_stdlib_recompute_and_set_semantics
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[bad0] - Attri...
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[bad1] - Attri...
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[bad2] - Attri...
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[bad3] - Attri...
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[bad4] - Attri...
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[bad5] - Attri...
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[bad6] - Attri...
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[2027-01-04_0]
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[2027-01-04_1]
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[None] - Attri...
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[5] - Attribut...
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[bad11] - Attr...
+FAILED tests/test_prob_day_cost.py::test_denominator_id_rejects[bad12] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_hand_example_same_day_signals_share_one_denominator
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_decimal_numerator - A...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_zero_cost - Attribute...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_adding_a_signal_changes_only_that_days_mean
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_same_dates_other_intraday_counts_give_other_c
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_input_order_does_not_matter
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_result_is_frozen - At...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_accepts_tuple_and_iterator_free_values
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad0] - Attri...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[None] - Attri...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad2] - Attri...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[x] - Attribut...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[5] - Attribut...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad5] - Attri...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad6] - Attri...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad7] - Attri...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad8] - Attri...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad9] - Attri...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad10] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad11] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad12] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad13] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad14] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad15] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad16] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad17] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad18] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad19] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad20] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad21] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad22] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad23] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad24] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad25] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad26] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_equal_cost_rejects[bad27] - Attr...
+FAILED tests/test_prob_day_cost.py::test_day_cost_pair_keys_exactly - TypeErr...
+FAILED tests/test_prob_day_cost.py::test_cost_pair_requires_numerator_and_denominator_together
+FAILED tests/test_prob_day_cost.py::test_row_weighting_rejects_day_form - Typ...
+FAILED tests/test_prob_day_cost.py::test_day_weighting_rejects_row_form - Fai...
+FAILED tests/test_prob_day_cost.py::test_day_entry_accepted[entry0] - mt5quan...
+FAILED tests/test_prob_day_cost.py::test_day_entry_accepted[entry1] - mt5quan...
+FAILED tests/test_prob_day_cost.py::test_day_entry_accepted[entry2] - mt5quan...
+FAILED tests/test_prob_day_cost.py::test_day_entry_accepted[entry3] - mt5quan...
+FAILED tests/test_prob_day_cost.py::test_day_entry_accepted[entry4] - mt5quan...
+FAILED tests/test_prob_day_cost.py::test_day_entry_accepted[entry5] - mt5quan...
+FAILED tests/test_prob_day_cost.py::test_day_entry_zero_must_be_positive_zero
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejects_c_derived_from_c_times_n
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over0] - TypeEr...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over1] - TypeEr...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over2] - TypeEr...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over3] - TypeEr...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over4] - TypeEr...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over5] - TypeEr...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over6] - TypeEr...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over7] - TypeEr...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over8] - TypeEr...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over9] - TypeEr...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over10] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over11] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over12] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over13] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over14] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over15] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over16] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over17] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over18] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over19] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over20] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over21] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over22] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over23] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over24] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over25] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_day_entry_rejections[over26] - TypeE...
+FAILED tests/test_prob_day_cost.py::test_model_builder_rejects_row_form_under_day_weighting
+FAILED tests/test_prob_day_cost.py::test_model_builder_accepts_day_form_under_day_weighting
+FAILED tests/test_prob_day_cost.py::test_model_builder_accepts_day_form_via_helper
+FAILED tests/test_prob_day_cost.py::test_pricing_day_weighting_rejects_free_form_id
+FAILED tests/test_prob_day_cost.py::test_pricing_day_weighting_rejects_malformed_id[d61c-days-v1:87d9aaf7c6519a5]
+FAILED tests/test_prob_day_cost.py::test_pricing_day_weighting_rejects_malformed_id[d61c-days-v1:87d9aaf7c6519a544]
+FAILED tests/test_prob_day_cost.py::test_pricing_day_weighting_rejects_malformed_id[d61c-days-v1:87D9AAF7C6519A54]
+FAILED tests/test_prob_day_cost.py::test_pricing_day_weighting_rejects_malformed_id[ d61c-days-v1:87d9aaf7c6519a54]
+FAILED tests/test_prob_day_cost.py::test_pricing_day_weighting_rejects_malformed_id[d61c-days-v1:87d9aaf7c6519a54 ]
+FAILED tests/test_prob_day_cost.py::test_pricing_day_weighting_rejects_malformed_id[d61c-days-v1:87d9aaf7c6519a54/n]
+FAILED tests/test_prob_day_cost.py::test_pricing_day_weighting_rejects_malformed_id[d61c-days-v1:]
+FAILED tests/test_prob_day_cost.py::test_pricing_day_weighting_rejects_malformed_id[d61c-days-v2:87d9aaf7c6519a54]
+FAILED tests/test_prob_day_cost.py::test_pricing_day_weighting_rejects_malformed_id[D61C-DAYS-V1:87d9aaf7c6519a54]
+FAILED tests/test_prob_day_cost.py::test_pricing_day_weighting_rejects_malformed_id[d61c-days-v1:87d9aaf7c6519a5g]
+FAILED tests/test_prob_day_cost.py::test_reconcile_accepts_consistent_batch
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_wrong_day_set[days0]
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_wrong_day_set[days1]
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_wrong_day_set[days2]
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_row_average_cost
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_row_weighted_pricing
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_pricing_outside_the_batch
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_duplicate_or_empty_batch
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_batch_spanning_two_pairs
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_non_opportunity_in_batch
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_bad_cost[-0.01] - ...
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_bad_cost[nan] - At...
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_bad_cost[inf] - At...
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_bad_cost[True] - A...
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_bad_cost[0.05] - A...
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_bad_cost[None] - A...
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_bad_cost[(0.05+0j)]
+FAILED tests/test_prob_day_cost.py::test_reconcile_rejects_non_callable_cost_of
+FAILED tests/test_prob_day_cost.py::test_reconcile_source_and_model_bucket - ...
+148 failed, 9 passed in 3.10s
+```
