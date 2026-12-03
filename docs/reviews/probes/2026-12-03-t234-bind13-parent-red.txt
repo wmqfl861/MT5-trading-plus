@@ -76,3 +76,21 @@
   **失败**——父版追加行仍是非规范体；旧行原字节保留（前缀断言通过）。
 
 
+## 段四　写端 (ii)（登记驱动哈希并钉行尾）——`-k bind13_driver_hash`
+
+命令对象：runner 文件 `-k bind13_driver_hash`（**3 failed / 180
+deselected**，5.38s；本段无等锁。首跑只用 `bind13` 短前缀命名选中 1 条，
+两条 resume 侧用例更名归入 `bind13_driver_hash` 前缀后复跑，三例齐红）。
+
+- `test_bind13_driver_hash_registered_in_code_hashes`：首败断言 =
+  `assert "run_fixed.py" in hashes`（行 5081）——`AssertionError`，父版
+  `_module_hashes()` 只有六模块键（缺驱动登记）。
+- `test_bind13_driver_hash_resume_rejects_missing_registration`：首败断言
+  = `pytest.raises(ProtocolMismatchError, match="续算协议")` **DID NOT
+  RAISE**（行 5117）——父版六键清单与父版协议一致，缺登记对账放行。
+- `test_bind13_driver_hash_resume_rejects_crlf_entity_bytes`：首败断言 =
+  `assert "run_fixed.py" in runner.default_protocol()["code_hashes"]`
+  （行 5135）——父版协议无驱动键，CRLF 实体字节无从比对（裁决给出的
+  实体读数：LF 118,429 → CRLF 120,500，SHA-256 `aec11be2…fa18`，绿版
+  在受控检出复证）。
+

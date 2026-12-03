@@ -5050,3 +5050,95 @@ def test_bind13_writer_keeps_legacy_noncanonical_snapshot_bytes(tmp_path):
     run_fixed._verify_checkpoint_chain(d)
 
 
+_DRIVER_REL = "scripts/research/t234/run_fixed.py"
+
+
+def _bind13_driver_worktree_bytes():
+    return (Path(runner.t234stats.REPO_ROOT) / _DRIVER_REL).read_bytes()
+
+
+def _bind13_driver_crlf_sha256():
+    """驱动内容的 **CRLF 实体字节** SHA-256（裁决口径：LF 驱动仅改行尾，
+    哈希即变——实体字节可分辨）。"""
+    raw = _bind13_driver_worktree_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(raw.replace(b"\n", b"\r\n")).hexdigest()
+
+
+def test_bind13_driver_hash_registered_in_code_hashes(tmp_path, monkeypatch):
+    """bind13 写端 (ii)（裁决第 6 点·登记驱动并钉行尾）：驱动
+    `run_fixed.py` 以签件 v2 的 **Git blob 原始字节 SHA-256** 口径登记进
+    `code_hashes["run_fixed.py"]`（口径同六模块，签件/manifest/锚工具同一
+    身份链）。对驱动路径钉 `text eol=lf` 后，受控检出里工作树原始字节与
+    blob 相等；把驱动内容在内存改成 CRLF 再算哈希即与 blob 失配——实体
+    字节可分辨。manifest（`build_manifest`）、续算协议
+    （`default_protocol`）、片内协议（分片 meta.protocol）三处的
+    `code_hashes` 键集一致（同一 `_module_hashes`）——顶层增键不让诚实
+    续算误拒：带登记的原清单原样对账放行。"""
+    monkeypatch.setattr(runner, "run_identity", lambda: "f" * 40)
+    hashes = runner._module_hashes()
+    # 判别红（父版）：驱动未登记进 code_hashes
+    assert "run_fixed.py" in hashes
+    blob_sha = runner.t234stats.git_blob_sha256(_DRIVER_REL)
+    worktree_sha = hashlib.sha256(
+        _bind13_driver_worktree_bytes()).hexdigest()
+    assert hashes["run_fixed.py"] == blob_sha      # blob 原始字节口径（同六模块）
+    assert hashes["run_fixed.py"] == worktree_sha  # 受控检出（eol=lf）下相等
+    crlf_sha = _bind13_driver_crlf_sha256()
+    assert crlf_sha != hashes["run_fixed.py"]      # CRLF 实体字节与 blob 失配
+    # 三处协议一致：续算协议、顶层 manifest、片内 meta.protocol 同一 sources
+    proto = runner.default_protocol()
+    assert proto["code_hashes"] == hashes
+    man = runner.build_manifest(tmp_path, commit="f" * 40, run_id="rid",
+                                signature_sha256="s" * 64)
+    assert man["code_hashes"] == proto["code_hashes"]
+    payload = runner._build_shard_payload(
+        "S-3", 1, 0, 1, {0: {"scenario": "S-3", "rep": 0, "records": []}},
+        {"0": _four_field_ok()}, None)
+    assert payload["meta"]["protocol"]["code_hashes"] == proto["code_hashes"]
+    # 诚实续算不误拒：带登记的原清单原样对账放行
+    runner.resume_plan(tmp_path, "S-3", stage=1,
+                       expected_reps=runner.rep_range("S-3", 1),
+                       manifest=man, run_id="rid", signature_sha256="s" * 64)
+
+
+def test_bind13_driver_hash_resume_rejects_missing_registration(
+        tmp_path, monkeypatch):
+    """bind13 写端 (ii)·缺登记 → 拒：manifest 的 `code_hashes` 缺
+    `run_fixed.py`（父版六键口径的清单）与当前协议（含驱动）不一致——
+    少登记驱动即另立运行身份，不得续算。父版红：清单与父版协议一致 →
+    对账放行（DID NOT RAISE）。"""
+    monkeypatch.setattr(runner, "run_identity", lambda: "f" * 40)
+    man = runner.build_manifest(tmp_path, commit="f" * 40, run_id="rid",
+                                signature_sha256="s" * 64)
+    man["code_hashes"].pop("run_fixed.py", None)
+    runner.write_manifest(tmp_path, man)
+    # 判别点（父版红：六键清单与父版协议一致，对账通过）
+    with pytest.raises(runner.ProtocolMismatchError, match="续算协议"):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=runner.rep_range("S-3", 1),
+                           manifest=runner.read_manifest(
+                               tmp_path / "manifest.json"),
+                           run_id="rid", signature_sha256="s" * 64)
+
+
+def test_bind13_driver_hash_resume_rejects_crlf_entity_bytes(tmp_path,
+                                                        monkeypatch):
+    """bind13 写端 (ii)·CRLF 实体字节失配 → 拒：把驱动内容在内存改成
+    CRLF 再算哈希、登记进 manifest 的 `code_hashes["run_fixed.py"]`——
+    与当前 blob 失配，续算拒绝（另立运行身份）。裁决口径：LF 驱动
+    118,429 字节、仅改 CRLF 即成 120,500 字节、SHA-256 变为
+    `aec11be2…fa18`——实体字节（行尾）是身份的一部分。父版红：驱动根本
+    未登记（成员断言先败）。"""
+    monkeypatch.setattr(runner, "run_identity", lambda: "f" * 40)
+    # 判别红（父版）：当前协议不含驱动登记
+    assert "run_fixed.py" in runner.default_protocol()["code_hashes"]
+    man = runner.build_manifest(tmp_path, commit="f" * 40, run_id="rid",
+                                signature_sha256="s" * 64)
+    man["code_hashes"]["run_fixed.py"] = _bind13_driver_crlf_sha256()
+    runner.write_manifest(tmp_path, man)
+    with pytest.raises(runner.ProtocolMismatchError):
+        runner.resume_plan(tmp_path, "S-3", stage=1,
+                           expected_reps=runner.rep_range("S-3", 1),
+                           manifest=runner.read_manifest(
+                               tmp_path / "manifest.json"),
+                           run_id="rid", signature_sha256="s" * 64)
