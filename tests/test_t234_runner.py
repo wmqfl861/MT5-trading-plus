@@ -2518,10 +2518,10 @@ def test_d2_ledger_binds_manifest_and_missing_line(tmp_path):
     target = shards["N2-200-b3"]
     original_bytes = target.read_bytes()
     run_fixed._append_d2_rows(tmp_path, 1, rows)  # source 绑定在盘片摘要
-    # 来源核：N2-200-b3 的片被改写（重封自哈希）→ 来源不符即拒
+    # 来源核：片被改写（重封自哈希）即拒（绑定十四次 B2：读端先验链，拒点前移到链核「摘要不符」）
     _rewrite_meta(target, lambda payload: payload["meta"].update(
         {"failure_convention": "tampered"}))
-    with pytest.raises(RuntimeError, match="来源"):
+    with pytest.raises(RuntimeError, match="来源|摘要不符"):
         run_fixed._load_d2_rows(tmp_path)
     # 恢复一致来源（原字节）后可读；同批原样重发幂等接纳
     target.write_bytes(original_bytes)

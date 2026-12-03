@@ -760,6 +760,21 @@ def _verify_checkpoint_chain(out_dir: Path) -> list:
     return lines
 
 
+def _verified_checkpoint_lines(out_dir: Path,
+                               checkpoint_lines: list | None = None) -> list:
+    """读端取得检查点内容的**唯一口径**（绑定十四次·阻断 B2）：调用方已持有
+    **本次门** `_verify_checkpoint_chain` 返回的已核行时原样传入——不重读
+    文件，门核与读取之间盘面再变也不影响已核视图（父版门核的返回值被
+    丢弃、库存/外条件归属/逐条件登记各自重读：审核② B9 在核后、读前追加
+    虚假登记，16 键翻转）；未传则现场验链并**只用其返回值**。读端的任何
+    路径都不得以 `_read_lines` 的重读结果充当已核内容（带外直调读端同样
+    先验链）。裁决 Q2.1：「同一份」取同一份已核内容，无须引入全目录并发
+    锁；传给本函数的行只能来自 `_verify_checkpoint_chain` 的返回值。"""
+    if checkpoint_lines is None:
+        return _verify_checkpoint_chain(out_dir)
+    return checkpoint_lines
+
+
 def _scan_run_directory(out_dir: Path) -> None:
     """**首批中断**的全目录对账（绑定五轮 §3；绑定六轮·矩阵 44 收口；
     **绑定七/八轮·矩阵 21/44/45 收口**）：运行级凭据消费 → 检查点链 →
@@ -849,16 +864,20 @@ def _d2_row_sources(out_dir: Path, sid: str) -> dict:
     return src
 
 
-def _registered_shard_inventory(out_dir: Path) -> dict:
+def _registered_shard_inventory(out_dir: Path,
+                                checkpoint_lines: list | None = None) -> dict:
     """当前运行的**已核库存**（绑定九轮·矩阵 57-1）：检查点 release 登记
     行的（片名 → 摘要）。写端按本目录正式片生成 D2 source——每张正式片
     发布前都有 release 登记行（驱动 `_complete_stage` 与证据夹具
     `_claim_seeded` 同规）；读端据此把每行来源片名与摘要核回本次运行的
     已核库存：不在库存内的片名、或摘要与登记不符，一律拒绝——同目录一个
-    未登记的普通文件名不得支撑全域 claim。"""
+    未登记的普通文件名不得支撑全域 claim。
+    **绑定十四次（阻断 B2）**：库存只从 `_verified_checkpoint_lines` 取得
+    ——调用方持有本次门的已核行时传入（不重读文件）；缺省现场验链、只用
+    其返回值。"""
     inv: dict = {}
     attested: dict = {}
-    for ln in _read_lines(out_dir, CHECKPOINT_FILE):
+    for ln in _verified_checkpoint_lines(out_dir, checkpoint_lines):
         if ln.get("kind") == "attest":
             name = ln.get("shard")
             sha = ln.get("sha256")
@@ -887,7 +906,8 @@ def _registered_shard_inventory(out_dir: Path) -> dict:
     return inv
 
 
-def _d2_registered_claims(out_dir: Path) -> dict:
+def _d2_registered_claims(out_dir: Path,
+                          checkpoint_lines: list | None = None) -> dict:
     """全部**已核登记**的片（片名 → (登记摘要, 认领条件, 认领阶段)；绑定
     十二次·阻断2 的归属底表）：以已核库存同一口径（每条 release 行须有
     前驱同名、同摘要 attest——孤立 release 不给登记身份），按**前驱认领行
@@ -895,10 +915,12 @@ def _d2_registered_claims(out_dir: Path) -> dict:
     一致），**不按文件名前缀枚举**。认领行字段（条件/阶段）类型不合法即
     拒——错登记不给归属。读端据此区分「命中本条件前缀的盘上文件」的两态：
     **全局未登记**（任何条件的认领/发布登记里都没有它）与**已核登记给
-    另一条件**（其登记归属是别的条件——不是本条件的欠列片）。"""
+    另一条件**（其登记归属是别的条件——不是本条件的欠列片）。
+    **绑定十四次（阻断 B2）**：归属底表只从 `_verified_checkpoint_lines`
+    取得（同 `_registered_shard_inventory`）。"""
     claims: dict = {}
     attested: dict = {}
-    for ln in _read_lines(out_dir, CHECKPOINT_FILE):
+    for ln in _verified_checkpoint_lines(out_dir, checkpoint_lines):
         if ln.get("kind") == "attest":
             name = ln.get("shard")
             sha = ln.get("sha256")
@@ -931,13 +953,16 @@ def _d2_registered_claims(out_dir: Path) -> dict:
     return claims
 
 
-def _d2_registered_sources(out_dir: Path, sid: str) -> dict:
+def _d2_registered_sources(out_dir: Path, sid: str,
+                           checkpoint_lines: list | None = None) -> dict:
     """一个条件的**已登记来源全集**（片名 → 登记摘要；**绑定十一次·
     裁决②**）：`_d2_registered_claims` 的按认领条件过滤——已登记、非
     前缀名的片同样必须列入其条件的 D2 行（漏列已登记片即拒；完整列出
-    则由读端按全部尝试重算结论）。"""
+    则由读端按全部尝试重算结论）。`checkpoint_lines`＝本次门的已核行
+    （绑定十四次·阻断 B2：不重读文件）。"""
     return {name: claim[0]
-            for name, claim in _d2_registered_claims(out_dir).items()
+            for name, claim in _d2_registered_claims(
+                out_dir, checkpoint_lines).items()
             if claim[1] == sid}
 
 
@@ -1067,7 +1092,7 @@ def _append_d2_rows(out_dir: Path, batch_id: int, rows: dict) -> dict:
     return line
 
 
-def _load_d2_rows(out_dir: Path) -> dict:
+def _load_d2_rows(out_dir: Path, checkpoint_lines: list | None = None) -> dict:
     """读端逐行核（绑定七轮·矩阵 57 收口；**绑定九轮·矩阵 57-1 来源归
     属**）：① 行哈希（只改 verdict 不得改变 claim——改了即"账本行被篡改"
     拒绝）；② 每批**应有的条件键集合**（11、5、0——少一条条件行报错，
@@ -1076,17 +1101,23 @@ def _load_d2_rows(out_dir: Path) -> dict:
     = 检查点 release 登记行），不在库存内即拒，再核来源片在盘、摘要一致、
     片头条件与行所称条件一致——S-3 片支撑不了 N2-200-b3，同目录未登记的
     普通文件名支撑不了全域 claim；④ 重复批行/重复条件不得以 update 覆盖。
-    返回跨批合并行。"""
+    返回跨批合并行。
+    **绑定十四次（阻断 B2）**：读端只消费验链返回的行——`checkpoint_lines`
+    须是本次门 `_verify_checkpoint_chain` 的返回值（已核视图，门核与读取
+    之间盘面再变不影响归属）；未传则现场验链、只用其返回值（带外直调同样
+    不得以重读的登记算归属）。库存、外条件归属、逐条件登记三处同出这一
+    份行（父版各自 `_read_lines` 重读文件）。"""
     merged: dict = {}
     seen_batches: set = set()
-    registered = _registered_shard_inventory(out_dir)
+    cp_lines = _verified_checkpoint_lines(out_dir, checkpoint_lines)
+    registered = _registered_shard_inventory(out_dir, checkpoint_lines=cp_lines)
     # **绑定十二次（阻断2）**：完整登记决定已发布片的唯一条件归属——读端
     # 对「命中本条件规范前缀的盘上文件」区分两态：全局未登记（任何条件的
     # 认领/发布登记里都没有它）照旧进应列全集（§23 B8 fail-closed 不回退）；
     # 已核登记给另一条件（按完整认领/发布关系，其登记归属是别的条件）不是
     # 本条件的欠列片——从在盘前缀枚举中剔除（不得因它在盘而要求本条件列
     # 它，也不得把它算进「应列全集」），本条件按自己的登记片列全即读回。
-    registered_claims = _d2_registered_claims(out_dir)
+    registered_claims = _d2_registered_claims(out_dir, checkpoint_lines=cp_lines)
     for line in _read_lines(out_dir, D2_ROWS_FILE):
         b = line.get("batch")
         if b not in (1, 2, 3):
@@ -1171,7 +1202,8 @@ def _load_d2_rows(out_dir: Path) -> dict:
             expected_src = {n: s for n, s in
                             _d2_row_sources(out_dir, sid).items()
                             if n not in foreign}
-            expected_src.update(_d2_registered_sources(out_dir, sid))
+            expected_src.update(_d2_registered_sources(
+                out_dir, sid, checkpoint_lines=cp_lines))
             if dict(src) != expected_src:
                 raise RuntimeError(
                     f"D2 行 {sid}（批 {b}）来源片不完整：行列 {len(src)} 片、"
@@ -1200,7 +1232,8 @@ def _load_d2_rows(out_dir: Path) -> dict:
     return merged
 
 
-def _require_d2_lines(out_dir: Path, required_batches: set) -> dict:
+def _require_d2_lines(out_dir: Path, required_batches: set,
+                      checkpoint_lines: list | None = None) -> dict:
     """区分"十六行齐其中有失败"与"**账本缺行**"（绑定六轮·矩阵 57）：
     required_batches 中任一批无 D2 行即 RuntimeError。required 由调用方
     按 `_d2_expected_conditions` 非空的批给出（第三批不欠行）。
@@ -1211,16 +1244,24 @@ def _require_d2_lines(out_dir: Path, required_batches: set) -> dict:
     通过**的检查点：父版直接进入 `_load_d2_rows`，`_d2_registered_claims`
     以末次登记归属把未经核验的虚假外归属片当"已核登记给另一条件"剔除，
     行漏列即合法，十六键全域主张可被翻转。性能不是签出条件（第十三次
-    裁决 §15⑤）——复用同一份核验，不另设快速路径。"""
+    裁决 §15⑤）——复用同一份核验，不另设快速路径。
+    **绑定十四次（阻断 B2）**：门核的返回值交给读端——验链只调一次，
+    读端（库存／外条件归属／逐条件登记）只消费这份已核行、不再重读文件
+    （父版 L1222 丢弃返回值，核后、读前追加的虚假登记被重读采信）。
+    **返回值＝读回的跨批合并行**：`run_batch` 最终计算 `d2_claim_ok`
+    直接取本次门的返回，不另读一遍。`checkpoint_lines` 供已持有本次门
+    已核行的调用方传入。"""
     present = {ln.get("batch") for ln in _read_lines(out_dir, D2_ROWS_FILE)}
     missing = sorted(set(required_batches) - present)
     if missing:
         raise RuntimeError(f"D2 账本缺行：{missing}（账本缺行与"
                            "十六行齐其中有失败必须区分）")
     # 绑定十三次（阻断2）：先链核 + 认领语义核验，再进入读端——外条件
-    # 剔除只采信已核检查点的归属
-    _verify_checkpoint_chain(out_dir)
-    return _load_d2_rows(out_dir)
+    # 剔除只采信已核检查点的归属；绑定十四次（阻断 B2）：读端消费的就是
+    # 这次验链返回的行
+    return _load_d2_rows(
+        out_dir, checkpoint_lines=_verified_checkpoint_lines(out_dir,
+                                                             checkpoint_lines))
 
 
 def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
@@ -1564,9 +1605,16 @@ def run_batch(batch_id: int, run_id: str, signature: str,
     # 11、5、0）——第三批无新增行是合法的，不得要求账本有批号 {3} 的行
     owed_batches = {b for b in range(1, batch_id + 1)
                     if _d2_expected_conditions(b)}
+    # **绑定十四次（阻断 B2）**：最终计算 d2_claim_ok 的读回只消费验链返回
+    # 的行——完整批直接取门 `_require_d2_lines` 返回的行（门内核验＋读回
+    # 一次完成，不再另读一遍）；--only 子集沿用同一归属核验（读端缺省现场
+    # 验链、只用其返回值），按子集语义不强求欠批齐备——两路都不以验链后
+    # **重读**的登记算 16 键布尔值（审核② B9：核后、读前追加的虚假登记
+    # 曾被 L1223/L1569 重读采信，claim=True 入返回值与日志）
     if only is None and owed_batches:
-        _require_d2_lines(out_dir, required_batches=owed_batches)
-    merged_d2 = _load_d2_rows(out_dir)
+        merged_d2 = _require_d2_lines(out_dir, required_batches=owed_batches)
+    else:
+        merged_d2 = _load_d2_rows(out_dir)
     d2_claim = (t234gates.d2_claim_ok(merged_d2)
                 if set(merged_d2) == set(t234gates.D2_MUST_SET) else False)
     # 批末 manifest：build → write → 读回逐位一致 → 新 manifest 下续算接缝
