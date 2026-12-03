@@ -35,6 +35,7 @@ import json
 import re
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -846,6 +847,43 @@ def test_resource_recovery_anchor_union_merges_recovery_without_double_count(
 #   SHA-256，与 git blob 内容字节同值）；③ D2 行经写端 `_append_d2_rows`
 #   以批 3 产出（批 3 无新增 D2 条件，rows={} 是写端契约内的合法空行）。
 
+def _t234_module_names() -> list:
+    """``sys.modules`` 里 ``t234`` 包及其子模块的条目名（``t234``、``t234.*``）。"""
+    return sorted(n for n in sys.modules
+                  if n == "t234" or n.startswith("t234."))
+
+
+@pytest.fixture
+def isolated_t234_modules():
+    """隔离 ``t234`` 包的导入（独立评审阻断 B1 的闭合）。
+
+    端到端用例把从钉住提交提取到临时目录的 ``t234.*`` 导入 ``sys.modules``；
+    ``monkeypatch.delitem`` 的撤销只复原被删的旧条目，新导入的不复原。写端
+    线合入后的同会话里，排在其后的 ``tests/test_t234_runner.py`` 进程内
+    ``from t234 import run_fixed`` 会拿到钉住的旧驱动（假红）。
+
+    进入时快照 ``sys.modules`` 里 ``t234`` 与 ``t234.*`` 条目及 ``sys.path``；
+    退出时删除新增条目、复原被删／被换的条目、``sys.path`` 原样复原。随后
+    核对：仍有残留（新增条目未清、原有条目未复原、``sys.path`` 不等）即
+    报错——pytest 记 teardown error。清理与核对分开写：清理被移除时由核对
+    报错。"""
+    modules_before = {n: sys.modules[n] for n in _t234_module_names()}
+    path_before = list(sys.path)
+    yield
+    for name in _t234_module_names():
+        if name not in modules_before:
+            del sys.modules[name]
+    sys.modules.update(modules_before)
+    sys.path[:] = path_before
+    left = [n for n in _t234_module_names()
+            if sys.modules[n] is not modules_before.get(n)]
+    lost = [n for n in modules_before if n not in sys.modules]
+    if left or lost or sys.path != path_before:
+        raise AssertionError(
+            f"t234 模块隔离未复原：残留 {left}、丢失 {lost}、"
+            f"sys.path {'有' if sys.path != path_before else '无'}改动")
+
+
 E2E_WRITER_PIN = "9ef6f1aa5c453774c6e2b6348bff9372d0e63912"
 E2E_COMMIT = "e2e0" * 10
 E2E_RUN_ID = "anchor-d-e2e"
@@ -905,20 +943,26 @@ def _e2e_run_one_round(fixed_mod, runner_mod, run_dir: Path, keys: list,
 
 
 def test_resource_recovery_e2e_first_fail_then_original_key_success(
-        tmp_path, monkeypatch):
+        tmp_path, monkeypatch, isolated_t234_modules):
     """【父版红/实现后绿】裁决 (d) 贯通验收：同一追加式检查点上「首败 →
     原键成功 → 实际留锚 → 从锚出表」。真实写端产出两片（首片 rep=0 失败、
     原键恢复成功，六行检查点）；write 落到隔离 LOCALAPPDATA 的缺省锚根；
     从锚出表核对：首败与成功两份来源片名、摘要、资源都在，完整 rep 恰计
     一次（首段 = 恢复片 rep=0 实测 × n_stage1，首败不进估算），估算含首段
-    与最坏两段；恢复前出表与修前相同；批 1 锚在检查点增长后仍 check 通过。"""
+    与最坏两段；恢复前出表与修前相同；批 1 锚在检查点增长后仍 check 通过。
+
+    模块隔离（评审 B1）：``t234*`` 条目与 ``sys.path`` 的复原由
+    ``isolated_t234_modules`` 夹具负责——本例新导入的条目不得残留到同会话
+    的后续用例（写端线合入后 ``tests/test_t234_runner.py`` 进程内
+    ``from t234 import run_fixed`` 须拿到仓库现行驱动）。"""
     lad = tmp_path / "lad"  # 隔离 LOCALAPPDATA（绝不触真实 %LOCALAPPDATA%）
     monkeypatch.setenv("LOCALAPPDATA", str(lad))
     wrepo = _extract_pinned_writer(tmp_path / "writer_repo")
-    monkeypatch.syspath_prepend(str(wrepo / "scripts" / "research"))
-    for stale in [n for n in sys.modules
-                  if n == "t234" or n.startswith("t234.")]:
-        monkeypatch.delitem(sys.modules, stale)
+    # 提取树置于搜索路径首；既有 t234* 条目先删，保证下面导入的是提取树
+    # （被删条目由夹具在退出时复原）
+    sys.path.insert(0, str(wrepo / "scripts" / "research"))
+    for stale in _t234_module_names():
+        del sys.modules[stale]
     from t234 import runner as t234runner  # noqa: E402
     from t234 import run_fixed as t234fixed  # noqa: E402
     from t234 import stats as t234stats  # noqa: E402
@@ -1021,6 +1065,34 @@ def test_resource_recovery_e2e_first_fail_then_original_key_success(
         run_dir, Path(res1["anchor"]))["verdict"] == "pass"
     assert t234_review_anchor.check_anchor(
         run_dir, Path(res2["anchor"]))["verdict"] == "pass"
+
+
+@pytest.fixture
+def _preloaded_t234_entry():
+    """夹具自测的外层种子：按参数序先于 ``isolated_t234_modules`` 进入、晚于
+    它退出——退出段核对复原结果，随后自清（种子不得越出本例存活）。"""
+    sentinel = types.ModuleType("t234._b1_sentinel")
+    sys.modules[sentinel.__name__] = sentinel
+    path_before = list(sys.path)
+    yield sentinel
+    try:
+        assert sys.modules.get("t234._b1_sentinel") is sentinel  # 被删的复原
+        assert "t234._b1_added" not in sys.modules  # 新增的删除
+        assert sys.path == path_before  # sys.path 复原
+    finally:
+        sys.modules.pop("t234._b1_sentinel", None)
+
+
+def test_isolated_t234_modules_fixture_restores_state(
+        _preloaded_t234_entry, isolated_t234_modules):
+    """【B1】夹具自测：用例内删掉既有 ``t234.*`` 条目、新增条目、改
+    ``sys.path``，退出后三者复原（核对在外层种子夹具的退出段——它晚于被测
+    夹具退出）。"""
+    assert sys.modules["t234._b1_sentinel"] is _preloaded_t234_entry
+    del sys.modules["t234._b1_sentinel"]
+    sys.modules["t234._b1_added"] = types.ModuleType("t234._b1_added")
+    sys.path.insert(0, "b1-fixture-selftest-no-such-dir")
+    assert "t234._b1_sentinel" not in sys.modules  # 确已删掉，待夹具复原
 
 
 # ------------------------------------------------------------- 验收 5：边界
