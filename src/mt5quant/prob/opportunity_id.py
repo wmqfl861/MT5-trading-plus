@@ -63,18 +63,34 @@ _LEGACY_OPP_RE = re.compile(
 #: `opp:` 命名空间的前缀（ASCII 冒号；全角冒号与全角字母经 NFKC 折到同一形）。
 _OPP_HEAD = "opp:"
 
+#: 识别命名空间时连续跳过的前导字符：`str.isspace()` 为真的字符，加上 Unicode
+#: 类别为 Cc（控制，含 NUL）与 Cf（格式：BOM、零宽空格、零宽不连字、词连接符、
+#: 软连字符等）的字符。组合标记 Mn／Me 与串中间的字符不在此列
+#: （codex 2026-12-03 合并裁决 Q3）。
+_LEADING_SKIP_CATEGORIES = ("Cc", "Cf")
+
 
 def _fail(msg: str) -> None:
     raise OpportunityIdError(msg)
 
 
-def _in_opp_namespace(value: str) -> bool:
-    """去掉前导空白、做 NFKC 与小写后以 `opp:` 开头 = 属于 `opp:` 命名空间。
+def _skip_leading(value: str) -> str:
+    """连续跳过前导的空白与 Cc／Cf 字符，返回余串（只用于识别，不改原串）。"""
+    i = 0
+    while i < len(value) and (value[i].isspace()
+                              or unicodedata.category(value[i]) in _LEADING_SKIP_CATEGORIES):
+        i += 1
+    return value[i:]
 
-    带前导空白、全角冒号（`opp：`）、全角字母或大小写变体的仿冒前缀都落在
-    这里；它们必须在**原串**上精确合于某一已知格式，否则拒绝。
+
+def _in_opp_namespace(value: str) -> bool:
+    """去掉前导空白与 Cc／Cf 字符、做 NFKC 与小写后以 `opp:` 开头 = 属于 `opp:` 命名空间。
+
+    带前导空白、控制或格式字符（NUL、BOM、零宽空格等）、全角冒号（`opp：`）、
+    全角字母或大小写变体的仿冒前缀都落在这里；它们必须在**原串**上精确合于某一
+    已知格式，否则拒绝——不能靠清洗变成合法 ID。
     """
-    head = unicodedata.normalize("NFKC", value.lstrip()[:4]).lower()
+    head = unicodedata.normalize("NFKC", _skip_leading(value)[:4]).lower()
     return head == _OPP_HEAD
 
 
@@ -150,9 +166,12 @@ def classify_opportunity_id(value) -> tuple[str, str]:
     - `opp:tk-v1:<64 位小写 hex>` → v1；
     - 真实旧写端模板 `opp:{卡版本}:{时点}:{动作}`（原串上整段精确匹配）→ legacy
       （原串保留，不混入 v1 键空间）；
-    - 不属于 `opp:` 命名空间的非空白串 → legacy（原串保留）；
-    - 空串/纯空白、属于 `opp:` 命名空间但不合任一已知格式（含带前导空白、
-      全角冒号、大小写等仿冒前缀变体）→ 拒绝，不得降级为旧串。
+    - 不属于 `opp:` 命名空间的非空白串 → legacy（原串保留）；识别命名空间时跳过
+      前导的空白与 Cc／Cf 字符（NUL、BOM、零宽空格等），组合标记不跳；
+    - 空串／纯空白／纯前导控制与格式字符、属于 `opp:` 命名空间但不合任一已知
+      格式（含带前导空白或控制格式字符、全角冒号、大小写等仿冒前缀变体）→ 拒绝，
+      不得降级为旧串；已知 `tk-` 版本只有 `tk-v1`，未知版本即使拼成旧模板的段数、
+      时点和动作也拒。
     """
     if not isinstance(value, str):
         raise TypeError(f"机会串须为字符串，收到 {type(value).__name__}")
@@ -164,13 +183,14 @@ def classify_opportunity_id(value) -> tuple[str, str]:
             _fail(f"机会 ID 的哈希段须为 64 位小写十六进制，收到 {value!r}")
         return ("v1", hexpart)
     if _in_opp_namespace(value):
-        # 在原串上匹配：带前导空白或全角冒号的变体不可能匹配，一律拒。
+        # 在原串上匹配：带前导空白、控制或格式字符、全角冒号的变体不可能匹配，一律拒。
         if _match_real_legacy(value) is not None:
             return ("legacy", value)
-        _fail(f"以 opp: 开头但既不是 {OPPORTUNITY_ID_PREFIX!r}<64 位小写十六进制>、"
-              f"也不是已知旧记录格式 {LEGACY_OPP_TEMPLATE!r}：{value!r}")
-    if not value.strip():
-        _fail(f"机会串不能为空串或纯空白，收到 {value!r}")
+        _fail(f"该字符串属于 opp: 命名空间，原串不符合已知格式——既不是 "
+              f"{OPPORTUNITY_ID_PREFIX!r}<64 位小写十六进制>，也不是已知旧记录格式 "
+              f"{LEGACY_OPP_TEMPLATE!r}：{value!r}")
+    if not _skip_leading(value):
+        _fail(f"机会串不能为空串、纯空白或纯前导控制／格式字符，收到 {value!r}")
     return ("legacy", value)
 
 

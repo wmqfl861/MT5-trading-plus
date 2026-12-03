@@ -672,13 +672,31 @@ LEGACY_OPP_ID_RE = re.compile(
     r"(?P<action>A[1-4])")
 
 
-def _in_opp_namespace(value: str) -> bool:
-    """去掉前导空白、做 NFKC 与小写后以 `opp:` 开头 = 属于 `opp:` 命名空间。
+#: 识别命名空间时连续跳过的前导字符：`str.isspace()` 为真的字符，加上 Unicode
+#: 类别为 Cc（控制，含 NUL）与 Cf（格式：BOM、零宽空格、零宽不连字、词连接符、
+#: 软连字符等）的字符。组合标记 Mn／Me 与串中间的字符不在此列
+#: （codex 2026-12-03 合并裁决 Q3；与生产 `opportunity_id.py` 同一规则）。
+_LEADING_SKIP_CATEGORIES = ("Cc", "Cf")
 
-    带前导空白、全角冒号（`opp：`）、全角字母或大小写变体的仿冒前缀都落在
-    这里；它们必须在**原串**上精确合于某一已知格式，否则拒绝。
+
+def _skip_leading(value: str) -> str:
+    """连续跳过前导的空白与 Cc／Cf 字符，返回余串（只用于识别，不改原串）。"""
+    i = 0
+    while i < len(value) and (value[i].isspace()
+                              or unicodedata.category(value[i]) in _LEADING_SKIP_CATEGORIES):
+        i += 1
+    return value[i:]
+
+
+def _in_opp_namespace(value: str) -> bool:
+    """去掉前导空白与 Cc／Cf 字符、做 NFKC 与小写后以 `opp:` 开头 = 属于 `opp:`
+    命名空间。
+
+    带前导空白、控制或格式字符（NUL、BOM、零宽空格等）、全角冒号（`opp：`）、
+    全角字母或大小写变体的仿冒前缀都落在这里；它们必须在**原串**上精确合于某一
+    已知格式，否则拒绝——不能靠清洗变成合法 ID。
     """
-    head = unicodedata.normalize("NFKC", value.lstrip()[:4]).lower()
+    head = unicodedata.normalize("NFKC", _skip_leading(value)[:4]).lower()
     return head == "opp:"
 
 
@@ -725,29 +743,31 @@ def classify_opportunity_id(value) -> tuple[str, str]:
     - 真实旧写端模板 `opp:{卡版本}:{时点Z串}:{动作}`（已知旧记录格式，原串上
       整段精确匹配）→ ("legacy", 原样保留的旧串)——旧报告仍可读，不混入 v1
       键空间；
-    - 其余一切属于 `opp:` 命名空间的串（任何大小写、全角冒号、前导空白变体）
-      → 拒绝（fail-closed，防伪造与前缀联结；不得解析失败就降级为旧串）；
-    - 空串/纯空白 → 拒绝；
-    - 其余非 `opp:` 开头的串 → ("legacy", 原串)（现行旧可读串处置不变）。
+    - 其余一切属于 `opp:` 命名空间的串（任何大小写、全角冒号、前导空白或
+      控制格式字符变体；未知 tk 版本即使拼成旧模板形状也拒）→ 拒绝（fail-closed，
+      防伪造与前缀联结；不得解析失败就降级为旧串）；
+    - 空串／纯空白／纯前导控制格式字符 → 拒绝；
+    - 其余非 `opp:` 开头的串 → ("legacy", 原串)（现行旧可读串处置不变；识别
+      命名空间时跳过前导的空白与 Cc／Cf 字符，组合标记不跳）。
     """
     if not isinstance(value, str):
         raise TypeError(f"机会串须为字符串，收到 {type(value).__name__}")
     if value.startswith(OPPORTUNITY_ID_PREFIX):
         return ("v1", _split_v1(value))
-    # 任何大小写、全角或前导空白变体的 opp: 前缀都进严格分支——伪造的前缀变体
-    # 不得当旧串保留；只有真实旧写端模板（已知旧记录格式，在原串上整段精确
-    # 匹配）判 legacy，其余（坏哈希、首尾空白、大小写变体、未知 tk 版本、多
-    # 字段、错分隔符）一律拒绝，不降级为 legacy（D127 四）。
+    # 任何大小写、全角、前导空白或控制格式字符变体的 opp: 前缀都进严格分支——
+    # 伪造的前缀变体不得当旧串保留；只有真实旧写端模板（已知旧记录格式，在原串
+    # 上整段精确匹配）判 legacy，其余（坏哈希、首尾空白、大小写变体、未知 tk
+    # 版本、多字段、错分隔符）一律拒绝，不降级为 legacy（D127 四）。
     if _in_opp_namespace(value):
         if parse_legacy_opportunity_id(value) is None:
             raise ValueError(
-                f"机会串以 opp: 开头，但既不是严格 v1 ID（"
-                f"{OPPORTUNITY_ID_PREFIX}<64 位小写 hex>）也不是已知旧记录"
-                f"格式 opp:{{卡版本}}:{{时点Z串}}:{{动作}}——拒绝（不降级为"
-                f"旧串）：{value!r}")
+                f"该字符串属于 opp: 命名空间，原串不符合已知格式——既不是严格 "
+                f"v1 ID（{OPPORTUNITY_ID_PREFIX}<64 位小写 hex>），也不是已知旧记录"
+                f"格式 opp:{{卡版本}}:{{时点Z串}}:{{动作}}：{value!r}")
         return ("legacy", value)
-    if not value.strip():
-        raise ValueError(f"机会串不能为空串或纯空白，收到 {value!r}")
+    if not _skip_leading(value):
+        raise ValueError(
+            f"机会串不能为空串、纯空白或纯前导控制／格式字符，收到 {value!r}")
     return ("legacy", value)
 
 
