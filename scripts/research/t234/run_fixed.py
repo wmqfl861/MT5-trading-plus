@@ -291,8 +291,11 @@ def _append_intent(out_dir: Path, sid: str, stage: int,
             if lines else "genesis")
     line = {"kind": "intent", "scenario": sid, "stage": stage,
             "keys": sorted(int(k) for k in keys), "prev": prev}
-    with open(Path(out_dir) / CHECKPOINT_FILE, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(line, ensure_ascii=False, sort_keys=True) + chr(10))
+    # **绑定十三次·写端(i)**：规范行体落盘（UTF-8 紧凑、排序键——与锚
+    # 工具 `canonical_line_bytes` 同一口径）＋显式 LF 分行（二进制追加，
+    # 不经文本层行尾翻译）；prev 链仍按前一行解析体的规范字节计算
+    with open(Path(out_dir) / CHECKPOINT_FILE, "ab") as fh:
+        fh.write(_canonical_line(line) + b"\n")
     return line
 
 
@@ -503,7 +506,7 @@ def _append_attest(out_dir: Path, entries: list[dict]) -> None:
     lines = _read_lines(out_dir, CHECKPOINT_FILE)
     prev = (hashlib.sha256(_canonical_line(lines[-1])).hexdigest()
             if lines else "genesis")
-    with open(Path(out_dir) / CHECKPOINT_FILE, "a", encoding="utf-8") as fh:
+    with open(Path(out_dir) / CHECKPOINT_FILE, "ab") as fh:
         for e in entries:
             line = {"kind": "attest", "scenario": e["scenario"],
                     "stage": e["stage"], "shard": e["shard"],
@@ -512,8 +515,8 @@ def _append_attest(out_dir: Path, entries: list[dict]) -> None:
                     "failed_keys": list(e.get("failed_keys") or []),
                     "attempt_keys": list(e["attempt_keys"]), "prev": prev}
             prev = hashlib.sha256(_canonical_line(line)).hexdigest()
-            fh.write(json.dumps(line, ensure_ascii=False, sort_keys=True)
-                     + "\n")
+            # **绑定十三次·写端(i)**：规范行体＋显式 LF（同 `_append_intent`）
+            fh.write(_canonical_line(line) + b"\n")
 
 
 def _release_entries_for_intent(out_dir: Path, sid: str, stage: int,
@@ -675,13 +678,13 @@ def _append_checkpoint(out_dir: Path, entries: list[dict]) -> None:
     lines = _read_lines(out_dir, CHECKPOINT_FILE)
     prev = (hashlib.sha256(_canonical_line(lines[-1])).hexdigest()
             if lines else "genesis")
-    with open(Path(out_dir) / CHECKPOINT_FILE, "a", encoding="utf-8") as fh:
+    with open(Path(out_dir) / CHECKPOINT_FILE, "ab") as fh:
         for e in entries:
             line = {"kind": "release", "shard": e["shard"],
                     "sha256": e["sha256"], "prev": prev}
             prev = hashlib.sha256(_canonical_line(line)).hexdigest()
-            fh.write(json.dumps(line, ensure_ascii=False, sort_keys=True)
-                     + "\n")
+            # **绑定十三次·写端(i)**：规范行体＋显式 LF（同 `_append_intent`）
+            fh.write(_canonical_line(line) + b"\n")
 
 
 def _verify_checkpoint_chain(out_dir: Path) -> list:
@@ -1056,9 +1059,11 @@ def _append_d2_rows(out_dir: Path, batch_id: int, rows: dict) -> dict:
             f"D2 批 {batch_id} 的条件键集合 {sorted(rows)[:8]}… 与该批应"
             f"有集合（{len(expected)} 条）不符——少一条条件行必须报错"
             "（绑定七轮·矩阵 57）")
-    with open(Path(out_dir) / D2_ROWS_FILE, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(line, ensure_ascii=False, sort_keys=True)
-                 + chr(10))
+    # **绑定十三次·写端(i)**：D2 行与检查点行统一规范行体（UTF-8 紧凑、
+    # 排序键）＋显式 LF；行内 `line_sha256`（无该字段的 body 规范字节）
+    # 与锚工具对整份文件的原始字节锚（`d2_sha256`）是两个口径，各自成立
+    with open(Path(out_dir) / D2_ROWS_FILE, "ab") as fh:
+        fh.write(_canonical_line(line) + b"\n")
     return line
 
 
