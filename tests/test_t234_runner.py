@@ -5850,3 +5850,48 @@ def test_bind14_writer_every_line_canonical_bytes_no_cr(tmp_path, monkeypatch):
     assert (d / run_fixed.CHECKPOINT_FILE).read_bytes().startswith(cp_before)
     chk = anchor.check_anchor(d, Path(result["anchor"]))
     assert chk["verdict"] == "pass", chk["problems"]
+
+
+def test_bind14_d2_full_batch_claim_is_the_gate_return_value(tmp_path,
+                                                             monkeypatch):
+    """bind14 B2 配套（裁决 Q2.2：「完整批应直接使用 L1568 的返回值」）：
+    诚实盘面的完整批（不传 only）——`run_batch` 返回的 `d2_merged_rows`
+    **就是**门 `_require_d2_lines` 返回的那个对象（同一份已核读回，批末
+    不另读一遍），`d2_claim_ok` 由它算出（`N2-400-b3` 仍为 `False / PASS /
+    allowed`、全域 `False`）。父版（及变异「门之后另读一遍」）丢弃门的返回
+    值、以第二次读取的对象入账——对象不同一即红。翻转类用例杀不到「第二
+    次读不验链」的变异（诚实行列全的行在 forged 归属下只会被误拒为漏列、
+    漏列行已被门拒——失败关闭），本用例按裁决口径钉住结构：门返回值被
+    **直接使用**。"""
+    from t234 import gates as t234gates
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    monkeypatch.setattr(run_fixed, "fixed_out_root", lambda: tmp_path / "runs")
+    rid = "BIND14GATE-01"
+    d = tmp_path / f"{_BIND14_COMMIT}-{rid}"
+    d.mkdir()
+    _bind13_seed_16key_ledger(d)
+    run_fixed._seed_stage(d, "A2-1000", 1, runner.rep_range("A2-1000", 1),
+                          run_fixed._forge_a2_env)
+    _release_claim(d, runner.list_shards(d, "A2-1000", 1)[0])
+    # 诚实账：N2-400-b3 行列全两段（stage 2 片零成功键、未获准追加）
+    rows1 = {sid: {"complete": True, "verdict": "PASS", "signout": "allowed"}
+             for sid in sorted(run_fixed._d2_expected_conditions(1))}
+    rows1["N2-400-b3"]["complete"] = False
+    run_fixed._append_d2_rows(d, 1, rows1)  # source 由写端全量绑定
+    run_fixed._append_d2_rows(d, 2, _d2_pos_rows())
+    real_gate = run_fixed._require_d2_lines
+    captured = {}
+
+    def _gate_spy(*args, **kwargs):
+        captured["rows"] = real_gate(*args, **kwargs)
+        return captured["rows"]
+
+    monkeypatch.setattr(run_fixed, "_require_d2_lines", _gate_spy)
+    res = run_fixed.run_batch(3, rid, _bind14_signature(), out_root=tmp_path)
+    assert captured["rows"] is not None and len(captured["rows"]) == 16
+    assert res["d2_merged_rows"] is captured["rows"]
+    assert res["d2_claim_ok"] is False \
+        and res["d2_claim_ok"] is t234gates.d2_claim_ok(captured["rows"])
+    assert res["d2_merged_rows"]["N2-400-b3"] == {
+        "complete": False, "verdict": "PASS", "signout": "allowed"}
