@@ -1,0 +1,21 @@
+D127 D-1 父版红：在红测提交（实现未改）上跑 tests/test_prob_label_end_of_data.py——词表尚为两值
+
+```
+FFF...................                                                   [100%]
+================================== FAILURES ===================================
+E   AssertionError: assert ('purge', 'fo...p_incomplete') == ('purge', 'en...p_incomplete')
+      
+      At index 1 diff: 'followup_incomplete' != 'end_of_data'
+      Right contains one more item: 'followup_incomplete'
+      Use -v to get more diff
+<工作树>/tests/test_prob_label_end_of_data.py:49: AssertionError: assert ('purge', 'fo...p_incomplete') == ('purge', 'en...p_incomplete')
+E   mt5quant.prob.model_v2.ModelSchemaError: missing_reason 须为 ('purge', 'followup_incomplete') 之一或 null，收到 'end_of_data'
+<工作树>/src/mt5quant/prob/model_v2.py:1577: mt5quant.prob.model_v2.ModelSchemaError: missing_reason 须为 ('purge', 'followup_incomplete') 之一或 null，收到 'end_of_data'
+E   mt5quant.prob.model_v2.ModelSchemaError: missing_reason 须为 ('purge', 'followup_incomplete') 之一或 null，收到 'end_of_data'
+<工作树>/src/mt5quant/prob/model_v2.py:1577: mt5quant.prob.model_v2.ModelSchemaError: missing_reason 须为 ('purge', 'followup_incomplete') 之一或 null，收到 'end_of_data'
+=========================== short test summary info ===========================
+FAILED tests/test_prob_label_end_of_data.py::test_vocabulary_is_exactly_three_values_in_order
+FAILED tests/test_prob_label_end_of_data.py::test_end_of_data_is_accepted_by_constructor_and_every_reader[unknown_fill]
+FAILED tests/test_prob_label_end_of_data.py::test_end_of_data_is_accepted_by_constructor_and_every_reader[filled_truncated_exit]
+3 failed, 19 passed in 0.62s
+```
