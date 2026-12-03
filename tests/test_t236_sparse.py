@@ -1013,3 +1013,31 @@ def test_classify_shared_vectors(vid, value, expect):
         # 拒绝的向量在桥上同样不得降级成旧串。
         with pytest.raises(ValueError):
             sp.bridge_legacy_to_v1([(value, BASE_FIELDS)])
+
+
+# ------------------ S1 后续小提交（codex 2026-12-03 合并裁决 Q3）：拒因与边界
+
+
+@pytest.mark.parametrize("value", [
+    "\ufeffopp:tk-v1:" + "0" * 64, "\u0000opp:x", "\u200bopp:P001-v1:2026-12-01T13:00:00Z:A1",
+    " opp:x", "\u00ad\u2060opp:tk-v2:2026-12-01T13:00:00Z:A3", " opp:P001-v1:2026-12-01T13:00:00Z:A1",
+])
+def test_in_namespace_rejections_name_the_namespace(value):
+    """命名空间内的拒绝统一写明「该字符串属于 opp: 命名空间，原串不符合已知格式」
+    （与生产端同一措辞）。"""
+    with pytest.raises(ValueError, match="opp: 命名空间"):
+        sp.classify_opportunity_id(value)
+
+
+@pytest.mark.parametrize("value", ["", "   ", "\n", "\u200b", "\u0000", " \u00ad\u200b\t"])
+def test_blank_like_strings_are_rejected(value):
+    """空串、纯空白、纯前导控制／格式字符一律拒。"""
+    with pytest.raises(ValueError, match="空串"):
+        sp.classify_opportunity_id(value)
+
+
+def test_leading_mark_is_not_skipped_and_outside_namespace_strings_are_kept():
+    """组合标记 Mn 不加入前导剥离；不在命名空间的带格式字符旧串原样保留。"""
+    assert sp.classify_opportunity_id("\u0301opp:x") == ("legacy", "\u0301opp:x")
+    assert sp.classify_opportunity_id("\ufeffopp-0001") == ("legacy", "\ufeffopp-0001")
+    assert sp.classify_opportunity_id("\u200blegacy-x") == ("legacy", "\u200blegacy-x")
