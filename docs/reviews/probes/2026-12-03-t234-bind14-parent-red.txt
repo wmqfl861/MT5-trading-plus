@@ -45,3 +45,43 @@
   日志）——归属改 `S-6/stage2`（裁决原例）、仅条件改 `S-6`、仅阶段改
   `stage2`、阶段 `1.0`／`true`／`"1"`（与片头 `1` 的 Python 相等）、条件
   `null`。
+
+## 段二　阻断 B2（D2 归属读回须用验链返回的那份）——`-k bind14_d2`
+
+命令对象：runner 文件 `-k bind14_d2`（**4 failed / 185 deselected**，
+90.57s；无等锁；2026-12-03 20:59:04–21:00:36 UTC；直接父 `2ad9da1f`＝B1
+修后提交）。盘面＝`_bind13_seed_16key_ledger` 的 16 键账（批 1 十一条负端
+＋批 2 五条正端＋`N2-400-b3` 规范前缀 stage 2 片真实发布）；交错＝包装
+`run_fixed._verify_checkpoint_chain`（helper
+`_bind14_interleave_after_verify`）：真实链核**通过之后**追加
+`_bind13_forge_foreign_reassignment` 的虚假外归属（`S-6` / stage 2、同片名
+同真摘要），再把已核行原样返回；D2 行＝`_bind13_write_d2_lines`
+（`N2-400-b3` 行漏列 stage 2 片）。
+
+- `test_bind14_d2_readback_consumes_verified_lines_not_reread`：判别点＝
+  `pytest.fail`（行 5483，门内交错段）——父版 `_require_d2_lines` 的门核
+  通过后、读端读取之前追加的虚假外归属被读端**重读**采信：**独立读回入口
+  读回 16 键、全 True / PASS / allowed、`d2_claim_ok=True`**（审核② B9 的
+  16 键翻转；前提自证：追加之前链核通过）。同测试的带外直调段（行 5495
+  判别点：静止 forged 盘面直接 `_load_d2_rows`）因首败未被走到；该形态
+  父版读数另由实现者探针（标准库＋父版具名源码，2026-12-03 20:41–20:43
+  UTC）复现：静止 forged 盘面带外直调读回 16 键、全 True / PASS /
+  allowed、`d2_claim_ok=True`。
+- `test_bind14_d2_full_batch_claim_consumes_gate_returned_rows`：判别点＝
+  `pytest.fail`（行 5534）——完整批 `run_batch(3, …)`（批 3 只含
+  A2-1000、全量播种不真跑 rep）批末门核通过后追加的虚假外归属被 L1223
+  与 L1569 两次重读采信：**返回值 `d2_claim_ok=True`、合并 16 键全 True /
+  PASS / allowed、`batch_complete=False`**；驱动日志「D2 合并键 16
+  （claim=True）；交付 complete=True 缺 0」。
+- `test_bind14_d2_only_subset_readback_verified_and_claim_not_exposed`：
+  ① 诚实盘面（`N2-400-b3` 行列全两段）经 `main()` 实走——父版即过（正例
+  钉、非判别红：`d2_claim_ok=False`、rc=2、stdout「claim=False」、D2 账本
+  字节不变）；② 判别点＝`pytest.fail`（行 5621）——恢复核验之后、读端
+  读取之前追加的虚假外归属（父版 `--only` 路径唯一的那次链核）被 L1569
+  重读采信并**对外给出**：返回值 `d2_claim_ok=True`（合并 16 键）、stdout
+  「D2 合并键 16（claim=True）；交付 complete=True 缺 0」、退出码 2
+  （`only_subset`）。
+- `test_bind14_d2_only_subset_final_readback_goes_through_gate`（本版单侧
+  验收·非判别红）：首败于 `assert state["fired"] == 1`（行 5658）——
+  「`--only` 子集末的读回未经链核门」：父版该路径在恢复核验之后没有任何
+  链核，门触发计数为 0（读端对静止盘面按列全门拒，但未经门）。

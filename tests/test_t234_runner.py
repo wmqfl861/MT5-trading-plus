@@ -5399,3 +5399,262 @@ def test_bind14_manifest_contradicting_ownership_rejected_by_both_entries(
         d = _bind14_row_dir(tmp_path, base, name2, man, fixup)
         good.append((label, _bind14_read_both_entries(d, logs)))
     _bind14_assert_rows_accepted(good, "B1 诚实/未声明登记")
+
+
+_BIND14_FLIPPED = {"complete": True, "verdict": "PASS", "signout": "allowed"}
+
+
+def _bind14_flip_view(merged):
+    """读回结果的全域主张读数：（键数, 是否全 True/PASS/allowed, d2_claim_ok）。"""
+    from t234 import gates as t234gates
+    return (len(merged),
+            all(v == _BIND14_FLIPPED for v in merged.values()),
+            t234gates.d2_claim_ok(merged)
+            if set(merged) == set(t234gates.D2_MUST_SET) else False)
+
+
+def _bind14_interleave_after_verify(monkeypatch, forge, callers=None):
+    """审核② B9 的交错（§25.1：在门核通过之后、读端读取之前追加虚假登记）：
+    包装 `run_fixed._verify_checkpoint_chain`——**真实链核通过之后**执行
+    `forge()`，再把已核行**原样返回**。`callers` 给定时只在「门」的那一次
+    链核触发（调用栈上最近的调用方名——跳过读端取行助手——落在 `callers`
+    里）；缺省首次链核后即触发（`--only` 子集在父版只有恢复时的那一次
+    链核、没有门）。返回 state：`fired` 记触发次数、`cp_after` 记触发后
+    的检查点字节。"""
+    import inspect
+    from t234 import run_fixed
+    real = run_fixed._verify_checkpoint_chain
+    state = {"fired": 0, "cp_after": None}
+
+    def _wrapped(out_dir):
+        lines = real(out_dir)  # 门核：触发之前的盘面通过
+        names = [fr.function for fr in inspect.stack()[1:4]]
+        hit = callers is None or any(n in callers for n in names)
+        if hit and not state["fired"]:
+            state["fired"] += 1
+            forge()
+            state["cp_after"] = (Path(out_dir) / run_fixed.CHECKPOINT_FILE
+                                 ).read_bytes()
+        return lines
+
+    monkeypatch.setattr(run_fixed, "_verify_checkpoint_chain", _wrapped)
+    return state
+
+
+def _bind14_claim_lines(out):
+    return [ln for ln in out.splitlines() if "claim=" in ln]
+
+
+def test_bind14_d2_readback_consumes_verified_lines_not_reread(
+        tmp_path, monkeypatch):
+    """bind14 阻断 B2（裁决 Q1 第 2 点·审核② B9）：独立读回入口
+    `_require_d2_lines` 的门核已通过（返回已核行），读端却在 L1222 丢弃
+    返回值、经库存（L861）、外条件归属（L901）、逐条件登记（L1174）**重读
+    文件**——核后、读前追加的虚假外归属被读端采信：`N2-400-b3` 行漏列
+    stage 2 片即合法，读回 16 键全 True / PASS / allowed、`d2_claim_ok=True`。
+    修后（裁决 Q2.1：「同一份」取同一份已核内容）：读端只消费验链返回的行
+    ——按**原已核视图**拒绝漏列（该 stage 2 片在已核视图里登记给
+    `N2-400-b3`），读端自身零写入。②带外直调：静止 forged 盘面（虚假行
+    已在盘）直接 `_load_d2_rows`——读端自身先验链、只用其返回值（父版
+    函数不核链，照样读回翻转，§25.8 争议一 (a)）。"""
+    from t234 import run_fixed
+    base = tmp_path / "interleaved"
+    base.mkdir()
+    s2, sha = _bind13_seed_16key_ledger(base)
+    _bind13_write_d2_lines(base)
+    # 前提自证：虚假行追加之前链核通过
+    run_fixed._verify_checkpoint_chain(base)
+    d_static = tmp_path / "static-forged"
+    shutil.copytree(base, d_static)
+    state = _bind14_interleave_after_verify(
+        monkeypatch,
+        lambda: _bind13_forge_foreign_reassignment(base, s2, sha),
+        callers={"_require_d2_lines", "_load_d2_rows"})
+    # ① 门内交错（B9）：门核通过 → 追加虚假外归属 → 读端读取
+    try:
+        merged = run_fixed._require_d2_lines(base, required_batches={1, 2})
+    except RuntimeError as exc:
+        assert state["fired"] == 1, "交错未在门核之后触发——拒绝另有来源"
+        # 按原已核视图拒绝漏列（不是重新验链才拒：消息是列全门）
+        assert "不完整" in str(exc) and "应列 2 片" in str(exc), str(exc)
+        assert (base / run_fixed.CHECKPOINT_FILE).read_bytes() \
+            == state["cp_after"]  # 读端零写入
+    else:
+        pytest.fail(
+            "父版红判别点（绑定十四次·B2·B9）：门核通过后、读端读取之前"
+            "追加的虚假外归属被读端**重读**采信——独立读回入口读回 %d 键、"
+            "全 True/PASS/allowed=%s、d2_claim_ok=%s"
+            % _bind14_flip_view(merged))
+    # ② 带外直调（静止 forged 盘面）：读端自身先验链，只用其返回值
+    _bind13_forge_foreign_reassignment(d_static, s2, sha)
+    try:
+        merged = run_fixed._load_d2_rows(d_static)
+    except RuntimeError as exc:
+        assert "片头" in str(exc) or "不一致" in str(exc), str(exc)
+    else:
+        pytest.fail(
+            "父版红判别点（绑定十四次·B2·带外直调）：静止 forged 盘面直接"
+            "读端读回 %d 键、全 True/PASS/allowed=%s、d2_claim_ok=%s（函数"
+            "自身不核链）" % _bind14_flip_view(merged))
+
+
+def test_bind14_d2_full_batch_claim_consumes_gate_returned_rows(
+        tmp_path, monkeypatch):
+    """bind14 阻断 B2（裁决：「完整批最终计算 d2_claim_ok 时也须消费这次门
+    返回的行」——L1568／L1569）：完整批（不传 only）批末的门核通过之后、
+    读端读取之前追加虚假外归属——父版门内读回（L1223）与随后的 L1569 重读
+    都采信重读的登记：`run_batch` 返回 `d2_claim_ok=True`、合并 16 键全
+    True / PASS / allowed，并把 `claim=True` 写进日志。修后：批末
+    `d2_claim_ok` 直接取门返回的行（已核视图）——按原已核视图拒绝漏列，
+    不再重读。盘面＝16 键账（`_bind13_seed_16key_ledger`）＋批 3 的
+    A2-1000 全量播种（完整批只跑这一条，不真跑 rep）。"""
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    monkeypatch.setattr(run_fixed, "fixed_out_root", lambda: tmp_path / "runs")
+    rid = "BIND14FULL-01"
+    d = tmp_path / f"{_BIND14_COMMIT}-{rid}"
+    d.mkdir()
+    s2, sha = _bind13_seed_16key_ledger(d)
+    run_fixed._seed_stage(d, "A2-1000", 1, runner.rep_range("A2-1000", 1),
+                          run_fixed._forge_a2_env)
+    _release_claim(d, runner.list_shards(d, "A2-1000", 1)[0])
+    _bind13_write_d2_lines(d)
+    logs = []
+    monkeypatch.setattr(run_fixed, "_log", lambda msg: logs.append(msg))
+    state = _bind14_interleave_after_verify(
+        monkeypatch, lambda: _bind13_forge_foreign_reassignment(d, s2, sha),
+        callers={"_require_d2_lines", "_load_d2_rows"})
+    try:
+        res = run_fixed.run_batch(3, rid, _bind14_signature(), out_root=tmp_path)
+    except RuntimeError as exc:
+        assert state["fired"] == 1, "交错未在批末门核之后触发——拒绝另有来源"
+        assert "不完整" in str(exc) and "应列 2 片" in str(exc), str(exc)
+        assert not [m for m in logs if "claim=True" in m]
+        return
+    pytest.fail(
+        "父版红判别点（绑定十四次·B2·完整批）：批末 d2_claim_ok 由验链后"
+        "**重读**的登记算出——返回值 d2_claim_ok=%s、合并 %d 键、全 True/"
+        "PASS/allowed=%s、batch_complete=%s；日志 %s"
+        % (res["d2_claim_ok"], len(res["d2_merged_rows"]),
+           all(v == _BIND14_FLIPPED for v in res["d2_merged_rows"].values()),
+           res["batch_complete"], _bind14_claim_lines("\n".join(logs))))
+
+
+def test_bind14_d2_only_subset_readback_verified_and_claim_not_exposed(
+        tmp_path, monkeypatch, capsys):
+    """bind14 阻断 B2（裁决 Q2.2：「--only 可以少批、少行。凡计算并对外
+    给出 16 键布尔值，必须走已核归属读回」）：`--only` 子集在父版跳过批末
+    的门，L1569 直接读端——恢复核验之后、读端读取之前追加的虚假外归属被
+    采信：返回值 `d2_claim_ok=True`、L1660 无条件把 `claim=True` 写进日志
+    （stdout）、CLI 因 `only_subset` 返回 rc=2（审核② 所记「不外露」有误）。
+    修后：子集末的读回同样先验链、只消费其返回值——交错盘面受控拒绝、
+    对外不给出翻转的 16 键布尔值；诚实盘面照常读回（`N2-400-b3` 仍为
+    `False / PASS / allowed`、全域 `False`）、不写正式 D2 行、`batch_complete
+    =False`、rc=2。三段各用独立运行目录，均经 `main()` 实走（返回值取自
+    `run_batch` 的返回对象、stdout 取实际输出、退出码取 `main()` 返回）。"""
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    monkeypatch.setattr(run_fixed, "fixed_out_root", lambda: tmp_path / "runs")
+    sig = _bind14_signature()
+    real_batch = run_fixed.run_batch
+    captured = {}
+
+    def _spy(*args, **kwargs):
+        captured["res"] = real_batch(*args, **kwargs)
+        return captured["res"]
+
+    monkeypatch.setattr(run_fixed, "run_batch", _spy)
+
+    def _ledger(rid, honest):
+        d = tmp_path / "runs" / f"{_BIND14_COMMIT}-{rid}"
+        d.mkdir(parents=True)
+        s2, sha = _bind13_seed_16key_ledger(d)
+        run_fixed._seed_stage(d, "S-3", 1, runner.rep_range("S-3", 1),
+                              run_fixed._forge_neg_env)
+        _release_claim(d, runner.list_shards(d, "S-3", 1)[0])
+        if honest:
+            # 诚实账：N2-400-b3 行列全两段（stage 2 片零成功键、未获准追加）
+            rows1 = {sid: {"complete": True, "verdict": "PASS",
+                           "signout": "allowed"}
+                     for sid in sorted(run_fixed._d2_expected_conditions(1))}
+            rows1["N2-400-b3"]["complete"] = False
+            run_fixed._append_d2_rows(d, 1, rows1)  # source 由写端全量绑定
+            run_fixed._append_d2_rows(d, 2, _d2_pos_rows())
+        else:
+            _bind13_write_d2_lines(d)  # N2-400-b3 行漏列 stage 2 片
+        monkeypatch.setattr(sys, "argv",
+                            ["run_fixed.py", "--batch", "1", "--run-id", rid,
+                             "--signature-sha256", sig, "--only", "S-3"])
+        return d, s2, sha
+
+    def _run_main():
+        capsys.readouterr()
+        captured.clear()
+        rc = run_fixed.main()
+        return rc, capsys.readouterr().out, captured["res"]
+
+    # ① 诚实盘面（正例钉，父版与修后行为一致）：子集读回 False、rc=2、
+    # 不写正式 D2 行
+    d, s2, sha = _ledger("BIND14ONLY-A", honest=True)
+    d2_before = (d / run_fixed.D2_ROWS_FILE).read_bytes()
+    rc, out, res = _run_main()
+    assert rc == 2 and res["batch_complete"] is False
+    assert res["d2_claim_ok"] is False
+    assert res["d2_merged_rows"]["N2-400-b3"] == {
+        "complete": False, "verdict": "PASS", "signout": "allowed"}
+    assert "D2 合并键 16（claim=False）" in out
+    assert "批次未完成：only_subset" in out
+    assert (d / run_fixed.D2_ROWS_FILE).read_bytes() == d2_before
+
+    # ② 交错（父版 `--only` 路径唯一的那次链核＝恢复核验；核后、读前追加）
+    d, s2, sha = _ledger("BIND14ONLY-B", honest=False)
+    state = _bind14_interleave_after_verify(
+        monkeypatch, lambda: _bind13_forge_foreign_reassignment(d, s2, sha))
+    try:
+        rc, out, res = _run_main()
+    except RuntimeError as exc:
+        assert state["fired"] == 1, "交错未在恢复核验之后触发——拒绝另有来源"
+        assert "片头" in str(exc) or "不一致" in str(exc), str(exc)
+        assert all("claim=True" not in ln
+                   for ln in _bind14_claim_lines(capsys.readouterr().out))
+        return
+    pytest.fail(
+        "父版红判别点（绑定十四次·B2·--only）：恢复核验之后、读端读取之前"
+        "追加的虚假外归属被重读采信并对外给出——返回值 d2_claim_ok=%s"
+        "（合并 %d 键）、stdout %s、退出码 %s（only_subset）"
+        % (res["d2_claim_ok"], len(res["d2_merged_rows"]),
+           _bind14_claim_lines(out), rc))
+
+
+def test_bind14_d2_only_subset_final_readback_goes_through_gate(
+        tmp_path, monkeypatch, capsys):
+    """bind14 B2 配套（本版单侧验收·`--only` 子集末的读回先经链核）：门
+    （`_load_d2_rows`／`_require_d2_lines`）的那一次链核通过之后追加虚假外
+    归属——父版 `--only` 路径根本没有这一次链核（触发计数为 0）；修后子集
+    末的读回走门、且只消费门返回的行：按原已核视图拒绝漏列（消息是列全
+    门、不是重新验链的「片头与登记不一致」）、stdout 不外露 `claim=True`。"""
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    monkeypatch.setattr(run_fixed, "fixed_out_root", lambda: tmp_path / "runs")
+    sig = _bind14_signature()
+    rid = "BIND14ONLY-C"
+    d = tmp_path / "runs" / f"{_BIND14_COMMIT}-{rid}"
+    d.mkdir(parents=True)
+    s2, sha = _bind13_seed_16key_ledger(d)
+    run_fixed._seed_stage(d, "S-3", 1, runner.rep_range("S-3", 1),
+                          run_fixed._forge_neg_env)
+    _release_claim(d, runner.list_shards(d, "S-3", 1)[0])
+    _bind13_write_d2_lines(d)
+    monkeypatch.setattr(sys, "argv",
+                        ["run_fixed.py", "--batch", "1", "--run-id", rid,
+                         "--signature-sha256", sig, "--only", "S-3"])
+    state = _bind14_interleave_after_verify(
+        monkeypatch, lambda: _bind13_forge_foreign_reassignment(d, s2, sha),
+        callers={"_require_d2_lines", "_load_d2_rows"})
+    with pytest.raises(RuntimeError, match="片头|不一致|不完整|应列") as ei:
+        run_fixed.main()
+    out = capsys.readouterr().out
+    assert all("claim=True" not in ln for ln in _bind14_claim_lines(out))
+    assert state["fired"] == 1, "`--only` 子集末的读回未经链核门"
+    assert "不完整" in str(ei.value) and "应列 2 片" in str(ei.value)
+    assert (d / run_fixed.CHECKPOINT_FILE).read_bytes() == state["cp_after"]
