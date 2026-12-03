@@ -1,0 +1,57 @@
+D127 生产端跟进批（前三批评审的非阻断项 F1–F4）父版红测与变异证据（主会话，2026-12-03 执行；父提交 `9755d38`＝第三批③并入 main 后的顶，也是分支 `d127-followups` 的起点；取红时工作树里只改了两份测试文件，实现未动）
+
+命令（D125 互斥包装，前台串行）：
+  <venv> <pytest_one> tests/test_prob_day_cost.py tests/test_prob_d61_whitelist.py -q -p no:cacheprovider --tb=line
+
+节 A 是直接父版红：F1 的四个入口泄漏 `OverflowError`（应为 ModelSchemaError）、F2 的 `-0.0` 成本对未被拒——5 红 / 251 过。F3（两例）与 F4（三例）是钉住用例，父版即绿，它们的红在变异体上（节 B）。
+
+第一次取红时 F3 用 `sum()` 当「顺序求和」，在父版上也红了（1e16 后面两个 1 的例子）：3.12 起 `sum()` 对浮点用的是补偿求和，和 `math.fsum` 一样准——错在测试，不在实现。改成显式逐项累加、并把变异体换成真正的朴素循环之后重取了节 A（即下面这一版）。
+
+下面的运行输出原样，只把本机路径换了写法（<venv>、<工作树>）。
+
+### 节 A　直接父版红
+
+```
+[pytest_one] waiting for the pytest slot (lock held by another run; waited 0s)...
+........................................................................ [ 28%]
+........................................................................ [ 56%]
+........................FFFFF........................................... [ 84%]
+........................................                                 [100%]
+================================== FAILURES ===================================
+E   OverflowError: int too large to convert to float
+<工作树>/src/mt5quant/prob/decision_v2.py:147: OverflowError: int too large to convert to float
+E   OverflowError: int too large to convert to float
+<工作树>/src/mt5quant/prob/decision_v2.py:147: OverflowError: int too large to convert to float
+E   OverflowError: int too large to convert to float
+<工作树>/src/mt5quant/prob/decision_v2.py:147: OverflowError: int too large to convert to float
+E   OverflowError: int too large to convert to float
+<工作树>/src/mt5quant/prob/decision_v2.py:147: OverflowError: int too large to convert to float
+E   Failed: DID NOT RAISE ModelSchemaError
+<工作树>/tests/test_prob_day_cost.py:513: Failed: DID NOT RAISE ModelSchemaError
+=========================== short test summary info ===========================
+FAILED tests/test_prob_day_cost.py::test_out_of_range_integers_are_controlled_rejections[entry]
+FAILED tests/test_prob_day_cost.py::test_out_of_range_integers_are_controlled_rejections[construct]
+FAILED tests/test_prob_day_cost.py::test_out_of_range_integers_are_controlled_rejections[model]
+FAILED tests/test_prob_day_cost.py::test_out_of_range_integers_are_controlled_rejections[reconcile]
+FAILED tests/test_prob_day_cost.py::test_signed_zero_cost_pair_is_rejected_even_when_the_quotient_matches
+5 failed, 251 passed in 5.77s
+```
+
+### 节 B　变异证据（实现之后取；每次只往 `src/mt5quant/prob/model_v2.py` 施加一个变异，跑同样两份测试，跑完从 git 还原）
+
+命令同上（另加 `--tb=no`）。
+
+```
+follow-up mutation evidence start 2026-12-03 00:34:53 UTC
+KILLED   | m2 day mean via a naive accumulation loop (fsum -> +=) | exit=1 | 4 failed, 252 passed in 5.93s
+KILLED   | m5 radius gate removed | exit=1 | 2 failed, 254 passed in 5.78s
+KILLED   | m6 down64 degenerates to round-to-nearest | exit=1 | 1 failed, 255 passed in 5.68s
+KILLED   | f1 overflow guard disabled | exit=1 | 4 failed, 252 passed in 5.80s
+KILLED   | f2 signed-zero gate on numerator removed | exit=1 | 1 failed, 255 passed in 5.81s
+KILLED   | f2 signed-zero gate on c removed | exit=1 | 1 failed, 255 passed in 5.57s
+restored; git status --porcelain after restore: M src/mt5quant/prob/model_v2.py
+ M tests/test_prob_d61_whitelist.py
+ M tests/test_prob_day_cost.py
+survivors: 0 of 6 []
+end 2026-12-03 00:35:37 UTC
+```
