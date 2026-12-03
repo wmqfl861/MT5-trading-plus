@@ -743,7 +743,9 @@ def resume_plan(out_dir: Path, scenario_id: str, stage: int,
     运行身份（**commit vs run_identity、run_id、signature_v2_sha256**）
     不符、已登记分片丢失、分片摘要与登记不符、出现未登记分片、完成键
     集合与登记不符、rep 指纹缺项或值不符、登记片不属该角色的合法阶段
-    （绑定七轮·矩阵 45）——均识别为漂移并拒绝（另立运行身份）。**磁盘枚举与 manifest 登记项不再按 scenario_id+stage
+    （绑定七轮·矩阵 45）、登记项非 JSON 对象或完成键非**原值整数**列表、
+    已声明的条件和阶段与片头矛盾（**绑定十四次·阻断 B1**——完成键按原值
+    核、归属核回片头，两个恢复入口共用）——均识别为漂移并拒绝（另立运行身份）。**磁盘枚举与 manifest 登记项不再按 scenario_id+stage
     过滤**——续 S-3/stage1 也看得见同运行目录里 S-6/stage2 的丢片/新片/
     停止片（跨条件、跨阶段），完整运行目录核完才谈得上无漂移；逐 rep
     重算已完成 rep 的 `rep_fingerprints`；跨片重复完成键（同条件同阶段
@@ -797,6 +799,10 @@ def resume_plan(out_dir: Path, scenario_id: str, stage: int,
                 f"磁盘出现原 manifest 未登记的分片：{extra[:5]}…"
                 "（另立运行身份）")
         for name, info in registered.items():
+            # **绑定十四次（阻断 B1）**：登记项格式与完成键先按**原值**核
+            # （受控拒，`manifest_registered_keys`——不经 int() 折算），再读片
+            # 对账；两个恢复入口共用本函数，不另写一套
+            reg_keys = manifest_registered_keys(info, name)
             payload = load_shard(Path(out_dir) / name)
             meta_reg = payload["meta"]
             # 绑定七轮（矩阵 45）：对**全部登记片**核角色的合法阶段——
@@ -809,12 +815,15 @@ def resume_plan(out_dir: Path, scenario_id: str, stage: int,
                 raise ProtocolMismatchError(
                     f"登记分片 {name}：条件 {sc_r!r} 不允许 stage{st_r!r}"
                     "（固定单段/无追加路径——角色阶段合法性核，绑定七轮）")
+            # **绑定十四次（阻断 B1）**：已声明的条件和阶段核回片头
+            # （`manifest_registration_owner`）——原清单自述的归属不得与
+            # 片头矛盾（父版只取片头核角色阶段合法性，从不核回登记）
+            manifest_registration_owner(info, name, sc_r, st_r)
             if payload.get("sha256") != info.get("sha256"):
                 raise ProtocolMismatchError(
                     f"分片 {name} 摘要与原 manifest 登记不一致"
                     "（另立运行身份）")
-            if sorted(int(k) for k in info.get("keys", [])) != \
-                    sorted(int(k) for k in payload["records"]):
+            if reg_keys != sorted(int(k) for k in payload["records"]):
                 raise ProtocolMismatchError(
                     f"分片 {name} 完成键集合与原 manifest 登记不一致")
         disk_paths = disk_all
@@ -1809,6 +1818,71 @@ def manifest_shards_container(manifest: dict) -> dict:
             "次·阻断1）。拒绝恢复：不复制登记、不做任何追加、不留下发布"
             "凭据")
     return raw
+
+
+def manifest_registered_keys(entry, name: str) -> list:
+    """原清单**单个分片登记项**的完成键**原值核**（绑定十四次·阻断 B1；两个
+    恢复入口共用——正式入口的候选清单 `ext` 同样交 `resume_plan` 对账，不另
+    写一套）：登记项须为 JSON 对象；`keys` **缺键视同空列表**（原生写端
+    `shard_inventory` 恒写该键——只有零成功键的片与之相等，有成功键的片缺键
+    即集合不符，既有口径不变）；键在则值必须是**原值整数**列表——每个元素
+    `int` 且不是 `bool`：`0.75`、`0.0`、`false`/`true`、字符串、对象/数组、
+    `null`，以及整个值不是列表（对象被当作键序列、字符串 `"0"` 被逐字符
+    迭代、`null`/数字不可迭代）一律受控拒绝（ProtocolMismatchError），
+    **不经 `int()` 折算**。父版对原值逐项 `int(k)`：把 `0.75` 与 `false`
+    都认成整数 `0`、把对象当作键序列——三者与字符串形态均取得 release；
+    对列表/对象元素抛裸 `TypeError`、对非对象登记项抛裸 `AttributeError`。
+    返回排序后的整数键列表。"""
+    if not isinstance(entry, dict):
+        raise ProtocolMismatchError(
+            f"原 manifest 的分片登记项 {name} 须为 JSON 对象，得到 "
+            f"{type(entry).__name__}（绑定十四次·阻断 B1：登记信息不得丢失"
+            "或矛盾）。拒绝恢复：不复制登记、不做任何追加、不留下发布凭据")
+    raw = entry.get("keys", [])
+    if not isinstance(raw, list):
+        raise ProtocolMismatchError(
+            f"分片 {name} 的登记完成键须为整数键列表，得到 "
+            f"{type(raw).__name__}（绑定十四次·阻断 B1：完成键按原值核，"
+            "对象/字符串不得当作键序列）。拒绝恢复：不复制登记、不做任何"
+            "追加、不留下发布凭据")
+    for k in raw:
+        if isinstance(k, bool) or not isinstance(k, int):
+            raise ProtocolMismatchError(
+                f"分片 {name} 的登记完成键含非整数键 {k!r}（绑定十四次·阻断 "
+                "B1：完成键按原值核——0.75、布尔、字符串、对象/数组、null "
+                "一律不经 int() 折算，受控拒绝）。拒绝恢复：不复制登记、"
+                "不做任何追加、不留下发布凭据")
+    return sorted(raw)
+
+
+def manifest_registration_owner(entry: dict, name: str, scenario,
+                                stage) -> None:
+    """原清单登记项**已声明的条件和阶段核回片头**（绑定十四次·阻断 B1；
+    两个恢复入口共用）：`scenario`/`stage` 两键**缺键即未声明**——不作比对
+    （原生写端 `shard_inventory` 恒写两键；只写 `sha256`/`keys` 的登记对象
+    仍是合法对象，不因未声明而误拒）；声明了则类型须与片头同构（条件
+    `str`、阶段 `int` 且非 `bool`）且与片头相等——`1.0`/`true`/`"1"` 与 `1`
+    的 Python 相等不算一致。父版只取片头条件和阶段核角色阶段合法性，从不
+    核回原登记已写明的归属：把该片在原清单中的归属改成 `S-6 / stage 2`
+    （片头仍 `S-3 / stage 1`），两个恢复入口照常接受并补发布——清单的自述
+    与片头矛盾却取得发布凭据。"""
+    declared_sc = entry.get("scenario")
+    declared_st = entry.get("stage")
+    if "scenario" not in entry and "stage" not in entry:
+        return
+    ok = ("scenario" not in entry
+          or (isinstance(declared_sc, str) and declared_sc == scenario))
+    if ok and "stage" in entry:
+        ok = (not isinstance(declared_st, bool)
+              and isinstance(declared_st, int) and declared_st == stage)
+    if not ok:
+        shown_sc = "未声明" if "scenario" not in entry else repr(declared_sc)
+        shown_st = "未声明" if "stage" not in entry else f"stage{declared_st!r}"
+        raise ProtocolMismatchError(
+            f"分片 {name} 的登记归属（{shown_sc}/{shown_st}）与片头"
+            f"（{scenario!r}/stage{stage!r}）不一致——原清单已声明的条件"
+            "和阶段须核回片头（绑定十四次·阻断 B1：矛盾归属不得取得发布"
+            "凭据）。拒绝恢复：不复制登记、不做任何追加、不留下发布凭据")
 
 
 def default_output_dir() -> Path:
