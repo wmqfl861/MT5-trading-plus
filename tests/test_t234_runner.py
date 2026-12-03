@@ -5767,3 +5767,86 @@ def test_bind14_nested_protocol_cannot_shadow_top_level_driver_registration(
     with pytest.raises(runner.ProtocolMismatchError, match="分片协议"):
         runner.resume_plan(d6, "S-3", stage=1, expected_reps=[0],
                            shard_paths=[six_shard])
+
+
+def test_bind14_writer_every_line_canonical_bytes_no_cr(tmp_path, monkeypatch):
+    """bind14 N1（裁决 Q3·写端用例逐行断言）：bind13 的 writer 用例只核
+    检查点**最后一行**（release）与文件结尾——attest 写端若回归为文本模式
+    写端（默认分隔符的非规范体＋文本层 CRLF 行尾），官方测试全绿（审核②
+    变异 M7 存活）。本用例对四处写端的**实际产出**逐行断言：intent、
+    attest、release 三行与 D2 行每一行都等于规范字节（UTF-8 紧凑、排序键
+    ——独立口径 `json.dumps` 与锚工具 `canonical_line_bytes`、驱动
+    `_canonical_line` 三者逐字节相等），全文无 CR、以 LF 分行且无空行；
+    `prev` 链按前一行解析体的规范字节续接；D2 行内 `line_sha256`＝去掉
+    该字段的 body 的规范字节哈希。保留真实锚工具 `write`／`check`。"""
+    import importlib.util
+    from t234 import run_fixed
+    commit = _BIND14_COMMIT
+    monkeypatch.setattr(runner, "run_identity", lambda: commit)
+    sig = _bind14_signature()
+    tool_path = Path(__file__).resolve().parents[1] / "scripts" / "ops" / \
+        "t234_review_anchor.py"
+    spec = importlib.util.spec_from_file_location(
+        "t234_review_anchor_bind14", tool_path)
+    anchor = importlib.util.module_from_spec(spec)
+    sys.modules["t234_review_anchor_bind14"] = anchor
+    spec.loader.exec_module(anchor)
+
+    def _canonical(obj):
+        # 规范字节的独立口径（不借驱动 `_canonical_line`）
+        return json.dumps(obj, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":")).encode("utf-8")
+
+    def _assert_canonical_file(path, kinds):
+        raw = path.read_bytes()
+        assert b"\r" not in raw, "全文不得有 CR（显式 LF 分行）"
+        assert raw.endswith(b"\n") and not raw.endswith(b"\n\n")
+        lines = raw.split(b"\n")[:-1]
+        assert all(lines), "不得有空行"
+        objs = [json.loads(ln) for ln in lines]
+        for ln, obj in zip(lines, objs):
+            assert ln == _canonical(obj), (ln[:80],)
+            assert ln == anchor.canonical_line_bytes(obj)
+            assert ln == run_fixed._canonical_line(obj)
+        assert [o.get("kind") for o in objs] == kinds
+        return objs
+
+    d = tmp_path / f"{commit}-bind14w"
+    d.mkdir()
+    env0 = runner.run_scenario_rep("S-3", 0)
+    runner.write_shard(d, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                       records={0: env0},
+                       resources={"0": _four_field_ok()})
+    # 四处写端的实际产出：intent → attest → release（检查点三行）＋ D2 一行
+    run_fixed._append_intent(d, "S-3", 1, [0])
+    run_fixed._append_attest(d, run_fixed._attest_entries(d, "S-3", 1, [0]))
+    run_fixed._append_checkpoint(d, run_fixed._release_entries_for_intent(
+        d, "S-3", 1, [0]))
+    d2_line = run_fixed._append_d2_rows(d, 1, {
+        sid: {"complete": True, "verdict": "PASS", "signout": "allowed"}
+        for sid in sorted(run_fixed._d2_expected_conditions(1))})
+    cp_objs = _assert_canonical_file(d / run_fixed.CHECKPOINT_FILE,
+                                     ["intent", "attest", "release"])
+    d2_objs = _assert_canonical_file(d / run_fixed.D2_ROWS_FILE, [None])
+    # prev 链按前一行解析体的规范字节续接（首行 genesis）
+    prev = "genesis"
+    for obj in cp_objs:
+        assert obj["prev"] == prev
+        prev = hashlib.sha256(_canonical(obj)).hexdigest()
+    # D2 行内 line_sha256＝去掉该字段的 body 的规范字节哈希
+    body = {k: v for k, v in d2_objs[0].items() if k != "line_sha256"}
+    assert d2_objs[0]["line_sha256"] == d2_line["line_sha256"] \
+        == hashlib.sha256(_canonical(body)).hexdigest()
+    # 真实锚工具 write / check：写端实际产出的字节留锚、追加一行后前缀核对通过
+    man = runner.build_manifest(d, commit=commit, run_id="bind14w",
+                                signature_sha256=sig)
+    runner.write_manifest(d, man)
+    result = anchor.write_anchor(d, 1, commit, anchor_root=tmp_path / "anchors")
+    anchor_obj = json.loads(Path(result["anchor"]).read_bytes())
+    assert anchor_obj["d2_sha256"] == hashlib.sha256(
+        (d / run_fixed.D2_ROWS_FILE).read_bytes()).hexdigest()
+    cp_before = (d / run_fixed.CHECKPOINT_FILE).read_bytes()
+    run_fixed._append_intent(d, "S-3", 1, [0])
+    assert (d / run_fixed.CHECKPOINT_FILE).read_bytes().startswith(cp_before)
+    chk = anchor.check_anchor(d, Path(result["anchor"]))
+    assert chk["verdict"] == "pass", chk["problems"]
