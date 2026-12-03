@@ -14,22 +14,27 @@
   并把正负零统一写成 `0.0`（`trade_key()` 的有限数校验原样保留 `-0.0`，与
   `artifact._canonical_bytes` 之间必须补这一步），再做规范 JSON 与 SHA-256。
 - **旧串处置**：切换前主线策略写的是可读串
-  `opp:{card_version}:{timepoint_utc}:{action}`（已知旧记录格式）。历史报告读
-  入口按该格式识别并保留原串；非 `opp:` 开头的旧串同样原样保留；`opp:` 开头
-  却不合任一已知格式的串（坏哈希、尾随换行、大小写变体、未知 `tk` 版本）一律
-  拒绝，不得解析失败就降级为旧串。
+  `opp:{card_version}:{timepoint_utc}:{action}`（已知旧记录格式，只认真实旧写端
+  会写出的形状）。历史报告读入口按该格式识别并保留原串；非 `opp:` 开头的旧串
+  同样原样保留；属于 `opp:` 命名空间却不合任一已知格式的串（坏哈希、首尾空白、
+  大小写与全角冒号变体、未知 `tk` 版本、目录外动作、非法时点）一律拒绝，不得
+  解析失败就降级为旧串。
 - **跨版联结凭完整键**：旧串本身无法可靠转换，桥只能从携带完整 15 字段的旧
   记录建；联结只认完整键，字段子集/超集一律拒。
+
+分类规则与研究参考实现 `scripts/research/t236/sparse.py` 的同名函数共用同一
+预期表 `tests/fixtures/opp_id_classify_vectors.json`（codex 2026-12-03 裁决 Q5 ①）。
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping
 
 from mt5quant.prob.artifact import _canonical_bytes
-from mt5quant.prob.decision_v2 import TradeKey, trade_key
+from mt5quant.prob.decision_v2 import TradeKey, _normalize_timepoint, trade_key
 
 
 class OpportunityIdError(ValueError):
@@ -47,15 +52,51 @@ LEGACY_OPP_TEMPLATE = "opp:{card_version}:{timepoint_utc}:{action}"
 
 _HEX64_RE = re.compile(r"[0-9a-f]{64}")
 _Z_TIME = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z"
-# 旧模板的三个分量都不含冒号与空白（`trade_key()` 规范化后的卡版本与 Z 串时间
-# 本就如此；动作名是目录词表里的短名）。多一个或少一个分量都不是已知格式。
+# 真实旧写端模板的整段形状：三个分量都不含冒号与空白；时点是 `trade_key()`
+# 规范化后的 Z 串（无亚秒或恰 6 位小数）；动作名取生产动作目录 `A1`–`A4`。
+# 多一个、少一个或换一个分量都不是已知格式。卡版本不进 `tk-` 版本命名空间、
+# 时点须为合法时刻——这两条在 `_match_real_legacy` 里核。
 _LEGACY_OPP_RE = re.compile(
-    r"opp:(?P<card_version>[^:\s]+):(?P<timepoint_utc>" + _Z_TIME
-    + r"):(?P<action>[^:\s]+)")
+    r"opp:(?P<card_version>[^:\s]+):(?P<timepoint_utc>"
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?Z):(?P<action>A[1-4])")
+
+#: `opp:` 命名空间的前缀（ASCII 冒号；全角冒号与全角字母经 NFKC 折到同一形）。
+_OPP_HEAD = "opp:"
 
 
 def _fail(msg: str) -> None:
     raise OpportunityIdError(msg)
+
+
+def _in_opp_namespace(value: str) -> bool:
+    """去掉前导空白、做 NFKC 与小写后以 `opp:` 开头 = 属于 `opp:` 命名空间。
+
+    带前导空白、全角冒号（`opp：`）、全角字母或大小写变体的仿冒前缀都落在
+    这里；它们必须在**原串**上精确合于某一已知格式，否则拒绝。
+    """
+    head = unicodedata.normalize("NFKC", value.lstrip()[:4]).lower()
+    return head == _OPP_HEAD
+
+
+def _match_real_legacy(value: str):
+    """真实旧写端模板的整段匹配；不是该格式返回 `None`。
+
+    卡版本不进 `tk-` 版本命名空间（那是 v1 键空间的规则版本前缀，已知版本只有
+    `tk-v1`）；时点必须是解析后规范化回同一串的合法时刻（真实旧写端的时点来自
+    `trade_key()` 的规范化）。
+    """
+    match = _LEGACY_OPP_RE.fullmatch(value)
+    if match is None:
+        return None
+    if match.group("card_version").lower().startswith("tk-"):
+        return None
+    timepoint = match.group("timepoint_utc")
+    try:
+        if _normalize_timepoint(timepoint, "timepoint_utc") != timepoint:
+            return None
+    except ValueError:
+        return None
+    return match
 
 
 def canonical_trade_key(fields) -> TradeKey:
@@ -107,9 +148,11 @@ def classify_opportunity_id(value) -> tuple[str, str]:
     """识别机会串：`("v1", 64 位哈希)`、`("legacy", 原串)`，其余拒绝。
 
     - `opp:tk-v1:<64 位小写 hex>` → v1；
-    - 已知旧记录格式 `opp:{卡版本}:{时点}:{动作}`、或任何不以 `opp:` 开头的
-      非空白串 → legacy（原串保留，不混入 v1 键空间）；
-    - 空串/纯空白、`opp:` 开头但不合任一已知格式 → 拒绝（防伪造前缀变体）。
+    - 真实旧写端模板 `opp:{卡版本}:{时点}:{动作}`（原串上整段精确匹配）→ legacy
+      （原串保留，不混入 v1 键空间）；
+    - 不属于 `opp:` 命名空间的非空白串 → legacy（原串保留）；
+    - 空串/纯空白、属于 `opp:` 命名空间但不合任一已知格式（含带前导空白、
+      全角冒号、大小写等仿冒前缀变体）→ 拒绝，不得降级为旧串。
     """
     if not isinstance(value, str):
         raise TypeError(f"机会串须为字符串，收到 {type(value).__name__}")
@@ -120,8 +163,9 @@ def classify_opportunity_id(value) -> tuple[str, str]:
         if not _HEX64_RE.fullmatch(hexpart):
             _fail(f"机会 ID 的哈希段须为 64 位小写十六进制，收到 {value!r}")
         return ("v1", hexpart)
-    if value[:4].lower() == "opp:":
-        if _LEGACY_OPP_RE.fullmatch(value):
+    if _in_opp_namespace(value):
+        # 在原串上匹配：带前导空白或全角冒号的变体不可能匹配，一律拒。
+        if _match_real_legacy(value) is not None:
             return ("legacy", value)
         _fail(f"以 opp: 开头但既不是 {OPPORTUNITY_ID_PREFIX!r}<64 位小写十六进制>、"
               f"也不是已知旧记录格式 {LEGACY_OPP_TEMPLATE!r}：{value!r}")
@@ -135,7 +179,7 @@ def parse_legacy_opp(value) -> dict:
     kind, text = classify_opportunity_id(value)
     if kind != "legacy":
         _fail(f"须为旧可读串，收到 v1 机会 ID {value!r}")
-    match = _LEGACY_OPP_RE.fullmatch(text)
+    match = _match_real_legacy(text)
     if match is None:
         _fail(f"不是已知旧记录格式 {LEGACY_OPP_TEMPLATE!r}：{value!r}")
     return match.groupdict()

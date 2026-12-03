@@ -13,6 +13,7 @@ from mt5quant.prob.opportunity_id import (
     bridge_legacy_to_v1, canonical_trade_key, classify_opportunity_id, full_key_tuple,
     join_by_full_key, legacy_ids_for, legacy_opp_template, opportunity_id_v1,
     parse_legacy_opp, verify_legacy_opp, verify_opportunity_id)
+from tests.opp_id_vectors import check_vectors, load_vectors, outcome
 
 # 向量 1（全 ASCII）：规范化后的编码串逐字节为
 # {"atr_ref_bar_time":"2026-12-01T12:00:00Z","cancel_rule":"none","card_version":"P001-v1",
@@ -176,3 +177,30 @@ def test_bridge_and_join_require_the_complete_key():
     for blank in ("", "   ", "\n"):
         with pytest.raises(OpportunityIdError):
             bridge_legacy_to_v1([(blank, VEC1)])
+
+
+# --------------------------------- S1：双端共用预期表（codex 2026-12-03 裁决 Q5 ①）
+
+_SHARED_TABLE_CASES = load_vectors(opportunity_id_v1(VEC1))
+
+
+def test_shared_expectation_table_holds_for_production_end():
+    # 生产端与研究参考实现 scripts/research/t236/sparse.py 的同名函数共用
+    # tests/fixtures/opp_id_classify_vectors.json；两端对同一向量必须同一结果。
+    assert check_vectors(classify_opportunity_id, opportunity_id_v1(VEC1),
+                         label="生产端") == []
+
+
+@pytest.mark.parametrize("vid,value,expect", _SHARED_TABLE_CASES,
+                         ids=[c[0] for c in _SHARED_TABLE_CASES])
+def test_classify_shared_vectors(vid, value, expect):
+    kind, kept = outcome(classify_opportunity_id, value)
+    if expect == "v1":
+        assert kind == "v1" and kept == opportunity_id_v1(VEC1).rsplit(":", 1)[-1]
+    elif expect == "legacy":
+        assert (kind, kept) == ("legacy", value)        # 原值逐字符保留
+    else:
+        assert kind == "reject"
+        # 拒绝的向量在桥上同样不得降级成旧串。
+        with pytest.raises(OpportunityIdError):
+            bridge_legacy_to_v1([(value, VEC1)])

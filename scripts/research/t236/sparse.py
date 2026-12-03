@@ -38,6 +38,7 @@ import json
 import math
 import re
 import struct
+import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -663,11 +664,22 @@ def _split_v1(value) -> str:
 #: str；识别时要求不含 `:`——含冒号四段即歧义——且不进 `tk-` 版本命名空间）；
 #: 时点段经 `decision_v2._normalize_timepoint`（`trade_key()` 构造时）规范化为
 #: 'YYYY-MM-DDTHH:MM:SS[.ffffff]Z'（亚秒恰 6 位、有零微秒不带小数节）；
-#: 动作段 ∈ 生产动作目录 `V2_ALL_ACTIONS` = ("A1","A2","A3","A4")。
+#: 动作段 ∈ 生产动作目录 `V2_ALL_ACTIONS` = ("A1","A2","A3","A4")。三个分量都不含
+#: 空白（codex 2026-12-03 裁决 Q5 ①：双端共用同一预期表，S1 同步收紧）。
 LEGACY_OPP_ID_RE = re.compile(
-    r"opp:(?P<card_version>[^:\n]+):"
+    r"opp:(?P<card_version>[^:\s]+):"
     r"(?P<timepoint_utc>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?Z):"
     r"(?P<action>A[1-4])")
+
+
+def _in_opp_namespace(value: str) -> bool:
+    """去掉前导空白、做 NFKC 与小写后以 `opp:` 开头 = 属于 `opp:` 命名空间。
+
+    带前导空白、全角冒号（`opp：`）、全角字母或大小写变体的仿冒前缀都落在
+    这里；它们必须在**原串**上精确合于某一已知格式，否则拒绝。
+    """
+    head = unicodedata.normalize("NFKC", value.lstrip()[:4]).lower()
+    return head == "opp:"
 
 
 def parse_legacy_opportunity_id(value):
@@ -707,23 +719,26 @@ def verify_opportunity_id(opp_id: str, fields: Mapping) -> None:
 
 
 def classify_opportunity_id(value) -> tuple[str, str]:
-    """识别机会串的版本（D127 裁决三-1/四）：
+    """识别机会串的版本（D127 裁决三-1/四；codex 2026-12-03 裁决 Q5 ① 双端共用
+    同一预期表 `tests/fixtures/opp_id_classify_vectors.json`）：
     - `opp:tk-v1:<64hex>` → ("v1", 哈希段)；
-    - 真实旧写端模板 `opp:{卡版本}:{时点Z串}:{动作}`（已知旧记录格式）→
-      ("legacy", 原样保留的旧串)——旧报告仍可读，不混入 v1 键空间；
-    - 其余一切 `opp:` 开头（含任何大小写变体前缀）的串 → 拒绝
-      （fail-closed，防伪造与前缀联结；不得解析失败就降级为旧串）；
-    - 非 `opp:` 开头的串 → ("legacy", 原串)（现行旧可读串处置不变）。
+    - 真实旧写端模板 `opp:{卡版本}:{时点Z串}:{动作}`（已知旧记录格式，原串上
+      整段精确匹配）→ ("legacy", 原样保留的旧串)——旧报告仍可读，不混入 v1
+      键空间；
+    - 其余一切属于 `opp:` 命名空间的串（任何大小写、全角冒号、前导空白变体）
+      → 拒绝（fail-closed，防伪造与前缀联结；不得解析失败就降级为旧串）；
+    - 空串/纯空白 → 拒绝；
+    - 其余非 `opp:` 开头的串 → ("legacy", 原串)（现行旧可读串处置不变）。
     """
     if not isinstance(value, str):
         raise TypeError(f"机会串须为字符串，收到 {type(value).__name__}")
     if value.startswith(OPPORTUNITY_ID_PREFIX):
         return ("v1", _split_v1(value))
-    # 任何大小写变体的 opp: 前缀都进严格分支——伪造的前缀变体不得当旧串
-    # 保留；只有真实旧写端模板（已知旧记录格式，整段精确匹配）判 legacy，
-    # 其余（坏哈希、尾随空白、大小写变体、未知 tk 版本、多字段、错分隔符）
-    # 一律拒绝，不降级为 legacy（D127 四）。
-    if value[:4].lower() == "opp:":
+    # 任何大小写、全角或前导空白变体的 opp: 前缀都进严格分支——伪造的前缀变体
+    # 不得当旧串保留；只有真实旧写端模板（已知旧记录格式，在原串上整段精确
+    # 匹配）判 legacy，其余（坏哈希、首尾空白、大小写变体、未知 tk 版本、多
+    # 字段、错分隔符）一律拒绝，不降级为 legacy（D127 四）。
+    if _in_opp_namespace(value):
         if parse_legacy_opportunity_id(value) is None:
             raise ValueError(
                 f"机会串以 opp: 开头，但既不是严格 v1 ID（"
@@ -731,6 +746,8 @@ def classify_opportunity_id(value) -> tuple[str, str]:
                 f"格式 opp:{{卡版本}}:{{时点Z串}}:{{动作}}——拒绝（不降级为"
                 f"旧串）：{value!r}")
         return ("legacy", value)
+    if not value.strip():
+        raise ValueError(f"机会串不能为空串或纯空白，收到 {value!r}")
     return ("legacy", value)
 
 
