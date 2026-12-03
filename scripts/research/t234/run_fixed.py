@@ -1198,12 +1198,23 @@ def _load_d2_rows(out_dir: Path) -> dict:
 def _require_d2_lines(out_dir: Path, required_batches: set) -> dict:
     """区分"十六行齐其中有失败"与"**账本缺行**"（绑定六轮·矩阵 57）：
     required_batches 中任一批无 D2 行即 RuntimeError。required 由调用方
-    按 `_d2_expected_conditions` 非空的批给出（第三批不欠行）。"""
+    按 `_d2_expected_conditions` 非空的批给出（第三批不欠行）。
+    **绑定十三次（阻断2）**：独立读回入口在取得归属（外条件剔除）之前，
+    先对检查点做与正式入口**同一份**的链核与认领语义核验
+    （`_verify_checkpoint_chain`——逐行 prev 链接、片名与摘要、前驱意图
+    键集、片头条件与阶段、成功/失败/完整尝试键）——归属表只能来自**已核
+    通过**的检查点：父版直接进入 `_load_d2_rows`，`_d2_registered_claims`
+    以末次登记归属把未经核验的虚假外归属片当"已核登记给另一条件"剔除，
+    行漏列即合法，十六键全域主张可被翻转。性能不是签出条件（第十三次
+    裁决 §15⑤）——复用同一份核验，不另设快速路径。"""
     present = {ln.get("batch") for ln in _read_lines(out_dir, D2_ROWS_FILE)}
     missing = sorted(set(required_batches) - present)
     if missing:
         raise RuntimeError(f"D2 账本缺行：{missing}（账本缺行与"
                            "十六行齐其中有失败必须区分）")
+    # 绑定十三次（阻断2）：先链核 + 认领语义核验，再进入读端——外条件
+    # 剔除只采信已核检查点的归属
+    _verify_checkpoint_chain(out_dir)
     return _load_d2_rows(out_dir)
 
 
