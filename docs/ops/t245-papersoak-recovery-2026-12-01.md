@@ -1,5 +1,7 @@
 # T245 实现说明：PaperSoak 的受支持恢复路径——"角色已死、原目录仍有旧登记"（2026-12-01，date -u）
 
+> **勘误指针（2026-12-03）**　现行口径见运维手册 `docs/ops/demo-runbook.md` §6.8 的「2026-12-03 勘误，适用于 `adf87c8`」（GLM-5.4／max 定点补审 `docs/reviews/2026-12-03-t245-supplement-review-glm54.md` 的 8.2–8.6；codex 追加裁决 `docs/reviews/2026-12-03-d130-followup-codex-ruling.md`）。本说明里的核法与 T245-b 九条测试表是 T245-a 旧口径，完整表格随后补齐；原文保留。
+
 - **任务**：D118 路径（生产事故后的修复）。规格：codex 裁决 `docs/reviews/2026-12-01-papersoak-restart-codex-ruling.md`（选 (3)：不移走任何文件、不绕过检查，按 D118 补一条能处理旧登记的受支持恢复路径）。改动只有 `scripts/demo_run.ps1` 与 `tests/test_demo_run_ps1.py`；`src/mt5live`、`src/mt5gw`、`scripts/live_runner.py`、`scripts/risk_process.py`、`scripts/live_reconcile.py`、`scripts/demo_check.py`、`config/` 一律未动。
 - **事故**（2026-12-01 UTC）：PaperSoak（独立部署树 `deploy-paper`、独立数据目录 `data-paper`、无 supervisor）11:44 起跑；20:01:44–49 三个角色进程被外部结束。`data-paper\live` 留下：`instances.json` 三条旧登记（`pid` 2636/11328/19144、`mode=PaperSoak`、`deployment_sha=""`——没有验证身份）、`run-manifest.json`、`pause-902610.json`（运行期状态文件，每拍重写）、`runner-902610.lock`、`paper\state-902610.json`（0.01 手多单、余额 10013.795、净值 10019.95）。20:24 经原载体重启在 3.5 秒内被拒：`demo_run.ps1` 没带 `-DeploymentSha` 时登记里有任何条目就拒（`verified-tree-required: legacy entries cannot authorize stop/replacement; retain registry and migrate verified identity`），而 PaperSoak 拒收 `-DeploymentSha`——这条路此前从未被走过。
 
