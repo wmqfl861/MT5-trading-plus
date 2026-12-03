@@ -1611,13 +1611,14 @@ blob ID 另以 `sha1("blob <长度>\0" + 字节)` 自算复核；全部取 `41ad
 | 项 | 直接父红（父红档段） | 修后绿 | 变异（逐个应用于工作树、跑后 `git checkout` 还原并核工作树干净） |
 |---|---|---|---|
 | B1 | 段一 `-k bind14_manifest` **2F/183 deselected 40.03s**（对 `c608be5`）：完成键 15/15 未受控拒——6 行两入口接受并补发布 2→3→3（`keys=[0.75]`／`[false]`／`[0.0]`／`{"0":"other"}`／`["0"]`／`"0"`）、5 行裸 `TypeError`、3 行裸 `AttributeError`、1 行 `keys=[true]` 拒在旧集合比对；归属 7/7 两入口接受并补发布 | `-k "bind14_manifest or bind13_manifest or bind12_non_object or bind11_failed_manifest or bind10_resume_completes"` **9P/176 deselected 73.45s**（`2ad9da1f`） | B1-M1 整数核对放回 `int(k)`：**杀**（`…lossy_completed_keys…`）；B1-M2 不核列表类型：**杀**（同上）；B1-M3 条件／阶段不核回片头：**杀**（`…contradicting_ownership…`）；B1-M4 归属核用普通 `!=`（不核类型，`1.0`／`true` 过）：**杀**（同上） |
-| B2 | 段二 `-k bind14_d2` **4F/185 deselected 90.57s**（对 `2ad9da1f`）：门内交错读回 16 键全 True／`d2_claim_ok=True`；完整批返回 `d2_claim_ok=True`、日志 `claim=True`；`--only` 返回值／stdout／rc=2 三处外露；子集末无门（触发计数 0） | `-k bind14_d2` **4P/185 deselected 82.65s**（`c5b9f458`） | B2-M1 读端改回重读文件：**杀**（四条全红）；B2-M2 `--only` 不过归属核验：**杀**（两条 `--only` 用例）；B2-M3 门把未核行交读端：**杀**（门内交错＋完整批）；B2-M4 缺省不自验链：**杀**（四条全红）；B2-M5 完整批门之后另读一遍且不验链（＝父版 L1569 形态）：补测前**存活**（失败关闭——第二次未核读只会把诚实行误拒为漏列、漏列行已被门拒），按裁决 Q2.2 补 `test_bind14_d2_full_batch_claim_is_the_gate_return_value` 后**杀**（`41ade323` 上未变异 1P/24.57s，变异下 1F/4P） |
+| B2 | 段二 `-k bind14_d2` **4F/185 deselected 90.57s**（对 `2ad9da1f`）：门内交错读回 16 键全 True／`d2_claim_ok=True`；完整批返回 `d2_claim_ok=True`、日志 `claim=True`；`--only` 返回值／stdout／rc=2 三处外露；子集末无门（触发计数 0） | `-k bind14_d2` **4P/185 deselected 82.65s**（`c5b9f458`） | B2-M1 读端改回重读文件：**杀**（四条全红）；B2-M2 `--only` 不过归属核验：**杀**（两条 `--only` 用例）；B2-M3 门把未核行交读端：**杀**（门内交错＋完整批）；B2-M4 缺省不自验链：**杀**（四条全红）；B2-M5 完整批门之后另读一遍且不验链（＝父版 L1569 形态）：补测前**存活**（失败关闭——第二次未核读只会把诚实行误拒为漏列、漏列行已被门拒），按裁决 Q2.2 补 `test_bind14_d2_full_batch_claim_is_the_gate_return_value` 后**杀**（该用例未变异 1P/24.57s、变异下 1F/4P——均在 `b2f4cbdd` 代码＋该用例的工作树上取，内容即 `41ade323`） |
 | B3 | 段三 `-k bind14_nested` **1F/189 deselected 18.36s**（对 `c5b9f458`）：6/9 非法例两入口接受并补发布——裁决点名三种（顶层缺驱动键／缺整张表／CRLF 哈希＋正确嵌套）＋顶层缺 `rng`＋正确嵌套＋嵌套 `null`／`[]` 被静默忽略；其余 3 行父版即受控拒 | `-k bind14_nested` **1P/189 deselected 22.27s**（`71b88832`） | B3-M1 嵌套协议再次优先于顶层：**杀**（6/9 放行）；B3-M2 不核嵌套表示：**杀**（3/9 放行）；B3-M3 顶层只核 `code_hashes`：**杀**（1/9 放行——顶层缺 `rng`）；三者均由 `test_bind14_nested_protocol_cannot_shadow_top_level_driver_registration` 杀 |
 | N1 | 无父红（写端自绑定十三轮起规范，父版即绿：`-k "bind14_writer or bind13_writer"` 3P/4.65s） | 同左（`b2f4cbdd`） | M7 只回退 attest 写法（文本模式＋`json.dumps`）：新用例**红**（首败「全文不得有 CR」），bind13 两条 writer 用例仍绿；M7b 文本模式但强制 LF（只剩行体非规范）：新用例**红**（逐行字节对照 `b'{"kind": "attest", …'`）——行体比较独立可辨 |
 
-变异共 13 个（B1×4、B2×5、B3×3、M7）＋M7b；B1／B3 与 M7 在 `41ade323`
-上做，B2 的 M1–M4 在 `41ade323` 上、M5 首跑在补测提交前（`b2f4cbdd`）、
-复跑在补测之后。
+变异共 13 个（B1×4、B2×5、B3×3、M7）＋M7b；**全部在 `b2f4cbdd` 的代码上
+做**（驱动与 runner 的 blob 与 `41ade323` 及文档顶相同——其后两个提交只增
+测试与文档）。M5 首跑时配套用例尚未入库（存活）；补测用例写入工作树后
+复跑（被杀），随后该用例作为 `41ade323` 提交。
 
 ### 测试与检查计数（互斥包装前台串行、一次一份；`%LOCALAPPDATA%` 重定向到
 `%TEMP%` 自建沙箱；全部无等锁；代码与测试顶 `41ade323`）
