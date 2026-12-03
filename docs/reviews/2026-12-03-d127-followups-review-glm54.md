@@ -1,21 +1,24 @@
-# 2026-12-03 · D127 生产端跟进批（前三批评审非阻断项 F1–F4）D62 独立复审（GLM-5.4／max）——**签出，绑定 `a50d5b9`**：Spec／Quality 双栏通过，无阻断；F1–F4 逐条对出处落实，`a50d5b9` 的增量（F1 消息断言 8 例＋实现说明勘误）独立复核成立；父红、绿测、官方六变异、哈希七项与前向兼容读数全部独立复现；Flash 记录的四条非阻断与四条争议裁定经复核同意（第②条的理由有订正）；新记非阻断六条，其中一条是 F1 的同类残留——超范围整数放在 `denominator` 时五条路径仍外泄 `OverflowError`（既有、`a50d5b9` 未闭合，建议的直接父红测法实测 5 红）
+# 2026-12-03 · D127 生产端跟进批（前三批评审非阻断项 F1–F4）D62 独立复审（GLM-5.4／max）——**签出，最终结论绑定 `a0d248d`**（对 `a50d5b9` 的签出见 §一–§九，对 `a0d248d` 的增量独签见 §十）：Spec／Quality 双栏通过，无阻断；F1–F4 逐条对出处落实，`a50d5b9` 的增量（F1 消息断言 8 例＋实现说明勘误）独立复核成立；父红、绿测、官方六变异、哈希七项与前向兼容读数全部独立复现；Flash 记录的四条非阻断与四条争议裁定经复核同意（第②条的理由有订正）；新记非阻断六条，其中一条是 F1 的同类残留——超范围整数放在 `denominator` 时五条路径仍外泄 `OverflowError`（既有、`a50d5b9` 未闭合，建议的直接父红测法实测 5 红）；**增量独签 `a0d248d`：主会话按「直接父红 → 修复 → 文档」闭合该残留（`d9c83aa` → `b6988bd` → `a0d248d`），修复与 §五 N1 的最小修法逐行一致、无夹带，合法输入行为逐位不变，N2 的存活变异现被杀；无阻断**
 
-- **评审人**：D62（未参与本批实现的独立复审人）。
+- **评审人**：D62（未参与本批实现的独立复审人；`a50d5b9` 的复审与 `a0d248d` 的增量独签均为同一评审人，同样未参与 `d9c83aa`／`b6988bd`／`a0d248d` 的实现）。
 - **评审模型与思考等级**：GLM-5.4／思考等级 max（均为运行环境自报的模型名与推理档位；主会话可据实际请求或用量记录核验，D129）。
-- **时间**（`date -u`，UTC）：2026-12-03T02:01:46Z 起；02:45Z 之后因编码套餐用量上限中断，04:06Z 续做（经过见 §九）；终稿 2026-12-03T05:00Z。
-- **可回查的脱敏会话标识**：`sess_subagent_agent_108fc73b-cbb4-40d0-…`。
-- **对象**：分支 `d127-followups`，**待合入固定顶 `a50d5b9`**（父 `e0e92d2`）。提交链：`9755d38`（起点）→ `56846ff`（红测＋证据档）→ `7c82bb9`（实现）→ `cfabf9a`（实现说明）→ `e0e92d2`（Flash 评审记录）→ `a50d5b9`（勘误：F1 消息断言 8 例＋实现说明勘误，`model_v2.py` 零改动）。本记录对 `e0e92d2` 的读数保留为对照，结论绑定 `a50d5b9`。
-- **依据**：复审任务书与原任务书（主会话）；codex 2026-12-03 裁决（main `ee79673`：Q3 跟进批行与每支顺序、Q5 核销表、Q7 留痕）；Flash 评审记录 `docs/reviews/2026-12-03-d127-followups-review.md`（`e0e92d2`）；实现说明 `docs/research/d127-followups-2026-12-03.md`（`cfabf9a` 版与 `a50d5b9` 勘误版）；证据档 `docs/reviews/probes/2026-12-03-d127-followups-parent-red.txt`；出处：第三批评审 §五 N1–N3、第二批评审 §五 N1；主会话 02:25Z（评审对象更新为 `a50d5b9`）与 04:05Z（续做）两份通知。
+- **时间**（`date -u`，UTC）：对 `a50d5b9` 的复审——2026-12-03T02:01:46Z 起；02:45Z 之后因编码套餐用量上限中断，04:06Z 续做（经过见 §九）；终稿 2026-12-03T05:00Z。**增量独签（`a0d248d`）**——2026-12-03T05:26:47Z 起，终稿 2026-12-03T06:41Z；时段内无用量中断（上下文压缩一次，经过见 §十留痕）。
+- **可回查的脱敏会话标识**：`sess_subagent_agent_108fc73b-cbb4-40d0-…`（三段同一会话）。
+- **对象**：分支 `d127-followups`。对 `a50d5b9` 的复审：**待合入固定顶 `a50d5b9`**（父 `e0e92d2`）。提交链：`9755d38`（起点）→ `56846ff`（红测＋证据档）→ `7c82bb9`（实现）→ `cfabf9a`（实现说明）→ `e0e92d2`（Flash 评审记录）→ `a50d5b9`（勘误：F1 消息断言 8 例＋实现说明勘误，`model_v2.py` 零改动）→ `31f2ec3`（本记录首次提交）。其后主会话按本记录 §五 N1、N2 闭合：`d9c83aa`（直接父红：两条新用例＋父红档）→ `b6988bd`（修复：只改 `_validate_day_cost_entry`）→ `a0d248d`（文档）。**最终结论绑定 `a0d248d`（§十）**；`e0e92d2` 与 `a50d5b9` 的读数保留为对照。
+- **依据**：复审任务书与原任务书（主会话）；codex 2026-12-03 裁决（main `ee79673`：Q3 跟进批行与每支顺序、Q5 核销表、Q7 留痕）；Flash 评审记录 `docs/reviews/2026-12-03-d127-followups-review.md`（`e0e92d2`）；实现说明 `docs/research/d127-followups-2026-12-03.md`（`cfabf9a` 版与 `a50d5b9` 勘误版）；证据档 `docs/reviews/probes/2026-12-03-d127-followups-parent-red.txt`；出处：第三批评审 §五 N1–N3、第二批评审 §五 N1；主会话 02:25Z（评审对象更新为 `a50d5b9`）与 04:05Z（续做）两份通知；增量独签（`a0d248d`）：主会话 05:26Z 的通知、新父红档 `docs/reviews/probes/2026-12-03-d127-followups-denominator-parent-red.txt`（`d9c83aa`）、实现说明 `a0d248d` 版。
 - **基线核对**：
   - `e0e92d2`：`git rev-parse --short HEAD` = `e0e92d2`、`git status --porcelain` 为空（开始时）；`git diff --name-only 9755d38 e0e92d2` 恰六个文件（`src/mt5quant/prob/model_v2.py`、`tests/test_prob_day_cost.py`、`tests/test_prob_d61_whitelist.py`、证据档、实现说明、Flash 评审记录）；numstat：`model_v2.py` +10／−6（三个 hunk）、两份测试 +62／+30、证据档 +57、实现说明 +74、Flash 记录 +139。
   - `a50d5b9`：`git diff --name-only 9755d38 a50d5b9` 仍是同一组六个文件；`git diff --numstat e0e92d2 a50d5b9` = 实现说明 +19／−1、`tests/test_prob_day_cost.py` +29，无其它文件；`model_v2.py` 的 blob 在 `7c82bb9`、`e0e92d2`、`a50d5b9` 同为 `0d2df548…ab3590`；`git status --porcelain` 在 02:25Z、04:06Z 两次核对均为空。
   - 核与钉死文件：`d61_v2a.py`、`decision_v2.py`、`opportunity_id.py`、T217 钉死五文件（`level_decision.py`、`prob/tables.py`、`prob/decision.py`、`research/candidates.py`、`validation/prob_mode.py`）及 `level_decision_v2.py`、`config/gates.toml` 的 blob 在 `9755d38` 与 `e0e92d2` 逐一相同（`git rev-parse <提交>:<路径>` 比对；`a50d5b9` 相对 `e0e92d2` 只改两文件，故同样相同）；D118 路径、`tests/fixtures_p2v2/` 零改动（diff 清单覆盖）。
-  - 哈希七项独立复算（只从 `git show 7c82bb9:<路径>` 原始字节算）见 §二.5。
-- **方式**：工作树只读；探针、变异与测试一律在 `%TEMP%` 下自建目录 `%TEMP%\zc-d127-rr-glm54-20261203` 的 `git archive` 副本里做（`parent`＝`9755d38`＋`56846ff` 两份测试、`impl`＝`e0e92d2`、`mut`＝`e0e92d2` 变异靶、`fwd`＝`e0e92d2`＋`dd29b67` 两份文件、`a50`＝`a50d5b9`（兼作 `a50d5b9` 变异靶与前向兼容）、`b4`＝`dd29b67` 自身树）；pytest 全部经互斥包装前台串行（`<venv>` python＋互斥包装脚本，`-p no:cacheprovider`，`PYTHONDONTWRITEBYTECODE=1`），一次一份；探针脚本放自建 `probes` 目录、副本根作参数，以 `python -I -B -X utf8` 运行；变异经自写施加器施加（每个模式先核 old 串在 pristine 里恰出现一次），每跑完从 pristine 还原并核 SHA-256。注意：本机 `core.autocrlf=true`，`git archive` 解出的文件是 CRLF 物化（与工作树检出相同）；为让变异基线与 blob 逐字节一致，各副本的 `model_v2.py` 与放入的测试文件均以 `git show` 原始字节（LF）覆盖，覆盖后 SHA-256 与 §二.5 一致。唯一写入：本文件。
+  - `a0d248d`：`git status --porcelain` 开始时为空；`git diff --name-only 31f2ec3 a0d248d` 恰四个文件（实现说明 +10、新父红档 +7、`src/mt5quant/prob/model_v2.py` +13／−5、`tests/test_prob_day_cost.py` +36）；相对起点 `9755d38` 共八个文件，`model_v2.py` 累计 +21／−9；钉死文件与白名单测试的 blob 未变（详见 §10.1）。
+  - 哈希七项独立复算（只从 `git show 7c82bb9:<路径>` 原始字节算）见 §二.5；`a0d248d` 的增量文件哈希见 §10.1。
+- **方式**：工作树只读；探针、变异与测试一律在 `%TEMP%` 下自建目录 `%TEMP%\zc-d127-rr-glm54-20261203` 的 `git archive` 副本里做（`parent`＝`9755d38`＋`56846ff` 两份测试、`impl`＝`e0e92d2`、`mut`＝`e0e92d2` 变异靶、`fwd`＝`e0e92d2`＋`dd29b67` 两份文件、`a50`＝`a50d5b9`（兼作 `a50d5b9` 变异靶与前向兼容）、`b4`＝`dd29b67` 自身树）；pytest 全部经互斥包装前台串行（`<venv>` python＋互斥包装脚本，`-p no:cacheprovider`，`PYTHONDONTWRITEBYTECODE=1`），一次一份；探针脚本放自建 `probes` 目录、副本根作参数，以 `python -I -B -X utf8` 运行；变异经自写施加器施加（每个模式先核 old 串在 pristine 里恰出现一次），每跑完从 pristine 还原并核 SHA-256。注意：本机 `core.autocrlf=true`，`git archive` 解出的文件是 CRLF 物化（与工作树检出相同）；为让变异基线与 blob 逐字节一致，各副本的 `model_v2.py` 与放入的测试文件均以 `git show` 原始字节（LF）覆盖，覆盖后 SHA-256 与 §二.5 一致。增量独签（`a0d248d`）另建同级自建目录 `%TEMP%\zc-d127-rr2-glm54-20261203`（副本 `p31`、`fix`，做法相同，见 §十留痕）；两个自建目录都在结束后删除。唯一写入：本文件。
 
 ## 结论
 
-**签出（绑定 `a50d5b9`）。** 四条跟进项逐条闭合：F1——`_require_finite` 对超出 binary64 范围的整数一律 `ModelSchemaError`，消息＝指位前缀＋「溢出」＋原值 repr，四个入口与模型、记录层的全部调用点收口，`a50d5b9` 新增的 8 例把「类型恰为 `ModelSchemaError`／指位／含原值」三条断言各自钉住；F2——`c` 与 `numerator` 须非负且 8 字节不是 −0.0，3×3×3 矩阵与行权三值全部按预期，`+0.0` 与整数 0 照旧合法；F3——两条判别格用例确实区分逐项累加与 `math.fsum`，「3.12 起 `sum()` 是补偿求和」在 3.12.10 实测属实；F4——m5 用例单靠显式 `radius > 0` 门承重（施加 m5 后该模型被接受），m6 判别格恰差 1 ulp（施加 m6 后接受与拒绝对调），两条用例与既有用例互补不重复。直接父版红 5 红／251 过、实现版与勘误版绿测、官方六变异、哈希七项、前向兼容 157 过全部独立复现。无阻断项；新记非阻断六条（§五），其中 N1 是 F1 的同类残留，附最小修法与直接父红测法。
+**最终结论：签出，绑定 `a0d248d`（增量独签见 §十；阻断无）。** 下面是对 `a50d5b9` 的签出正文，保留为对照，其中 §五 的 N1、N2 已在 `a0d248d` 闭合、N6 的 §6 两处已更正（处置见 §十.5）。
+
+**签出（`a50d5b9`）。** 四条跟进项逐条闭合：F1——`_require_finite` 对超出 binary64 范围的整数一律 `ModelSchemaError`，消息＝指位前缀＋「溢出」＋原值 repr，四个入口与模型、记录层的全部调用点收口，`a50d5b9` 新增的 8 例把「类型恰为 `ModelSchemaError`／指位／含原值」三条断言各自钉住；F2——`c` 与 `numerator` 须非负且 8 字节不是 −0.0，3×3×3 矩阵与行权三值全部按预期，`+0.0` 与整数 0 照旧合法；F3——两条判别格用例确实区分逐项累加与 `math.fsum`，「3.12 起 `sum()` 是补偿求和」在 3.12.10 实测属实；F4——m5 用例单靠显式 `radius > 0` 门承重（施加 m5 后该模型被接受），m6 判别格恰差 1 ulp（施加 m6 后接受与拒绝对调），两条用例与既有用例互补不重复。直接父版红 5 红／251 过、实现版与勘误版绿测、官方六变异、哈希七项、前向兼容 157 过全部独立复现。无阻断项；新记非阻断六条（§五），其中 N1 是 F1 的同类残留，附最小修法与直接父红测法。
 
 | 栏 | 结论 | 依据 |
 | --- | --- | --- |
@@ -180,7 +183,7 @@
 
 **阻断：无。**
 
-非阻断（本记录新记；不阻合入，供跟进台账取舍）：
+非阻断（本记录对 `a50d5b9` 新记；不阻合入，供跟进台账取舍。**处置更新：N1、N2 已在 `a0d248d` 闭合，N6 的 §6 两处已更正，见 §十.5**）：
 
 - **N1（实现：F1 的同类残留，既有）**——超范围整数放在日权条目的 `denominator` 时，`_validate_day_cost_entry` 的 `numerator / denominator` 一行外泄 `OverflowError`（`int too large to convert to float`），覆盖 `_validate_day_cost_entry` 直调、`cost_pair`、`_validate_cost`、`validate_model_v2`、`reconcile_day_pricing(model=…)` 五条路径；父版 `9755d38`、`e0e92d2`、`a50d5b9` 相同。最小复现：`mv._validate_day_cost_entry({"c": 0.0, "numerator": 0.0, "denominator": 10**400}, "e")`。定性：仍拒绝、无放水；输入荒谬（日数 ≥ 1.8×10³⁰⁸）；F1 的出处（第三批 N1）只描述了 `_require_finite` 这一条路径，F1 按出处闭合；与第三批评审对同类问题的处置（非阻断 N1 → 跟进项）一致，故记**非阻断**。但第三批 N1 的验收句「三路对 `10**400` 一律 `ModelSchemaError`」在这一位并未达成，codex Q5 又写「若新独审发现契约失守，应登记为该固定顶的阻断」——是否改按阻断处理属主会话／codex 的取舍，本复审列为自报争议。最小修法（约 4 行）：在 `_validate_day_cost_entry` 里把商的计算包起来，`try: quotient = numerator / denominator`，`except OverflowError as e: raise _err(f"{where}.denominator 的整数超出 binary64 范围（溢出），收到 {denominator!r}") from e`，后面的位等比较与错误消息改用 `quotient`。直接父红测法（已写成临时测试在两份副本实跑后删除）：参数化五个入口，各 `with pytest.raises(ModelSchemaError)` 并断言 `type(info.value) is ModelSchemaError`、消息含 `denominator` 与原值 repr——在父版副本 **5 失败**（`OverflowError` @ `model_v2.py:707`），在 `a50d5b9` 副本 **5 失败**（@ `:711`），即它在待合入的固定顶上是一份真红；修复后应 5 过。
 - **N2（测试强度）**——变异 sn（去掉 `numerator < 0.0`，只留 −0.0 位等门）在两份测试与 11 文件回归集上都存活（256／679 全过）：`cost_pair(c=-0.12, n=1, source=…, numerator=-0.12, denominator=1)` 与 `_validate_day_cost_entry({"c": -0.12, "numerator": -0.12, "denominator": 1}, "e`) 在变异体上被接受（模型级仍被 `c` 门拦下）。本批改写了这一行，建议在既有拒绝用例里补一条上述形态的断言。同类的 sf（去掉 `c < 0.0`）在两份测试内存活、被 `tests/test_prob_model_v2.py::test_cost_unit_and_pair_validation` 抓到。
@@ -236,3 +239,85 @@
 ## 九、中断说明
 
 本复审在 02:45:22Z（`sn` 对回归集 11 文件的实跑结束）之后因编码套餐 5 小时用量上限（主会话告知的错误 1308，约 02:45Z 触发；03:07:07Z 重置）中断，04:05Z 前后主会话通知续做，04:06:18Z 核对现场后续做。中断发生在：官方六变异、Flash 自加五条与本复审自加 sf／sg／sh／sn 在 `e0e92d2` 上跑完、sf 与 sn 对回归集 11 文件的两次实跑刚返回结果之后；`a50d5b9` 增量独签的变异复验、探针 P2–P6、前向兼容实验与 D125 补跑之前。中断期间没有 pytest 在跑（最后一次运行已正常结束并释放锁），自建临时目录、副本、探针与日志全部完好，`mut` 副本已还原为 pristine（SHA-256 核对），无需重建任何部分。续做后的工作树仍为 `a50d5b9`、干净、无部分提交。中断前后两段的所有读数都取自落盘日志与本记录 §六，没有重做已完成的部分。
+
+## 十、增量独签（`a0d248d`）
+
+**留痕**：评审人 D62，同上（GLM-5.4／max，运行环境自报；会话标识同上）；**未参与 `d9c83aa`／`b6988bd`／`a0d248d` 的实现**。时段 2026-12-03T05:26:47Z–06:41Z；无用量中断。约 06:08–06:18Z 之间上下文压缩一次：压缩发生在 §十 写入之前（§十 是压缩后写的），压缩前的全部读数都有落盘日志；压缩后把 §十 里凭记忆写下的读数逐项回日志与 git 复核（提交时间戳、累计行数、blob 与 SHA-256、两版 P10 的 14 行差异、P11 位型、各次运行的用时与等锁），并补跑 P12、P13 两枚只读取完整拒因的探针。复核没有推翻任何读数，订正的只是措辞与章节引用（变异用时区间改为实测 4.72–5.61s）。依据：主会话 05:26Z 的通知（增量独签请求）、codex 裁决 Q3「核并入最新基线引起的差异（行为变化才补增量独审）」、本记录 §五 N1／N2／N6。方式同前：工作树只读；在 `%TEMP%` 下自建目录 `%TEMP%\zc-d127-rr2-glm54-20261203` 的两个副本里做（`p31`＝`git archive 31f2ec3`＋`git show d9c83aa:tests/test_prob_day_cost.py`；`fix`＝`git archive a0d248d`，兼作变异靶；放入的文件均以 blob 原始字节覆盖并核 SHA-256）；pytest 只经互斥包装、前台串行、一次一份；探针以 `python -I -B -X utf8` 运行、副本根作参数。
+
+**结论：签出，最终结论绑定 `a0d248d`；阻断无。**
+
+### 10.1 基线核对
+
+- `git rev-parse --short HEAD` = `a0d248d`，`git status --porcelain` 开始时为空、提交前只有本记录一行修改；提交链 `31f2ec3` → `d9c83aa`（05:08:31Z）→ `b6988bd`（05:08:51Z）→ `a0d248d`（05:22:43Z）。
+- `git diff --name-only 31f2ec3 a0d248d` 恰四个文件：实现说明（+10）、新父红档 `docs/reviews/probes/2026-12-03-d127-followups-denominator-parent-red.txt`（+7）、`src/mt5quant/prob/model_v2.py`（+13／−5）、`tests/test_prob_day_cost.py`（+36）。逐提交：`d9c83aa` 只动测试与父红档（代码零改动）；`b6988bd` 只动 `model_v2.py`；`a0d248d` 只动实现说明——与通知一致。
+- `git diff --name-only 9755d38 a0d248d`＝原六个文件＋本记录＋新父红档，共八个；核与钉死文件（`d61_v2a.py`、`decision_v2.py`、`opportunity_id.py`、T217 五文件、`level_decision_v2.py`、`config/gates.toml`）的 blob 在 `9755d38` 与 `a0d248d` 逐一相同；`tests/test_prob_d61_whitelist.py` 仍是 `56846ff` 的 blob `a1c3ddd5`。
+- 增量文件的哈希（评审实算，`git show <提交>:<路径>` 原始字节）：`model_v2.py` @ `a0d248d` blob `d396b46d`、107,833 字节、SHA-256 `6473df1328d132a4bd3d4c7d591e0e5434c95952ca29e74427cd29fe2b8d32e7`；`tests/test_prob_day_cost.py` @ `a0d248d`＝`d9c83aa` blob `358114b7`、29,467 字节、`9f7157ed6750594f153025d562463a0bc44dd639793a1deca585a0f9b2add7bd`；实现说明 @ `a0d248d` blob `6827555b`、14,950 字节、`aca50c8dddebdcbf50ece9ef5fcc641c1fd553f952297faaf3320d33b80e2130`；新父红档 blob `b51fbaa6`、1,691 字节、`9c85f9ab6dd061eb235cef7b32bbab56f8f001e587ed91a7911b1f8c0b42acb7`。相对起点，`model_v2.py` 累计 +21／−9、测试文件 +127。
+
+### 10.2 第（1）项：修复与 N1 的最小修法一致、无夹带；行为变化只在「超范围正分母」一格
+
+- **diff 逐行对应**：`b6988bd` 只改 `_validate_day_cost_entry`——`numerator / denominator` 先算入 `quotient`；`except OverflowError as e: raise _err(f"{where}.denominator 的整数超出 binary64 范围（溢出），收到 {denominator!r}") from e`；位等比较与原错误消息改用 `quotient`；docstring 补一句。与 §五 N1 所写最小修法逐行一致，无其它改动。校验顺序未变（分子门 → `_require_int(denominator, minimum=1)` → `c` → 商）：分母超范围且 `c` 也超范围时仍先报 `c`（探针 P11，两版相同）。
+- **五条路径现在都是受控拒**（探针 P10：`31f2ec3` 与 `a0d248d` 两版输出逐行 diff）：
+
+| `denominator`（`numerator = c = 0.0`） | 父版 `31f2ec3` | `a0d248d` |
+| --- | --- | --- |
+| `2**1024−2**970`、`2**1024`、`10**400`（超范围正整数） | 五条路径全部外泄 `OverflowError` | 五条路径全部 `ModelSchemaError`：「`e.denominator`／`cost_pair.denominator`／`cost.per_pair['S1|A3'].denominator` 的整数超出 binary64 范围（溢出），收到 <原值 repr>」 |
+| `-(10**400)`、`-1`、`0` | `ModelSchemaError`「须 ≥ 1」 | 逐字相同 |
+| `True`、`2.0`、`None`、`'2'` | `ModelSchemaError`「须为整数」（`cost_pair` 的 `None` 是「须成对出现」） | 逐字相同 |
+| `1`、`2`、`5`、`2**53+1`、`10**300`、`7**100`、`2**1024−2**971`（最大有限整数） | 接受；对账路径在 `denominator ≠ 1` 时另拒：「模型 cost.per_pair 的 … 与这批机会的复算（0.0、1、0.0）不符」——探针给的模型分母与这批单个机会复算出的日数 1 不符，属探针构造所致（P12 取完整消息） | 逐字相同 |
+
+  新分支的消息：类型恰为 `ModelSchemaError`；以 `{where}.denominator 的整数超出 binary64 范围（溢出），收到 ` 开头，含「溢出」与分母的原值 repr；`__cause__` 是 `OverflowError`。溢出分界与 Python 整数转 float 一致：`2**1024−2**971`、再加 1、直到 `2**1024−2**970−1` 都能转（走商的位等规则），`2**1024−2**970` 起转溢出（走新分支）。
+- **合法输入行为逐位不变**（同一探针，两版摘要逐字相同）：`numerator` 为 float 的 600 例（量级 10⁻³²⁰–10³⁰⁰，含 0；分母 13 种，含 `2**53+1`、`10**300`、最大有限整数）＋每例把 `c` 上下各扰 1 ulp，判定与消息文本的摘要 `4750794d…` 两版相同；`numerator` 为 int 的 91 例（含 `2**53+1` 这类有损整数、`2**60+1`、`10**100`、`10**300`、最大有限整数 × 7 种分母）摘要 `43ee0765…` 相同；构造层 `day_cost_pair` 五种映射的分子／商位型与模型级判定摘要 `e5f4b58d…` 相同，合法模型对账两版都接受。`denominator = 2**53+1`、大整数分子配正常分母：两版判定相同（含 §五 N3／§三.2② 记的有损整数分子双重舍入格，仍如旧，不属本次改动）。两版输出各 56 行，只有 14 行不同：标签行 1 行，其余 13 行全是超范围正分母的格（P10 第 1 节三行、第 3 节七行、第 6 节三行；分母 `2**1024−2**970`、`2**1024`、`10**400`、`10**403`）。
+- **补证（P12、P13；两版输出除标签行外逐字相同）**：P12 取对账路径的完整拒因（上表末行）；P13 取 P10 第 7 节「装进模型」一格的完整拒因——五个映射在两版都因 `estimator.per_cell[0].d40.cost_source` 与 `cost.per_pair['S1|A3'].source` 不一致被拒（探针构造所致），把来源串换成模型来源后五个映射两版都接受。
+
+### 10.3 第（2）项：两条新测试的判别力
+
+- **直接父红复现**：`31f2ec3` 代码＋`d9c83aa` 测试文件，`-k "huge_denominator or negative_numerator"` → **10 failed / 1 passed / 183 deselected（1.02s）**；十个失败都是 `test_huge_denominator_is_a_controlled_rejection[…]` 的 `OverflowError: int too large to convert to float`（`model_v2.py:711`），与父红档所记一致；`test_negative_numerator_with_matching_quotient_is_rejected` 在父版即绿（钉住用例）。
+- **变异**（靶：`a0d248d` 副本内 `model_v2.py`；两份测试；每次跑完还原并核 SHA-256）：
+
+| 变异 | 内容 | 结果 | 停在哪条断言 |
+| --- | --- | --- | --- |
+| x_try（通知点名） | 去掉 `try/except`（即回到父版行为） | 杀：10 失败／265 过 | 十例全是 `OverflowError`（变异体 `:712`） |
+| sn（通知点名） | 去掉 `numerator < 0.0` | **杀**：1 失败／274 过 | `test_prob_day_cost.py:566` `DID NOT RAISE`；在 11 文件回归集上同样杀（1 失败／697 过；此前在 `e0e92d2` 上是 679 全过） |
+| x_norepr（通知点名） | 新分支消息去掉原值 repr | 杀：10 失败／265 过 | `:559`（`"溢出" in message and repr(huge) in message` 的 repr 半边） |
+| x_except_key（本复审） | `except OverflowError` → `except KeyError` | 杀：10 失败／265 过 | `OverflowError` 重现 |
+| x_noword（本复审） | 新分支消息去掉「溢出」 | 杀：10 失败／265 过 | `:559`（「溢出」半边） |
+| x_noloc（本复审） | 新分支消息去掉指位前缀 | 杀：10 失败／265 过 | `:558`（`"denominator" in message`） |
+| x_valueerror（本复审） | 新分支改抛普通 `ValueError` | 杀：10 失败／265 过 | `pytest.raises(ModelSchemaError)` 接不住 |
+
+  新用例的三条断言各自承重：`:557` 类型恰为 `ModelSchemaError`、`:558` 含 `denominator`、`:559` 含「溢出」与原值 repr。负分子用例的两格（`(-0.12, -0.12, 1)`、`(-0.04, -0.12, 3)`）商都与 `c` 位等（P11：`bfbeb851eb851eb8`、`bfa47ae147ae147b`），即只靠 `numerator < 0.0` 的门拒，用它钉这道门是干净的。局限如实记：`:558` 只断言子串 `denominator`、没钉到完整指位，轻量断言，与 F1 消息用例同一尺度。
+- 官方六变异与 §二.2 的其余变异未在 `a0d248d` 上另跑：`b6988bd` 只动商的计算一处，不触及它们的靶行。
+
+### 10.4 第（3）项：文档更正属实
+
+- **父红档**：读数「10 failed / 1 passed / 183 deselected、`model_v2.py:711`、05:05:51–05:07:38 UTC」与本复审复现一致；路径为相对路径，无敏感串。一处转述不准：它写复审人在 `a50d5b9` 副本上的读数是「五入口**各** 5 failed（`:711`）」，§五 N1 的原意是五入口**共** 5 failed（一个五例的参数化测试）；「父版 `9755d38` 副本 5 failed（`:707`）」无误。
+- **实现说明**：提交表新增 `d9c83aa`、`b6988bd` 与「第二次勘误提交」三行 ✓；§6 更正段与 N6 相符（`tests/test_t78_model_loading.py` 不在回归集清单、`_require_finite` 在另三个文件各有同名定义、`_validate_day_cost_entry` 引用面不变——`git grep -l -w -F` 在 `a0d248d` 复核仍是 `model_v2.py` 与 `tests/test_prob_day_cost.py`）✓；§7 的 N1、N2、N3–N5、N6 与中断五条处置行对本记录的转述属实 ✓。
+- **自报读数**：`tests/test_prob_day_cost.py` 194 过 ✓；「十二个文件 891 过 3 跳 10 xfailed」按它的文件组成（提交说明里列的九个非守卫文件＋守卫三件）复现为 811 过／10 xfailed ＋ 80 过／3 跳 ✓。该组成比原任务书回归集少三个文件（`tests/test_prob_opportunity_report.py`、`tests/test_opp_id_writer_switch.py`、`tests/test_t237_1_p2v2_fixtures.py`），本复审补跑这三个文件 68 过。全集（回归集 11＋`test_t78_model_loading.py`＋守卫三件）在 `a0d248d` 为 **959 passed / 3 skipped / 10 xfailed**。
+- **入库卫生**：本记录在提交前经仓库自带的 `tests/test_repo_hygiene.py` 复跑通过（守卫三件 80 过／3 跳，§10.6；复跑之后只再补了终稿时刻、§10.6 末行与本条）；另以固定串扫过本机盘符路径、账号、主机名、工作区标识与 IPv4 形态，零命中。增量四个文件同样零命中。
+- **仍存的小处**（非阻断）：实现说明 §5 的哈希表仍只钉在 `7c82bb9`（`model_v2.py` 的 `408f806a…`），没有延伸到修复提交——最终顶的哈希见 §10.1；父红档的「各 5 failed」措辞。
+
+### 10.5 处置与阻断／非阻断
+
+**阻断：无。** 非阻断：§10.4 末尾的两条文档小处。对 §五 的处置更新：N1 闭合（第三批 N1 的验收句「三路对 `10**400` 一律 `ModelSchemaError`」在 `denominator` 位也成立）；N2 闭合；N6 的 §6 两处已更正；N3、N4、N5 按 §7 的处置行记录备查、本批不改（同意）。
+
+### 10.6 测试读数与用时（互斥包装，前台串行，一次一份；本段共 15 次，含 §10.7(2) 的一次误起重复）
+
+| 运行 | 位置 | 读数 | 用时 | 等锁 | UTC |
+| --- | --- | --- | --- | --- | --- |
+| 直接父红（`31f2ec3`＋`d9c83aa` 测试，`-k "huge_denominator or negative_numerator"`） | `p31` 副本 | 10 failed / 1 passed / 183 deselected | 1.02s | 约 87s | 结束 05:30:48 |
+| `tests/test_prob_day_cost.py` | `fix` 副本 | 194 passed | 1.52s | 约 15s | 结束 05:32:09 |
+| 主会话自报的九个非守卫文件 | `fix` 副本 | 811 passed / 10 xfailed | 147.73s | 约 5 分钟 | 结束 05:39:59 |
+| 其清单外的三个回归集文件 | `fix` 副本 | 68 passed | 8.28s | 约 6 分钟 | 结束 05:46:33 |
+| 守卫三件 | **工作树 `a0d248d`** | 80 passed / 3 skipped | 31.65s | 0s | 05:46:34–05:47:07 |
+| 变异 7 次（两份测试） | `fix` 副本 | 见 §10.3 | 每次 4.72–5.61s | 即时或仅一次轮询；`x_norepr` 约 40s、`x_except_key` 约 4 分钟 | 05:48:36–05:56:51 |
+| sn 对回归集 11 文件 | `fix` 副本 | 1 failed / 697 passed | 25.54s | 约 5s | 结束 05:58:43 |
+| 守卫三件（提交前对本记录复跑，含 `tests/test_repo_hygiene.py` 的入库卫生） | **工作树 `a0d248d`**（本记录已改、未提交） | 80 passed / 3 skipped | 32.59s | 一次轮询（<45s） | 06:33:24–06:34:09 |
+
+3 跳仍全是 `tests/test_t217_static_gate.py:97`（ruff 缺失）。合计 `a0d248d`：959 passed / 3 skipped / 10 xfailed（15 个文件）。
+
+### 10.7 执行过的命令与越界声明
+
+命令类同 §七（只读 git 命令、`git archive` 两次、互斥包装 pytest、`python -I -B -X utf8` 探针 P10／P11／P12／P13 与变异施加器的 7 个模式预检、`sha256sum`、`date -u`）。
+
+过程披露：(1) 本段第一条 pytest 命令（直接父红）没有跑起来——我接在管道尾部的 `sed` 表达式写坏，包装脚本在第一行输出时被 SIGPIPE 终止，没有取锁、没有留日志；原样重跑后得到 §10.6 的读数。(2) **一次违背「不后台」的误操作**：跑 `x_norepr` 的那条命令里我误留了一行 `… & break`，在第一轮前台周期已正常结束（10 失败／265 过、已还原）之后，又以**后台**方式重复起了一次同变异的周期（05:49:53Z 起，05:50:50Z 取锁，pytest 5.18s，约 05:51:00Z 结束并还原副本）。它是我刚启动的直接子进程、几秒内自然结束，我没有结束任何进程；期间没有另起任何 pytest，「一次一份」未被破坏；它的读数与前台那次相同，日志覆盖了前台那次的日志。(3) 探针 P10 第 7 节「装进模型」一格我用了不匹配的成本来源串，两版同样因来源不符被拒（P13 取完整消息并换成模型来源后复核，见 §10.2 补证），不影响对照结论。
+
+越界声明：**除上述 (2) 的后台误操作外无。** 工作树只读（唯一写入：本文件；`git commit --only -- <本文件>`）；未改实现、测试或任何配置；未推送、未合并、未改 git 配置、未建 worktree；未结束任何进程；未读真实 tick、行情、锁箱、留出段、生产台账；未访问生产根目录；未连终端；未 `import MetaTrader5`；未联网；未 `pip install`；未操作计划任务；本节不含本机绝对路径、账号、服务器名、主机名与生产根目录名。自建临时目录 `%TEMP%\zc-d127-rr2-glm54-20261203` 在结束后整体删除。
