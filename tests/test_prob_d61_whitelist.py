@@ -386,3 +386,33 @@ def test_both_null_is_rejected():
         validate_model_v2(_model(res, _d61(res, lower_gross=None, frozen=None)))
     with pytest.raises(ModelSchemaError):      # v2a 行不接受全空块
         validate_model_v2(_model(res, d61_bound(cost_source=SOURCE)))
+
+
+# --------------------------------------------- 评审非阻断 N1 的两条补强
+
+
+@pytest.mark.parametrize("radius", [0.0, -0.0])
+def test_radius_gate_holds_on_its_own_when_guard_is_self_consistent(radius):
+    """半径门独立承重：guard 按该半径自洽写出（G = down64(max(a, mean_w − ±0.0)) = mean_w），
+    位等后备不会拒——只有显式的 radius > 0 门拒（第二批评审变异 m5）。"""
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    frozen = _frozen(res, radius=radius, guard=res.mean_w)
+    assert _bits(res.guard) != _bits(res.mean_w)          # 不是核导出的 guard（半径非零）
+    with pytest.raises(ModelSchemaError, match="radius"):
+        validate_model_v2(_model(res, _d61(res, lower_gross=None, frozen=frozen)))
+
+
+def test_reader_recomputes_with_down64_not_round_to_nearest():
+    """判别格 mean_w=0.1、radius=1.2：精确值 0.1 − 1.2 就近舍入比向下定向多 1 ulp。
+    读者须接受按 down64 写的 guard，并拒就近舍入的那个（第二批评审变异 m6）。"""
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    exact = Fraction(0.1) - Fraction(1.2)
+    down = _down64(exact)
+    nearest = float(exact)
+    assert _bits(down) != _bits(nearest)
+    assert Fraction(nearest) > exact > Fraction(down)
+    frozen = _frozen(res, mean_w=0.1, radius=1.2, guard=down)
+    validate_model_v2(_model(res, _d61(res, lower_gross=None, frozen=frozen)))
+    with pytest.raises(ModelSchemaError):
+        validate_model_v2(_model(res, _d61(res, lower_gross=None,
+                                           frozen={**frozen, "guard": nearest})))
