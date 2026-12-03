@@ -38,3 +38,23 @@
   不回退。
 
 
+## 段二　阻断二（未经语义核验的归属翻转十六键全域主张）——`-k bind13_d2`
+
+命令对象：runner 文件 `-k bind13_d2`（**2 failed / 181 deselected**，
+21.99s；本段无等锁）。
+
+- `test_bind13_d2_readback_rejects_unverified_foreign_reassignment`（裁决
+  原文反例·按原样复现）：前提自证通过——伪造归属**之前**链核通过；伪造
+  后完整 `_verify_checkpoint_chain` 按裁决拒「片头与登记不一致」；随后
+  判别器走到 `pytest.fail`（行 4886，helper `_bind13_assert_readback_
+  flip_or_block` 的判别点）——**父版 `_require_d2_lines` 读回全部 16 键、
+  每行恰为 `complete=True / verdict=PASS / signout=allowed`、
+  `d2_claim_ok=True`**（判别器内三条断言全部通过后才 fail，翻转读数
+  即红档读数）：虚假外归属（`S-6` / stage 2、同片名同真摘要、行漏列）
+  把 `N2-400-b3` 从 False 翻成 True。
+- `test_bind13_d2_readback_rejects_only_fake_foreign_registration`（裁决
+  变体：stage 2 片**只有一组**虚假外条件登记、无真实发布）：同样走到
+  `pytest.fail`（行 4886）——父版读回 16 键全域主张，证实「仅拒重复
+  release 不足以闭合」。
+
+

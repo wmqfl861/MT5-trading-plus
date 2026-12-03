@@ -4795,3 +4795,154 @@ def test_bind13_manifest_missing_key_and_reconciliation_controls_zero_append(
     assert (d5 / run_fixed.CHECKPOINT_FILE).read_bytes() == before5
 
 
+def _bind13_seed_16key_ledger(d):
+    """16 个 D2 键已齐的整数账盘面（裁决阻断二构造的底账）：批 1 的 11 个
+    D2 负条件首段全量播种（全部通过）+ 认领链；批 2 的 5 个 D2 正条件
+    （P4/P6/P16/P20/P25）200 键检出全量播种 + 认领链；`N2-400-b3` 另有
+    一张**规范前缀名**的 stage 2 片（只有封存失败键 500、零成功键），经
+    真实发布（intent → attest → release 归属 `N2-400-b3` / stage 2）。返回
+    （stage 2 片路径, 真摘要）。"""
+    from t234 import run_fixed
+    d2_neg = sorted(run_fixed._d2_expected_conditions(1))
+    assert len(d2_neg) == 11 and "N2-400-b3" in d2_neg
+    for sid in d2_neg:
+        spec = runner.gen.SCENARIOS[sid]
+        run_fixed._seed_stage(
+            d, sid, 1, runner.rep_range(sid, 1),
+            lambda s, r, sp=spec: run_fixed._forge_neg_env(s, r, h=sp.h))
+    _d2_pos_seed(d)
+    _claim_all_seeded(d)
+    s2 = runner._write_payload(
+        d / "shard-N2-400-b3-stage2-00500-00501.json",
+        runner._build_shard_payload(
+            "N2-400-b3", 2, 500, 501, {},
+            {"500": _four_field_failed()}, [500]))
+    _release_claim(d, s2)  # 真实发布：片头/认领/发布均属 N2-400-b3
+    return s2, runner.load_shard(s2)["sha256"]
+
+
+def _bind13_forge_foreign_reassignment(d, s2, sha):
+    """真实发布之后，再接一组 `S-6` / stage 2 的 intent、attest、release
+    ——沿用**同一片名、同一真摘要**，`prev` 逐行正确（裁决阻断二的虚假
+    外条件归属；与真实认领行的完整尝试键不重叠——不同意图行）。"""
+    from t234 import run_fixed
+    payload = runner.load_shard(s2)
+    run_fixed._append_intent(d, "S-6", 2, [500])
+    run_fixed._append_attest(d, [{
+        "shard": s2.name, "sha256": sha, "scenario": "S-6", "stage": 2,
+        "keys": sorted(int(k) for k in payload["records"]),
+        "failed_keys": sorted(
+            int(r) for r in payload["meta"].get("failed_reps") or []),
+        "attempt_keys": sorted(run_fixed._shard_attempt_keys(payload))}])
+    run_fixed._append_checkpoint(d, [{"shard": s2.name, "sha256": sha}])
+
+
+def _bind13_write_d2_lines(d):
+    """批 1（11 条负端）+ 批 2（5 条正端）两行 D2 账本——`N2-400-b3` 行
+    **漏列** stage 2 片（裁决反例的行形态），其余行列自己的登记片；行
+    以 `line_sha256` 封口（与正式账本同构）。"""
+    from t234 import run_fixed
+    d2_neg = sorted(run_fixed._d2_expected_conditions(1))
+    s1 = runner.list_shards(d, "N2-400-b3", 1)[0]
+    rows1 = {}
+    for sid in d2_neg:
+        if sid == "N2-400-b3":
+            src = {s1.name: runner.load_shard(s1)["sha256"]}
+        else:
+            src = run_fixed._d2_row_sources(d, sid)
+        rows1[sid] = {"complete": True, "verdict": "PASS",
+                      "signout": "allowed", "source": src}
+    rows2 = {}
+    for sid in ("P4", "P6", "P16", "P20", "P25"):
+        rows2[sid] = {"complete": True, "verdict": "PASS",
+                      "signout": "allowed",
+                      "source": run_fixed._d2_row_sources(d, sid)}
+    with open(d / run_fixed.D2_ROWS_FILE, "a", encoding="utf-8") as fh:
+        for batch, rows in ((1, rows1), (2, rows2)):
+            body = {"batch": batch, "rows": rows}
+            line = dict(body, line_sha256=hashlib.sha256(
+                run_fixed._canonical_line(body)).hexdigest())
+            fh.write(json.dumps(line, ensure_ascii=False,
+                                sort_keys=True) + "\n")
+
+
+def _bind13_assert_readback_flip_or_block(d, message_pattern):
+    """独立读回入口的判别器（父版/修后双路径）：父版读回 16 键全域主张
+    （全 True / PASS / allowed、`d2_claim_ok=True`）→ `pytest.fail` 点名
+    判别红；修后在返回 D2 行前拒绝（异常消息点名拒绝原因）。"""
+    from t234 import run_fixed
+    from t234 import gates as t234gates
+    try:
+        merged = run_fixed._require_d2_lines(d, required_batches={1, 2})
+    except RuntimeError as exc:
+        assert any(w in str(exc) for w in message_pattern), exc
+        return str(exc)
+    assert set(merged) == set(t234gates.D2_MUST_SET), sorted(merged)
+    assert all(v == {"complete": True, "verdict": "PASS",
+                     "signout": "allowed"}
+               for v in merged.values()), merged
+    assert t234gates.d2_claim_ok(merged) is True
+    pytest.fail("独立读回入口未经链核与认领语义核验即读回 16 键全域主张"
+                "（父版红判别点：虚假外归属把 N2-400-b3 翻成 True/PASS/"
+                "allowed、d2_claim_ok=True）")
+
+
+def test_bind13_d2_readback_rejects_unverified_foreign_reassignment(
+        tmp_path):
+    """bind13 阻断二（裁决原文反例·按原样复现）：16 键已齐的账上，
+    `N2-400-b3` 首段 500 键已通过、未获准追加；其规范前缀 stage 2 片
+    （只有封存失败键 500、零成功键）真实发布之后，再接一组 `S-6` /
+    stage 2 的 intent、attest、release（同一片名、同一真摘要、`prev`
+    逐行正确），`N2-400-b3` 行漏列该片。完整 `_verify_checkpoint_chain`
+    拒「片头 N2-400-b3 与登记 S-6 不一致」，但父版 `_require_d2_lines`
+    直接进入读端——`_d2_registered_claims` 以末次归属把该片当"已核登记
+    给另一条件"从应列全集剔除，行漏列即合法 → 读回全部 16 键、该条件
+    True / PASS / allowed、`d2_claim_ok=True`（十六键全域主张翻转）。
+    修后：独立读回入口在取得归属（外条件剔除）之前，先做与正式入口同一
+    份的链核与认领语义核验——在返回 D2 行前拒绝。"""
+    from t234 import run_fixed
+    base = tmp_path / "base"
+    base.mkdir()
+    s2, sha = _bind13_seed_16key_ledger(base)
+    # 前提自证：伪造归属之前链核通过
+    run_fixed._verify_checkpoint_chain(base)
+    _bind13_forge_foreign_reassignment(base, s2, sha)
+    # 裁决原文：完整链核拒「片头 N2-400-b3 与登记 S-6 不一致」
+    with pytest.raises(RuntimeError, match="片头|不一致"):
+        run_fixed._verify_checkpoint_chain(base)
+    _bind13_write_d2_lines(base)
+    # 判别点（父版红：DID NOT RAISE 路径——读回 16 键、d2_claim_ok=True）
+    _bind13_assert_readback_flip_or_block(base, ("片头", "不一致", "认领"))
+
+
+def test_bind13_d2_readback_rejects_only_fake_foreign_registration(
+        tmp_path):
+    """bind13 阻断二变体（裁决原文：「只有一组虚假外条件登记的变体，同样
+    能读过第一批 11 行，因此仅拒重复 release 不足以闭合」）：stage 2 片
+    **没有真实发布**——唯一一组登记就是 `S-6` / stage 2 的虚假外归属
+    （intent → attest → release，片名/摘要自洽、`prev` 正确）。父版读端
+    照样以末次归属剔除该片并读回 16 键全域主张（True / PASS / allowed）。
+    修后：链核在返回 D2 行前拒「片头与登记不一致」。"""
+    from t234 import run_fixed
+    d = tmp_path / "only-fake"
+    d.mkdir()
+    d2_neg = sorted(run_fixed._d2_expected_conditions(1))
+    for sid in d2_neg:
+        spec = runner.gen.SCENARIOS[sid]
+        run_fixed._seed_stage(
+            d, sid, 1, runner.rep_range(sid, 1),
+            lambda s, r, sp=spec: run_fixed._forge_neg_env(s, r, h=sp.h))
+    _d2_pos_seed(d)
+    _claim_all_seeded(d)  # 此时盘上还没有 stage 2 片——只有前缀真片
+    s2 = runner._write_payload(
+        d / "shard-N2-400-b3-stage2-00500-00501.json",
+        runner._build_shard_payload(
+            "N2-400-b3", 2, 500, 501, {},
+            {"500": _four_field_failed()}, [500]))
+    _bind13_forge_foreign_reassignment(d, s2,
+                                       runner.load_shard(s2)["sha256"])
+    _bind13_write_d2_lines(d)
+    # 判别点（父版红：DID NOT RAISE 路径——读回 16 键、d2_claim_ok=True）
+    _bind13_assert_readback_flip_or_block(d, ("片头", "不一致", "认领"))
+
+
