@@ -24,6 +24,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.opp_id_vectors import check_vectors, load_vectors, outcome
+
 ROOT = Path(__file__).resolve().parents[1]
 _SPARSE_PATH = ROOT / "scripts" / "research" / "t236" / "sparse.py"
 
@@ -984,3 +986,30 @@ def test_both_paths_clamp_at_a_four_key_path_usable():
     assert lower == -2.0 and guard == -2.0
     out = sp.check_frozen_consistency("v2a-k1", core, -2.0, lower_gross=-2.0)
     assert out == (-2.0, -2.0)              # 双写被接受（位等）
+
+
+# ------------------------------------------------- S1：双端共用预期表（codex 2026-12-03 Q5 ①）
+
+# 研究参考实现与生产端 `src/mt5quant/prob/opportunity_id.py` 的同名函数共用
+# `tests/fixtures/opp_id_classify_vectors.json`；两端对同一向量必须同一结果。
+_SHARED_TABLE_CASES = load_vectors(sp.opportunity_id_v1(BASE_FIELDS))
+
+
+def test_shared_expectation_table_holds_for_research_end():
+    assert check_vectors(sp.classify_opportunity_id, sp.opportunity_id_v1(BASE_FIELDS),
+                         label="研究端") == []
+
+
+@pytest.mark.parametrize("vid,value,expect", _SHARED_TABLE_CASES,
+                         ids=[c[0] for c in _SHARED_TABLE_CASES])
+def test_classify_shared_vectors(vid, value, expect):
+    kind, kept = outcome(sp.classify_opportunity_id, value)
+    if expect == "v1":
+        assert kind == "v1" and kept == ID1.rsplit(":", 1)[-1]
+    elif expect == "legacy":
+        assert (kind, kept) == ("legacy", value)        # 原值逐字符保留
+    else:
+        assert kind == "reject"
+        # 拒绝的向量在桥上同样不得降级成旧串。
+        with pytest.raises(ValueError):
+            sp.bridge_legacy_to_v1([(value, BASE_FIELDS)])
