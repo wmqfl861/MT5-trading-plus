@@ -14,12 +14,15 @@
   退出码 0，否则 2 并点名不成立项；当前 manifest 与锚内快照的差异字段只
   作信息打印、不参与判定；只读、零写入。
 - ``resource-table``——从运行目录或三批锚的并集出资源表：每情景
-  ``rep=0`` 所在首张已核发布片的行（情景、角色、原键、来源片名及摘要、
-  wall_seconds、实际 m_nz（族按假设列出）、peak_tracemalloc_bytes、
-  output_bytes、尝试状态），缺行显式列出（不得填造）；按裁决 (d) 给工期
-  估算（首段 = 各情景完整 rep 实测秒 × 各自首段 rep 数之和；最坏再加可
-  追加负条件各 500 次；固定开销、核账与落盘另列、不填造）；输出规范
-  JSON 字节并打印其 SHA-256。
+  ``rep=0`` 所在**每张**含该尝试的已核发布片的行（情景、角色、原键、
+  来源片名及摘要、wall_seconds、实际 m_nz（族按假设列出）、
+  peak_tracemalloc_bytes、output_bytes、尝试状态；裁决十三 (d) 补修：
+  首败片与原键恢复成功片两份来源都进资源行，多次尝试的行另标
+  ``attempt_index``），缺行显式列出（不得填造）；按裁决 (d) 给工期估算
+  （首段 = 各情景完整 rep 实测秒 × 各自首段 rep 数之和，每个情景的完整
+  rep 恰计一次——只取其唯一 attempt_status=ok 的行，首败片不进估算；
+  最坏再加可追加负条件各 500 次；固定开销、核账与落盘另列、不填造）；
+  输出规范 JSON 字节并打印其 SHA-256。
 
 硬性边界：只读运行目录；只在锚根目录（缺省
 ``%LOCALAPPDATA%\\T234\\review-anchors``，缺 LOCALAPPDATA 即拒绝、不退
@@ -329,7 +332,8 @@ def load_verified_shard(run_dir: Path, name: str, registered_sha: str,
 ROW_FIELDS_DOC = ("每行：scenario/role/original_key/source_shard/"
                   "source_sha256/wall_seconds/peak_tracemalloc_bytes/"
                   "output_bytes/m_nz_by_hypothesis/attempt_status/"
-                  "attempt_detail")
+                  "attempt_detail（同一情景 rep=0 有多次已发布尝试时每行"
+                  "另加 attempt_index：0 起的链序尝试序）")
 
 
 def _rep0_attempt(payload: dict) -> tuple:
@@ -401,8 +405,13 @@ def _row_from_shard(sid: str, entry: dict, payload: dict,
 
 def collect_resource_rows(run_dir: Path, manifest: dict) -> list:
     """本运行目录内可得的资源行：按检查点认领/发布关系取已核发布片库存
-    （不信文件名），每个情景取原定 ``rep=0`` 所在的**首张**片；中断或失败
-    保留原尝试（attempt_status 如实列）。"""
+    （不信文件名），每个情景的**每张**含 ``rep=0`` 尝试的已核发布片各出
+    一行（裁决十三 (d) 补修：首败片与原键恢复成功片两份来源都进资源行；
+    修前去重键是情景名——「首次记下该情景后跳过其余片」把恢复成功片整行
+    丢掉；修后按（情景, 已发布片含 rep=0 尝试）逐张取行，检查点链序即尝
+    试序）。同一情景只有一次尝试时输出不变（不加字段）；多次尝试时每行
+    另加 ``attempt_index``（0 起，链序第几次尝试）。中断或失败保留原尝试
+    （attempt_status 如实列）。"""
     run_dir = Path(run_dir)
     cp_bytes = read_file_bytes(run_dir / "checkpoint.jsonl", "checkpoint.jsonl")
     lines = nonempty_lines(cp_bytes)
@@ -411,17 +420,23 @@ def collect_resource_rows(run_dir: Path, manifest: dict) -> list:
     parsed = parse_checkpoint_lines(lines)
     verify_chain_prefix(lines, len(parsed))
     inventory = registered_release_inventory(parsed)
-    rows: dict = {}
+    attempts: dict = {}
     for entry in inventory:
         sid = entry["scenario"]
-        if sid in rows:
-            continue
         payload = load_verified_shard(run_dir, entry["shard"], entry["sha256"],
                                       sid, entry["stage"])
         row = _row_from_shard(sid, entry, payload, manifest)
         if row is not None:
-            rows[sid] = row
-    return [rows[sid] for sid in sorted(rows)]
+            attempts.setdefault(sid, []).append(row)
+    rows: list = []
+    for sid in sorted(attempts):
+        group = attempts[sid]
+        if len(group) == 1:
+            rows.append(group[0])
+        else:
+            for i, row in enumerate(group):
+                rows.append(dict(row, attempt_index=i))
+    return rows
 
 
 def registry_summary(manifest: dict) -> dict:
@@ -699,9 +714,22 @@ def check_anchor(run_dir, anchor_path) -> dict:
 # --------------------------------------------------------- resource-table
 
 
+def _row_attempt_index(row: dict, anchor_name: str) -> int:
+    """行的尝试序键（缺省 0——单次尝试的旧行无 attempt_index 字段）。"""
+    idx = row.get("attempt_index", 0)
+    if isinstance(idx, bool) or not isinstance(idx, int) or idx < 0:
+        raise ToolError(
+            f"锚文件 {anchor_name} 资源行 attempt_index 非法：{idx!r}")
+    return idx
+
+
 def _rows_from_anchors(anchors_dir: Path) -> tuple:
-    """读一个锚目录内全部锚文件的并集：行按 (批, 序号) 后者为准（原键恢复
-    后由后续批的锚补记）；返回 (rows_by_sid, registry, sources)。"""
+    """读一个锚目录内全部锚文件的并集：行按 **(情景, attempt_index)** 键
+    合并、同键按 (批, 序号) 后者为准（原键恢复后由后续批的锚补记）；每个
+    情景的 attempt_index 须自 0 连续（每情景列出全部已发布尝试），且后批
+    锚的尝试集不得少于先前锚的并集（检查点只追加，尝试只增不减——缺失即
+    拒，fail-closed，防首败行被后批锚静默丢掉）。返回
+    (rows_by_(sid, idx), registry, sources)。"""
     files = []
     for p in anchors_dir.iterdir():
         m = ANCHOR_NAME_PAT.match(p.name)
@@ -712,18 +740,35 @@ def _rows_from_anchors(anchors_dir: Path) -> tuple:
         raise ToolError(f"锚目录内没有锚文件（anchor-batch<N>-<seq>.json）："
                         f"{anchors_dir}")
     rows: dict = {}
+    seen_idx: dict = {}
     registry: dict | None = None
     run_commit = run_id = None
     for batch, seq, p in files:
         anchor = load_json_bytes(p.read_bytes(), f"锚文件 {p.name}")
         if not isinstance(anchor.get("resource_rows"), list):
             raise ToolError(f"锚文件 {p.name} 缺 resource_rows")
+        cur_idx: dict = {}
         for row in anchor["resource_rows"]:
             sid = row.get("scenario") if isinstance(row, dict) else None
             if not isinstance(sid, str) or not sid:
                 raise ToolError(f"锚文件 {p.name} 资源行缺 scenario")
+            idx = _row_attempt_index(row, p.name)
             row = dict(row, row_source_anchor=p.name)
-            rows[sid] = row  # 后（批, 序号）覆盖先者（补记）
+            rows[(sid, idx)] = row  # 后（批, 序号）覆盖先者（补记）
+            cur_idx.setdefault(sid, set()).add(idx)
+        for sid, idxs in cur_idx.items():
+            if idxs != set(range(max(idxs) + 1)):
+                raise ToolError(
+                    f"锚文件 {p.name} 情景 {sid} 的 attempt_index 不连续"
+                    f"（{sorted(idxs)}）——每情景须自 0 连续列出全部已发布"
+                    "尝试")
+            prior = seen_idx.get(sid)
+            if prior is not None and not idxs >= prior:
+                raise ToolError(
+                    f"锚文件 {p.name} 情景 {sid} 的尝试集 {sorted(idxs)} 少于"
+                    f"先前锚的 {sorted(prior)}——检查点只追加、尝试只增不"
+                    "减，后批锚不得缺先前已记录的尝试（fail-closed）")
+            seen_idx[sid] = idxs if prior is None else (prior | idxs)
         reg = anchor.get("scenarios_registry")
         if not isinstance(reg, dict) or not reg:
             raise ToolError(f"锚文件 {p.name} 缺 scenarios_registry")
@@ -743,7 +788,9 @@ def _rows_from_anchors(anchors_dir: Path) -> tuple:
 
 def build_resource_table(run_dir=None, anchors_dir=None) -> dict:
     """出 73 行（expected 取注册表）资源表；缺行显式列出；按裁决 (d) 给
-    工期估算。不写任何文件——输出由调用方（CLI）打印规范字节与 SHA-256。"""
+    工期估算。行键 = (情景, attempt_index)——首败与原键恢复成功两份来源
+    都在表里；估算按情景恰计一次完整 rep（唯一 attempt_status=ok 的行）。
+    不写任何文件——输出由调用方（CLI）打印规范字节与 SHA-256。"""
     rows: dict = {}
     registry: dict | None = None
     source: dict = {}
@@ -767,7 +814,7 @@ def build_resource_table(run_dir=None, anchors_dir=None) -> dict:
                 "拒绝混用不同运行的输入")
         registry = mreg
         if anchors_dir is None:
-            rows = {r["scenario"]: r
+            rows = {(r["scenario"], r.get("attempt_index", 0)): r
                     for r in collect_resource_rows(run_dir, manifest)}
             source["rows_from"] = "run_dir"
         else:
@@ -776,18 +823,30 @@ def build_resource_table(run_dir=None, anchors_dir=None) -> dict:
     if registry is None:
         raise ToolError("resource-table 须给 --run-dir 或 --anchors 之一")
     expected = sorted(registry)
-    missing = [sid for sid in expected if sid not in rows]
-    out_rows = [dict(rows[sid]) for sid in sorted(rows)]
+    got_sids = {sid for sid, _idx in rows}
+    missing = [sid for sid in expected if sid not in got_sids]
+    out_rows = [dict(rows[key]) for key in sorted(rows)]
     est_rows, excluded = [], []
-    for r in out_rows:
-        reg = registry.get(r["scenario"]) or {}
-        wall = r.get("wall_seconds")
-        if r.get("attempt_status") == "ok" and \
-                isinstance(wall, (int, float)) and \
+    by_sid: dict = {}
+    for r in rows.values():
+        by_sid.setdefault(r["scenario"], []).append(r)
+    for sid in sorted(by_sid):
+        group = by_sid[sid]
+        ok_rows = [r for r in group if r.get("attempt_status") == "ok"]
+        if len(ok_rows) > 1:
+            raise ToolError(
+                f"情景 {sid} 有 {len(ok_rows)} 行 attempt_status=ok 的完整 "
+                "rep（源片 "
+                f"{[r.get('source_shard') for r in ok_rows]}）——完整 rep "
+                "只计一次，同一原键多行成功无法从检查点判定真实成功，拒"
+                "（fail-closed）")
+        reg = registry.get(sid) or {}
+        wall = ok_rows[0].get("wall_seconds") if ok_rows else None
+        if ok_rows and isinstance(wall, (int, float)) and \
                 isinstance(reg.get("n_stage1"), int):
-            est_rows.append((r["scenario"], wall, reg["n_stage1"]))
+            est_rows.append((sid, wall, reg["n_stage1"]))
         else:
-            excluded.append({"scenario": r["scenario"],
+            excluded.append({"scenario": sid,
                              "reason": "attempt_status 非 ok 或缺实测 "
                                        "wall_seconds/n_stage1——不进估算"
                                        "（不得填造）"})
@@ -809,10 +868,13 @@ def build_resource_table(run_dir=None, anchors_dir=None) -> dict:
         "unmeasured_items": {"fixed_overhead": None,
                              "audit_and_ledger": None,
                              "disk_write": None},
-        "note": "首段工期 = 各情景完整 rep 的实测秒数 × 各自首段 rep 数之和；"
-                "最坏工期再加可追加负条件各 " +
-                str(EXTRA_REPS_PER_APPENDABLE_NEG) + " 次（裁决 (d)）。固定"
-                "开销、核账与落盘无法从运行目录产物计量，另列、不填造。",
+        "note": "首段工期 = 各情景完整 rep 的实测秒数 × 各自首段 rep 数之和"
+                "；每个情景的完整 rep 恰计一次——只取其唯一 attempt_status"
+                "=ok 的行（首败片与原键恢复后的成功片都在资源行里，但只有"
+                "完整 rep 进估算，首败的部分实测不进）；最坏工期再加可追加"
+                "负条件各 " + str(EXTRA_REPS_PER_APPENDABLE_NEG) + " 次（裁"
+                "决 (d)）。固定开销、核账与落盘无法从运行目录产物计量，另"
+                "列、不填造。",
     }
     table = {
         "expected_conditions": expected,
