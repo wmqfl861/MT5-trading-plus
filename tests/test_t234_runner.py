@@ -5145,3 +5145,257 @@ def test_bind13_driver_hash_resume_rejects_crlf_entity_bytes(tmp_path,
                            manifest=runner.read_manifest(
                                tmp_path / "manifest.json"),
                            run_id="rid", signature_sha256="s" * 64)
+
+
+# ===========================================================================
+# codex 审核①第十四次绑定（对 c608be5）——三项阻断（原清单的有损完成键与矛盾
+# 归属、D2 归属读回的证据来源、嵌套协议遮蔽顶层驱动登记）各带直接父版行为
+# 红测；N1 写端逐行断言
+# ===========================================================================
+
+_BIND14_COMMIT = "f" * 40
+
+
+def _bind14_signature():
+    from t234 import run_fixed
+    return runner.t234stats.git_blob_sha256(run_fixed.SIGNATURE_DOC_POSIX)
+
+
+def _bind14_pending_ledger(tmp_path, env0):
+    """B1/B3 共用底账（裁决 Q1 表）：一张 `S-3 / stage 1` 片（成功键 {0}）、
+    已有 intent、attest 两行、尚待 release（2 行检查点）；原生清单登记该片。
+    返回（底账目录, 片路径, 原生清单 dict）。"""
+    base = tmp_path / "base"
+    base.mkdir()
+    p = _bind13_pending_true_shard(base, env0)
+    man = runner.build_manifest(base, commit=_BIND14_COMMIT, run_id="rid",
+                                signature_sha256=_bind14_signature())
+    return base, p, man
+
+
+def _bind14_row_dir(tmp_path, base, name, man, fixup):
+    """每行从同一底账重新开始：复制盘面，**只改原清单里 fixup 点名的字段**
+    （清单深拷贝后改、落盘到该行自己的目录）。"""
+    import copy
+    d = tmp_path / name
+    shutil.copytree(base, d)
+    m = copy.deepcopy(man)
+    fixup(m)
+    runner.write_manifest(d, m)
+    return d
+
+
+def _bind14_read_both_entries(d, logs):
+    """两个恢复入口各读一次（裁决表的两列；**只记读数、不下结论**）：
+    - plain：`read_manifest → resume_plan`（接受时记 completed）；
+    - formal：正式 `_resume_checkpoint` 连续两次（记检查点行数序列与
+      release 行的片名——「2→3→3」即首次补发布、再次幂等）。
+    每个入口的结果三分：accept／reject（RuntimeError 子类＝受控拒）／
+    uncontrolled（其余异常类型——TypeError、AttributeError 之类裸异常）。
+    `logs` 收集驱动 `_log` 输出（调用方把 `run_fixed._log` 换成列表
+    append），摘录「幂等补写」「对账通过」两行作发布凭据的证据。"""
+    from t234 import run_fixed
+    sig = _bind14_signature()
+    cp = d / run_fixed.CHECKPOINT_FILE
+    before = cp.read_bytes()
+    reading = {"plain": None, "plain_same": None, "formal": None,
+               "cp_lines": [before.count(b"\n")], "releases": [],
+               "same": True, "logs": []}
+
+    def _outcome(fn):
+        try:
+            return ("accept", fn())
+        except RuntimeError as exc:
+            return ("reject", type(exc).__name__, str(exc))
+        except Exception as exc:  # noqa: BLE001 —— 不受控的异常类型照录
+            return ("uncontrolled", type(exc).__name__, str(exc))
+
+    def _plain():
+        plan = runner.resume_plan(
+            d, "S-3", stage=1, expected_reps=runner.rep_range("S-3", 1),
+            manifest=runner.read_manifest(d / "manifest.json"),
+            run_id="rid", signature_sha256=sig)
+        return plan["completed"]
+
+    reading["plain"] = _outcome(_plain)
+    reading["plain_same"] = cp.read_bytes() == before
+    for _ in range(2):
+        logs.clear()
+        out = _outcome(
+            lambda: run_fixed._resume_checkpoint(d, ["S-3"], "rid", sig))
+        # 正式入口的返回值（原清单 dict）不入读数——只记接受与否
+        reading["formal"] = out if out[0] != "accept" else ("accept", None)
+        reading["logs"] += [m for m in list(logs)
+                            if "幂等补写" in m or "对账通过" in m]
+        after = cp.read_bytes()
+        reading["cp_lines"].append(after.count(b"\n"))
+        reading["same"] = reading["same"] and after == before
+    reading["releases"] = [
+        ln["shard"] for ln in
+        run_fixed._read_lines(d, run_fixed.CHECKPOINT_FILE)
+        if ln.get("kind") == "release"]
+    return reading
+
+
+def _bind14_fmt(outcome):
+    if outcome[0] == "accept":
+        return "接受" if outcome[1] is None else \
+            "接受（completed=%s）" % (outcome[1],)
+    kind = "受控拒" if outcome[0] == "reject" else "不受控异常"
+    return "%s %s: %s" % (kind, outcome[1], outcome[2][:70])
+
+
+def _bind14_formal_evidence(r):
+    return "formal 行数 %s、release %s、日志 %s" % (
+        "→".join(map(str, r["cp_lines"])), r["releases"] or "无",
+        [m[:24] for m in r["logs"][:2]])
+
+
+def _bind14_assert_rows_rejected(rows, pattern, point):
+    """判别器：每个坏例在**两个入口**都必须受控拒绝（RuntimeError 子类、消息
+    命中 pattern）、检查点逐字节不变、release 增量为零；任一不满足即
+    `pytest.fail` 并逐行列出读数（父版红判别点）。"""
+    import re
+    bad = []
+    for label, r in rows:
+        problems = []
+        if r["plain"][0] != "reject" or not re.search(pattern, r["plain"][2]):
+            problems.append("plain " + _bind14_fmt(r["plain"]))
+        if not r["plain_same"]:
+            problems.append("plain 改写了检查点")
+        if r["formal"][0] != "reject" or not re.search(pattern,
+                                                        r["formal"][2]):
+            problems.append("formal " + _bind14_fmt(r["formal"]) + "（"
+                            + _bind14_formal_evidence(r) + "）")
+        elif r["cp_lines"] != [2, 2, 2] or not r["same"] or r["releases"]:
+            problems.append("formal 受控拒但检查点被改写（"
+                            + _bind14_formal_evidence(r) + "）")
+        if problems:
+            bad.append("  %s：%s" % (label, "；".join(problems)))
+    if bad:
+        pytest.fail(
+            "父版红判别点（绑定十四次·%s）：%d/%d 个坏例未在两个入口受控"
+            "拒绝且零追加——\n%s" % (point, len(bad), len(rows),
+                                     "\n".join(bad)))
+
+
+def _bind14_assert_rows_accepted(rows, point):
+    """正例钉的判别器：两个入口都放行——plain 完成 [0]；formal 首次补 1 条
+    release（2→3）、再次幂等（3→3）。"""
+    bad = []
+    for label, r in rows:
+        problems = []
+        if r["plain"][0] != "accept" or r["plain"][1] != [0]:
+            problems.append("plain " + _bind14_fmt(r["plain"]))
+        if r["formal"][0] != "accept" or r["cp_lines"] != [2, 3, 3] \
+                or len(r["releases"]) != 1:
+            problems.append("formal " + _bind14_fmt(r["formal"]) + "（"
+                            + _bind14_formal_evidence(r) + "）")
+        if problems:
+            bad.append("  %s：%s" % (label, "；".join(problems)))
+    if bad:
+        pytest.fail("正例钉未放行（绑定十四次·%s）——\n%s"
+                    % (point, "\n".join(bad)))
+
+
+def test_bind14_manifest_lossy_completed_keys_rejected_by_both_entries(
+        tmp_path, monkeypatch):
+    """bind14 阻断 B1（裁决 Q1 表·有损完成键）：原清单对同一张待发布真片
+    （`S-3 / stage 1`、成功键 {0}、intent＋attest 两行）把登记完成键写成
+    `keys=[0.75]`、`[false]`、`{"0":"other"}`（分别试验）——父版 `resume_plan`
+    对原值逐项 `int(k)`：`0.75` 与 `false` 都成了整数 `0`、对象被当作键序列，
+    `read_manifest → resume_plan` 接受且完成 `[0]`，正式 `_resume_checkpoint`
+    接受同一份对账并随即补发布（2→3→3）。修后：登记的完成键按**原值**核整数
+    列表（`int` 且非 `bool`；`0.75`、`0.0`、`false`/`true`、字符串、对象／
+    数组、`null`，以及整个值不是列表——对象、字符串 `"0"` 被当键序列，
+    `null`／数字不可迭代——一律受控拒）；非对象登记项同受控拒（父版裸
+    `AttributeError`）。两个入口都判、检查点逐字节相同、release 增量为零；
+    诚实登记 `keys=[0]` 两个入口照常放行（首次 +1、再次 +0）。"""
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    logs = []
+    monkeypatch.setattr(run_fixed, "_log", lambda msg: logs.append(msg))
+    env0 = runner.run_scenario_rep("S-3", 0)
+    base, p, man = _bind14_pending_ledger(tmp_path, env0)
+    name = p.name
+    assert man["shards"][name]["keys"] == [0]  # 前提自证：诚实登记
+
+    def _keys(value):
+        return lambda m: m["shards"][name].__setitem__("keys", value)
+
+    bad = [("keys=[0.75]", _keys([0.75])), ("keys=[false]", _keys([False])),
+           ("keys=[true]", _keys([True])), ("keys=[0.0]", _keys([0.0])),
+           ('keys={"0":"other"}', _keys({"0": "other"})),
+           ('keys=["0"]', _keys(["0"])),
+           ("keys=[{'a':0}]", _keys([{"a": 0}])), ("keys=[[0]]", _keys([[0]])),
+           ("keys=[null]", _keys([None])), ('keys="0"', _keys("0")),
+           ("keys=null", _keys(None)), ("keys=0", _keys(0))]
+    rows = []
+    for i, (label, fixup) in enumerate(bad):
+        d = _bind14_row_dir(tmp_path, base, f"keys-{i}", man, fixup)
+        rows.append((label, _bind14_read_both_entries(d, logs)))
+    for i, (label, value) in enumerate((("登记项=null", None),
+                                        ("登记项=[]", []),
+                                        ('登记项="x"', "x"))):
+        d = _bind14_row_dir(tmp_path, base, f"entry-{i}", man,
+                            lambda m, v=value: m["shards"].__setitem__(name, v))
+        rows.append((label, _bind14_read_both_entries(d, logs)))
+    # 判别点：坏例逐行在两个入口受控拒绝、检查点逐字节不变、零 release
+    _bind14_assert_rows_rejected(rows, "登记完成键|登记项", "B1 完成键原值核")
+    # 正例钉（不回退）：诚实登记两个入口放行——首次 +1 条 release、再次 +0
+    d0 = _bind14_row_dir(tmp_path, base, "honest", man, lambda m: None)
+    _bind14_assert_rows_accepted(
+        [("keys=[0]", _bind14_read_both_entries(d0, logs))], "B1 诚实登记")
+
+
+def test_bind14_manifest_contradicting_ownership_rejected_by_both_entries(
+        tmp_path, monkeypatch):
+    """bind14 阻断 B1（裁决 Q1 表·矛盾归属）：同一张待发布真片，只把该片在
+    原清单中的归属改为 `S-6 / stage 2`（片头仍为 `S-3 / stage 1`）——父版
+    `resume_plan` 取片头条件和阶段核角色阶段合法性，从不核回原登记已写明的
+    条件和阶段：两个入口接受并补发布（2→3→3）。修后：**已声明的**条件和
+    阶段核回片头（类型同构且相等——`1.0`／`true`／`"1"` 与 `1` 的 Python
+    相等不算一致），不符受控拒；两键都没写即未声明、不作比对（原生写端恒写
+    两键；只写 `sha256`/`keys` 的合法登记对象照旧放行，bind12 ④ 口径）。"""
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    logs = []
+    monkeypatch.setattr(run_fixed, "_log", lambda msg: logs.append(msg))
+    env0 = runner.run_scenario_rep("S-3", 0)
+    base, p, man = _bind14_pending_ledger(tmp_path, env0)
+    name = p.name
+    assert (man["shards"][name]["scenario"], man["shards"][name]["stage"]) \
+        == ("S-3", 1)  # 前提自证：诚实归属
+
+    def _owner(sc, st):
+        def _fix(m):
+            m["shards"][name]["scenario"] = sc
+            m["shards"][name]["stage"] = st
+        return _fix
+
+    def _undeclared(m):
+        m["shards"][name].pop("scenario")
+        m["shards"][name].pop("stage")
+
+    bad = [("归属 S-6/stage2（裁决原例）", _owner("S-6", 2)),
+           ("仅条件改 S-6", _owner("S-6", 1)),
+           ("仅阶段改 stage2", _owner("S-3", 2)),
+           ("阶段 1.0（与 1 相等但非 int）", _owner("S-3", 1.0)),
+           ("阶段 true", _owner("S-3", True)),
+           ('阶段 "1"', _owner("S-3", "1")),
+           ("条件 null", _owner(None, 1))]
+    rows = []
+    for i, (label, fixup) in enumerate(bad):
+        d = _bind14_row_dir(tmp_path, base, f"owner-{i}", man, fixup)
+        rows.append((label, _bind14_read_both_entries(d, logs)))
+    # 判别点：矛盾归属在两个入口受控拒绝、检查点逐字节不变、零 release
+    _bind14_assert_rows_rejected(rows, "登记归属|片头", "B1 归属核回片头")
+    # 正例钉（不回退）：诚实声明与未声明两种合法登记对象都放行
+    good = []
+    for label, name2, fixup in (("诚实声明 S-3/stage1", "honest",
+                                 lambda m: None),
+                                ("未声明归属（仅 sha256/keys）", "undeclared",
+                                 _undeclared)):
+        d = _bind14_row_dir(tmp_path, base, name2, man, fixup)
+        good.append((label, _bind14_read_both_entries(d, logs)))
+    _bind14_assert_rows_accepted(good, "B1 诚实/未声明登记")
