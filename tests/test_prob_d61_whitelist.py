@@ -18,6 +18,7 @@ v2a 分支先核 `d61.version == "v2a-k1"`（只存 `lower_gross` 也须核版�
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import struct
@@ -28,7 +29,7 @@ import pytest
 from mt5quant.prob import model_v2 as mv
 from mt5quant.prob.d61_v2a import PlanRow, estimate_v2a
 from mt5quant.prob.model_v2 import (
-    ModelSchemaError, build_model_v2, cost_pair, d40_row, d61_bound, per_cell_entry,
+    ModelSchemaError, build_model_v2, cost_pair, d40_row, d61_bound, load_model_v2, per_cell_entry,
     validate_model_v2)
 
 SOURCE = "synthetic:d61-whitelist"
@@ -416,3 +417,86 @@ def test_reader_recomputes_with_down64_not_round_to_nearest():
     with pytest.raises(ModelSchemaError):
         validate_model_v2(_model(res, _d61(res, lower_gross=None,
                                            frozen={**frozen, "guard": nearest})))
+
+
+# --------------------------------- 复得值的支持上界（D127 批② B-1；codex 2026-12-03 合并裁决 Q2）
+#
+# 原版直存只核闭区间、四键只核位等：手造的自洽双写（L = G 高于 max(b_o)）与仅四键记录
+# （G 越界，或 L、G 同时越界）都被收。修后：凡提供 lower_gross 即核 [a, max(b_o)]；凡提供
+# 四键，复得的 L 与 G 均须落在 [a, max(b_o)]——仅四键路径的上界是本次新增收紧。
+# 取 a = -1.5、max(b_o) = 3.0（TEST_BOUNDS）。核产不出越界值，这些是普通 JSON 可解码的手造模型。
+
+
+def _self_consistent(center, mean_w, radius):
+    """按标准库复得 L、G，给出与之一致的四键；返回 (frozen, L)。"""
+    a, c, m, h = Fraction(-1.5), Fraction(center), Fraction(mean_w), Fraction(radius)
+    lower = _down64(max(a, c - abs(c - m) - h))
+    guard = _down64(max(a, m - h))
+    return {"center": center, "mean_w": mean_w, "guard": guard, "radius": radius}, lower
+
+
+@pytest.mark.parametrize("center,mean_w,radius,excess", [
+    (3.5, 3.5, 0.25, 0.25),                          # L = G = 3.25
+    (3.2500000000000004, 3.2500000000000004, 0.25, math.ulp(3.0)),   # L = G = 3.0000000000000004
+])
+def test_dual_write_record_above_max_upper_bound_is_rejected(center, mean_w, radius, excess):
+    """GLM-5.4／max 定点补审 B-1：自洽双写高于最大上端，原版收、直存同值已拒。"""
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    frozen, lower = _self_consistent(center, mean_w, radius)
+    assert lower == 3.0 + excess and frozen["guard"] == lower   # 四键自洽，且高于最大上端
+    with pytest.raises(ModelSchemaError, match="最大上端") as excinfo:
+        validate_model_v2(_model(res, _d61(res, lower_gross=lower, frozen=frozen)))
+    assert "lower_gross" in str(excinfo.value)
+    with pytest.raises(ModelSchemaError, match="最大上端"):      # 删掉 lower_gross：仅四键路径同样不得交付
+        validate_model_v2(_model(res, _d61(res, lower_gross=None, frozen=frozen)))
+    with pytest.raises(ModelSchemaError, match="最大上端"):      # 对照：同值直存原版即拒
+        validate_model_v2(_model(res, _d61(res, lower_gross=lower)))
+
+
+def test_four_key_only_record_above_max_upper_bound_is_rejected():
+    """新增收紧（裁决 Q2 第 2 项）：仅四键路径复得的 G（或 L 与 G）高于最大上端即拒。"""
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    frozen, lower = _self_consistent(3.0, 3.5, 0.25)             # L = 2.25、G = 3.25：只有 G 越界
+    assert lower == 2.25 and frozen["guard"] == 3.25
+    with pytest.raises(ModelSchemaError, match="最大上端") as excinfo:
+        validate_model_v2(_model(res, _d61(res, lower_gross=None, frozen=frozen)))
+    assert "guard" in str(excinfo.value)
+    with pytest.raises(ModelSchemaError, match="最大上端"):
+        validate_model_v2(_model(res, _d61(res, lower_gross=lower, frozen=frozen)))
+    frozen, _ = _self_consistent(3.5, 3.5, 0.25)                 # L = G = 3.25
+    with pytest.raises(ModelSchemaError, match="最大上端"):
+        validate_model_v2(_model(res, _d61(res, lower_gross=None, frozen=frozen)))
+
+
+def test_recomputed_values_at_the_max_upper_endpoint_are_accepted():
+    """L = G = 3.0 恰等于最大上端：三种形态都收（上端恰等不是越界）。"""
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    frozen, lower = _self_consistent(3.25, 3.25, 0.25)
+    assert lower == 3.0 and frozen["guard"] == 3.0
+    for record in (_d61(res, lower_gross=lower, frozen=frozen),
+                   _d61(res, lower_gross=None, frozen=frozen),
+                   _d61(res, lower_gross=lower)):
+        validate_model_v2(json.loads(json.dumps(_model(res, record))))
+
+
+def test_kernel_exports_stay_inside_the_support_bounds():
+    """核的真实合法导出（三种形态）回归：L、G 本就落在支持内，不受上界核对影响。"""
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    assert Fraction(res.lower) <= Fraction(3.0) and Fraction(res.guard) <= Fraction(3.0)
+    for record in (_d61(res), _d61(res, lower_gross=None, frozen=_frozen(res)),
+                   _d61(res, frozen=_frozen(res))):
+        validate_model_v2(_model(res, record))
+
+
+def test_hand_crafted_dual_write_is_rejected_by_the_normal_loading_entry(tmp_path):
+    """从普通模型装载入口（load_model_v2：读文件、核哈希、再校验）整条拒绝。"""
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    frozen, lower = _self_consistent(3.5, 3.5, 0.25)
+    model = json.loads(json.dumps(_model(res, _d61(res))))       # 合法的直存模型
+    model["estimator"]["per_cell"][0]["d61"]["lower_gross"] = lower
+    model["estimator"]["per_cell"][0]["d61"]["frozen"] = frozen  # 换成越界的自洽双写
+    data = json.dumps(model).encode("utf-8")
+    path = tmp_path / "model.json"
+    path.write_bytes(data)
+    with pytest.raises(ModelSchemaError, match="最大上端"):
+        load_model_v2(path, expected_sha256=hashlib.sha256(data).hexdigest())

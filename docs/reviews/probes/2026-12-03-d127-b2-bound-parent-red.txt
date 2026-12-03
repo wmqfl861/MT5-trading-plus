@@ -1,0 +1,16 @@
+# D127 批② B-1 修复：直接父红档（codex 2026-12-03 合并裁决 Q2；共用派发条款第 2 条）
+# 父提交：main f8f8dc1（src/mt5quant/prob/model_v2.py 与 f8f8dc1 相同，本提交只加测试）；读数取自主会话系统时钟，2026-12-03T17:08:33Z
+# pytest 只经互斥包装前台运行；命令：pytest_one.py tests/test_prob_d61_whitelist.py -q -p no:cacheprovider --tb=no -k 'max_upper_bound or max_upper_endpoint or inside_the_support_bounds or normal_loading_entry'
+# 四条红：DID NOT RAISE ModelSchemaError（原版收下越界的自洽双写 / 仅四键记录）；两条绿是接受面回归（上端恰等、核的真实导出），在原版本就绿。
+
+FFF..F                                                                   [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_prob_d61_whitelist.py::test_dual_write_record_above_max_upper_bound_is_rejected[3.5-3.5-0.25-0.25]
+FAILED tests/test_prob_d61_whitelist.py::test_dual_write_record_above_max_upper_bound_is_rejected[3.2500000000000004-3.2500000000000004-0.25-4.440892098500626e-16]
+FAILED tests/test_prob_d61_whitelist.py::test_four_key_only_record_above_max_upper_bound_is_rejected
+FAILED tests/test_prob_d61_whitelist.py::test_hand_crafted_dual_write_is_rejected_by_the_normal_loading_entry
+4 failed, 2 passed, 81 deselected in 0.88s
+
+# N-6（tests/test_prob_day_cost.py）：原版绿（加强用例；判别力由「删往返闸门」变异的红证明，见实现说明）
+............................                                             [100%]
+28 passed, 168 deselected in 0.94s
