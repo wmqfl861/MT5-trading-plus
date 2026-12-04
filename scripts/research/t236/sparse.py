@@ -25,7 +25,12 @@
   `a ≤ lower_gross ≤ max(b_o)`；双写须两位等。带四键的两条路径上位等之后
   还核复得的 `L`、`G` 不高于 `max(b_o)`——`a` 与 `max(b_o)` 取自调用方传入
   的完整支持契约（codex 2026-12-04 合并裁决 Q3 ③，镜像生产端
-  `_validate_d61` 的 B-1 修复）。
+  `_validate_d61` 的 B-1 修复）。带四键的入口 `frozen` 必填——只存
+  `lower_gross` 的直存另有入口 `validate_direct_lower_gross`；
+  `recompute_lower_guard_from_frozen` 是纯复算函数、只返回复算值。支持契约
+  两门共用一份校验 `_validated_support_contract`（codex 2026-12-04 第五批
+  裁决 Q2 (ii)(iv)）：每个结局只收长度为 2 的 `list`／`tuple`，端点为无损
+  有限 binary64，逐结局要求下端 < 上端；坏契约统一抛受控的 `ValueError`。
 
 边界（D45/D62 与任务书）：本模块是**研究侧参考实现**，只依赖标准库、不
 import `mt5quant`、不读行情、不连终端、不联网；`src/mt5quant/prob/` 的生产
@@ -960,12 +965,17 @@ def recompute_lower_guard_from_frozen(frozen: Mapping,
     支持块，不在 frozen 里）；mean_w 是目标格全部计划日的等权毛均值
     （D127 口径订正，签准含义见 D61_FROZEN_MEANINGS；回退到父层或动作层
     也取目标格的 mean_w）。复算公式是 v2a-k1 的冻结公式；换核须另立
-    版本与白名单条目（K16）。"""
+    版本与白名单条目（K16）。**纯复算函数：只返回复算值** `(L, G)`——不核
+    位等、不核支持上界或闭区间，也不是承诺验证完整冻结记录的入口（带四键的
+    核验走 `check_frozen_consistency`，直存走 `validate_direct_lower_gross`）；
+    四键仍先过白名单核。"""
     return _recompute_v2a_k1(frozen_whitelist_check("v2a-k1", frozen),
                              support_a)
 
 
 def _recompute_v2a_k1(nums: dict, support_a) -> tuple[float, float]:
+    """纯复算原语：按四键与 `a` 复得 `(L, G)`，只返回复算值（不核位等、不核
+    范围）；位等与上界核在调用它的入口做。"""
     a = Fraction(_require_finite(support_a, "support_a"))
     center = Fraction(nums["center"])
     mean_w = Fraction(nums["mean_w"])
@@ -982,39 +992,59 @@ def _bits64(x: float) -> bytes:
     return struct.pack(">d", x)
 
 
-def _support_envelope(support) -> tuple[float, float]:
-    """完整支持契约 → `(a, max(b_o))`（codex 2026-12-04 合并裁决 Q3 ③）。
-
-    承诺验证完整冻结记录的入口，上端必须来自调用方传入的契约：三结局各有
-    `[下界, 上界]` 的映射——须为 Mapping、键集恰为 `OUTCOMES`、每个结局的界
-    恰为二元序列、两端都是有限 binary64 数（整数须能无损转换；数值口径同
-    `validate_direct_lower_gross`）、下界 ≤ 上界。`a = min(下界)`、
-    `max(b_o) = max(上界)`。契约缺失、形状不符、含非有限数一律 ValueError：
-    参数必填，没有缺省值，也没有无穷上界的旁路。"""
+def _validated_support_contract(support) -> dict[str, tuple[float, float]]:
+    """两门共用的支持契约校验（codex 2026-12-04 第五批裁决 Q2 (ii)(iv)；口径
+    镜像生产端 `plan_rows._validated_support`）。契约须为 Mapping、键集恰为
+    `OUTCOMES`；每个结局的界**只收长度为 2 的 `list`／`tuple`**
+    （`[下端, 上端]`）——`bytes`、`bytearray`、`memoryview`、字符串、集合与
+    其它序列一律拒（它们能被解包成两个整数或两个数，但不是契约）；两端都是
+    无损的有限 binary64 数（`_require_finite_binary64`：整数须能无损转换；
+    布尔、NaN、±Inf、字符串、`Decimal` 等一律拒）；逐结局要求下端 < 上端
+    （退化界、反向界都拒）。坏契约统一抛受控的 `ValueError`，消息点名结局与
+    收到的形状或端点。返回归一为 float 的 `{结局: (下端, 上端)}`；只核契约
+    本身，不核任何结果值。"""
     if not isinstance(support, Mapping):
         raise ValueError(
-            "支持契约须为三结局各有 [下界, 上界] 的映射（入口收完整契约，"
-            f"不只收全局下端 a），收到 {support!r}")
+            "支持契约须为三结局各有 [下端, 上端] 的映射（入口收完整契约，"
+            f"不只收全局下端 a），收到 {type(support).__name__} {support!r}")
     if set(support) != set(OUTCOMES):
         raise ValueError(
             f"支持契约须恰好覆盖 {OUTCOMES}，收到 "
             f"{sorted(str(k) for k in support)!r}")
-    lows = []
-    highs = []
+    bounds: dict[str, tuple[float, float]] = {}
     for outcome in OUTCOMES:
-        bounds = support[outcome]
-        if isinstance(bounds, (str, bytes)) or not isinstance(bounds, Sequence) \
-                or len(bounds) != 2:
+        pair = support[outcome]
+        if not isinstance(pair, (list, tuple)):
             raise ValueError(
-                f"support[{outcome!r}] 须为 [下界, 上界] 二元序列，收到 {bounds!r}")
-        lo = _require_finite_binary64(bounds[0], f"support[{outcome!r}] 下端")
-        hi = _require_finite_binary64(bounds[1], f"support[{outcome!r}] 上端")
-        if lo > hi:
+                f"support[{outcome!r}] 须为长度为 2 的 list 或 tuple"
+                f"（[下端, 上端]），收到 {type(pair).__name__} {pair!r}")
+        if len(pair) != 2:
             raise ValueError(
-                f"support[{outcome!r}] 下端须 ≤ 上端，收到 {(lo, hi)!r}")
-        lows.append(lo)
-        highs.append(hi)
-    return min(lows), max(highs)
+                f"support[{outcome!r}] 须为长度为 2 的 list 或 tuple"
+                f"（[下端, 上端]），收到长度 {len(pair)} 的 "
+                f"{type(pair).__name__} {pair!r}")
+        lo = _require_finite_binary64(pair[0], f"support[{outcome!r}] 下端")
+        hi = _require_finite_binary64(pair[1], f"support[{outcome!r}] 上端")
+        if not lo < hi:
+            raise ValueError(
+                f"support[{outcome!r}] 须严格递增（下端 < 上端），"
+                f"收到 {(lo, hi)!r}")
+        bounds[outcome] = (lo, hi)
+    return bounds
+
+
+def _support_envelope(support) -> tuple[float, float]:
+    """完整支持契约 → `(a, max(b_o))`（codex 2026-12-04 合并裁决 Q3 ③）。
+
+    承诺验证完整冻结记录的入口，上端必须来自调用方传入的契约。契约的形状与
+    数值口径只有一份：`_validated_support_contract`（两门共用）——须为
+    Mapping、键集恰为 `OUTCOMES`、每个结局只收长度为 2 的 `list`／`tuple`、
+    两端都是无损的有限 binary64 数、逐结局下端 < 上端。`a = min(下端)`、
+    `max(b_o) = max(上端)`。契约缺失、形状不符、含非有限数、退化或反向一律
+    ValueError：参数必填，没有缺省值，也没有无穷上界的旁路。"""
+    bounds = _validated_support_contract(support)
+    return (min(bounds[outcome][0] for outcome in OUTCOMES),
+            max(bounds[outcome][1] for outcome in OUTCOMES))
 
 
 def check_frozen_consistency(version, frozen: Mapping, support: Mapping[str,
@@ -1023,18 +1053,22 @@ def check_frozen_consistency(version, frozen: Mapping, support: Mapping[str,
                              support_strictly_increasing: bool = True
                              ) -> tuple[float, float]:
     """双路径一致性（裁决第 2 项 + D127 三-1）与支持上界（codex 2026-12-04
-    合并裁决 Q3 ③）：`lower_gross` 与 `frozen` 至少核其一；同时供两条路径时，
-    冻结量复算值与所存值必须**逐位相等**（定向下界）；`frozen` 内存的 guard 也
-    必须与复算值位等（内部自洽锚）。差一 ulp 即拒。
+    合并裁决 Q3 ③）：**`frozen`（四键）必填**——本入口不受理只存 `lower_gross`
+    的直存记录，直存另有入口 `validate_direct_lower_gross`；`lower_gross`
+    可选，同时供两条路径（双写）时，冻结量复算值与所存值必须**逐位相等**
+    （定向下界）；`frozen` 内存的 guard 也必须与复算值位等（内部自洽锚）。
+    差一 ulp 即拒。
 
-    `support` 是调用方传入的**完整、已校验的支持契约**（三结局各有
-    `[下界, 上界]` 的映射，形状与数值口径见 `_support_envelope`），由它导出
-    `a = min(下界)` 与 `max(b_o) = max(上界)`——复算沿用 `_recompute_v2a_k1`
+    `support` 是调用方传入的**完整支持契约**（三结局各有 `[下端, 上端]` 的
+    映射；本入口自己校验，形状与数值口径只有一份——
+    `_validated_support_contract`，与直存门共用），由它导出
+    `a = min(下端)` 与 `max(b_o) = max(上端)`——复算沿用 `_recompute_v2a_k1`
     （`L`、`G` 都取 `max(a, …)`、出口一次向下舍入）。位等之后再核 `L ≤
     max(b_o)` 与 `G ≤ max(b_o)`（闭区间 `[a, max(b_o)]`；下端由截断保证，
     不必再核）：位等只证明四键与 `lower_gross` 互相自洽，自洽的越界值核产
-    不出，一律拒，拒因点名最大上界与越界的那一个。契约缺失、形状不符、含非
-    有限数一律拒——参数必填，没有缺省无穷上界，也没有可选参数能跳过上端核。
+    不出，一律拒，拒因点名最大上界与越界的那一个。契约缺失、形状不符、退化
+    或反向、含非有限数一律拒——参数必填，没有缺省无穷上界，也没有可选参数能
+    跳过上端核。
     `has_planned_days`/`support_strictly_increasing` 透传白名单核的
     radius > 0 条件门（缺省 True = 生产常态，见 `frozen_whitelist_check`）。
     返回 `(L, G)`。"""
@@ -1088,33 +1122,21 @@ def validate_direct_lower_gross(version, lower_gross,
     `lower_gross` 也须核版本」）。`lower_gross` 须为有限 binary64（类型门
     同四键）；`a = min(bounds[o][0])` 与 `max(b_o) = max(bounds[o][1])`
     取自调用方传入的支持契约（**不得写死 −2**），核 `a ≤ lower_gross ≤
-    max(b_o)`。返回 `(a, max(b_o))` 供调用方记账。不要求持有原始计划行、
-    补四键或再跑估计器（裁决明示直存是合法生产路径；核没有中心时
-    `frozen=null、lower_gross=a` 同样过此门）。"""
+    max(b_o)`。支持契约与冻结门共用同一份校验
+    （`_support_envelope` → `_validated_support_contract`）：每个结局只收
+    长度为 2 的 `list`／`tuple`、端点为无损有限 binary64、下端 < 上端；坏
+    契约统一抛受控的 `ValueError`，拒因与冻结门逐字相同。返回 `(a, max(b_o))`
+    供调用方记账。不要求持有原始计划行、补四键或再跑估计器（裁决明示直存
+    是合法生产路径；核没有中心时 `frozen=null、lower_gross=a` 同样过此门）。"""
     if not isinstance(version, str) or version not in D61_FROZEN_VERSIONS:
         raise ValueError(
             f"d61.version 须在白名单 {sorted(D61_FROZEN_VERSIONS)} 内——"
             f"只存 lower_gross 也须核版本（frozen 为 null 不豁免），收到 "
             f"{version!r}")
     value = _require_finite_binary64(lower_gross, "lower_gross")
-    if not isinstance(support, Mapping):
-        raise ValueError(f"支持契约须为映射，收到 {type(support).__name__}")
-    if set(support) != set(OUTCOMES):
-        raise ValueError(
-            f"支持契约须恰好覆盖 {OUTCOMES}，收到 "
-            f"{sorted(str(k) for k in support)!r}")
-    lows = []
-    highs = []
-    for outcome in OUTCOMES:
-        lo, hi = support[outcome]
-        lo_v = _require_finite_binary64(lo, f"support[{outcome!r}] 下端")
-        hi_v = _require_finite_binary64(hi, f"support[{outcome!r}] 上端")
-        if lo_v > hi_v:
-            raise ValueError(
-                f"support[{outcome!r}] 下端须 ≤ 上端，收到 {(lo_v, hi_v)!r}")
-        lows.append(lo_v)
-        highs.append(hi_v)
-    a, b_max = min(lows), max(highs)
+    # 契约校验只有一份（去重）：与冻结门同走 _support_envelope →
+    # _validated_support_contract，受理范围与拒因相同。
+    a, b_max = _support_envelope(support)
     if not a <= value <= b_max:
         raise ValueError(
             f"lower_gross {value!r} 越出支持契约范围 [{a!r}, {b_max!r}]"
