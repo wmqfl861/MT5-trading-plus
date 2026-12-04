@@ -427,9 +427,10 @@ def test_reader_recomputes_with_down64_not_round_to_nearest():
 # 取 a = -1.5、max(b_o) = 3.0（TEST_BOUNDS）。核产不出越界值，这些是普通 JSON 可解码的手造模型。
 
 
-def _self_consistent(center, mean_w, radius):
-    """按标准库复得 L、G，给出与之一致的四键；返回 (frozen, L)。"""
-    a, c, m, h = Fraction(-1.5), Fraction(center), Fraction(mean_w), Fraction(radius)
+def _self_consistent(center, mean_w, radius, a=-1.5):
+    """按标准库复得 L、G，给出与之一致的四键；a 取所用支持契约的下端（普通例 −1.5，极值例 −1.7e308）。
+    返回 (frozen, L)。"""
+    a, c, m, h = Fraction(a), Fraction(center), Fraction(mean_w), Fraction(radius)
     lower = _down64(max(a, c - abs(c - m) - h))
     guard = _down64(max(a, m - h))
     return {"center": center, "mean_w": mean_w, "guard": guard, "radius": radius}, lower
@@ -531,8 +532,8 @@ def test_excess_beyond_binary64_is_a_schema_error_naming_the_exact_excess():
     top = Fraction(HUGE_TOP)
     inside = HUGE_INSIDE
     cases = {                                                  # (四键, 越界者, 被点名的字段与复得值)
-        "L": (_self_consistent(1e308, 1e308, 0.25), "毛下界 L", None),
-        "G": (_self_consistent(-1e308, 1e308, 0.25), "保护下界 G", "frozen.guard"),
+        "L": (_self_consistent(1e308, 1e308, 0.25, a=HUGE_BOTTOM), "毛下界 L", None),
+        "G": (_self_consistent(-1e308, 1e308, 0.25, a=HUGE_BOTTOM), "保护下界 G", "frozen.guard"),
     }
     for tag, ((frozen, lower), named, field) in cases.items():
         value = lower if tag == "L" else frozen["guard"]
@@ -557,7 +558,7 @@ def test_excess_beyond_binary64_via_normal_json_file_is_a_schema_error(tmp_path)
     落成文件后经 load_model_v2（读文件、核哈希、再校验）——仅四键与双写都抛带记录位置的
     ModelSchemaError，超出量是精确有理数文本。"""
     res = _kernel(_mixed_rows(400), TEST_BOUNDS)
-    frozen, lower = _self_consistent(1e308, 1e308, 0.25)
+    frozen, lower = _self_consistent(1e308, 1e308, 0.25, a=HUGE_BOTTOM)
     exact = Fraction(lower) - Fraction(HUGE_BOUNDS["win"][1])
     amount = f"{exact.numerator}/{exact.denominator}（精确值，超出 binary64）"
     for lower_gross in (None, lower):
@@ -606,3 +607,153 @@ def test_zero_upper_endpoint_and_signed_zero_keep_their_original_reasons():
     with pytest.raises(ModelSchemaError, match="8 字节不同") as excinfo:
         validate_model_v2(_model(res, _d61(res, lower_gross=-0.0, frozen=frozen), bounds=ZERO_TOP_BOUNDS))
     assert "最大上端" not in str(excinfo.value)
+
+
+# ---- codex 2026-12-04 第六批裁决 Q2 N-4（D45 主会话）：int 子类的无损往返检查 ----
+# `_require_binary64` 此前只对 `type(value) is int` 查有损：int 子类的 2**53+1 被免检并舍入（契约小提交独审的
+# N-4）。修后整数及其子类都按内建整数本值做同一有限、无损往返检查。普通 JSON 表达不了子类——文件装载用
+# 既有整数规则作兼容回归。另含第五批 Q3 第 2 项的永久回归（仅 G 越界的溢出例经普通 JSON 文件与装载入口）。
+
+
+class _MyInt(int):
+    """普通 Python 的 int 子类（只可能出现在内存对象里，JSON 表达不了）。"""
+
+
+@pytest.mark.parametrize("bad", [2**53 + 1, 2**53 + 3, -(2**53 + 1), -(2**53 + 3)])
+def test_int_subclass_lossy_values_are_rejected_naming_the_field(bad):
+    """有损整数：子类与内建整数同拒，消息点名字段并带原值。父版对子类免检并舍入。"""
+    for name in ("frozen['guard']", "全局支持下端 a"):
+        for given in (_MyInt(bad), bad):
+            with pytest.raises(ModelSchemaError, match="无损") as excinfo:
+                mv._require_binary64(given, name)
+            assert name in str(excinfo.value) and repr(bad) in str(excinfo.value)
+
+
+@pytest.mark.parametrize("good", [0, 1, 2**53, 2**53 + 2, 2**54, -(2**53 + 2), -(2**54)])
+def test_int_subclass_exact_values_are_accepted_as_builtin_float(good):
+    """可精确表示的整数及其子类照收，返回内建 float，位串与内建转换相同。"""
+    for given in (good, _MyInt(good)):
+        out = mv._require_binary64(given, "x")
+        assert type(out) is float
+        assert struct.pack(">d", out) == struct.pack(">d", float(good))
+
+
+def test_int_subclass_bool_overflow_and_non_numbers_are_still_rejected():
+    for bad in (True, False, _MyInt(10**400), -(10**400), float("nan"), float("inf"),
+                float("-inf"), "3", None, [3], 3 + 0j):
+        with pytest.raises(ModelSchemaError):
+            mv._require_binary64(bad, "x")
+
+
+def test_int_subclass_reaches_the_validator_from_production_entries():
+    """生产 PlanBook／check_support 的端点与一个内存模型字段（lower_gross）都走同一校验器。"""
+    pr = pytest.importorskip("mt5quant.prob.plan_rows")
+    lossy = _MyInt(2**53 + 1)
+    for contract in ({"win": (lossy, 1e30), "loss": (-2.0, 0.0), "time": (-1.0, 1.0)},
+                     {"win": (0.0, 4.0), "loss": (lossy, 1e30), "time": (-1.0, 1.0)}):
+        with pytest.raises(ModelSchemaError, match="无损"):
+            pr.PlanBook(support=contract)
+        with pytest.raises(ModelSchemaError, match="无损"):
+            pr.check_support("time", 1.0, contract)
+    exact = _MyInt(2**53 + 2)
+    book = pr.PlanBook(support={"win": (exact, 1e30), "loss": (-2.0, 0.0), "time": (-1.0, 1.0)})
+    assert book.support["win"][0] == float(2**53 + 2) and type(book.support["win"][0]) is float
+
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    wide = {"win": (-1.5, 1e20), "loss": (-1.5, 1e20), "time": (-1.5, 1e20)}
+    model = json.loads(json.dumps(_model(res, _d61(res, lower_gross=0), bounds=wide)))   # 合法的直存模型
+    model["estimator"]["per_cell"][0]["d61"]["lower_gross"] = lossy                  # 内存里的子类
+    with pytest.raises(ModelSchemaError, match="无损") as excinfo:
+        validate_model_v2(model)
+    assert "lower_gross" in str(excinfo.value)
+    model["estimator"]["per_cell"][0]["d61"]["lower_gross"] = exact
+    validate_model_v2(model)
+
+
+INT_BOUNDS = {"win": (-2, 4), "loss": (-2, 4), "time": (-2, 1)}     # 与 DEFAULT_LIKE 同值、整数写法
+
+
+def test_integer_rules_from_json_files_are_unchanged(tmp_path):
+    """兼容回归：普通 JSON 的整数端点与整数 lower_gross（无损、在范围内）照常从文件装载，三种形态都收。"""
+    res = _kernel(_mixed_rows(400), INT_BOUNDS)
+    for record in (_d61(res, lower_gross=0),                              # 直存：整数 lower_gross
+                   _d61(res, lower_gross=None, frozen=_frozen(res)),      # 仅四键
+                   _d61(res, frozen=_frozen(res))):                       # 双写
+        data = json.dumps(_model(res, record, bounds=INT_BOUNDS)).encode("utf-8")
+        path = tmp_path / "model.json"
+        path.write_bytes(data)
+        load_model_v2(path, expected_sha256=hashlib.sha256(data).hexdigest())
+
+
+def test_g_only_overflow_via_normal_json_file_names_guard_and_exact_excess(tmp_path):
+    """第五批 Q3 第 2 项的永久回归：仅 G 越界的溢出例，经普通 JSON 文件与 load_model_v2（读文件、核哈希、
+    再校验）到达 G 的上界分支——双写的 lower_gross 先过位等，拒因点名 frozen.guard 与精确差。"""
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    frozen, lower = _self_consistent(-1e308, 1e308, 0.25, a=HUGE_BOTTOM)       # L = a（界内）、G ≈ 1e308
+    assert lower == HUGE_BOTTOM and frozen["guard"] > 0.0
+    exact = Fraction(frozen["guard"]) - Fraction(HUGE_TOP)
+    model = json.loads(json.dumps(_model(res, _d61(res, lower_gross=HUGE_BOTTOM), bounds=HUGE_BOUNDS)))
+    model["estimator"]["per_cell"][0]["d61"].update(lower_gross=lower, frozen=frozen)
+    data = json.dumps(model).encode("utf-8")
+    path = tmp_path / "model.json"
+    path.write_bytes(data)
+    with pytest.raises(ModelSchemaError, match="最大上端") as excinfo:
+        load_model_v2(path, expected_sha256=hashlib.sha256(data).hexdigest())
+    msg = str(excinfo.value)
+    assert msg.startswith(WHERE + "：frozen.guard 与按四键复得的保护下界 G ")
+    assert f"（超出 {exact.numerator}/{exact.denominator}（精确值，超出 binary64））" in msg
+    assert "lower_gross 与" not in msg
+
+
+# ---- D62 独审（`docs/reviews/2026-12-04-d127-n4-int-subclass-review-glm54.md`）的非阻断 N-1、N-2 的订正 ----
+# N-1：N-4 的修复把 float 路径移出了 try——float 子类重写 __float__ 并抛 OverflowError／ValueError 时，
+# 修复前的版本收为 ModelSchemaError、修复后逸出。这里恢复原行为并钉住。N-2：重写转换或比较的 int 子类
+# 不得让有损本值改道（文档串「子类不得借自身的转换或比较改道」此前没有回归钉）。
+
+
+@pytest.mark.parametrize("exc", [OverflowError, ValueError])
+def test_float_subclass_conversion_errors_stay_a_schema_error(exc):
+    """float 子类的转换抛 OverflowError／ValueError：照修复前的版本收为 ModelSchemaError（N-1）。"""
+    class BadFloat(float):
+        def __float__(self, _exc=exc):
+            raise _exc("float subclass refusing to convert")
+
+    pr = pytest.importorskip("mt5quant.prob.plan_rows")
+    for given in (BadFloat(1.5), BadFloat(-0.0)):
+        with pytest.raises(ModelSchemaError):
+            mv._require_binary64(given, "frozen['guard']")
+    with pytest.raises(ModelSchemaError):
+        pr.PlanBook(support={"win": (BadFloat(-2.0), 4.0), "loss": (-2.0, 0.0), "time": (-1.0, 1.0)})
+    assert mv._require_binary64(1.5, "x") == 1.5 and type(mv._require_binary64(1.5, "x")) is float
+
+
+def _overriding_int_subclasses():
+    class ByFloat(int):          # 试图用 __float__ 把 2**53+1 报成 2**53
+        def __float__(self):
+            return float(2**53)
+
+    class ByInt(int):            # 试图用 __int__ 报成别的数
+        def __int__(self):
+            return 2**53
+
+    class ByIndex(int):          # 试图用 __index__ 报成别的数
+        def __index__(self):
+            return 2**53
+
+    class ByEq(int):             # 试图用 __eq__ 谎称相等
+        def __eq__(self, other):
+            return True
+
+        __hash__ = int.__hash__
+
+    return ByFloat, ByInt, ByIndex, ByEq
+
+
+@pytest.mark.parametrize("maker", _overriding_int_subclasses())
+def test_int_subclass_overrides_cannot_bypass_the_builtin_value_check(maker):
+    """重写 __float__／__int__／__index__／__eq__ 的 int 子类：有损本值照拒、可精确本值按位串收（N-2）。"""
+    with pytest.raises(ModelSchemaError, match="无损"):
+        mv._require_binary64(maker(2**53 + 1), "frozen['guard']")
+    out = mv._require_binary64(maker(2**53 + 2), "x")
+    assert type(out) is float
+    assert struct.pack(">d", out) == struct.pack(">d", float(2**53 + 2))
