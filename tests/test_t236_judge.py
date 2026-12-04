@@ -32,6 +32,33 @@
   test_truth_types_never_enter_estimate_or_decision_paths
 - K22 汇总只对 V2-A（Q3）：test_k22_summary_v2a_only_and_e0_excluded
 - 小样例全链路（装配 + 摘要）：test_condition_run_and_summary_small_wiring
+
+第二轮（codex 2026-12-03 合并裁决 Q1；自拒签记录 `74c3991` 接续）：
+- B2 K22 的控制证据（`controls_pass` 必填且只收真正的 bool；摘要带可追到
+  条件、角色、本次运行控制记录的引用；`k22_summary` 同样校验）：
+  test_condition_summary_controls_pass_is_required_true_bool、
+  test_control_evidence_is_required_traceable_to_condition_and_role、
+  test_k22_control_evidence_gate、
+  test_k22_end_to_end_pass_requires_valid_control_evidence
+- B3 精确 CP 与 K21（ε=(19/20)^100 的恰等与 10^-30 发丝；PASS 由 CP 界而非
+  点估计决定）：
+  test_cp_exact_gate_equality_and_hairline_beyond_threshold、
+  test_k21_pass_is_decided_by_cp_bound_not_point_estimate
+- N7/N8/N9 计量入口类型面与格清单（下界只收有限 binary64 float、真值只收
+  Fraction；E0 与 V2-A 同一冻结查询清单；缺/重/额外格与缺 θ／成本；空集或
+  短清单不得因 all 得真；10**400、±inf、nan、None、bool、str、Decimal）：
+  test_coverage_indicator_validates_explicit_cells_and_input_types、
+  test_e0_coverage_indicator_validates_cells_theta_and_costs、
+  test_k23_invalid_is_located_and_marks_missing_locators、
+  test_fixed_world_entries_reject_non_binary64_lowers_with_location、
+  test_condition_run_rejects_empty_reps_even_for_null_role
+- N10 汇总与显式清单（空摘要集合、重复条件／角色键拒绝；正常计量入口接收、
+  校验并记录本条件的显式清单）：
+  test_k22_rejects_empty_set_and_duplicate_condition_role_keys、
+  test_condition_run_accepts_validates_and_records_explicit_query_cells
+- N11/N12/N14：test_d2_reports_original_only_and_marks_null_not_applicable、
+  test_multiplier1_signature_mismatch_fails_controls_with_location、
+  test_compare_six_bits_requires_layer_on_both_sides
 """
 from __future__ import annotations
 
@@ -108,6 +135,29 @@ def _lowers_all(value: float) -> dict:
     return {cell: value for cell in jd.REQUIRED_QUERY_CELLS}
 
 
+QC = tuple(jd.REQUIRED_QUERY_CELLS)       # 显式查询清单（K14 基础九格）
+POOL_CELLS = tuple(("S2", "A1", feature) for feature in gen.FEATURE_STATES)
+_SHA = "ab" * 32                           # 64 位十六进制摘要（合成）
+
+
+def _evidence(condition_key="syn", role="original", run_id="run-syn-0001",
+              **overrides) -> dict:
+    """合成的控制证据引用（可追到条件、角色与本次运行的控制记录）。"""
+    fields = dict(condition_key=condition_key, role=role, run_id=run_id,
+                  artifact="<工件根>/controls.jsonl",
+                  entry_id=f"{run_id}|{condition_key}|{role}", sha256=_SHA)
+    fields.update(overrides)
+    return jd.ControlEvidence(**fields).as_dict()
+
+
+def _plus(mapping: dict, extra: dict) -> dict:
+    """映射的副本加上若干键（键可为查询格三元组——``dict(m, **kw)`` 只收
+    字符串键，不能用于格键）。"""
+    out = dict(mapping)
+    out.update(extra)
+    return out
+
+
 # ---------------------------------------------------------------- CP 与 K21
 
 def test_cp_interval_hand_example_k1_n2_eps_quarter():
@@ -166,6 +216,60 @@ def test_k21_verdicts_point_boundaries():
     assert jd.k21_f_verdict(0, 100, eps_tail=_F(1, 100)) == "PASS"
     assert jd.k21_f_verdict(10, 100, eps_tail=_F(1, 100)) == "WARN"
     assert jd.k21_f_verdict(11, 100, eps_tail=_F(1, 100)) == "RED"
+
+
+# ------------------------------------------------- 第二轮 B3：精确 CP 与 K21
+
+def test_cp_exact_gate_equality_and_hairline_beyond_threshold():
+    """ε=(19/20)^100：100/100 的下端在 19/20 恰等通过、在 19/20+10^-30 为假；
+    0/100 的上端在 1/20 恰等通过、在 1/20−10^-30 为假。门槛用精确二项尾，
+    显示精度和浮点容差不得改变结论。"""
+    eps = _F(19, 20) ** 100
+    hair = _F(1, 10 ** 30)
+    cov_gate, false_gate = _F(19, 20), _F(1, 20)
+    # 覆盖下界 L_C ≥ p0 ⟺ P(X ≥ k | p0) ≤ ε
+    assert jd.cp_lower_at_least(100, 100, eps, cov_gate) is True
+    assert jd.cp_lower_at_least(100, 100, eps, cov_gate + hair) is False
+    assert jd.cp_lower_at_least(100, 100, eps, cov_gate - hair) is True
+    # 误开上界 U_F ≤ p0 ⟺ P(X ≤ k | p0) ≤ ε
+    assert jd.cp_upper_at_most(0, 100, eps, false_gate) is True
+    assert jd.cp_upper_at_most(0, 100, eps, false_gate - hair) is False
+    assert jd.cp_upper_at_most(0, 100, eps, false_gate + hair) is True
+    # 两侧实际值（精确分数）：恰等处尾概率 = ε；门槛移出 10^-30 后尾概率落到
+    # ε 的另一侧（上尾随 p 增、下尾随 p 减）。
+    assert jd.binomial_tail_ge(100, 100, cov_gate) == eps
+    assert jd.binomial_tail_ge(100, 100, cov_gate + hair) > eps   # 门槛高于下端
+    assert jd.binomial_tail_ge(100, 100, cov_gate - hair) < eps   # 门槛低于下端
+    assert jd.binomial_tail_le(0, 100, false_gate) == eps
+    assert jd.binomial_tail_le(0, 100, false_gate - hair) > eps   # 门槛低于上端
+    assert jd.binomial_tail_le(0, 100, false_gate + hair) < eps   # 门槛高于上端
+    # 发丝在显示精度下不可辨：转成 binary64 后两侧的门槛值相同——门槛判定
+    # 因此必须走精确尾比较，不能拿显示端点做浮点比较。
+    assert float(cov_gate + hair) == float(cov_gate) == float(cov_gate - hair)
+    assert float(false_gate - hair) == float(false_gate) == float(false_gate + hair)
+
+
+def test_k21_pass_is_decided_by_cp_bound_not_point_estimate():
+    """95/100（ε=1/160）与 5/100（ε=1/100）：点估计恰在 PASS 线上，但 CP 界
+    越线，两例均为 WARN（PASS 由 CP 界决定，不由点估计决定）。"""
+    cov_eps, false_eps = _F(1, 160), _F(1, 100)
+    assert jd.k21_coverage_verdict(95, 100, eps_tail=cov_eps) == "WARN"
+    assert jd.k21_f_verdict(5, 100, eps_tail=false_eps) == "WARN"
+    # 两侧实际值：点估计恰等 PASS 线，而精确二项尾在 ε 之外。
+    assert _F(95, 100) == jd.THRESHOLD_COVERAGE_LOWER
+    assert jd.cp_lower_at_least(95, 100, cov_eps, jd.THRESHOLD_COVERAGE_LOWER) is False
+    assert jd.binomial_tail_ge(95, 100, jd.THRESHOLD_COVERAGE_LOWER) > cov_eps
+    assert _F(5, 100) == jd.THRESHOLD_FALSE_OPEN_UPPER
+    assert jd.cp_upper_at_most(5, 100, false_eps, jd.THRESHOLD_FALSE_OPEN_UPPER) is False
+    assert jd.binomial_tail_le(5, 100, jd.THRESHOLD_FALSE_OPEN_UPPER) > false_eps
+    # 对照：ε 放宽到尾概率之内，同一计数即 PASS（判据是尾比较）。
+    assert jd.k21_coverage_verdict(
+        95, 100, eps_tail=jd.binomial_tail_ge(95, 100, jd.THRESHOLD_COVERAGE_LOWER)) == "PASS"
+    assert jd.k21_f_verdict(
+        5, 100, eps_tail=jd.binomial_tail_le(5, 100, jd.THRESHOLD_FALSE_OPEN_UPPER)) == "PASS"
+    # 相邻整数：94/100 点估计 < .95，6/100 点估计 > .05——同样不是 PASS。
+    assert jd.k21_coverage_verdict(94, 100, eps_tail=cov_eps) == "WARN"
+    assert jd.k21_f_verdict(6, 100, eps_tail=false_eps) == "WARN"
 
 
 # ---------------------------------------------------------------- U2-fix
@@ -298,26 +402,29 @@ def test_c_all_hand_two_reps_each_miss_a_different_cell():
         lowers[miss_cell] = miss_value
         return lowers
 
-    i0 = jd.coverage_indicator(lowers_with(c1, 0.3), thetas)
-    i1 = jd.coverage_indicator(lowers_with(c2, 0.3), thetas)
-    i2 = jd.coverage_indicator(lowers_with(c1, -2.0), thetas)
+    i0 = jd.coverage_indicator(lowers_with(c1, 0.3), thetas, query_cells=QC)
+    i1 = jd.coverage_indicator(lowers_with(c2, 0.3), thetas, query_cells=QC)
+    i2 = jd.coverage_indicator(lowers_with(c1, -2.0), thetas, query_cells=QC)
     c = jd.c_all_count([i0, i1, i2, i2])
     assert (c.k, c.n) == (2, 4)                     # 各漏一格 → 各自 0，合计 2/4
     # 精确 binary64 比较：L=0.2（float 0.2000000000000000111e0）> θ=1/5 → 不覆盖
-    assert jd.coverage_indicator(lowers_with(c1, 0.2), thetas) is False
+    assert jd.coverage_indicator(lowers_with(c1, 0.2), thetas,
+                                 query_cells=QC) is False
     # 低一 ulp 的 0.2（0.19999999999999998）< 1/5 → 覆盖
-    assert jd.coverage_indicator(lowers_with(c1, 0.19999999999999998),
-                                 thetas) is True
+    assert jd.coverage_indicator(lowers_with(c1, 0.19999999999999998), thetas,
+                                 query_cells=QC) is True
     # 缺格 / 多格 / 重复格 → INVALID
     with pytest.raises(jd.K23Invalid):
         jd.coverage_indicator(
-            {cell: -2.0 for cell in list(jd.REQUIRED_QUERY_CELLS)[:-1]}, thetas)
+            {cell: -2.0 for cell in list(jd.REQUIRED_QUERY_CELLS)[:-1]}, thetas,
+            query_cells=QC)
     extra_cell_lowers = lowers_with(c1, -2.0)
     extra_cell_lowers[("X", "Y", "z")] = 0.0
     with pytest.raises(jd.K23Invalid):
-        jd.coverage_indicator(extra_cell_lowers, thetas)
+        jd.coverage_indicator(extra_cell_lowers, thetas, query_cells=QC)
     with pytest.raises(jd.K23Invalid):
-        jd.check_coverage_cells(list(jd.REQUIRED_QUERY_CELLS) + [c1])
+        jd.check_coverage_cells(list(jd.REQUIRED_QUERY_CELLS) + [c1],
+                                expected_cells=QC)
 
 
 # ---------------------------------------------------------------- F 与控制
@@ -507,19 +614,98 @@ def test_k6_diagnostic_report_only_not_in_j():
 
 # ---------------------------------------------------------------- E0 覆盖
 
+def _e0_world(cell, net_lower):
+    """九格齐全的 E0 覆盖输入：被试格取 net_lower，其余格取必覆盖的值。"""
+    lowers = _lowers_all(0.05)
+    lowers[cell] = net_lower
+    theta_gross = _theta_uniform(_F(3, 20))       # 毛真值 .15，c=.05 → 净真值 .10
+    costs = {c: 0.05 for c in QC}
+    return lowers, theta_gross, costs
+
+
 def test_e0_coverage_compares_against_net_truth():
     cell = ("S1", "A1", "f0")
-    theta_gross = {cell: _F(3, 20)}            # 毛真值 .15，c=.05 → 净真值 .10
     # L_net = 0.12 ≤ 毛真值 .15 但 > 净真值 .10：E0 覆盖比较必须用净真值
-    assert jd.e0_coverage_indicator({cell: 0.12}, theta_gross,
-                                    {cell: 0.05}) is False
-    assert jd.e0_coverage_indicator({cell: 0.05}, theta_gross,
-                                    {cell: 0.05}) is True
+    assert jd.e0_coverage_indicator(*_e0_world(cell, 0.12), query_cells=QC) is False
+    assert jd.e0_coverage_indicator(*_e0_world(cell, 0.05), query_cells=QC) is True
     # 精确 binary64：float 0.1 的精确值 > 分数 1/10 → 不覆盖；低一 ulp 才覆盖
-    assert jd.e0_coverage_indicator({cell: 0.1}, theta_gross,
-                                    {cell: 0.05}) is False
-    assert jd.e0_coverage_indicator({cell: 0.09999999999999999}, theta_gross,
-                                    {cell: 0.05}) is True
+    assert jd.e0_coverage_indicator(*_e0_world(cell, 0.1), query_cells=QC) is False
+    assert jd.e0_coverage_indicator(*_e0_world(cell, 0.09999999999999999),
+                                    query_cells=QC) is True
+
+
+def test_e0_coverage_indicator_validates_cells_theta_and_costs():
+    """N9：E0 与 V2-A 用同一冻结查询清单校验必需格；八格/一格不再因 all
+    得真，缺 θ／缺成本给可定位 INVALID（原为裸 KeyError）。"""
+    cell = QC[1]
+    lowers, theta_gross, costs = _e0_world(cell, 0.05)
+    assert jd.e0_coverage_indicator(lowers, theta_gross, costs,
+                                    query_cells=QC) is True
+    # 缺格（八格、一格）→ INVALID
+    for short in ({c: 0.05 for c in QC[:-1]}, {QC[0]: 0.05}):
+        with pytest.raises(jd.K23Invalid) as exc:
+            jd.e0_coverage_indicator(short, theta_gross, costs, query_cells=QC)
+        assert exc.value.reason == "missing_cell"
+    # 空清单 / 短清单作查询清单 → INVALID（不得因 all 对空集或短清单得真）
+    for bad_list in ((), QC[:1], QC[:-1], "S1:A1:f0", (("S1", "A1"),)):
+        with pytest.raises(jd.K23Invalid):
+            jd.e0_coverage_indicator(_lowers_all(0.05), theta_gross, costs,
+                                     query_cells=bad_list)
+    # 重复格 / 额外格（建池格 S2:A1 不是查询格）→ INVALID
+    with pytest.raises(jd.K23Invalid):
+        jd.e0_coverage_indicator(_lowers_all(0.05), theta_gross, costs,
+                                 query_cells=QC + (QC[0],))
+    extra = _lowers_all(0.05)
+    extra[("S2", "A1", "f0")] = 0.05
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.e0_coverage_indicator(extra, theta_gross, costs, query_cells=QC)
+    assert exc.value.reason == "extra_cell"
+    # 缺 θ / 缺成本 → 带格定位的 INVALID
+    missing_theta = {c: v for c, v in theta_gross.items() if c != cell}
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.e0_coverage_indicator(lowers, missing_theta, costs, query_cells=QC,
+                                 condition_key="k", role="original", rep=3)
+    assert (exc.value.reason, exc.value.cell, exc.value.rep) == ("missing_theta", cell, 3)
+    missing_cost = {c: v for c, v in costs.items() if c != cell}
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.e0_coverage_indicator(lowers, theta_gross, missing_cost, query_cells=QC)
+    assert (exc.value.reason, exc.value.cell) == ("missing_cost", cell)
+    # 真值全集可合法包含建池格（S2:A1 的三格）：θ 与成本多出建池格仍可接受
+    with_pool = _plus(theta_gross, {c: _F(1, 5) for c in POOL_CELLS})
+    costs_pool = _plus(costs, {c: 0.05 for c in POOL_CELLS})
+    assert jd.e0_coverage_indicator(lowers, with_pool, costs_pool,
+                                    query_cells=QC) is True
+    # 清单之外的额外 θ／成本 → INVALID
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.e0_coverage_indicator(lowers, _plus(theta_gross, {("X", "Y", "z"): _F(1, 5)}),
+                                 costs, query_cells=QC)
+    assert exc.value.reason == "extra_theta"
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.e0_coverage_indicator(lowers, theta_gross,
+                                 _plus(costs, {("X", "Y", "z"): 0.05}),
+                                 query_cells=QC)
+    assert exc.value.reason == "extra_cost"
+    # 类型面：下界只收有限 binary64 float；θ 只收 Fraction；成本收 float 或 Fraction
+    for bad in (10**400, float("inf"), float("-inf"), float("nan"), None, True,
+                "0.05", Decimal("0.05"), 1):
+        with pytest.raises(jd.K23Invalid) as exc:
+            jd.e0_coverage_indicator(_e0_world(cell, bad)[0], theta_gross, costs,
+                                     query_cells=QC)
+        assert exc.value.reason == "lower_type" and exc.value.cell == cell
+    for bad in (0.15, 3, True, "3/20", Decimal("0.15"), None):
+        with pytest.raises(jd.K23Invalid) as exc:
+            jd.e0_coverage_indicator(lowers, _plus(theta_gross, {cell: bad}),
+                                     costs, query_cells=QC)
+        assert exc.value.reason == "theta_type" and exc.value.cell == cell
+    for bad in ("0.05", True, None, Decimal("0.05")):
+        with pytest.raises(jd.K23Invalid) as exc:
+            jd.e0_coverage_indicator(lowers, theta_gross,
+                                     _plus(costs, {cell: bad}), query_cells=QC)
+        assert exc.value.reason == "cost_type" and exc.value.cell == cell
+    # 成本以精确分数给出（b 的真值成本接口）同样接受
+    assert jd.e0_coverage_indicator(
+        _lowers_all(0.04), theta_gross,
+        {c: gen.PAIR_COSTS[(c[0], c[1])] for c in QC}, query_cells=QC) is True
 
 
 # ---------------------------------------------------------------- K23
@@ -589,13 +775,26 @@ def test_truth_types_never_enter_estimate_or_decision_paths():
 
 # ---------------------------------------------------------------- K22 与全链路
 
-def test_k22_summary_v2a_only_and_e0_excluded():
-    good = {"condition_key": "c1", "role": "null",
+def _conditions_satisfied(condition_key="c1", role="null") -> dict:
+    """覆盖 PASS、F PASS 的摘要主体（不含控制字段——即旧摘要的形态）。"""
+    return {"condition_key": condition_key, "role": role,
             "coverage": {"k": 100, "n": 100, "verdict": "PASS"},
             "f": {"num": 0, "den": 250, "na": False, "verdict": "PASS"},
-            "controls_pass": True,
             "e0": {"coverage": {"k": 0, "n": 100},
                    "f": {"num": 99, "den": 250, "na": False}}}
+
+
+def _good_summary(condition_key="c1", role="null", **overrides) -> dict:
+    """其余条件均满足的摘要（覆盖 PASS、F PASS、控制全过且证据齐全）。"""
+    summary = _conditions_satisfied(condition_key, role)
+    summary.update(controls_pass=True,
+                   control_evidence=_evidence(condition_key, role))
+    summary.update(overrides)
+    return summary
+
+
+def test_k22_summary_v2a_only_and_e0_excluded():
+    good = _good_summary()
     # E0 端点全红也不影响 K22（E0 不参与获准集合）
     assert jd.k22_summary([good])["pass"] is True
     warn_cov = dict(good, coverage={"k": 85, "n": 100, "verdict": "WARN"})
@@ -605,8 +804,8 @@ def test_k22_summary_v2a_only_and_e0_excluded():
     assert jd.k22_summary([red_f])["pass"] is False
     na_null = dict(good, f={"num": 0, "den": 0, "na": True, "verdict": None})
     assert jd.k22_summary([na_null])["pass"] is False   # null 角色 NA 不放行
-    na_original = dict(good, role="original",
-                       f={"num": 0, "den": 99, "na": True, "verdict": None})
+    na_original = _good_summary(
+        role="original", f={"num": 0, "den": 99, "na": True, "verdict": None})
     res = jd.k22_summary([na_original])                 # original NA 列出并说明分母
     assert res["pass"] is True and res["original_na"] == [("c1", 99)]
     no_controls = dict(good, controls_pass=False)
@@ -621,13 +820,16 @@ def test_condition_run_and_summary_small_wiring():
     assert set(run.truths.keys()) == {0, 1}
     for out in run.outcomes:
         assert set(out.lowers) == set(jd.REQUIRED_QUERY_CELLS)   # 九格齐全
-    summary = jd.condition_summary(run, eps_tail=_F(1, 200))
+    summary = jd.condition_summary(run, eps_tail=_F(1, 200), controls_pass=True,
+                                   control_evidence=_evidence(cond.key(), "original"))
     assert summary["condition_key"] == cond.key()
     assert summary["coverage"]["n"] == 2
     assert summary["f"]["na"] is True                  # original，无 null 重复
     assert summary["role"] == "original"
     assert "e0" in summary and "k6_opens" in summary
+    assert summary["controls_pass"] is True and summary["control_failures"] == []
     assert set(summary["cost_multiples"]) == {1.0, 1.5, 2.0}
+    assert tuple(tuple(c) for c in summary["query_cells"]) == QC   # 记录本条件所用清单
     # 成本倍数分别报 F 与开放率；倍数 1 逐项复得主决定
     assert summary["cost_multiples"][1.0]["multiplier_1_identity"] is True
     assert summary["cost_multiples"][1.0]["f"]["na"] is True   # 原旗标、零 null
@@ -641,3 +843,425 @@ def test_condition_run_and_summary_small_wiring():
                  for cell in jd.REQUIRED_QUERY_CELLS)
         k += int(ok)
     assert summary["coverage"]["k"] == k
+
+
+# ------------------------------------------------------ 第二轮 B2：K22 的控制证据
+
+def _small_run(block="G", role="original", n_days=6, reps=(0,)):
+    cond = gen.make_condition(block=block, role=role, n_days=n_days, b=0.5,
+                              h_level="hom")
+    return cond, jd.condition_run(cond, reps)
+
+
+def test_condition_summary_controls_pass_is_required_true_bool():
+    cond, run = _small_run()
+    # 漏传 controls_pass → 签名错误（没有缺省为真的口子）
+    with pytest.raises(TypeError):
+        jd.condition_summary(run, eps_tail=_F(1, 200))
+    # 漏传证据 → 签名错误
+    with pytest.raises(TypeError):
+        jd.condition_summary(run, eps_tail=_F(1, 200), controls_pass=True)
+    evidence = _evidence(cond.key(), "original")
+    # 'yes'、1 等一切非真正的 bool 一律拒（不做真值转换）
+    for bad in ("yes", "", "True", 1, 0, 1.0, None, [True], (True,)):
+        with pytest.raises(TypeError):
+            jd.condition_summary(run, eps_tail=_F(1, 200), controls_pass=bad,
+                                 control_evidence=evidence)
+    # 真正的 bool 两个取值都接受，摘要原样记录
+    s_true = jd.condition_summary(run, eps_tail=_F(1, 200), controls_pass=True,
+                                  control_evidence=evidence)
+    s_false = jd.condition_summary(run, eps_tail=_F(1, 200), controls_pass=False,
+                                   control_evidence=evidence)
+    assert type(s_true["controls_pass"]) is bool and s_true["controls_pass"] is True
+    assert s_false["controls_pass"] is False
+
+
+def test_control_evidence_is_required_traceable_to_condition_and_role():
+    cond, run = _small_run()
+    eps = _F(1, 200)
+    # 证据须为 ControlEvidence（或其六字段映射）：字符串、None、缺字段的映射拒
+    for bad in ("controls.jsonl", None, True, 1, {"artifact": "x"}):
+        with pytest.raises(TypeError):
+            jd.condition_summary(run, eps_tail=eps, controls_pass=True,
+                                 control_evidence=bad)
+    # 空白引用、坏摘要、空运行号、非法角色、非字符串 → 拒
+    good = _evidence(cond.key(), "original")
+    for overrides in ({"artifact": "   "}, {"artifact": ""}, {"entry_id": ""},
+                      {"sha256": "zz"}, {"sha256": "ab" * 31},
+                      {"sha256": "AB" * 32}, {"run_id": " "},
+                      {"condition_key": ""}, {"role": "控制"},
+                      {"artifact": 7}, {"entry_id": None}):
+        with pytest.raises(ValueError):
+            jd.ControlEvidence(**{**good, **overrides})
+    # 证据须追到本条件与本角色：指向别的条件或别的角色 → 可定位 INVALID
+    for wrong in (_evidence("other", "original"), _evidence(cond.key(), "null")):
+        with pytest.raises(jd.K23Invalid) as exc:
+            jd.condition_summary(run, eps_tail=eps, controls_pass=True,
+                                 control_evidence=wrong)
+        assert exc.value.reason == "control_evidence_mismatch"
+        assert exc.value.condition_key == cond.key() and exc.value.role == "original"
+    # 摘要携带该证据，逐字段可追到条件、角色与本次运行的控制记录
+    summary = jd.condition_summary(run, eps_tail=eps, controls_pass=True,
+                                   control_evidence=jd.ControlEvidence(**good))
+    assert summary["control_evidence"] == good
+    assert summary["control_evidence"]["condition_key"] == summary["condition_key"]
+    assert summary["control_evidence"]["role"] == summary["role"]
+
+
+def test_k22_control_evidence_gate():
+    """其余条件均满足的正反对照：真证据 + 控制全过 → PASS；False、缺引用、
+    空白引用、旧摘要无字段、非 bool、证据指向别处 → 均不能获得 PASS。"""
+    def must_fail(summary, marker):
+        out = jd.k22_summary([summary])
+        assert out["pass"] is False, marker
+        assert any(marker in failure for failure in out["failures"]), (marker, out)
+
+    # 缺引用：控制声明为 True 而摘要里没有证据字段——其余条件满足也不得 PASS。
+    must_fail(dict(_conditions_satisfied(), controls_pass=True), "evidence_missing")
+    # 旧摘要形态（无 controls_pass／control_evidence 字段）：同样不能 PASS。
+    must_fail(_conditions_satisfied(), "controls[c1]")
+    good = _good_summary()
+    assert jd.k22_summary([good])["pass"] is True               # 正对照
+    must_fail(dict(good, controls_pass=False), "controls[c1]=False")
+    missing = dict(good)
+    del missing["control_evidence"]
+    must_fail(missing, "evidence_missing")                     # 缺引用
+    for blank in ({"artifact": "  "}, {"artifact": ""}, {"entry_id": ""},
+                  {"sha256": ""}, {"run_id": ""}):
+        must_fail(dict(good, control_evidence=dict(good["control_evidence"], **blank)),
+                  "evidence_invalid")
+    for bad_digest in ({"sha256": "zz" * 32}, {"sha256": "ab" * 31},
+                       {"sha256": "AB" * 32}):
+        must_fail(dict(good, control_evidence=dict(good["control_evidence"], **bad_digest)),
+                  "evidence_invalid")
+    for wrong in (_evidence("c2", "null"), _evidence("c1", "original")):
+        must_fail(dict(good, control_evidence=wrong), "evidence_mismatch")
+    for bad_type in ("yes", "controls.jsonl", True, 1):
+        must_fail(dict(good, control_evidence=bad_type), "evidence_invalid")
+    # 非真正的 bool：'yes'、1 拒；缺 controls_pass 字段同样不能过
+    for bad in ("yes", 1, 1.0, None, [True]):
+        must_fail(dict(good, controls_pass=bad), "controls[c1]")
+    no_flag = dict(good)
+    del no_flag["controls_pass"]
+    must_fail(no_flag, "controls[c1]")
+
+
+def test_k22_end_to_end_pass_requires_valid_control_evidence():
+    """真装配的端到端正对照：null 角色 G 块 N=6、100 个重复——九格全覆盖
+    （下界截在支持下端 −2 ≤ θ_c）、零误开，覆盖与 F 恰在 ε=(19/20)^100 的
+    恰等界上 PASS；此时 K22 是否 PASS 只取决于控制证据。"""
+    eps = _F(19, 20) ** 100
+    cond, run = _small_run(role="null", reps=tuple(range(100)))
+    # 未跑控制却声称全过、且没有证据：装配入口要求证据，根本到不了 K22。
+    with pytest.raises(TypeError):
+        jd.condition_summary(run, eps_tail=eps, controls_pass=True)
+    evidence = _evidence(cond.key(), "null", run_id="run-syn-null-0100")
+    summary = jd.condition_summary(run, eps_tail=eps, controls_pass=True,
+                                   control_evidence=evidence)
+    assert summary["coverage"] == {"k": 100, "n": 100, "verdict": "PASS"}
+    assert summary["f"] == {"num": 0, "den": 100, "na": False, "verdict": "PASS"}
+    assert summary["controls_pass"] is True
+    assert jd.k22_summary([summary])["pass"] is True            # 正对照
+    # 控制未过：其余条件全满足也不 PASS
+    failed = jd.condition_summary(run, eps_tail=eps, controls_pass=False,
+                                  control_evidence=evidence)
+    assert failed["coverage"]["verdict"] == "PASS"
+    out = jd.k22_summary([failed])
+    assert out["pass"] is False
+    assert out["failures"] == [f"controls[{cond.key()}]=False"]
+    # 证据被抹掉（旧摘要形态）：其余条件全满足也不能 PASS
+    stripped = dict(summary)
+    del stripped["control_evidence"]
+    assert jd.k22_summary([stripped])["pass"] is False
+
+
+# ------------------------------------------- 第二轮 N7/N8/N9：计量入口的类型面与清单
+
+_BAD_LOWERS = (10**400, float("inf"), float("-inf"), float("nan"), None, True,
+               "0.1", Decimal("0.1"), 1)
+_BAD_THETAS = (0.2, 1, True, "1/5", Decimal("0.2"), None)
+
+
+def test_coverage_indicator_validates_explicit_cells_and_input_types():
+    thetas = _theta_uniform(_F(1, 5))
+    loc = dict(condition_key="k", role="original", rep=3)
+    assert jd.coverage_indicator(_lowers_all(-2.0), thetas, query_cells=QC) is True
+    # 显式清单：空集 / 短清单 / 含重复 / 含额外格（建池格）/ 非法形态 → INVALID
+    for bad_list in ((), QC[:8], QC + (QC[0],), QC + (("S2", "A1", "f0"),),
+                     "S1:A1:f0", None, (("S1", "A1"),)):
+        with pytest.raises(jd.K23Invalid):
+            jd.coverage_indicator(_lowers_all(-2.0), thetas, query_cells=bad_list)
+    # 清单乱序仍合法（按集合核对，顺序照录）
+    assert jd.coverage_indicator(_lowers_all(-2.0), thetas,
+                                 query_cells=tuple(reversed(QC))) is True
+    # 下界工件：缺格 / 额外格 / 格为 None → 带定位的 INVALID
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.coverage_indicator({c: -2.0 for c in QC[:-1]}, thetas,
+                              query_cells=QC, **loc)
+    assert (exc.value.reason, exc.value.condition_key, exc.value.rep) == \
+        ("missing_cell", "k", 3)
+    extra = _lowers_all(-2.0)
+    extra[("S2", "A1", "f0")] = -2.0                     # 建池格不是查询格
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.coverage_indicator(extra, thetas, query_cells=QC)
+    assert exc.value.reason == "extra_cell"
+    none_cell = _lowers_all(-2.0)
+    none_cell[None] = -2.0
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.coverage_indicator(none_cell, thetas, query_cells=QC)
+    assert exc.value.reason == "cell_invalid" and exc.value.actual == "None"
+    # θ：缺 → INVALID 并定位到缺的格；建池格可随真值全集合法出现；清单外的键拒
+    missing_theta = {c: v for c, v in thetas.items() if c != QC[5]}
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.coverage_indicator(_lowers_all(-2.0), missing_theta, query_cells=QC, **loc)
+    assert (exc.value.reason, exc.value.cell, exc.value.role) == \
+        ("missing_theta", QC[5], "original")
+    assert jd.coverage_indicator(
+        _lowers_all(-2.0), _plus(thetas, {c: _F(1, 5) for c in POOL_CELLS}),
+        query_cells=QC) is True
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.coverage_indicator(_lowers_all(-2.0),
+                              _plus(thetas, {("X", "Y", "z"): _F(1, 5)}),
+                              query_cells=QC)
+    assert exc.value.reason == "extra_theta"
+    # 必需下界只收有限 binary64 float：10**400、±inf、nan、None、bool、字符串、
+    # Decimal、int 一律 K23Invalid，带条件、角色、rep、格、期望与实得
+    for bad in _BAD_LOWERS:
+        lowers = _lowers_all(-2.0)
+        lowers[QC[4]] = bad
+        with pytest.raises(jd.K23Invalid) as exc:
+            jd.coverage_indicator(lowers, thetas, query_cells=QC, **loc)
+        error = exc.value
+        assert error.reason == "lower_type" and error.cell == QC[4]
+        assert (error.condition_key, error.role, error.rep) == ("k", "original", 3)
+        assert error.expected and error.actual
+    # 解析真值按冻结接口只收 Fraction
+    for bad in _BAD_THETAS:
+        thetas_bad = dict(thetas)
+        thetas_bad[QC[2]] = bad
+        with pytest.raises(jd.K23Invalid) as exc:
+            jd.coverage_indicator(_lowers_all(-2.0), thetas_bad, query_cells=QC, **loc)
+        assert (exc.value.reason, exc.value.cell) == ("theta_type", QC[2])
+
+
+def _overflow_sample(gross) -> gen.EstimatorSample:
+    return gen.EstimatorSample(
+        rows=(gen.SampleRow(0, "S1", "A1", "f0", "win", gross),),
+        support=(("win", 0.0, 4.0), ("loss", -2.0, 0.0), ("time", -1.0, 1.0)),
+        condition_key="syn", rep=3)
+
+
+def test_k23_invalid_is_located_and_marks_missing_locators():
+    # 10**400 原从估计入口逸出为裸 OverflowError：现在是可定位的 K23Invalid
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.estimate_for_metering(_overflow_sample(10**400),
+                                 query=("S1", "A1", "f0"))
+    error = exc.value
+    assert error.reason == "kernel_rejected"
+    assert (error.condition_key, error.rep, error.cell) == \
+        ("syn", 3, ("S1", "A1", "f0"))
+    assert error.role is None                     # 该层未给角色
+    # 角色由调用层给出时随错误一起定位
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.estimate_for_metering(_overflow_sample(10**400),
+                                 query=("S1", "A1", "f0"), role="null")
+    error = exc.value
+    assert error.reason == "kernel_rejected"
+    assert (error.condition_key, error.role, error.rep, error.cell) == \
+        ("syn", "null", 3, ("S1", "A1", "f0"))
+    assert error.expected and error.actual
+    message = str(error)
+    assert "condition=syn" in message and "role=null" in message
+    assert "rep=3" in message and "cell=('S1', 'A1', 'f0')" in message
+    # 错误发生层尚无的定位项标明不适用
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.check_reps_unique((0, 1, 1), condition_key="k")
+    message = str(exc.value)
+    assert "condition=k" in message and "rep=1" in message
+    assert "role=n/a" in message and "cell=n/a" in message
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.estimate_for_metering(gen.generate(
+            gen.make_condition(block="u2_fix", role="original", n_days=200,
+                               b=0.5), 0).truth, query=("S1", "A1", "f0"))
+    assert exc.value.reason == "truth_type"
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.estimate_for_metering(None, query=("S1", "A1", "f0"))
+    assert exc.value.reason == "sample_type"
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.estimate_for_metering(_overflow_sample(1.0), query="S1:A1:f0")
+    assert exc.value.reason == "kernel_rejected" and exc.value.cell == "S1:A1:f0"
+
+
+def test_fixed_world_entries_reject_non_binary64_lowers_with_location():
+    """成本倍数与 K6 诊断的固定世界重算：下界为 inf／nan／None／bool／字符串／
+    Decimal／10**400 时给 K23Invalid（原为裸 OverflowError／ValueError／
+    TypeError），格为 None 同样拒。"""
+    for bad in _BAD_LOWERS:
+        with pytest.raises(jd.K23Invalid) as exc:
+            jd.cost_multiple_table({("S1", "A1", "f0"): bad}, multiplier=1.0,
+                                   tie_order=TIE)
+        assert (exc.value.reason, exc.value.cell) == \
+            ("lower_type", ("S1", "A1", "f0"))
+        with pytest.raises(jd.K23Invalid) as exc:
+            jd.k6_diagnostic_table({("S1", "A1", "f0"): bad}, tie_order=TIE)
+        assert (exc.value.reason, exc.value.cell) == \
+            ("lower_type", ("S1", "A1", "f0"))
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.cost_multiple_table({None: 0.3}, multiplier=1.0, tie_order=TIE)
+    assert exc.value.reason == "cell_invalid"
+    # 装配记录：必填下界为 None → K23Invalid 并定位到格
+    table = _decide_single(("S1", "A1", "f0"), 0.14)
+    lowers = _lowers_all(0.14)
+    lowers[QC[7]] = None
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.build_outcome(condition_key="k", role="null", rep=2, table=table,
+                         lowers=lowers)
+    assert (exc.value.reason, exc.value.cell, exc.value.rep) == \
+        ("lower_type", QC[7], 2)
+    # 对照：合法的有限 binary64 下界照常接受
+    assert jd.cost_multiple_table({("S1", "A1", "f0"): 0.2}, multiplier=1.0,
+                                  tie_order=TIE).final_reason == "enter_A1"
+
+
+def test_condition_run_rejects_empty_reps_even_for_null_role():
+    """null 角色零重复：原装配不拒，摘要在 K21 处抛裸 ValueError。"""
+    cond = gen.make_condition(block="G", role="null", n_days=6, b=0.5,
+                              h_level="hom")
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.condition_run(cond, ())
+    assert exc.value.reason == "empty_reps"
+    assert exc.value.condition_key == cond.key() and exc.value.role == "null"
+    # 直接构造的零重复装配：摘要入口同样给可定位 INVALID
+    empty = jd.ConditionRun(condition=cond, outcomes=(), e0_outcomes=(),
+                            truths={})
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.condition_summary(empty, eps_tail=_F(1, 200), controls_pass=True,
+                             control_evidence=_evidence(cond.key(), "null"))
+    assert exc.value.reason == "empty_reps"
+
+
+# ------------------------------------------------- 第二轮 N10：汇总与显式清单
+
+def test_k22_rejects_empty_set_and_duplicate_condition_role_keys():
+    # 空摘要集合：不得因 all 对空集得真而 PASS
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.k22_summary([])
+    assert exc.value.reason == "empty_summaries"
+    good = _good_summary()
+    # 重复条件／角色键
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.k22_summary([good, dict(good)])
+    assert exc.value.reason == "duplicate_condition_key"
+    assert exc.value.condition_key == "c1" and exc.value.role == "null"
+    # 同一条件键的另一角色不算重复
+    other_role = _good_summary(role="original",
+                               f={"num": 0, "den": 99, "na": True, "verdict": None})
+    out = jd.k22_summary([good, other_role])
+    assert out["pass"] is True and out["original_na"] == [("c1", 99)]
+    # 非法角色拒
+    with pytest.raises(jd.K23Invalid):
+        jd.k22_summary([dict(good, role="控制")])
+
+
+def test_condition_run_accepts_validates_and_records_explicit_query_cells():
+    cond = gen.make_condition(block="G", role="original", n_days=6, b=0.5,
+                              h_level="hom")
+    # 正常计量入口接收显式清单（基础九格由现有常量表达；乱序按集合核对）
+    explicit = tuple(reversed(QC))
+    run = jd.condition_run(cond, (0,), query_cells=explicit)
+    assert run.query_cells == explicit
+    evidence = _evidence(cond.key(), "original")
+    summary = jd.condition_summary(run, eps_tail=_F(1, 200), controls_pass=True,
+                                   control_evidence=evidence)
+    assert tuple(tuple(c) for c in summary["query_cells"]) == explicit
+    assert all(set(outcome.lowers) == set(explicit) for outcome in run.outcomes)
+    # 缺省即基础九格
+    assert jd.condition_run(cond, (0,)).query_cells == QC
+    # 校验：空 / 短 / 重复 / 额外（建池格）/ 非法形态 → INVALID，定位到条件与角色
+    for bad_list in ((), QC[:8], QC + (QC[0],), QC + (("S2", "A1", "f0"),),
+                     "S1:A1:f0", None):
+        with pytest.raises(jd.K23Invalid) as exc:
+            jd.condition_run(cond, (0,), query_cells=bad_list)
+        assert exc.value.condition_key == cond.key() and exc.value.role == "original"
+
+
+# ------------------------------------------------------ 第二轮 N11/N12/N14
+
+def test_d2_reports_original_only_and_marks_null_not_applicable():
+    outs, thetas = _disclosure_outcomes()
+    theta_fn = lambda outcome, cell: thetas[cell]                 # noqa: E731
+    cost_fn = lambda cell: 0.05                                   # noqa: E731
+    d2 = jd.d2_disclosure(outs, theta_for_cell=theta_fn, cost_for_cell=cost_fn)
+    assert d2 == {"num": 2, "den": 2, "na": False, "applicable": True}
+    # null 角色明记不适用（裁决 D2 只对 original）
+    null_outs = [jd.build_outcome(condition_key=o.condition_key, role="null",
+                                  rep=o.rep, table=o.table, lowers=o.lowers)
+                 for o in outs]
+    assert jd.d2_disclosure(null_outs, theta_for_cell=theta_fn,
+                            cost_for_cell=cost_fn) == \
+        {"num": None, "den": None, "na": True, "applicable": False}
+    # 混角色 → INVALID
+    with pytest.raises(jd.K23Invalid) as exc:
+        jd.d2_disclosure(outs[:2] + null_outs[2:3], theta_for_cell=theta_fn,
+                         cost_for_cell=cost_fn)
+    assert exc.value.reason == "mixed_role"
+    # 摘要：original 报数；null 明记不适用
+    cond_o, run_o = _small_run(role="original", reps=(0,))
+    summary_o = jd.condition_summary(run_o, eps_tail=_F(1, 200), controls_pass=True,
+                                     control_evidence=_evidence(cond_o.key(), "original"))
+    assert summary_o["d2"]["applicable"] is True
+    cond_n, run_n = _small_run(role="null", reps=(0,))
+    summary_n = jd.condition_summary(run_n, eps_tail=_F(1, 200), controls_pass=True,
+                                     control_evidence=_evidence(cond_n.key(), "null"))
+    assert summary_n["d2"] == {"num": None, "den": None, "na": True,
+                               "applicable": False}
+
+
+def test_multiplier1_signature_mismatch_fails_controls_with_location(monkeypatch):
+    """成本倍数 1 的完整决定签名失配：控制失败，并在摘要定位到条件、角色、rep。"""
+    cond, run = _small_run(reps=(0, 1))
+    real = jd.cost_multiple_table
+    target = run.outcomes[1].lowers
+
+    def sabotaged(lowers, *, multiplier, tie_order=jd.DEFAULT_TIE_ORDER):
+        if multiplier == 1.0 and lowers is target:
+            return decide_timepoint([], tie_order=tie_order,
+                                    timepoint_utc="2026-01-01T00:00:00Z")
+        return real(lowers, multiplier=multiplier, tie_order=tie_order)
+
+    monkeypatch.setattr(jd, "cost_multiple_table", sabotaged)
+    summary = jd.condition_summary(run, eps_tail=_F(1, 200), controls_pass=True,
+                                   control_evidence=_evidence(cond.key(), "original"))
+    assert summary["controls_pass"] is False
+    assert summary["cost_multiples"][1.0]["multiplier_1_identity"] is False
+    failures = summary["control_failures"]
+    assert [(f["check"], f["rep"], f["condition_key"], f["role"])
+            for f in failures] == [("multiplier_1_identity", 1, cond.key(), "original")]
+    assert failures[0]["expected"] != failures[0]["actual"]
+    out = jd.k22_summary([summary])
+    assert out["pass"] is False
+    assert any(failure.startswith("controls[") for failure in out["failures"])
+    monkeypatch.undo()
+    clean = jd.condition_summary(run, eps_tail=_F(1, 200), controls_pass=True,
+                                 control_evidence=_evidence(cond.key(), "original"))
+    assert clean["controls_pass"] is True and clean["control_failures"] == []
+
+
+def test_compare_six_bits_requires_layer_on_both_sides():
+    """N14：六量对照缺 layer 键或层不符均 INVALID（原实现对缺键跳过层比较）。"""
+    good = {"mean_w": "3fe05c28f5c28f5d", "center": "3fe05c28f5c28f5d",
+            "radius": "3fe1b4636c25ec97", "guard": "bfa583a76635d3a7",
+            "lower": "bfa583a76635d3a7", "layer": "cell"}
+    jd.compare_six_bits(dict(good), dict(good), d=400)           # 对照：不抛
+    for side in ("actual", "expected"):
+        actual, expected = dict(good), dict(good)
+        (actual if side == "actual" else expected).pop("layer")
+        with pytest.raises(jd.K23Invalid) as exc:
+            jd.compare_six_bits(actual, expected, d=400)
+        assert exc.value.reason == "layer_missing"
+        assert exc.value.cell == "selected_layer" and exc.value.extra["d"] == 400
+    for bad_layer in ("action", "Cell", "parent", None):
+        with pytest.raises(jd.K23Invalid) as exc:
+            jd.compare_six_bits(dict(good, layer=bad_layer), dict(good), d=400)
+        assert exc.value.reason == "layer_mismatch"
+        assert exc.value.cell == "selected_layer"

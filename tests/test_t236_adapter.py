@@ -27,15 +27,29 @@
   test_k6_diagnostic_quote_gate_edges_and_marking、
   test_k6_diagnostic_alias_with_mixed_costs_closes_whole_key、
   test_k6_diagnostic_reverse_side_new_open_key_gives_a0
+
+第二轮（codex 2026-12-03 合并裁决 Q1；自拒签记录 `74c3991` 接续）：
+- B1 E0 复刻产品 Wald（正常入口固定 100/100；常量分别对照
+  `LevelDecisionV1`、`LevelDecisionV2` 与 `gate.EXPECTED_ACCEPTANCE_CONSTANTS`；
+  3/50/99/100 行夹具与冻结产品拟合、查表、`ev_lower`、共用决策入口独立对拍）：
+  test_e0_fit_constants_match_product_wald_v1_v2_and_gate、
+  test_e0_replica_matches_frozen_product_wald[3/50/99/100]
+- 动作层两列来源（计划 2 日、可见 1 日；两局面合计 10 行、5 个计划日、
+  5 个可见日；D129 Q5 第 4 项）：
+  test_action_layer_merges_situations_by_day_and_quote_day_columns
+- N16 K6 三档成本在 `.10R` 及上下相邻 binary64 的门值：
+  test_k6_three_cost_tiers_at_gate_and_adjacent_binary64
 """
 from __future__ import annotations
 
+import inspect
 import math
 import struct
 import sys
 from fractions import Fraction
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -46,14 +60,23 @@ from scripts.research.t236 import adapter as ad
 from scripts.research.t236 import generator as gen
 from scripts.research.t236 import sparse as sp
 
+from mt5quant.prob.decision import ev_lower
 from mt5quant.prob.decision_v2 import ActionQuote, decide_timepoint, trade_key
 from mt5quant.prob.d61_v2a import LayerCounts, PlanRow, V2AResult
+from mt5quant.prob.tables import ProbTable
+from mt5quant.research import gate as research_gate
+from mt5quant.strategies.library.prob.level_decision import LevelDecisionV1
+from mt5quant.strategies.library.prob.level_decision_v2 import LevelDecisionV2
 
 TIE = ("A1", "A2", "A3", "A4")
 
 
 def _f64(x: float) -> bytes:
     return struct.pack(">d", x)
+
+
+def _bits(x: float) -> str:
+    return _f64(x).hex()
 
 
 def _hand_key(cell, side: int = 1):
@@ -356,3 +379,199 @@ def test_k6_diagnostic_reverse_side_new_open_key_gives_a0():
     t = decide_timepoint([long_open, short_open], tie_order=TIE)
     assert t.final_decision == "A0" and t.final_reason == "A0_opposite_conflict"
     assert t.opposite_conflict is True
+
+
+# ------------------------------------------- 第二轮 B1：E0 复刻产品 Wald（100/100）
+
+def _e0_fixture_rows(k: int):
+    """B1 夹具：目标格 ``S1:A1/f0`` 有 k 行全胜（毛 1.0）；同一父格 ``S1:A1``
+    的 ``f1`` 另有 300 行（100 胜 1.0、100 负 −1.0、100 平 0.0）。父格共
+    k+300 行；行动作 A1 只有这一个局面，故动作基准由这 k+300 行构成。"""
+    rows = [gen.SampleRow(i, "S1", "A1", "f0", "win", 1.0) for i in range(k)]
+    others = ([("win", 1.0)] * 100 + [("loss", -1.0)] * 100
+              + [("time", 0.0)] * 100)
+    rows += [gen.SampleRow(1000 + i, "S1", "A1", "f1", outcome, gross)
+             for i, (outcome, gross) in enumerate(others)]
+    return rows
+
+
+def _product_wald(rows):
+    """独立对拍路径（不经适配器的 E0 函数）：逐原行扣 b 的冻结成本（精确
+    分数转 binary64）→ 冻结产品拟合（`ProbTable.fit`，参数取 V1 类常量）→
+    查表 → `decision.ev_lower`（z 取 V2 的 LB_Z）→ 手造报价 → 共用
+    `decide_timepoint`。返回 (估计, 净界, 时点表)。"""
+    labels = pd.DataFrame({
+        "situation": [r.situation for r in rows],
+        "action": [r.action for r in rows],
+        "outcome": [r.outcome for r in rows],
+        "net_r": [float(r.gross_r)
+                  - float(gen.PAIR_COSTS[(r.situation, r.action)]) for r in rows],
+        "feature": [r.feature for r in rows]})
+    table = ProbTable.fit(labels, group_by=["feature"],
+                          prior_strength=LevelDecisionV1.PRIOR_STRENGTH,
+                          min_cell=LevelDecisionV1.MIN_CELL)
+    est = table.lookup("S1", "A1", {"feature": "f0"})
+    lower_net = ev_lower(est, z=LevelDecisionV2.LB_Z)
+    quote = ActionQuote(situation="S1", action="A1", side=1,
+                        trade_key=_hand_key(("S1", "A1", "f0")),
+                        lower_net=lower_net,
+                        c_j=float(gen.PAIR_COSTS[("S1", "A1")]),
+                        cost_source="test:product-wald", cost_unit="R")
+    return est, lower_net, decide_timepoint([quote], tie_order=TIE)
+
+
+# 冻结产品路径的读数（独立转抄，不取自实现）：k → (n_obs, 净界位串, 决定, 原因, 是否有所选键)。
+_E0_PRODUCT_READINGS = {
+    3:   (303, "bfb825b3b6795cad", "A0", "A0_ev_below", False),
+    50:  (350, "3fa5a2d303472456", "A0", "A0_ev_below", False),
+    99:  (399, "3fc360da8eb67291", "enter_A1", "enter_A1", True),
+    100: (100, "3fdfe9808afbac3c", "enter_A1", "enter_A1", True),
+}
+
+
+def test_e0_fit_constants_match_product_wald_v1_v2_and_gate():
+    # 正常入口的冻结拟合参数 = 现行产品 Wald 的类常量 = T107 登记值。
+    expected = research_gate.EXPECTED_ACCEPTANCE_CONSTANTS
+    assert expected["min_cell"] == 100 and expected["prior_strength"] == 100
+    assert ad.E0_MIN_CELL == LevelDecisionV1.MIN_CELL
+    assert ad.E0_MIN_CELL == LevelDecisionV2.MIN_CELL
+    assert ad.E0_MIN_CELL == expected["min_cell"]
+    assert ad.E0_PRIOR_STRENGTH == LevelDecisionV1.PRIOR_STRENGTH
+    assert ad.E0_PRIOR_STRENGTH == LevelDecisionV2.PRIOR_STRENGTH
+    assert ad.E0_PRIOR_STRENGTH == expected["prior_strength"]
+    # 正常入口（不传覆盖参数）确用这两个常量：缺省值在定义时绑定模块常量，
+    # 拟合出的表记录同一组参数。
+    params = inspect.signature(ad.e0_fit).parameters
+    assert params["min_cell"].default == ad.E0_MIN_CELL
+    assert params["prior_strength"].default == ad.E0_PRIOR_STRENGTH
+    table = ad.e0_fit(ad.e0_net_rows(_e0_fixture_rows(3)))
+    assert table.min_cell == ad.E0_MIN_CELL
+    assert table.prior_strength == ad.E0_PRIOR_STRENGTH
+
+
+@pytest.mark.parametrize("k", [3, 50, 99, 100])
+def test_e0_replica_matches_frozen_product_wald(k):
+    rows = _e0_fixture_rows(k)
+    # 逐原行按所属局面、动作扣一次自己的成本（净 r 位等 gross − c_j）。
+    net = ad.e0_net_rows(rows)
+    assert len(net) == k + 300
+    for raw, net_row in zip(rows, net):
+        cost = float(gen.PAIR_COSTS[(raw.situation, raw.action)])
+        assert _f64(net_row.gross_r) == _f64(float(raw.gross_r) - cost)
+    # 适配器路径（正常入口）。
+    table = ad.e0_fit(net)
+    est = ad.e0_estimate(table, situation="S1", action="A1", feature="f0")
+    quote = ad.e0_quote(table, situation="S1", action="A1", feature="f0",
+                        trade_key=_hand_key(("S1", "A1", "f0")))
+    decision = decide_timepoint([quote], tie_order=TIE)
+    n_obs, lower_bits, final, reason, has_key = _E0_PRODUCT_READINGS[k]
+    # 回退：<100 行的格取父级（n_obs 为父级行数 k+300）；恰 100 行取格层。
+    assert (est.n, quote.n_obs) == (n_obs, n_obs)
+    assert _bits(quote.lower_net) == lower_bits
+    assert (decision.final_decision, decision.final_reason) == (final, reason)
+    assert (decision.selected_trade_key is not None) is has_key
+    if has_key:
+        assert decision.selected_trade_key == quote.trade_key
+    # 独立对拍：冻结产品拟合、查表、ev_lower 与共用决策入口逐项相同。
+    p_est, p_lower, p_decision = _product_wald(rows)
+    assert p_est.n == est.n == n_obs
+    assert _bits(p_lower) == _bits(quote.lower_net) == lower_bits
+    assert (p_decision.final_decision, p_decision.final_reason) == (final, reason)
+    assert p_decision.selected_trade_key == decision.selected_trade_key
+    # 报价保留该净界（不再扣费）：净界位等产品 ev_lower，成本另记在 c_j。
+    assert quote.c_j == float(gen.PAIR_COSTS[("S1", "A1")])
+    assert _bits(quote.lower_net) != _bits(p_lower - quote.c_j)
+
+
+def test_e0_fifty_row_all_win_cell_flips_from_open_to_parent_abstain():
+    """50 行全胜目标格：复刻若走格层会开门；产品参数下该格不足 100 行，
+    取父级（350 行）后净界低于门 2c=.10 → A0_ev_below。"""
+    rows = _e0_fixture_rows(50)
+    table = ad.e0_fit(ad.e0_net_rows(rows))
+    quote = ad.e0_quote(table, situation="S1", action="A1", feature="f0",
+                        trade_key=_hand_key(("S1", "A1", "f0")))
+    assert quote.n_obs == 350
+    assert _bits(quote.lower_net) == "3fa5a2d303472456"
+    decision = decide_timepoint([quote], tie_order=TIE)
+    assert (decision.final_decision, decision.final_reason) == ("A0", "A0_ev_below")
+    assert decision.selected_trade_key is None
+    # 对照：同一批行若把最小格设为 1（原钉值），格层 50 行会开门——这正是
+    # 原钉值与产品回退的差别（自由参数取值只作对照，不是签准口径）。
+    cell_table = ad.e0_fit(ad.e0_net_rows(rows), min_cell=1)
+    cell_quote = ad.e0_quote(cell_table, situation="S1", action="A1",
+                             feature="f0",
+                             trade_key=_hand_key(("S1", "A1", "f0")))
+    assert cell_quote.n_obs == 50
+    assert decide_timepoint([cell_quote], tie_order=TIE).final_reason == "enter_A1"
+
+
+# ------------------------------- 动作层两列来源与跨局面按日合并（D129 Q5 第 4 项）
+
+def _action_layer_sample(rows) -> gen.EstimatorSample:
+    return gen.EstimatorSample(
+        rows=tuple(rows),
+        support=(("win", 0.0, 4.0), ("loss", -2.0, 0.0), ("time", -1.0, 1.0)),
+        condition_key="synthetic-action-layer", rep=0)
+
+
+def test_action_layer_merges_situations_by_day_and_quote_day_columns():
+    # 动作层按动作和全局计划日聚合：同一动作在两个局面的同一日共用一个日权重。
+    rows = [gen.SampleRow(d, "S1", "A1", "f0", "win", 1.0) for d in range(5)]
+    rows += [gen.SampleRow(d, "S2", "A1", "f0", "win", 3.0) for d in range(5)]
+    res = ad.estimate_sample(_action_layer_sample(rows), query=("S1", "A1", "f0"))
+    # 独审判别例：两局面合计 10 行、5 个计划日、5 个可见日。
+    assert res.action == LayerCounts(row_count=10, planned_days=5, visible_days=5,
+                                     outcome_counts=(10, 0, 0), missing_count=0)
+    assert res.selected_layer == "action"
+    assert res.center == 2.0            # (1+3)/2：两局面合并后的日权均值
+    assert res.mean_w == 1.0            # 查询格自身的日权均值
+    # 一局面在其中一天缺一行（(None, None) 缺失行）、另一局面仍可见：
+    # 仍为 10 行、5 个计划日、5 个可见日，缺失数为 1。
+    rows_missing = [gen.SampleRow(d, "S1", "A1", "f0", "win", 1.0) for d in range(5)]
+    rows_missing += [gen.SampleRow(d, "S2", "A1", "f0",
+                                   None if d == 2 else "win",
+                                   None if d == 2 else 3.0) for d in range(5)]
+    res_missing = ad.estimate_sample(_action_layer_sample(rows_missing),
+                                     query=("S1", "A1", "f0"))
+    assert res_missing.action == LayerCounts(
+        row_count=10, planned_days=5, visible_days=5,
+        outcome_counts=(9, 0, 0), missing_count=1)
+    # 反例对照：4 行分布在 2 日 → 2 个可见日（不是 4）。
+    rows_4 = [gen.SampleRow(d, s, "A1", "f0", "win", 1.0)
+              for d in (0, 1) for s in ("S1", "S2")]
+    res_4 = ad.estimate_sample(_action_layer_sample(rows_4),
+                               query=("S1", "A1", "f0"))
+    assert res_4.action == LayerCounts(row_count=4, planned_days=2, visible_days=2,
+                                       outcome_counts=(4, 0, 0), missing_count=0)
+    # 计划 2 日、可见 1 日：钉住两列来源——ActionQuote.n_obs 在 V2-A 报价
+    # 承载计划日数（核的 target_days），可见日数由关联的核结果取得。
+    two_days = [gen.SampleRow(0, "S1", "A1", "f0", "win", 1.0),
+                gen.SampleRow(1, "S1", "A1", "f0", None, None)]
+    res_2 = ad.estimate_sample(_hand_sample(two_days), query=("S1", "A1", "f0"))
+    quote = ad.v2a_quote(res_2, situation="S1", action="A1", feature="f0",
+                         trade_key=_hand_key(("S1", "A1", "f0")))
+    assert (res_2.target_days, res_2.cell.visible_days) == (2, 1)
+    assert quote.n_obs == res_2.target_days == 2            # 计划日数
+    assert res_2.cell.visible_days == 1                     # 可见日数（核结果）
+    assert not hasattr(quote, "visible_days")               # 报价行无此字段
+    assert quote.layer == res_2.selected_layer == "action"  # 实际回退层
+
+
+# ------------------------------------------------- 第二轮 N16：K6 三档门边
+
+def test_k6_three_cost_tiers_at_gate_and_adjacent_binary64():
+    """冻结 K7 三档成本各验 L=.10R 及上下相邻 binary64：恰 .10 开、低一 ulp
+    关、高一 ulp 开（诊断毛门 L ≥ .10R；正式口径固定 .10R）。"""
+    gate_points = (("below", math.nextafter(0.1, -math.inf)), ("at", 0.1),
+                   ("above", math.nextafter(0.1, math.inf)))
+    for sit, act in (("S1", "A1"), ("S1", "A2"), ("S2", "A2")):
+        reasons = {}
+        for label, lower in gate_points:
+            base = ad.quote_from_lower(
+                situation=sit, action=act, feature="f0", lower_gross=lower,
+                trade_key=_hand_key((sit, act, "f0")))
+            diag = ad.k6_diagnostic_quote(base)
+            reasons[label] = decide_timepoint([diag], tie_order=TIE).final_reason
+        assert reasons == {"below": "A0_ev_below", "at": f"enter_{act}",
+                           "above": f"enter_{act}"}, (sit, act)
+        assert ad.K6_GROSS_GATE_R == 0.10
