@@ -500,3 +500,109 @@ def test_hand_crafted_dual_write_is_rejected_by_the_normal_loading_entry(tmp_pat
     path.write_bytes(data)
     with pytest.raises(ModelSchemaError, match="最大上端"):
         load_model_v2(path, expected_sha256=hashlib.sha256(data).hexdigest())
+
+
+# ---- codex 2026-12-04 合并裁决 Q3 ①②（B-1 独审 N-1、N-2）：超出 binary64 的超出量与消息断言 ----
+# N-1：精确差超出 binary64 时，消息里的 float(精确差) 抛 OverflowError（经普通 JSON 文件与
+# load_model_v2 可达），不是 ModelSchemaError。N-2：记录位置、超出量、闭区间文案、仅四键不点名
+# lower_gross、仅 G 越界点名 frozen.guard，此前只有子串匹配（变异 M6、M8、M9、M10 存活）。
+# 取值以手造模型给出，核产不出越界值。
+
+HUGE_BOUNDS = {"win": [-1.7e308, -1.6e308], "loss": [-1.7e308, -1.6e308], "time": [-1.7e308, -1.6e308]}
+ZERO_TOP_BOUNDS = {"win": [-1.5, 0.0], "loss": [-1.5, 0.0], "time": [-1.5, 0.0]}
+WHERE = "estimator.per_cell[0].d61"
+INSIDE = "须落在 [全局支持下端 a, 最大上端] [-1.5, 3.0] 内"
+HUGE_TOP, HUGE_BOTTOM = HUGE_BOUNDS["win"][1], HUGE_BOUNDS["win"][0]
+HUGE_INSIDE = f"须落在 [全局支持下端 a, 最大上端] [{HUGE_BOTTOM!r}, {HUGE_TOP!r}] 内"
+
+
+def _upper_bound_message(res, record, bounds=TEST_BOUNDS) -> str:
+    """按上界拒时的完整消息。"""
+    with pytest.raises(ModelSchemaError, match="最大上端") as excinfo:
+        validate_model_v2(_model(res, record, bounds=bounds))
+    return str(excinfo.value)
+
+
+def test_excess_beyond_binary64_is_a_schema_error_naming_the_exact_excess():
+    """N-1（独审探针 P10）：最大上端 -1.6e308、复得值约 1e308，精确差超出 binary64。
+    L 先越界与仅 G 越界各一例；仅四键、双写、经 load_model_v2 三条路都须是带记录位置的
+    ModelSchemaError，超出量打印精确有理数文本。"""
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    top = Fraction(HUGE_TOP)
+    inside = HUGE_INSIDE
+    cases = {                                                  # (四键, 越界者, 被点名的字段与复得值)
+        "L": (_self_consistent(1e308, 1e308, 0.25), "毛下界 L", None),
+        "G": (_self_consistent(-1e308, 1e308, 0.25), "保护下界 G", "frozen.guard"),
+    }
+    for tag, ((frozen, lower), named, field) in cases.items():
+        value = lower if tag == "L" else frozen["guard"]
+        exact = Fraction(value) - top
+        with pytest.raises(OverflowError):                     # 前提：精确差确实放不进 binary64
+            float(exact)
+        assert exact > 0 and value > 0.0
+        amount = f"{exact.numerator}/{exact.denominator}（精确值，超出 binary64）"
+        head = f"{WHERE}：{field + ' 与' if field else ''}按四键复得的{named} ({value!r})"
+        expected = f"{head} 高于最大上端 {HUGE_TOP!r}（超出 {amount}）；{inside}"
+        four_key = _d61(res, lower_gross=None, frozen=frozen)
+        assert _upper_bound_message(res, four_key, bounds=HUGE_BOUNDS) == expected
+        if tag == "L":                                         # 双写随附的 lower_gross 同值，一并点名
+            assert _upper_bound_message(res, _d61(res, lower_gross=lower, frozen=frozen),
+                                        bounds=HUGE_BOUNDS) == (
+                f"{WHERE}：lower_gross 与按四键复得的毛下界 L ({value!r}) 高于最大上端 {HUGE_TOP!r}"
+                f"（超出 {amount}）；{inside}")
+
+
+def test_excess_beyond_binary64_via_normal_json_file_is_a_schema_error(tmp_path):
+    """N-1 的装载入口：先按 HUGE_BOUNDS 建一个合法的直存模型，再在普通 JSON 对象里换成越界的四键，
+    落成文件后经 load_model_v2（读文件、核哈希、再校验）——仅四键与双写都抛带记录位置的
+    ModelSchemaError，超出量是精确有理数文本。"""
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    frozen, lower = _self_consistent(1e308, 1e308, 0.25)
+    exact = Fraction(lower) - Fraction(HUGE_BOUNDS["win"][1])
+    amount = f"{exact.numerator}/{exact.denominator}（精确值，超出 binary64）"
+    for lower_gross in (None, lower):
+        model = json.loads(json.dumps(_model(res, _d61(res, lower_gross=HUGE_BOUNDS["win"][0]),
+                                           bounds=HUGE_BOUNDS)))          # 合法的直存模型
+        model["estimator"]["per_cell"][0]["d61"]["lower_gross"] = lower_gross
+        model["estimator"]["per_cell"][0]["d61"]["frozen"] = frozen       # 换成越界的四键
+        data = json.dumps(model).encode("utf-8")
+        path = tmp_path / "model.json"
+        path.write_bytes(data)
+        with pytest.raises(ModelSchemaError, match="最大上端") as excinfo:
+            load_model_v2(path, expected_sha256=hashlib.sha256(data).hexdigest())
+        msg = str(excinfo.value)
+        assert msg.startswith(WHERE + "：") and amount in msg, msg
+
+
+def test_upper_bound_messages_pin_position_amount_and_interval():
+    """N-2：整条消息逐字——记录位置起头、超出的量（0.25 与一 ulp）、闭区间两端先 a 后上端、
+    仅四键不点名 lower_gross、仅 G 越界点名 frozen.guard。"""
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    frozen, lower = _self_consistent(3.5, 3.5, 0.25)                   # 双写：L = G = 3.25
+    assert _upper_bound_message(res, _d61(res, lower_gross=lower, frozen=frozen)) == (
+        f"{WHERE}：lower_gross 与按四键复得的毛下界 L (3.25) 高于最大上端 3.0（超出 0.25）；{INSIDE}")
+    assert _upper_bound_message(res, _d61(res, lower_gross=None, frozen=frozen)) == (
+        f"{WHERE}：按四键复得的毛下界 L (3.25) 高于最大上端 3.0（超出 0.25）；{INSIDE}")
+    frozen, lower = _self_consistent(3.0, 3.5, 0.25)                   # 只有 G 越界（L = 2.25 在界内）
+    assert lower == 2.25 and frozen["guard"] == 3.25
+    assert _upper_bound_message(res, _d61(res, lower_gross=lower, frozen=frozen)) == (
+        f"{WHERE}：frozen.guard 与按四键复得的保护下界 G (3.25) 高于最大上端 3.0（超出 0.25）；{INSIDE}")
+    assert math.ulp(3.0) == 4.440892098500626e-16
+    frozen, lower = _self_consistent(3.2500000000000004, 3.2500000000000004, 0.25)   # 差一 ulp
+    assert repr(lower) == "3.0000000000000004"
+    assert _upper_bound_message(res, _d61(res, lower_gross=None, frozen=frozen)) == (
+        f"{WHERE}：按四键复得的毛下界 L ({lower!r}) 高于最大上端 3.0（超出 4.440892098500626e-16）；{INSIDE}")
+
+
+def test_zero_upper_endpoint_and_signed_zero_keep_their_original_reasons():
+    """最大上端为 0.0：复得 L = G = +0.0 恰在上端，三种形态都收；随附 lower_gross = -0.0 与复得的
+    +0.0 位不等，拒因仍是 8 字节不同（零的符号位），不是上界。"""
+    res = _kernel(_mixed_rows(400), TEST_BOUNDS)
+    frozen, lower = _self_consistent(0.25, 0.25, 0.25)                 # 0.25 - 0 - 0.25 = 0
+    assert lower == 0.0 and math.copysign(1.0, lower) == 1.0 and math.copysign(1.0, frozen["guard"]) == 1.0
+    for record in (_d61(res, lower_gross=lower, frozen=frozen), _d61(res, lower_gross=None, frozen=frozen),
+                   _d61(res, lower_gross=lower)):
+        validate_model_v2(json.loads(json.dumps(_model(res, record, bounds=ZERO_TOP_BOUNDS))))
+    with pytest.raises(ModelSchemaError, match="8 字节不同") as excinfo:
+        validate_model_v2(_model(res, _d61(res, lower_gross=-0.0, frozen=frozen), bounds=ZERO_TOP_BOUNDS))
+    assert "最大上端" not in str(excinfo.value)
