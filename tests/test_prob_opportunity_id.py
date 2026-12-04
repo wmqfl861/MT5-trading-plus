@@ -231,3 +231,49 @@ def test_leading_mark_is_not_skipped_and_outside_namespace_strings_are_kept():
     assert classify_opportunity_id("\u0301opp:x") == ("legacy", "\u0301opp:x")
     assert classify_opportunity_id("\ufeffopp-0001") == ("legacy", "\ufeffopp-0001")
     assert classify_opportunity_id("\u200blegacy-x") == ("legacy", "\u200blegacy-x")
+
+
+# ---- 独立条目「legacy_opp_template 写／读往返」的可复现样本（codex 2026-12-04 合并裁决 Q4-2） ----
+# 旧模板生成器的可生成范围大于旧模板读取器的接受范围。实际调用者只有 verify_legacy_opp（传 trade_key()
+# 规范化后的卡版本与时点），走不到这些分支；这里只登记现状，不收紧生成器（涉及生成器接受面变更时
+# 另走双端用例与 D62）。
+#   时点：生成器接受 1–6 位小数（_Z_TIME）；读端只认无小数或恰 6 位，且须是规范化回自身的合法时刻。
+#   动作：生成器接受任意不含冒号与空白的非空串；读端只认 A1–A4。
+#   卡版本：生成器接受 tk- 起头的卡版本；读端把 tk- 版本段保留给 v1 键空间，拒。
+
+
+def test_legacy_template_fractional_timepoint_is_written_but_not_read():
+    """写出后读拒样本：3 位小数的规范形状时点，生成器收、读端拒（命名空间内不合已知格式）。"""
+    written = legacy_opp_template(card_version="P001-v1",
+                                  timepoint_utc="2026-12-04T10:00:00.250Z", action="A1")
+    assert written == "opp:P001-v1:2026-12-04T10:00:00.250Z:A1"
+    with pytest.raises(OpportunityIdError, match="opp: 命名空间"):
+        parse_legacy_opp(written)
+
+
+@pytest.mark.parametrize("written", [
+    legacy_opp_template(card_version="TK-v9", timepoint_utc="2026-12-04T10:00:00Z", action="A1"),
+    legacy_opp_template(card_version="P001-v1", timepoint_utc="2026-12-04T10:00:00Z", action="A5"),
+])
+def test_legacy_template_reserved_version_segment_and_unknown_action_are_written_but_not_read(written):
+    """写出后读拒样本：保留版本段（tk- 起头的卡版本，不分大小写）与目录外动作名。"""
+    with pytest.raises(OpportunityIdError):
+        parse_legacy_opp(written)
+
+
+@pytest.mark.parametrize("timepoint", ["2026-12-04T10:00:00Z", "2026-12-04T10:00:00.250000Z"])
+def test_legacy_template_normal_round_trip(timepoint):
+    """正常模板往返对照：规范 UTC 时点（无小数或恰 6 位小数）、目录动作名、普通卡版本。"""
+    written = legacy_opp_template(card_version="P001-v1", timepoint_utc=timepoint, action="A3")
+    assert written == LEGACY_OPP_TEMPLATE.format(card_version="P001-v1", timepoint_utc=timepoint, action="A3")
+    assert parse_legacy_opp(written) == {"card_version": "P001-v1", "timepoint_utc": timepoint, "action": "A3"}
+
+
+def test_legacy_template_generator_still_requires_colon_and_whitespace_free_parts():
+    """生成器自己的拒绝面不变：含冒号或空白的分量、非规范形状的时点在写出端即拒。"""
+    for bad in (dict(card_version="P001 v1", timepoint_utc="2026-12-04T10:00:00Z", action="A1"),
+                dict(card_version="P001-v1", timepoint_utc="2026-12-04T10:00:00Z", action="A:B"),
+                dict(card_version="P001-v1", timepoint_utc="2026-12-04 10:00:00Z", action="A1"),
+                dict(card_version="P001-v1", timepoint_utc="2026-12-04T10:00:00.1234567Z", action="A1")):
+        with pytest.raises(OpportunityIdError):
+            legacy_opp_template(**bad)
