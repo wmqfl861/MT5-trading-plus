@@ -1,0 +1,193 @@
+T236-d 第二轮父提交红测存档（脱敏；codex 2026-12-03 合并裁决 Q1）
+==============================================
+
+- 存档时间：2026-12-04T14:02Z（UTC，取自系统时钟；红测在实现提交之前取得）
+- 直接父：`74c399130c475096eedf93f63902ba5bd214ff1f`（拒签记录提交；其
+  `scripts/research/t236/adapter.py` blob `3c181dc3…`、`judge.py` blob
+  `0a6fc84e…` 即被测代码，与原交付顶 `b6590d1` 相同）。分支
+  `t236-d-round2` 自该提交开。
+- 工作树内容：父提交的两份源码原样 + 本轮的两份测试
+  （`tests/test_t236_adapter.py`、`tests/test_t236_judge.py`，共 62 例：
+  原 38 例中 4 例按新签名校准，新增 24 例）。实现尚未入树。
+- 命令（工作树根；解释器为任务书指定的 venv，路径脱敏；pytest 经互斥
+  包装 `pytest_one.py` 前台串行，D125；`PYTHONDONTWRITEBYTECODE=1`、
+  `-p no:cacheprovider`；`PYTHONPATH` 指向本克隆的 `src`）：
+    <venv python> -B <包装目录>/pytest_one.py tests/test_t236_adapter.py
+                 tests/test_t236_judge.py -q --tb=line -rA -p no:cacheprovider
+- 等锁时间：0 秒（包装未打印等待行）。退出码 1。
+- 读数：`23 failed, 39 passed in 21.18s`；起止 2026-12-04T14:01:48Z –
+  14:02:11Z，墙钟 23 秒。对照：原 38 例在父代码上 `38 passed in 9.13s`
+  （12:37:32Z – 12:37:43Z，等锁 0 秒）。
+- 红因（正对，逐例见下方 `--tb=line` 行；行号即本轮红测提交的测试文件
+  行号；每例只列首败行）：
+  - B1：`ad.E0_MIN_CELL` 为 1 而产品为 100（`assert 1 == 100`）；3／50／
+    99 行夹具的 `n_obs` 为格层行数而非父级行数（`(3, 3) == (303, 303)`、
+    `(50, 50) == (350, 350)`、`(99, 99) == (399, 399)`）；50 行全胜格
+    `assert 50 == 350`。
+  - B2：`condition_summary` 漏传 `controls_pass` 不报 `TypeError`
+    （`DID NOT RAISE`，缺省为真）；声明控制为真而摘要无证据字段时
+    `k22_summary` 给 PASS（`AssertionError: evidence_missing`）；漏传证据
+    不报 `TypeError`（`DID NOT RAISE`）。
+  - N7／N9：`10**400` 从估计入口逸出为裸 `OverflowError`（两例）。
+  - N10：零重复装配不拒（`DID NOT RAISE`）；空摘要集合不拒
+    （`DID NOT RAISE`）；`condition_run` 不收 `query_cells`（`TypeError`）。
+  - N11：D2 无角色适用标记（`== {... 'applicable': True}`）。
+  - N14：`compare_six_bits` 对缺 `layer` 键不抛（`DID NOT RAISE`）。
+  - 新签名的接口红（`query_cells` 必填关键字）：`coverage_indicator`、
+    `e0_coverage_indicator` 三例 `TypeError`。
+  - 接口边界的红（测试辅助函数要构造 `ControlEvidence`，父版无此类型）：
+    `test_k22_summary_v2a_only_and_e0_excluded`、
+    `test_condition_run_and_summary_small_wiring`、
+    `test_control_evidence_is_required_traceable_to_condition_and_role`、
+    `test_multiplier1_signature_mismatch_fails_controls_with_location`
+    四例在测试文件第 150 行 `AttributeError`；其断言级判别力由变异红档
+    证明（B2 的「删类型核对」「删证据核对」；N12 的「倍数 1 控制不强制」）。
+- 父版即绿（原实现行为已对的测试补强；判别力另由变异红档证明）：
+  `test_e0_replica_matches_frozen_product_wald[100]`（两路径同为格层）、
+  `test_action_layer_merges_situations_by_day_and_quote_day_columns`、
+  `test_k6_three_cost_tiers_at_gate_and_adjacent_binary64`（N16）、
+  `test_k21_pass_is_decided_by_cp_bound_not_point_estimate`（B3 X14）、
+  `test_cp_exact_gate_equality_and_hairline_beyond_threshold`（B3 M04）。
+- 一次只跑了一个 pytest 进程；只跑了两份核心测试文件。
+- 过程说明（本档之前本人取过四次父红，均经互斥包装）：13:29:01Z –
+  13:34:53Z `24 failed, 38 passed`（等锁约 330 秒；其中
+  `test_cp_exact_gate_equality…` 的红是本人把上尾随 p 的单调方向写反，
+  已订正测试）；13:52:25Z、13:58:04Z、14:00:36Z 三次均为
+  `23 failed, 39 passed`，期间只调整了测试内断言的先后（让父红落在
+  预定断言上）与 6 处测试校准（格键字典合并、列表与元组比较、`extra`
+  属性、E0 成本用例的下界），均在测试文件内；实现未变。
+- 脱敏说明：工作树／venv／包装目录的绝对路径以占位符替换；其余逐字保留。
+
+```
+............FFFF.F..............F........FF....FFFFFFFFFFFFFFF           [100%]
+================================== FAILURES ===================================
+E   assert 1 == 100
+     +  where 1 = ad.E0_MIN_CELL
+     +  and   100 = LevelDecisionV1.MIN_CELL
+<工作树>\tests\test_t236_adapter.py:436: assert 1 == 100
+E   assert (3, 3) == (303, 303)
+      
+      At index 0 diff: 3 != 303
+      Use -v to get more diff
+<工作树>\tests\test_t236_adapter.py:469: assert (3, 3) == (303, 303)
+E   assert (50, 50) == (350, 350)
+      
+      At index 0 diff: 50 != 350
+      Use -v to get more diff
+<工作树>\tests\test_t236_adapter.py:469: assert (50, 50) == (350, 350)
+E   assert (99, 99) == (399, 399)
+      
+      At index 0 diff: 99 != 399
+      Use -v to get more diff
+<工作树>\tests\test_t236_adapter.py:469: assert (99, 99) == (399, 399)
+E   AssertionError: assert 50 == 350
+     +  where 50 = ActionQuote(situation='S1', action='A1', side=1, trade_key=TradeKey(symbol='T236SYN', card_version='t236-d-v1', timepo...99999999999, lower=None, guard=None, radius=None, layer=None, prob_version='wald-v1', estimator_version=None, n_obs=50).n_obs
+<工作树>\tests\test_t236_adapter.py:493: AssertionError: assert 50 == 350
+E   TypeError: coverage_indicator() got an unexpected keyword argument 'query_cells'
+<工作树>\tests\test_t236_judge.py:405: TypeError: coverage_indicator() got an unexpected keyword argument 'query_cells'
+E   TypeError: e0_coverage_indicator() got an unexpected keyword argument 'query_cells'
+<工作树>\tests\test_t236_judge.py:629: TypeError: e0_coverage_indicator() got an unexpected keyword argument 'query_cells'
+E   TypeError: e0_coverage_indicator() got an unexpected keyword argument 'query_cells'
+<工作树>\tests\test_t236_judge.py:642: TypeError: e0_coverage_indicator() got an unexpected keyword argument 'query_cells'
+E   AttributeError: module 'scripts.research.t236.judge' has no attribute 'ControlEvidence'
+<工作树>\tests\test_t236_judge.py:150: AttributeError: module 'scripts.research.t236.judge' has no attribute 'ControlEvidence'
+E   AttributeError: module 'scripts.research.t236.judge' has no attribute 'ControlEvidence'
+<工作树>\tests\test_t236_judge.py:150: AttributeError: module 'scripts.research.t236.judge' has no attribute 'ControlEvidence'
+E   Failed: DID NOT RAISE TypeError
+<工作树>\tests\test_t236_judge.py:859: Failed: DID NOT RAISE TypeError
+E   AttributeError: module 'scripts.research.t236.judge' has no attribute 'ControlEvidence'
+<工作树>\tests\test_t236_judge.py:150: AttributeError: module 'scripts.research.t236.judge' has no attribute 'ControlEvidence'
+E   AssertionError: evidence_missing
+    assert True is False
+<工作树>\tests\test_t236_judge.py:916: AssertionError: evidence_missing
+E   Failed: DID NOT RAISE TypeError
+<工作树>\tests\test_t236_judge.py:956: Failed: DID NOT RAISE TypeError
+E   TypeError: coverage_indicator() got an unexpected keyword argument 'query_cells'
+<工作树>\tests\test_t236_judge.py:988: TypeError: coverage_indicator() got an unexpected keyword argument 'query_cells'
+E   OverflowError: int too large to convert to float
+<工作树>\scripts\research\t236\adapter.py:98: OverflowError: int too large to convert to float
+E   OverflowError: int too large to convert to float
+<工作树>\scripts\research\t236\adapter.py:98: OverflowError: int too large to convert to float
+E   Failed: DID NOT RAISE K23Invalid
+<工作树>\tests\test_t236_judge.py:1130: Failed: DID NOT RAISE K23Invalid
+E   Failed: DID NOT RAISE K23Invalid
+<工作树>\tests\test_t236_judge.py:1147: Failed: DID NOT RAISE K23Invalid
+E   TypeError: condition_run() got an unexpected keyword argument 'query_cells'
+<工作树>\tests\test_t236_judge.py:1171: TypeError: condition_run() got an unexpected keyword argument 'query_cells'
+E   AssertionError: assert {'num': 2, 'd..., 'na': False} == {'num': 2, 'd...icable': True}
+      
+      Omitting 3 identical items, use -vv to show
+      Right contains 1 more item:
+      {'applicable': True}
+      Use -v to get more diff
+<工作树>\tests\test_t236_judge.py:1195: AssertionError: assert {'num': 2, 'd..., 'na': False} == {'num': 2, 'd...icable': True}
+E   AttributeError: module 'scripts.research.t236.judge' has no attribute 'ControlEvidence'
+<工作树>\tests\test_t236_judge.py:150: AttributeError: module 'scripts.research.t236.judge' has no attribute 'ControlEvidence'
+E   Failed: DID NOT RAISE K23Invalid
+<工作树>\tests\test_t236_judge.py:1259: Failed: DID NOT RAISE K23Invalid
+=================================== PASSES ====================================
+=========================== short test summary info ===========================
+PASSED tests/test_t236_adapter.py::test_rows_to_plan_rows_maps_fields_and_preserves_missing
+PASSED tests/test_t236_adapter.py::test_estimate_paths_reject_truth_bundle_and_theta
+PASSED tests/test_t236_adapter.py::test_book_finalize_rows_estimate_end_to_end
+PASSED tests/test_t236_adapter.py::test_frozen_cost_vector_k7_k8
+PASSED tests/test_t236_adapter.py::test_v2a_quote_single_deduction_and_records
+PASSED tests/test_t236_adapter.py::test_recover_selection_distinguishes_situations_same_enter_reason
+PASSED tests/test_t236_adapter.py::test_quote_from_lower_cost_multiplier
+PASSED tests/test_t236_adapter.py::test_e0_net_rows_deduct_own_pair_cost_once
+PASSED tests/test_t236_adapter.py::test_e0_quote_hand_value_catches_double_deduction_and_v2a_impersonation
+PASSED tests/test_t236_adapter.py::test_k6_diagnostic_quote_gate_edges_and_marking
+PASSED tests/test_t236_adapter.py::test_k6_diagnostic_alias_with_mixed_costs_closes_whole_key
+PASSED tests/test_t236_adapter.py::test_k6_diagnostic_reverse_side_new_open_key_gives_a0
+PASSED tests/test_t236_adapter.py::test_e0_replica_matches_frozen_product_wald[100]
+PASSED tests/test_t236_adapter.py::test_action_layer_merges_situations_by_day_and_quote_day_columns
+PASSED tests/test_t236_adapter.py::test_k6_three_cost_tiers_at_gate_and_adjacent_binary64
+PASSED tests/test_t236_judge.py::test_cp_interval_hand_example_k1_n2_eps_quarter
+PASSED tests/test_t236_judge.py::test_cp_boundary_all_pass_all_fail_zero_denominator_and_exact_rational_eps
+PASSED tests/test_t236_judge.py::test_cp_exact_gate_comparisons
+PASSED tests/test_t236_judge.py::test_k21_verdicts_point_boundaries
+PASSED tests/test_t236_judge.py::test_cp_exact_gate_equality_and_hairline_beyond_threshold
+PASSED tests/test_t236_judge.py::test_k21_pass_is_decided_by_cp_bound_not_point_estimate
+PASSED tests/test_t236_judge.py::test_u2_fix_reconciliation_matches_ruling_bits_three_days
+PASSED tests/test_t236_judge.py::test_u2_fix_ulp_counterexample_is_rejected
+PASSED tests/test_t236_judge.py::test_u2_fix_decisions_a0_via_real_decide_entry
+PASSED tests/test_t236_judge.py::test_u2_rand_binning_right_closed_edges
+PASSED tests/test_t236_judge.py::test_u2_rand_report_hand_example_bins_totals_and_empty_na
+PASSED tests/test_t236_judge.py::test_u2_rand_measurements_small_run_wiring
+PASSED tests/test_t236_judge.py::test_f_counts_null_role_and_original_99_100_na
+PASSED tests/test_t236_judge.py::test_null_control_zero_open_and_false_open_increments_f_numerator
+PASSED tests/test_t236_judge.py::test_control_l14_a0_and_l16_enter_below_gate
+PASSED tests/test_t236_judge.py::test_control_truth_swap_decisions_identical
+PASSED tests/test_t236_judge.py::test_u1_disclosure_invariants_warmup_single_column
+PASSED tests/test_t236_judge.py::test_d1_d2_hand_values_and_zero_open_na
+PASSED tests/test_t236_judge.py::test_cost_multiple_recompute_and_multiplier1_identity
+PASSED tests/test_t236_judge.py::test_k6_diagnostic_report_only_not_in_j
+PASSED tests/test_t236_judge.py::test_k23_duplicate_rep_invalid
+PASSED tests/test_t236_judge.py::test_k23_hash_and_canary_mismatch_invalid
+PASSED tests/test_t236_judge.py::test_k23_kernel_rejections_wrapped_with_location
+PASSED tests/test_t236_judge.py::test_truth_types_never_enter_estimate_or_decision_paths
+FAILED tests/test_t236_adapter.py::test_e0_fit_constants_match_product_wald_v1_v2_and_gate
+FAILED tests/test_t236_adapter.py::test_e0_replica_matches_frozen_product_wald[3]
+FAILED tests/test_t236_adapter.py::test_e0_replica_matches_frozen_product_wald[50]
+FAILED tests/test_t236_adapter.py::test_e0_replica_matches_frozen_product_wald[99]
+FAILED tests/test_t236_adapter.py::test_e0_fifty_row_all_win_cell_flips_from_open_to_parent_abstain
+FAILED tests/test_t236_judge.py::test_c_all_hand_two_reps_each_miss_a_different_cell
+FAILED tests/test_t236_judge.py::test_e0_coverage_compares_against_net_truth
+FAILED tests/test_t236_judge.py::test_e0_coverage_indicator_validates_cells_theta_and_costs
+FAILED tests/test_t236_judge.py::test_k22_summary_v2a_only_and_e0_excluded - ...
+FAILED tests/test_t236_judge.py::test_condition_run_and_summary_small_wiring
+FAILED tests/test_t236_judge.py::test_condition_summary_controls_pass_is_required_true_bool
+FAILED tests/test_t236_judge.py::test_control_evidence_is_required_traceable_to_condition_and_role
+FAILED tests/test_t236_judge.py::test_k22_control_evidence_gate - AssertionEr...
+FAILED tests/test_t236_judge.py::test_k22_end_to_end_pass_requires_valid_control_evidence
+FAILED tests/test_t236_judge.py::test_coverage_indicator_validates_explicit_cells_and_input_types
+FAILED tests/test_t236_judge.py::test_k23_invalid_is_located_and_marks_missing_locators
+FAILED tests/test_t236_judge.py::test_fixed_world_entries_reject_non_binary64_lowers_with_location
+FAILED tests/test_t236_judge.py::test_condition_run_rejects_empty_reps_even_for_null_role
+FAILED tests/test_t236_judge.py::test_k22_rejects_empty_set_and_duplicate_condition_role_keys
+FAILED tests/test_t236_judge.py::test_condition_run_accepts_validates_and_records_explicit_query_cells
+FAILED tests/test_t236_judge.py::test_d2_reports_original_only_and_marks_null_not_applicable
+FAILED tests/test_t236_judge.py::test_multiplier1_signature_mismatch_fails_controls_with_location
+FAILED tests/test_t236_judge.py::test_compare_six_bits_requires_layer_on_both_sides
+23 failed, 39 passed in 21.18s
+```
