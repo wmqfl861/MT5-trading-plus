@@ -532,11 +532,16 @@ def _release_entries_for_intent(out_dir: Path, sid: str, stage: int,
             and ln["shard"] not in released]
 
 
-def _pending_release_entries(out_dir: Path) -> list:
+def _pending_release_entries(out_dir: Path,
+                             checkpoint_lines: list | None = None) -> list:
     """**待发布的认领**（绑定十轮·矩阵 21a/57-1）：attest 已登记、release
     未登记的片（片名 → 自哈希，按链序去重）——合法 attest → release 中断
-    （进程在追加发布行前中止）留下的窗口。"""
-    lines = _read_lines(out_dir, CHECKPOINT_FILE)
+    （进程在追加发布行前中止）留下的窗口。
+    **第十五次 Q2 ⑧（争议 ⑧·恢复路径核后重读）**：待发布集合只从本次
+    核验的**已核视图**算——正式恢复传入验链／首批扫描返回的行；核后、读前
+    追加的认领行不在视图内、不列为待发布（父版 `_read_lines` 重读：对账
+    之后插入的伪造认领行取得发布凭据）。未传则现场验链、只用其返回值。"""
+    lines = _verified_checkpoint_lines(out_dir, checkpoint_lines)
     released = {ln["shard"] for ln in lines if ln.get("kind") == "release"}
     out: list = []
     seen: set = set()
@@ -551,7 +556,8 @@ def _pending_release_entries(out_dir: Path) -> list:
     return out
 
 
-def _complete_pending_releases(out_dir: Path) -> int:
+def _complete_pending_releases(out_dir: Path,
+                               checkpoint_lines: list | None = None) -> int:
     """**幂等完成待发布的认领**（绑定十轮·矩阵 21a/57-1；**绑定十一次：
     调用点移到原 manifest 全部 resume_plan 对账通过之后**——对账拒绝的
     恢复零发布，裁决①）：在恢复核验（链核 + 全目录内层身份核 + 有
@@ -562,17 +568,25 @@ def _complete_pending_releases(out_dir: Path) -> int:
     不写，已核库存缺片，批末对同一条合法交付行报「D2 账本来源片不在本次
     运行已核库存」，同一身份再跑仍无发布机会；同窗口中断的旧失败片先获
     补发布后，原键补算的新片也不再与其构成认领歧义（先后两条意图行各授权
-    一次尝试）。幂等：无待发布即不写任何行。"""
-    entries = _pending_release_entries(out_dir)
+    一次尝试）。幂等：无待发布即不写任何行。
+    **第十五次 Q2 ⑧（争议 ⑧·追加端）**：待发布集合与追加的 `prev` 同出
+    **一份已核视图**——调用方传入本次验链／首批扫描返回的已核行
+    （`checkpoint_lines`；未传则现场验链），两处都不重读文件。追加之前
+    `_append_checkpoint` 先核盘上检查点与该视图逐行相等：核验之后盘面再变
+    即已核前缀失效，受控退出、本进程**零追加**（须重新从验链、对账开始）。
+    合法多条待发布的 `prev` 连续相接与重试幂等（首次 +1、重试 +0）不变。"""
+    verified = _verified_checkpoint_lines(out_dir, checkpoint_lines)
+    entries = _pending_release_entries(out_dir, verified)
     if entries:
-        _append_checkpoint(out_dir, entries)
+        _append_checkpoint(out_dir, entries, checkpoint_lines=verified)
         _log(f"恢复核验通过：幂等补写 {len(entries)} 条待发布 release"
              "（attest → release 中断的认领收尾，绑定十轮·矩阵 21a/57-1）")
     return len(entries)
 
 
 def _checkpoint_adopted_shards(out_dir: Path,
-                               manifest_shards: dict) -> dict:
+                               manifest_shards: dict,
+                               checkpoint_lines: list | None = None) -> dict:
     """重启接纳集合（绑定六轮·争议②；**绑定七/八轮·矩阵 21 收口**；**绑定
     九轮·矩阵 21a 语义核验**）：发布行采纳其分片；**认领行（attest）**经
     `_attest_row_semantic_check` 逐项比对与语义核验后采纳（片名、自哈希、
@@ -580,9 +594,15 @@ def _checkpoint_adopted_shards(out_dir: Path,
     前驱对应意图行键集——账本键原始整数、不经 int()）——仅"键 ⊆ 意图"的
     **意图行不再构成认领依据**，同条件、同键、内容不同但自哈希自洽的片
     一律拒绝；与登记/发布/认领均不相符的片不接纳（由 resume_plan 按"未
-    登记新片"拒绝）。"""
+    登记新片"拒绝）。
+    **第十五次 Q2 ⑧（争议 ⑧·恢复路径核后重读）**：接纳集合只从本次核验
+    的**已核视图**算——正式恢复传入 `_verify_checkpoint_chain` 返回的行
+    （`checkpoint_lines`）；核后、读前追加的行不在视图内、不获接纳（父版
+    此处 `_read_lines` 重读文件：链核之后插入的伪造孤立 release 行把未
+    登记的外来片补进候选清单，对账完成键随之增加）。未传则现场验链、只用
+    其返回值（`_verified_checkpoint_lines`）。"""
     adopted: dict = {}
-    lines = _read_lines(out_dir, CHECKPOINT_FILE)
+    lines = _verified_checkpoint_lines(out_dir, checkpoint_lines)
     released = {ln["shard"] for ln in lines if ln.get("kind") == "release"}
     # 按链序为每条认领行维护"其前最近一条同（条件,阶段）意图行"的严格
     # 整数键集（绑定九轮·矩阵 21a）+ 该意图行下已认领的完整尝试键
@@ -668,16 +688,60 @@ def _read_lines(out_dir: Path, name: str) -> list:
             path.read_text(encoding="utf-8").splitlines() if ln.strip()]
 
 
-def _append_checkpoint(out_dir: Path, entries: list[dict]) -> None:
+def _require_checkpoint_prefix(out_dir: Path, verified_lines: list) -> None:
+    """**写前核对**（第十五次 Q2 ⑧·争议 ⑧·追加端）：盘上检查点须与本次
+    核验的**已核视图逐行相等**（行数与每行的解析内容）——恢复补发布的
+    `prev` 只能接在本次验链通过的那段前缀上。核验之后盘面再变（追加、
+    改写、删除、出现不可解析的行）即已核前缀失效：受控退出（RuntimeError
+    ——不写任何字节；调用方在本函数之后才打开追加句柄），本进程零追加、
+    不补写发布凭据，须重新从验链、对账开始。比较口径是解析后的行（与链核
+    同一读法 `_read_lines`）：`prev` 链按前一行**解析体**的规范字节计算，
+    旧快照的非规范行字节不影响前缀是否相符。"""
+    try:
+        current = _read_lines(out_dir, CHECKPOINT_FILE)
+    except ValueError as exc:  # json.JSONDecodeError 等的基类
+        raise RuntimeError(
+            f"检查点在本次核验之后已变化（{CHECKPOINT_FILE} 出现不可解析的"
+            f"行：{exc}）——已核前缀失效，受控退出：本进程零追加、不补写发布"
+            "凭据，须重新从验链、对账开始（第十五次 Q2 ⑧：追加的 prev 只能"
+            "接在与本次核验相符的前缀上）") from exc
+    if current == verified_lines:
+        return
+    n_verified, n_current = len(verified_lines), len(current)
+    first_diff = next((i for i, (a, b) in enumerate(
+        zip(current, verified_lines)) if a != b), None)
+    if first_diff is not None:
+        detail = f"第 {first_diff + 1} 行起内容不同"
+    elif n_current > n_verified:
+        detail = f"盘上多出 {n_current - n_verified} 行"
+    else:
+        detail = f"盘上少 {n_verified - n_current} 行"
+    raise RuntimeError(
+        f"检查点在本次核验之后已变化（{CHECKPOINT_FILE}：已核视图 "
+        f"{n_verified} 行、盘上现有 {n_current} 行，{detail}）——已核前缀"
+        "失效，受控退出：本进程零追加、不补写发布凭据，须重新从验链、对账"
+        "开始（第十五次 Q2 ⑧：追加的 prev 只能接在与本次核验相符的前缀上）")
+
+
+def _append_checkpoint(out_dir: Path, entries: list[dict],
+                       checkpoint_lines: list | None = None) -> None:
     """批中已封片的**登记依据**（绑定五轮 §3 后续批中断）：追加带前驱
     哈希的检查点行（prev = 上一行的规范字节 SHA-256，首行 prev=
     "genesis"）——重启据此把合法新片按原键续算，而不是按"未登记新片"
-    拒绝。"""
+    拒绝。
+    **第十五次 Q2 ⑧（争议 ⑧·追加端）**：`checkpoint_lines`＝本次核验的
+    已核视图（恢复补发布传入）——`prev` 接在**已核视图的末行**上，且写前
+    先经 `_require_checkpoint_prefix` 核盘上检查点与该视图逐行相等，不等
+    即受控退出、不打开追加句柄（本进程零追加）。不传（`_complete_stage`
+    与证据夹具的批中序列）时沿用既有口径：`prev` 取当前盘上末行。"""
     if not entries:
         return
-    lines = _read_lines(out_dir, CHECKPOINT_FILE)
-    prev = (hashlib.sha256(_canonical_line(lines[-1])).hexdigest()
-            if lines else "genesis")
+    if checkpoint_lines is None:
+        checkpoint_lines = _read_lines(out_dir, CHECKPOINT_FILE)
+    else:
+        _require_checkpoint_prefix(out_dir, checkpoint_lines)
+    prev = (hashlib.sha256(_canonical_line(checkpoint_lines[-1])).hexdigest()
+            if checkpoint_lines else "genesis")
     with open(Path(out_dir) / CHECKPOINT_FILE, "ab") as fh:
         for e in entries:
             line = {"kind": "release", "shard": e["shard"],
@@ -775,17 +839,23 @@ def _verified_checkpoint_lines(out_dir: Path,
     return checkpoint_lines
 
 
-def _scan_run_directory(out_dir: Path) -> None:
+def _scan_run_directory(out_dir: Path) -> list:
     """**首批中断**的全目录对账（绑定五轮 §3；绑定六轮·矩阵 44 收口；
     **绑定七/八轮·矩阵 21/44/45 收口**）：运行级凭据消费 → 检查点链 →
     **认领覆盖核**（盘上每张片都必须有 release/attest 认领依据——检查点
     文件缺失时同样拒绝：无认领依据的片不得凭"身份/指纹/资源自洽"混入，
     绑定八轮·矩阵 21）→ 按（条件,阶段）分组对**已枚举路径**跑
     `stage_inventory` **全套核** + **角色阶段合法性** → 停止凭据阻断
-    ——在首个新 rep 之前。"""
+    ——在首个新 rep 之前。
+    **第十五次 Q2 ⑧（争议 ⑧·恢复路径核后重读）**：返回本次链核的**已核
+    行**（检查点文件缺失时为空列表）——调用方把它们交给
+    `_complete_pending_releases`，补发布的待发布集合与 `prev` 都不重读
+    文件（父版扫描之后补发布另行重读：扫描已核之后插入的认领行取得发布
+    凭据）。"""
     runner.consume_run_level_credentials(out_dir)
     disk_names = {p.name for p in Path(out_dir).glob("shard-*.json")}
     cp_exists = (out_dir / CHECKPOINT_FILE).is_file()
+    lines: list = []
     if cp_exists:
         lines = _verify_checkpoint_chain(out_dir)
         claimed = {ln["shard"] for ln in lines
@@ -802,6 +872,7 @@ def _scan_run_directory(out_dir: Path) -> None:
             "整个缺失——首批无检查点时，身份、指纹与资源自洽的预置片不得"
             "进入正式运行：无依据即拒，须另立运行身份；绑定八轮·矩阵 21）")
     _full_directory_inventory(out_dir)
+    return lines
 
 
 def _full_directory_inventory(out_dir: Path) -> None:
@@ -1284,19 +1355,29 @@ def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
       **之后**才幂等补写待发布 release——被判身份或摘要不符的恢复
       **零发布**（追加式检查点不得在对账拒绝前留下发布凭据）；
     - 对账涵盖完整运行目录（跨条件、跨阶段）、运行身份（commit、
-      run_id、签件）与全部登记片；通过才允许补片。"""
+      run_id、签件）与全部登记片；通过才允许补片。
+    **第十五次 Q2 ⑧（争议 ⑧·恢复路径核后重读）**：两条路径的候选登记、
+    待发布选择与追加的 `prev` 同出**一份已核视图**——有清单路径取验链的
+    返回行、无清单路径取扫描的返回行，经 `checkpoint_lines` 贯穿
+    `_checkpoint_adopted_shards` 与 `_complete_pending_releases`，核后、
+    读前的盘面变化不进入内存决策；追加之前核对盘上检查点与该视图逐行
+    相等，已核前缀失效即受控退出、本进程零追加
+    （`_require_checkpoint_prefix`）。"""
     mp = out_dir / "manifest.json"
     # 绑定六轮（争议①）：两条恢复路径都先消费运行级停止凭据
     runner.consume_run_level_credentials(out_dir)
     if not mp.exists():
-        _scan_run_directory(out_dir)
+        verified = _scan_run_directory(out_dir)
         # 绑定十轮（矩阵 21a/57-1）：首批中断同样可能停在 attest → release
-        # 窗口——核验通过后幂等补发布，再决定是否补 rep
-        _complete_pending_releases(out_dir)
+        # 窗口——核验通过后幂等补发布，再决定是否补 rep。第十五次 Q2 ⑧：
+        # 补发布只消费扫描返回的已核行（不重读文件）
+        _complete_pending_releases(out_dir, checkpoint_lines=verified)
         _log("首批中断对账：全目录全套核 + 停止凭据扫描通过（无原清单）")
         return None
     checkpoint = runner.read_manifest(mp)
-    _verify_checkpoint_chain(out_dir)
+    # 第十五次 Q2 ⑧：取链核的返回值——本次恢复的已核视图（父版丢弃返回
+    # 值，其后候选登记、待发布选择与追加 prev 各自重读文件）
+    verified = _verify_checkpoint_chain(out_dir)
     # 绑定八轮（矩阵 44）：有 manifest 的恢复在**首个新 rep 前**对全目录
     # 做与首批扫描同一套内层身份与资源核验（登记摘要/键/指纹核之外，
     # 内层身份、片头区间、资源 schema 与失败索引一致性不得缺席）
@@ -1315,9 +1396,9 @@ def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
     # （attest——片名/自哈希/完整尝试键逐项比对，绑定七轮·矩阵 21；
     # 仅"键 ⊆ 意图"的意图行不再构成认领依据）。**绑定十一次（裁决①）**：
     # 候选库存只在内存（ext）构造——待发布片在补发布之前就以已核 attest
-    # 的身份参与对账
+    # 的身份参与对账。第十五次 Q2 ⑧：只从本次验链返回的已核视图接纳
     for name, info in _checkpoint_adopted_shards(
-            out_dir, shards_raw).items():
+            out_dir, shards_raw, checkpoint_lines=verified).items():
         ext["shards"].setdefault(name, info)
     # 绑定十一次（裁决①）：原 manifest 的**全部** resume_plan 对账（身份
     # run_id/签件、丢片、额外片、原登记摘要）先于任何追加——对账拒绝的
@@ -1330,8 +1411,9 @@ def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
     # 绑定十轮（矩阵 21a/57-1）：对账全部通过后**幂等完成待发布的认领**
     # （补写 release），再由调用方决定是否补 rep——否则只有 attest 的真片
     # 永远进不了已核库存，同一身份再跑仍无发布机会；同窗口中断的旧失败
-    # 片先获补发布，原键补算不再被判认领歧义
-    _complete_pending_releases(out_dir)
+    # 片先获补发布，原键补算不再被判认领歧义。第十五次 Q2 ⑧：待发布集合
+    # 与追加的 prev 同出本次验链返回的已核视图；写前核盘上检查点未变
+    _complete_pending_releases(out_dir, checkpoint_lines=verified)
     _log(f"原检查点对账通过（登记 {len(shards_raw)} 片"
          f" + 检查点补登 {len(ext['shards']) - len(shards_raw)} 片）"
          "——开始按原键补片")
