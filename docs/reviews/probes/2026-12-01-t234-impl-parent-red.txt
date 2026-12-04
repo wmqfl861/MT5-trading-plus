@@ -1,0 +1,108 @@
+T234 父提交红测存档：scripts/research/t234/ 六个模块的确定性用例
+============================================================
+日期：2026-12-01（运行时间取自系统时钟，UTC）
+运行时间：2026-12-01 13:23 UTC
+被测代码：分支 t234-impl 的 HEAD 4e0de38（方案 v4 勘误提交；实现的父提交）。
+实现尚未写入——scripts/research/t234/ 不存在；唯一的未跟踪改动是六个新测试文件：
+  ?? docs/reviews/probes/2026-12-01-t234-impl-parent-red.txt
+  ?? tests/test_t234_calendar.py
+  ?? tests/test_t234_gates.py
+  ?? tests/test_t234_generator.py
+  ?? tests/test_t234_matcher.py
+  ?? tests/test_t234_runner.py
+  ?? tests/test_t234_stats.py
+换入测试文件 sha256（按字节计）：
+  32ae0b6d5d7fcbcdea0a7ad00c306663716480299a7dbf9b1c200dad7b2fa1c3 tests/test_t234_calendar.py
+  39d57d1a62d7108adbcb701aa8ba449e9b4320e53b573954ca7bca8cc8bdac72 tests/test_t234_gates.py
+  b51cd5b0a5e1cb79b59819144da87b3b117a005b6573125b73eea7ca09c1fd6c tests/test_t234_generator.py
+  fd5143fe03e65e822e560e6f8bac68176bdee1e38b31e64737df16d762ab990a tests/test_t234_matcher.py
+  f0225061dc96999d03d37d07066b3c0741107e13751d5c85dd79d7a4b0797f2d tests/test_t234_runner.py
+  5e127a2189e4994f5fc54c3bdc8c95ff61d5fdb46239a3fcfb434b3fa1112b2f tests/test_t234_stats.py
+环境：Windows，Python 3.12.10，numpy 2.5.4，pandas 3.0.6，pytest 9.1.1，
+环境变量 PYTHONUTF8=1；解释器是主工作区的 .venv（本机路径略去）；
+-B 不写字节码，-p no:cacheprovider 不写缓存；一次只跑一个 pytest 进程，只给六个 t234 测试文件。
+被测的是父提交的代码（pyproject 的 pythonpath=["src"] 与本分支；t234 模块在该提交上不存在——红因正对）。
+测试只用合成日历与合成状态表（datetime/numpy），不读任何真实行情。
+
+命令（在工作树根目录）：
+
+  <venv>\Scripts\python.exe -B -m pytest tests/test_t234_calendar.py tests/test_t234_generator.py tests/test_t234_matcher.py tests/test_t234_stats.py tests/test_t234_gates.py tests/test_t234_runner.py -q -p no:cacheprovider --tb=short -rf
+
+结果：6 个测试文件全部在收集期失败（ModuleNotFoundError: No module named 't234'），
+退出码 2——红因正对：模块不存在（六个文件逐一同因）。
+
+完整输出（本机路径已脱敏为 <worktree> / <py312>）：
+------------------------------------------------------------
+
+=================================== ERRORS ====================================
+________________ ERROR collecting tests/test_t234_calendar.py _________________
+ImportError while importing test module '<worktree>\tests\test_t234_calendar.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+<py312>\tools\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t234_calendar.py:22: in <module>
+    from t234 import calendar as t234cal  # noqa: E402
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   ModuleNotFoundError: No module named 't234'
+________________ ERROR collecting tests/test_t234_generator.py ________________
+ImportError while importing test module '<worktree>\tests\test_t234_generator.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+<py312>\tools\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t234_generator.py:24: in <module>
+    from t234 import calendar as t234cal  # noqa: E402
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   ModuleNotFoundError: No module named 't234'
+_________________ ERROR collecting tests/test_t234_matcher.py _________________
+ImportError while importing test module '<worktree>\tests\test_t234_matcher.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+<py312>\tools\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t234_matcher.py:23: in <module>
+    from t234 import calendar as t234cal  # noqa: E402
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   ModuleNotFoundError: No module named 't234'
+__________________ ERROR collecting tests/test_t234_stats.py __________________
+ImportError while importing test module '<worktree>\tests\test_t234_stats.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+<py312>\tools\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t234_stats.py:27: in <module>
+    from t234 import generator as gen  # noqa: E402
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   ModuleNotFoundError: No module named 't234'
+__________________ ERROR collecting tests/test_t234_gates.py __________________
+ImportError while importing test module '<worktree>\tests\test_t234_gates.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+<py312>\tools\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t234_gates.py:22: in <module>
+    from t234 import gates as t234gates  # noqa: E402
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   ModuleNotFoundError: No module named 't234'
+_________________ ERROR collecting tests/test_t234_runner.py __________________
+ImportError while importing test module '<worktree>\tests\test_t234_runner.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+<py312>\tools\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_t234_runner.py:23: in <module>
+    from t234 import runner  # noqa: E402
+    ^^^^^^^^^^^^^^^^^^^^^^^
+E   ModuleNotFoundError: No module named 't234'
+!!!!!!!!!!!!!!!!!!! Interrupted: 6 errors during collection !!!!!!!!!!!!!!!!!!!
+6 errors in 2.41s
+exit=2
+------------------------------------------------------------
+（输出完）

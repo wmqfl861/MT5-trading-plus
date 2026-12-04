@@ -1,0 +1,75 @@
+# T234 审核①绑定十二轮 · 父提交红存档（脱敏）
+
+- 父版代码：`ec9ce81086268590668da17a3007ef4e30590c08`（本轮任务书起点 =
+  送审代码态 `92b8843` + 审核②记录 `2c05cb3` + 合并 main `974c52c`）——
+  判别跑在 `%TEMP%\t234-bind12-red` **detached 工作树**（`git worktree add
+  --detach … ec9ce81`），测试文件取自本轮红测前置提交（本轮工作树
+  `t234-impl` 的 `tests/test_t234_runner.py` 原样复制入树；驱动与六模块保持
+  父版字节——红跑即父版代码行为）。起点核验：HEAD=`ec9ce81`、
+  `git status --porcelain` 仅测试文件一处修改（复制入树件）。
+- 方式：pytest 全部经互斥包装 `%TEMP%\zc-disk\pytest_one.py` **前台串行**
+  （一次一个、不后台；三段均无锁等待行，`-p no:cacheprovider`）；runner
+  文件按判别段 / 全文件（除 E3）/ E3 单列三段。
+- 判别红合计 **2 条不同用例**（"codex 审核①第十二次绑定"段，对应 codex
+  第十二次裁决的两项阻断各一条）；既有用例（含上一轮 2 条 `test_bind11_*`
+  与 7 条 `test_bind10_*` 及 §23 全部判别用例）父版全绿——段 1 其余
+  169 条全过可证。
+
+## 命令与分段计数（pytest 参数统一 `-q -p no:cacheprovider`）
+
+| 段 | 命令对象 | 结果 | 用时 |
+| --- | --- | --- | --- |
+| 0 | runner `-k "bind12" --tb=short`（判别段） | **2 failed** / 170 deselected | 17.66s |
+| 1 | runner 全文件 `-k "not third_batch_formal_complete"` | **2 failed** / 169 passed | 494.47s（08:14） |
+| 2 | E3：`test_run_evidence_third_batch_formal_complete` | 1 passed（父版仍绿；必保项基线） | 546.70s（09:06） |
+
+段 0 与段 1 的 2 条失败一一相同。子例共用目录的如实注明：阻断一用例的
+盘面构建（真片 + intent/attest 的 base）与四份原清单（冲突键值对数组 /
+单项键值对数组 / 字符串 / 合法对象）以 `copytree` 复制为四个独立目录，
+盘面与检查点逐字节相同、仅 manifest 的 `shards` 表示不同——父版红点在
+子例①（冲突数组放行并补发布），子例②③④因首败未执行到；阻断二用例的
+盘面构建（base）与四个行变体（both-correct / omit-registered /
+steal-foreign / unregistered-planted）同样以 `copytree` 复制为五个独立
+目录——父版红点在变体①（正确列全行被拒），变体②③④因首败未执行到。
+两条新用例均只在 `tmp_path` 下构造运行目录，不触真实输出根。
+
+## 每条红的父版失败点（脱敏摘录，行号指本轮红测前置提交的测试文件）
+
+- 阻断一（原 manifest 的冲突登记可以在对账前消失）
+  `test_bind12_non_object_shards_container_rejected_before_reconciliation`：
+  行 4366 `Failed: DID NOT RAISE RuntimeError`——原 manifest 的 `shards`
+  写成同名冲突键值对数组 `[[N, 错摘要], [N, 真摘要]]`（完成键同 {0}、盘上
+  无外来片），父版 `_resume_checkpoint` 经 `dict(checkpoint.get("shards")
+  or {})` 对重复片名**保留末值**：链核、全目录内层核通过后**通过原清单
+  对账并幂等补写 1 条待发布 release**（捕获日志：「恢复核验通过：幂等补写
+  1 条待发布 release…」「原检查点对账通过（登记 2 片 + 检查点补登 -1
+  片）…」），判别断言处本应受控拒绝——冲突摘要在对账前消失、追加式
+  检查点为真片留下了发布凭据（裁决原文反例逐字对应；同一份原清单的
+  `resume_plan` 一侧父版即以 `TypeError: unhashable type: 'list'` 拒绝，
+  两条路径一拒一过）。
+- 阻断二（两条各自列全的 D2 行不能同时读回）
+  `test_bind12_d2_cross_prefix_shard_owned_by_registration_not_underlisted`：
+  行 4497 `RuntimeError: D2 行 N2-400-b3（批 1）来源片不完整：行列 1 片、
+  该条件应列 2 片（在盘枚举 ∪ 已核登记）——…（绑定十一/十轮·矩阵
+  57-1/57-2）`——已核登记给 `N2-200-b3` 的片（片头/记录/摘要/认领条件一致
+  指向 N2-200-b3 / stage 1）只因文件名取
+  `shard-N2-400-b3-stage1-fill-00250-00500-001.json` 命中另一条件的规范
+  前缀：前提自证全过（链核通过、已核库存 12 张含改名片、前缀 glob 恰好
+  双命中、首批全目录扫描通过），`N2-200-b3` 行（列全自己的 2 张登记片）
+  父版即读回，`N2-400-b3` 行（列全自己的 1 张登记片）被拒——裁决原文
+  「行列 10 片、该条件应列 11 片」的缩小规模逐字对应（正确行被拒）。
+  变体②（漏列本条件登记片仍拒）、变体③（把外条件片列进本条件行→拒在
+  「属条件」门）、变体④（全局未登记的前缀植入片仍拒）因首败未执行到，
+  父版行为与裁决原文一致。
+
+## 附注
+
+- **附注一（判别段预检）**：红测前置提交前先在本轮工作树（代码态同父版
+  `ec9ce81`，仅新增红测之差）预跑判别段，红点与段 0 逐一相同（2 failed，
+  16.97s）——红测提交后于 detached 工作树复跑即段 0 成绩。
+- **附注二（红跑输出根）**：判别跑在 detached 工作树内进行，不触真实
+  输出目录（两条新用例只在 `tmp_path` 下构造运行目录；E3 段照常走证据
+  目录并由用例 finally 按既定助手清理）。
+- **附注三（收尾）**：红跑三段全部自然结束（无 TaskStop、无超时硬退）；
+  detached 工作树在红档入库后按确切路径清理（收尾检查记录见实现说明
+  §15）。

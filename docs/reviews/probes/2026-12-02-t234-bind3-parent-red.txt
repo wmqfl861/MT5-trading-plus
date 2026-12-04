@@ -1,0 +1,58 @@
+# T234 审核①绑定三轮 · 父提交红存档（脱敏）
+- 提交：6a19f5d（红测前置，基于 f59398e）
+- 命令：python -B -m pytest tests/test_t234_{calendar,generator,matcher,stats,gates,runner}.py -q --tb=no
+- 结果：32 failed / 168 passed in 67.30s（预期红 = 三链 12 + 逐行 15 + F9 1 + 改写旧用例 1 + 真-值泄漏/日历/NaN/助手 3；F10 接线用例 6 条在父提交绿——它们的红证据见下方变异段）
+- 环境路径已脱敏为 <temp>；工作树含 <temp>/pytest-output.txt 之外的未跟踪文件不存在
+
+............F......................................F...........F........ [ 36%]
+...............F........................................................ [ 72%]
+........F..................FFFFFFFFFFFFFFFFFFFFFFFFFFF..                 [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_t234_calendar.py::test_calendar_rejects_duplicate_dates - F...
+FAILED tests/test_t234_matcher.py::test_matcher_rejects_views_smuggling_truth
+FAILED tests/test_t234_matcher.py::test_occupancy_a1_rejects_same_date_within_pair
+FAILED tests/test_t234_stats.py::test_sign_flip_test_rejects_all_nan_perm_vectors
+FAILED tests/test_t234_runner.py::test_fill_missing_stage2_requires_appendable
+FAILED tests/test_t234_runner.py::test_gate_inputs_convert_nested_envelopes
+FAILED tests/test_t234_runner.py::test_stage1_decisions_via_controlled_interface
+FAILED tests/test_t234_runner.py::test_fill_missing_stage2_upgrade_via_controlled_interface
+FAILED tests/test_t234_runner.py::test_resume_plan_roundtrips_native_manifest
+FAILED tests/test_t234_runner.py::test_resume_plan_detects_missing_registered_shard
+FAILED tests/test_t234_runner.py::test_resume_plan_detects_digest_drift_vs_manifest
+FAILED tests/test_t234_runner.py::test_resume_plan_detects_missing_fingerprint_entry
+FAILED tests/test_t234_runner.py::test_resume_plan_blocks_stop_credentials_beyond_selected_paths
+FAILED tests/test_t234_runner.py::test_resume_plan_rejects_run_identity_mismatch
+FAILED tests/test_t234_runner.py::test_resume_plan_rejects_duplicate_completed_keys_across_shards
+FAILED tests/test_t234_runner.py::test_resume_plan_reconciles_manifest - t234...
+FAILED tests/test_t234_runner.py::test_cross_band_stop_writes_exactly_one_stop_shard_with_full_resources
+FAILED tests/test_t234_runner.py::test_fill_missing_refuses_already_completed_key_on_disk
+FAILED tests/test_t234_runner.py::test_fill_missing_refuses_already_sealed_stop_key
+FAILED tests/test_t234_runner.py::test_stage_inventory_reports_stop_keys - Ke...
+FAILED tests/test_t234_runner.py::test_stage_inventory_rejects_out_of_range_stop_keys
+FAILED tests/test_t234_runner.py::test_stage_inventory_verifies_record_rep_identity
+FAILED tests/test_t234_runner.py::test_stage_inventory_verifies_shard_header_range
+FAILED tests/test_t234_runner.py::test_write_shard_rejects_resource_key_collision
+FAILED tests/test_t234_runner.py::test_shard_inventory_enforces_schema_resource_coverage
+FAILED tests/test_t234_runner.py::test_shard_inventory_rejects_stop_resource_without_stop_record
+FAILED tests/test_t234_runner.py::test_positive_reps_rejects_incomplete_family_holm
+FAILED tests/test_t234_runner.py::test_delivered_conditions_reports_actual_delivery
+FAILED tests/test_t234_runner.py::test_base_sealed_stop_not_swallowed_as_failed
+FAILED tests/test_t234_runner.py::test_holm_source_error_seals_stop - Failed:...
+FAILED tests/test_t234_runner.py::test_run_rep_rejects_non_finite_output_early
+FAILED tests/test_t234_runner.py::test_fill_missing_stage2_empty_range_is_sealed_stop
+32 failed, 168 passed in 67.30s (0:01:07)
+
+## 变异段（F10）：删 match_a1/match_a2 的占用断言接线
+- 变异：matcher.py 两处 assert_occupancy_a1/a2(res.pairs) 替换为 pass（变异后还原，不留痕）
+- 命令：对 6 条 F10 接线用例 + 1 条旧 helper 直测跑 pytest -q --tb=no
+- 结果：6 failed / 1 passed——接线用例全红（含运行层 2 条），唯一直测 helper 的旧用例仍绿——即评审②八轮变异 (c) 的缺口的闭环证据
+
+FFFFFF.                                                                  [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_t234_matcher.py::test_match_a1_wires_occupancy_final_check_on_full_pairs
+FAILED tests/test_t234_matcher.py::test_match_a2_wires_occupancy_final_check_on_full_pairs
+FAILED tests/test_t234_matcher.py::test_match_a1_propagates_occupancy_violation_as_valueerror
+FAILED tests/test_t234_matcher.py::test_match_a2_propagates_occupancy_violation_as_valueerror
+FAILED tests/test_t234_runner.py::test_run_scenario_rep_wires_occupancy_final_check_a1
+FAILED tests/test_t234_runner.py::test_run_scenario_rep_wires_occupancy_final_check_a2
+6 failed, 1 passed in 2.57s

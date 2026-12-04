@@ -1,0 +1,94 @@
+# T234 审核①绑定十轮 · 父提交红存档（脱敏）
+
+- 父版代码：`84604397fdcbcc47a3f55acf3cd349f2936edc17`（本轮起点）——判别跑在
+  `%TEMP%\t234-bind10-red` **detached 工作树**（`git worktree add --detach …
+  8460439`），测试文件取自红测前置提交 `016cba5`（本轮工作树 `t234-impl` 的
+  `tests/test_t234_runner.py` 原样复制入树；驱动与六模块保持父版字节——红跑
+  即父版代码行为）。
+- 方式：pytest 全部经互斥包装 `<TEMP>\zc-disk\pytest_one.py` **前台串行**
+  （一次一个、不后台；E3 段开头出现一条等待行——锁被另一次运行短暂持有，
+  等待 0 秒后获得，未绕过）；runner 文件按判别段 / 全文件（除 E3）/ E3
+  单列三段。
+- 判别红合计 **6 条不同用例**（"codex 审核①第十次绑定"段）+ **1 条配套
+  钉住正例**父版即绿（`test_bind10_disjoint_multi_shard_and_new_intent_
+  retry_stay_legal`）；既有用例的夹具适配（`_release_claim` 完整认领链、
+  两处发布行补认领链）在父版全绿——段 1 其余 161 条全过可证。
+
+## 命令与分段计数（pytest 参数统一 `-q -p no:cacheprovider`）
+
+| 段 | 命令对象 | 结果 | 用时 |
+| --- | --- | --- | --- |
+| 0 | runner `-k "bind10"`（判别段预检） | **6 failed** / 1 passed | 14.51s |
+| 0b | runner `-k "bind10 and not disjoint" --tb=short`（逐条首败点） | 6 failed（点见下表） | 15.62s |
+| 1 | runner 全文件 `-k "not third_batch_formal_complete"` | **6 failed** / 161 passed | 451.19s |
+| 2 | E3：`test_run_evidence_third_batch_formal_complete` | 1 passed（父版仍绿；必保项基线） | 548.45s |
+
+段 0 与段 1 的 6 条失败一一相同；段 0 的 1 passed = 配套钉住正例（互不重叠
+多片同意图认领 + 新意图行原键重试，父版与修后行为一致）。子例共用目录的
+如实注明：`test_bind10_numeric_attempt_indices_checked_before_conversion`
+两个子例（float-failed / alias-resource）各自独立子目录；
+`test_bind10_overlap_partial_attempt_keys_rejected` 的枚举探针与检查点探针
+共用同一目录（判别点①③④在同一盘面上递进：枚举 → 组成检查点 → 链核/
+采纳核），红在探针①。
+
+## 每条红的父版失败点（脱敏摘录，行号指红测前置提交的测试文件）
+
+- 矩阵 21a（认领重叠）`test_bind10_overlap_partial_attempt_keys_rejected`：
+  行 3801 `DID NOT RAISE`——同一意图行（S-3 stage1 keys=150…199）下真片
+  （成功 150–198、封存普通失败 199，完整尝试键 {150…199}）与只报 {199}
+  成功的外来片（fill 命名、自哈希自洽）**部分重叠**：父版 `_attest_entries`
+  把两张都列为认领候选（父版权拒"完整键集相等"，部分重叠漏过）；组成
+  检查点后链核与采纳核同样放行（探针②③因首败未执行到，父版逐条复算
+  与裁决一致）。
+- 矩阵 21a（片内数值截断）
+  `test_bind10_numeric_attempt_indices_checked_before_conversion`：行 3896
+  `DID NOT RAISE any of (ValueError, RuntimeError)`——子例一
+  `failed_reps=[-0.75]` + 资源键 "0"（failed 状态）与子例二 sealed_stop
+  资源键 " 0" + stop_records rep 0：父版 `stage_inventory` 经 `int()` 折算
+  后放行（报 `failed_attempts=[0]` / `stopped_keys=[0]`），链核与采纳核
+  对记整数 0 的账本同样放行（后两探针因首败未执行到）。两个子例各用独立
+  子目录。
+- 矩阵 21a/57-1（attest → release 中断）
+  `test_bind10_resume_completes_pending_release_after_attest_gap`：行 3958
+  `AssertionError: assert [] == ['shard-S-3-stage1-00000-00050.json']`——
+  真片（50 键全成功）写完 attest、release 未写、manifest 在盘：父版
+  `_resume_checkpoint` 全程通过但**不补写 release**（重启后
+  `_complete_stage` 见 missing=[] 直接返回），已核库存缺片；幂等复跑探针
+  因首败未执行到。
+- 矩阵 21a（同窗口全失败块原键补算）
+  `test_bind10_same_window_failure_gap_refill_without_ambiguity`：行 4004
+  `RuntimeError: 认领歧义：shard-S-3-stage1-00000-00001.json 与
+  shard-S-3-stage1-fill-00000-00001-001.json 的完整尝试键集相同（[0]）但
+  内容不同`——旧失败片 attest 已写、release 未写，重启按原键补算成功后
+  枚举把两张都列为候选，触发绑定九轮的拒绝歧义——**原键续算被卡死**
+  （§21.6② 所称"合法驱动流不触发"不成立的直接证据）。
+- 矩阵 57-1·G4c（孤立 release）`test_bind10_orphan_release_rejected`：行
+  4028 `DID NOT RAISE`——无前驱匹配 attest 的孤立 release 行：父版链核
+  放行（已核库存与首批对账两探针因首败未执行到，父版对三处均放行）。
+  正例半段（合法 intent → attest → release 链，独立子目录）未执行到。
+- 矩阵 57-1/57-2（D2 行漏列第二段）
+  `test_bind10_d2_row_must_list_all_registered_sources`：行 4100
+  `DID NOT RAISE`——N2-200-b3 首段 500 键 PASS、第二段一次未获准普通失败
+  零成功键（两段都有 intent → attest → release）：两态基线先证
+  `_recompute_condition_conclusion` 对全部登记片给 `(False, PASS,
+  n_keys=500)`（父版即绿）；攻击行仅在 source 省去第二段片并重封行哈希，
+  父版 `_load_d2_rows` 逐行核验**接受 (True, PASS, allowed)**——读端只核
+  "行里列出的片有效"，未核"行里列全了"。对照半段（行列全两段、三结论
+  (False, PASS, allowed)，独立子目录）未执行到。
+
+## 附注
+
+- **附注一（判别段首版夹具修正）**：配套钉住正例首版把"新意图行原键重试"
+  半段放在判别段①的同一 `tmp_path`——键 0 已被①的 pa 片完成，
+  `fill_missing` 跨调用查重按"只补原键缺项"拒绝（夹具自身缺陷，非实现
+  问题）；改为独立子目录 `retry/` 后父版全绿（段 0 复跑 1 passed，4.05s
+  首跑红点即此）。修正后复跑判别段 6F/1P 与段 1 逐条相同。
+- **附注二（既有用例适配，父版绿）**：`_release_claim` 夹具改为完整认领链
+  （intent → attest → release——绑定十轮起正式写端只从已有 attest 生成
+  release）；`test_checkpoint_chain_detects_tampering` 与
+  `test_checkpoint_intent_release_and_prev_discrimination` 的发布行补齐
+  认领链。三处父版段落 1 中全绿（段 1 的 161 passed 含全部既有用例），
+  判别点不变（链断裂 / prev 判别 / schema 与指纹）。
+- **附注三（红跑输出根）**：判别跑在 detached 工作树内进行，E3 与彩排
+  用例照常走真实 `%LOCALAPPDATA%\T234\runs\`（证据目录由用例 finally 按
+  既定助手清理）。

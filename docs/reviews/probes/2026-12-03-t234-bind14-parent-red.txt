@@ -1,0 +1,106 @@
+# T234 审核①绑定十四次（第十四次绑定）· 父提交红存档（脱敏）
+
+- 父版代码：各段的直接父＝该段红测提交的父提交（B1 段 `c608be51eb438d70f8718fe2c68928b936490283`
+  ＝第十四次裁决拒签顶＝本轮起点；B2／B3 段为前一项的修后提交）。判别跑在
+  本轮工作树 `t234-impl`：段前核 HEAD 即直接父、`git status --porcelain`
+  只有 `tests/test_t234_runner.py`（及本档）一项、`scripts/` 与 `src/` 零
+  改动——工作树代码逐字节即直接父代码；测试文件取本轮入库版本原样（每段
+  提交前刷新），红跑即父版代码行为。`-k` 选择只点本段用例（bind14 四段：
+  `bind14_manifest` / `bind14_d2` / `bind14_nested` / `bind14_writer`），
+  其余既有用例不进入本档。
+- 方式：pytest 全部经互斥包装 `<TEMP>\zc-disk\pytest_one.py` **前台串行**
+  （一次一个、不后台；等锁不绕过），环境带 `PYTHONDONTWRITEBYTECODE=1`、
+  `%LOCALAPPDATA%` 重定向到 `%TEMP%` 下自建沙箱（`fixed_out_root()` 与锚根
+  不落真实目录），`-p no:cacheprovider --basetemp=<沙箱>`，`--tb=no -vv -rf`
+  （摘要给出完整失败消息、不带回溯路径）。
+- 各段的首败断言与读数见下；行号为**测试源码行号**（取自该红测提交自带的
+  测试文件）。
+
+## 段一　阻断 B1（原清单的有损完成键与矛盾归属）——`-k bind14_manifest`
+
+命令对象：runner 文件 `-k bind14_manifest`（**2 failed / 183 deselected**，
+40.03s；无等锁；2026-12-03 20:51:40–20:52:21 UTC）。底账＝裁决 Q1 表：一张
+`S-3 / stage 1` 片（成功键 {0}）、已有 intent、attest 两行、尚待 release；
+每行从同一底账重新开始，只改原清单里该片登记项的字段；两个入口＝
+`read_manifest → resume_plan`（plain）与正式 `_resume_checkpoint`（formal，
+连续两次、记检查点行数）。判别点＝helper `_bind14_assert_rows_rejected` 的
+`pytest.fail`（行 5276；调用点行 5344／5392）——判别器先逐行走完两个入口、
+把读数全部收齐才 fail（下列读数即红档读数）。
+
+- `test_bind14_manifest_lossy_completed_keys_rejected_by_both_entries`：
+  **15/15 个坏例未在两个入口受控拒绝**——
+  - 两入口**均接受**、formal **2→3→3** 并补 1 条 release（驱动日志「幂等
+    补写 1 条待发布 release」「原检查点对账通过（登记 1 片 + 检查点补登
+    0 片）」）——6 行：`keys=[0.75]`、`[false]`、`[0.0]`、`{"0":"other"}`、
+    `["0"]`、`"0"`（前两行即裁决表读数：plain 接受、完成 `[0]`）。
+  - 两入口均抛**裸 `TypeError`**（不受控；检查点字节不变、零 release）
+    ——5 行：`keys=[{'a':0}]`、`[[0]]`、`[null]`、`null`、`0`。
+  - 两入口均抛**裸 `AttributeError`**（不受控；字节不变）——3 行：登记项
+    `=null`、`=[]`、`="x"`。
+  - 两入口受控拒、但拒点是旧的集合比对「完成键集合与原 manifest 登记不
+    一致」（`int(True)=1≠0`），未命中原值核——1 行：`keys=[true]`（回归：
+    修后拒点前移到原值核）。
+- `test_bind14_manifest_contradicting_ownership_rejected_by_both_entries`：
+  **7/7 个坏例两入口均接受**、formal **2→3→3** 并补 1 条 release（同上
+  日志）——归属改 `S-6/stage2`（裁决原例）、仅条件改 `S-6`、仅阶段改
+  `stage2`、阶段 `1.0`／`true`／`"1"`（与片头 `1` 的 Python 相等）、条件
+  `null`。
+
+## 段二　阻断 B2（D2 归属读回须用验链返回的那份）——`-k bind14_d2`
+
+命令对象：runner 文件 `-k bind14_d2`（**4 failed / 185 deselected**，
+90.57s；无等锁；2026-12-03 20:59:04–21:00:36 UTC；直接父 `2ad9da1f`＝B1
+修后提交）。盘面＝`_bind13_seed_16key_ledger` 的 16 键账（批 1 十一条负端
+＋批 2 五条正端＋`N2-400-b3` 规范前缀 stage 2 片真实发布）；交错＝包装
+`run_fixed._verify_checkpoint_chain`（helper
+`_bind14_interleave_after_verify`）：真实链核**通过之后**追加
+`_bind13_forge_foreign_reassignment` 的虚假外归属（`S-6` / stage 2、同片名
+同真摘要），再把已核行原样返回；D2 行＝`_bind13_write_d2_lines`
+（`N2-400-b3` 行漏列 stage 2 片）。
+
+- `test_bind14_d2_readback_consumes_verified_lines_not_reread`：判别点＝
+  `pytest.fail`（行 5483，门内交错段）——父版 `_require_d2_lines` 的门核
+  通过后、读端读取之前追加的虚假外归属被读端**重读**采信：**独立读回入口
+  读回 16 键、全 True / PASS / allowed、`d2_claim_ok=True`**（审核② B9 的
+  16 键翻转；前提自证：追加之前链核通过）。同测试的带外直调段（行 5495
+  判别点：静止 forged 盘面直接 `_load_d2_rows`）因首败未被走到；该形态
+  父版读数另由实现者探针（标准库＋父版具名源码，2026-12-03 20:41–20:43
+  UTC）复现：静止 forged 盘面带外直调读回 16 键、全 True / PASS /
+  allowed、`d2_claim_ok=True`。
+- `test_bind14_d2_full_batch_claim_consumes_gate_returned_rows`：判别点＝
+  `pytest.fail`（行 5534）——完整批 `run_batch(3, …)`（批 3 只含
+  A2-1000、全量播种不真跑 rep）批末门核通过后追加的虚假外归属被 L1223
+  与 L1569 两次重读采信：**返回值 `d2_claim_ok=True`、合并 16 键全 True /
+  PASS / allowed、`batch_complete=False`**；驱动日志「D2 合并键 16
+  （claim=True）；交付 complete=True 缺 0」。
+- `test_bind14_d2_only_subset_readback_verified_and_claim_not_exposed`：
+  ① 诚实盘面（`N2-400-b3` 行列全两段）经 `main()` 实走——父版即过（正例
+  钉、非判别红：`d2_claim_ok=False`、rc=2、stdout「claim=False」、D2 账本
+  字节不变）；② 判别点＝`pytest.fail`（行 5621）——恢复核验之后、读端
+  读取之前追加的虚假外归属（父版 `--only` 路径唯一的那次链核）被 L1569
+  重读采信并**对外给出**：返回值 `d2_claim_ok=True`（合并 16 键）、stdout
+  「D2 合并键 16（claim=True）；交付 complete=True 缺 0」、退出码 2
+  （`only_subset`）。
+- `test_bind14_d2_only_subset_final_readback_goes_through_gate`（本版单侧
+  验收·非判别红）：首败于 `assert state["fired"] == 1`（行 5658）——
+  「`--only` 子集末的读回未经链核门」：父版该路径在恢复核验之后没有任何
+  链核，门触发计数为 0（读端对静止盘面按列全门拒，但未经门）。
+
+## 段三　阻断 B3（嵌套协议遮蔽缺失或错误的顶层驱动登记）——`-k bind14_nested`
+
+命令对象：runner 文件 `-k bind14_nested`（**1 failed / 189 deselected**，
+18.36s；无等锁；2026-12-03 21:09:30–21:09:50 UTC；直接父 `c5b9f458`＝B2
+修后提交）。底账与两个入口同段一（只改原清单的协议表示）。
+
+- `test_bind14_nested_protocol_cannot_shadow_top_level_driver_registration`：
+  判别点＝helper `_bind14_assert_rows_rejected` 的 `pytest.fail`（行 5276，
+  调用点行 5734）——**6/9 个非法例两入口均接受**、formal **2→3→3** 并补
+  1 条 release（驱动日志「幂等补写 1 条待发布 release」）：
+  - 裁决点名的三种——顶层缺 `code_hashes["run_fixed.py"]` 键、缺整张
+    `code_hashes` 表、顶层填 CRLF 实体哈希，各加正确的七键嵌套
+    `protocol`（plain 均接受、完成 `[0]`）；
+  - 同型的另外三种——顶层缺 `rng`＋正确嵌套；顶层诚实而嵌套为 `null`／
+    `[]`（父版对非字典型 `protocol` 静默忽略、改用顶层）。
+  - 其余 3 行父版即受控拒（非判别红·回归）：顶层诚实＋嵌套六键、顶层
+    CRLF＋嵌套 CRLF、顶层缺整张表＋嵌套 `null`——父版优先用嵌套表示，
+    嵌套≠当前协议即拒「续算协议与当前不一致」。

@@ -24,3 +24,9 @@ research/candidates/*.toml text eol=lf
 # whatever core.autocrlf says there. Pinned to CRLF so that scripts/ops/hidden_task.vbs has
 # the same bytes everywhere (it must not carry a BOM: wscript would take it for code).
 *.vbs text eol=crlf
+
+# T234 driver: pinned to LF so the registered Git blob raw-byte SHA-256
+# (code_hashes["run_fixed.py"], audit bind-13 item ii) equals the
+# working-tree bytes in a controlled checkout. Same effect boundary as
+# above: no detection/repair of existing CRLF working-tree bytes.
+scripts/research/t234/run_fixed.py text eol=lf

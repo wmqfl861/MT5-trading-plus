@@ -1,0 +1,18 @@
+# T234 审核①绑定六轮 · 父提交红存档（脱敏）
+- 提交：本轮红测提交（基于 451da28，阻断反例 11 条）
+- 命令：python -B -m pytest tests/test_t234_{calendar,generator,matcher,stats,gates,runner}.py -q --tb=no
+- 结果：11 failed / 239 passed in 266.76s——阻断反例全部先红（矩阵 40 预检留痕+凭据消费 2、21/56 意图-发布-prev 判别 1、29 有损 int+长度判别 2、44 schema/内层核 1、45 na+未批准第二段/固定单段阶段非法 2、54/57 main 完成门 1、55 A-2 逐对深核 1、57 D2 账本绑定+缺行 1、58 验名前零写盘 1）
+
+=========================== short test summary info ===========================
+FAILED tests/test_t234_runner.py::test_fill_missing_precheck_logs_before_conversion
+FAILED tests/test_t234_runner.py::test_resume_consumes_run_level_credentials
+FAILED tests/test_t234_runner.py::test_checkpoint_intent_release_and_prev_discrimination
+FAILED tests/test_t234_runner.py::test_stage_inventory_rejects_lossy_int_identity
+FAILED tests/test_t234_runner.py::test_scan_run_directory_enforces_schema_and_identity
+FAILED tests/test_t234_runner.py::test_negative_na_with_unapproved_stage2 - a...
+FAILED tests/test_t234_runner.py::test_fixed_single_stage_rejects_illegal_disk_stage
+FAILED tests/test_t234_runner.py::test_main_gates_completion_for_na_unapproved_and_only
+FAILED tests/test_t234_runner.py::test_diagnostic_deep_detail_validation - as...
+FAILED tests/test_t234_runner.py::test_d2_ledger_binds_manifest_and_missing_line
+FAILED tests/test_t234_runner.py::test_run_evidence_validates_run_id_before_writes
+11 failed, 239 passed in 266.76s (0:04:26)

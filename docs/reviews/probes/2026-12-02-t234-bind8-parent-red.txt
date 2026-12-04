@@ -1,0 +1,102 @@
+# T234 审核①绑定八轮 · 父提交红存档（脱敏）
+- 起点：`a7a13ea0d842057f38a2bead7516f57bb5071e40`（分支 `t234-impl` 顶；六模块与驱动源码态 = `52cf3f7` 与父版逐位相同，工作树仅含未入库的本轮测试文件——红跑即父版代码行为）。
+- 方式：pytest 全部经互斥包装 `<TEMP>\zc-disk\pytest_one.py` **前台串行**（一次一个、不后台；两段因他方持有锁分别等待约 225s/630s，包装打印等待行后照常执行）；本机壳层单次前台调用上限 10 分钟，`tests/test_t234_runner.py`（153 条，较上轮 +9）按收集序分块执行：1–71、72–141+143、bind8 判别段 10 条、E3 单列。
+- 判别红合计 **10 条不同用例**（"codex 审核①第八次绑定"段全部）；既有 250+ 条在父版全绿（除附注一夹具 bug 一次、修正后复跑绿）。
+
+## 命令与分段计数（pytest 参数统一 `-q -p no:cacheprovider --tb=short -rf`）
+
+| 段 | 命令对象 | 结果 | 用时 |
+| --- | --- | --- | --- |
+| 1 | `tests/test_t234_calendar.py tests/test_t234_generator.py tests/test_t234_matcher.py tests/test_t234_stats.py` | 89 passed | 15.30s |
+| 2 | `tests/test_t234_gates.py` | 32 passed | 3.57s（等锁 ~225s） |
+| 3 | runner 收集序 1–71 号 | 71 passed | 52.38s |
+| 4 | runner 收集序 72–141、143 号 | **2 failed** / 69 passed | 283.06s |
+| 4b | 附注一修正后父版复跑 `test_subset_run_does_not_write_formal_d2_ledger` | 1 passed（非判别红） | 35.16s |
+| 5 | runner bind8 判别段 10 条 | **10 failed** | 212.07s |
+| 5b | 附注二修正后父版复跑 `test_bind8_final_total_check_verifies_approved_keys_and_finality` | **1 failed（判别点）** | 51.75s |
+| 6 | E3：`test_run_evidence_third_batch_formal_complete` | 1 passed | 499.60s（等锁后执行） |
+| 7 | `tests/test_t234_fixture_cleanup.py tests/test_t217_static_gate.py` | 3 passed / 3 skipped | 4.29s（T217 3 skips = 本机无 ruff 自带跳过条款） |
+
+段 4 的两败：`test_bind8_d2_rows_persist_and_reject_incomplete_sources`（判别红——原
+`test_d2_rows_persist_and_merge_across_batches` 就地改名收紧，见矩阵 57-1）与
+`test_subset_run_does_not_write_formal_d2_ledger`（夹具 bug，见附注一）。
+
+## short test summary info（bind8 判别段）
+
+```
+FAILED tests/test_t234_runner.py::test_bind8_d2_rows_persist_and_reject_incomplete_sources
+FAILED tests/test_t234_runner.py::test_bind8_attest_requires_full_attempt_keys_within_intent
+FAILED tests/test_t234_runner.py::test_bind8_driver_attests_pure_failure_shard
+FAILED tests/test_t234_runner.py::test_bind8_scan_rejects_planted_shards_without_checkpoint
+FAILED tests/test_t234_runner.py::test_bind8_manifest_resume_scans_whole_directory_inner_identity
+FAILED tests/test_t234_runner.py::test_bind8_diagnostic_type_strict_x_and_n_pairs
+FAILED tests/test_t234_runner.py::test_bind8_d2_readside_recomputes_conclusion_from_sources
+FAILED tests/test_t234_runner.py::test_bind8_d2_readside_rejects_duplicate_condition_keys_in_raw_json
+FAILED tests/test_t234_runner.py::test_bind8_final_total_check_verifies_approved_keys_and_finality
+FAILED tests/test_t234_runner.py::test_bind8_rehearsal_dir_disjoint_from_formal_run_id
+```
+
+## 每条红的父版失败点（脱敏摘录）
+
+- 矩阵 21a `test_bind8_attest_requires_full_attempt_keys_within_intent`：
+  `assert planted not in [...]` 失败——请求 {0} 时成功 {0}、另含意图外失败键 {1} 的
+  fill 名片**被 `_attest_entries` 认领**（planted 片全程保持在盘）。
+- 矩阵 21b `test_bind8_driver_attests_pure_failure_shard`：`assert [] == [失败片]`
+  ——最后一个待补 rep 普通失败、`fill_missing` 封存失败片后，驱动 `_attest_entries`
+  因成功键为空**漏记 attest**，`_release_entries_for_intent` 发布依据为空，重启
+  `_scan_run_directory` 把自己生成的失败片当无依据片拒。
+- 矩阵 21c `test_bind8_scan_rejects_planted_shards_without_checkpoint`：DID NOT
+  RAISE——无 manifest 且 `checkpoint.jsonl` 整个缺失时认领覆盖检查跳过，身份/指纹/
+  资源自洽的预置片进入对账放行。
+- 矩阵 44 `test_bind8_manifest_resume_scans_whole_directory_inner_identity`：DID NOT
+  RAISE——已登记 P1 第一段片外键 0、内层 rep=1（摘要/指纹按该内容正确计算），
+  有 manifest 的恢复走 `resume_plan` 后放行、恢复另一条件可直接开新 rep。
+- 矩阵 55 `test_bind8_diagnostic_type_strict_x_and_n_pairs`：`AssertionError:
+  x-float`——单对 `x=0.75、d=0、n_pairs=1` 被判封存（`detail_sealed=True`）；
+  同段 `n_pairs=1.9`、`x=2`（越出 {−1,0,1}）两个子例同样父版放行；"ok" 对照
+  （x ∈ {−1,0,1}）父版即绿。四个子例**各用独立子目录**。
+- 矩阵 57-1a `test_bind8_d2_rows_persist_and_reject_incomplete_sources`：DID NOT
+  RAISE——16 个条件各只有 rep 0 的来源片支撑全域 PASS claim，读端核完来源片存在/
+  摘要/片头条件后直接返回账本三结论字段（不核获准键集覆盖、不用来源重算）。
+- 矩阵 57-1b `test_bind8_d2_readside_rejects_duplicate_condition_keys_in_raw_json`：
+  DID NOT RAISE——同一 JSON `rows` 内 "P4" 出现两次（PASS 与 FAIL_power，行哈希按
+  解析后末值计算），`json.loads` 末值覆盖后重复检查只看到一个，父版照常读回。
+- 矩阵 57-2 `test_bind8_final_total_check_verifies_approved_keys_and_finality`
+  （附注二修正后）：`assert True is False`——56 个历史条件各只有 1 rep 非空片，
+  父版收官总核 `missing=[]`、`batch_complete=True`（D2 十六行齐且第三批 A-2 完整）。
+- 矩阵 58 `test_bind8_rehearsal_dir_disjoint_from_formal_run_id`：`assert False`——
+  彩排 `run_rehearsal("BIND8R")` 建的目录 = `runs/<commit>-BIND8R-rehearsal`，
+  与正式批 `run_id="BIND8R-rehearsal"` 的运行目录**完全相同**（fill_missing 探针
+  在建目录后立即中断，仅核路径运算）。
+
+## 附注（夹具修正与复跑）
+
+- **附注一（夹具 bug，非判别红）**：`_d2_pos_seed` 改为全量 200 键播种后，
+  `test_subset_run_does_not_write_formal_d2_ledger` 尾段再播五个条件，与该用例开头
+  已播的 P4 全量片撞固定名（分片独占创建，`FileExistsError`）——修正为 `sids`
+  参数跳过已播的 P4；修正后父版复跑 **1 passed**（35.16s），该用例不是判别红。
+- **附注二（首版判别点被遮蔽）**：`test_bind8_final_total_check…` 首版把预置片播在
+  `tmp_path` 根，而 `run_batch` 在 `<commit>-<run_id>` **子目录**运行——段 5 首跑
+  红在 `RuntimeError: D2 账本缺行：[1, 2]`（判别点未到）且驱动真实补跑 200 个 A-2
+  rep；修正为播进确切子目录后父版复跑：红在判别点 `assert True is False`（51.75s，
+  无真实补跑）。两版红均属父版行为红，判别证据以修正后为准。
+- **附注三（既有用例适配，父版绿）**：绑定八轮·矩阵 21 收紧后首批对账要求全部在盘
+  片有认领依据——`test_scan_run_directory_enforces_schema_and_identity`、
+  `test_scan_rejects_missing_or_wrong_rep_fingerprints`、
+  `test_scan_verifies_enumerated_paths_not_filename_prefix`、
+  `test_main_gates_completion_for_na_unapproved_and_only`、
+  `test_subset_run_does_not_write_formal_d2_ledger` 五处夹具先登记 release 认领行
+  再触发各行自身判别（父版段落 3/4 中全部绿，判别点不受影响）；
+  `test_d2_ledger_binds_manifest_and_missing_line` 与 `_d2_pos_seed` 的来源片改按
+  获准键集全量播种（父版绿；读端重算收紧后的必要条件）。
+- **矩阵 55 好明细修正**：`test_diagnostic_deep_detail_validation` 与
+  `test_diagnostic_rejects_missing_retained_missing_d_duplicate_day` 的 good 明细
+  x=3/d=3.0 改为 x ∈ {−1,0,1}（方案 §3.3 两个二值赢标签之差只可能 −1/0/1）——
+  父版段落 3 中两用例均绿（x=0 父版本就合法）。
+- **附注四（矩阵 58 断言形式修正）**：`test_bind8_rehearsal_dir_disjoint…` 首版
+  断言把"独立彩排子根目录本身"也计入"不在输出根直接子目录"检查——修后实现
+  的子根 `runs/rehearsal/` 必然新出现在输出根下（预期行为）而被误判；断言改为
+  "子根本身豁免、其余新目录须在子根下且不等于正式目录"。修正后判别力复核：
+  父版代码（detached 工作树 @ `a7a13ea` + 修正断言的测试文件）复跑仍红——
+  `assert d != formal` 失败（彩排目录 = `runs/<commit>-BIND8R-rehearsal` 与正式
+  目录重合，2.90s）；修后代码同断言绿（1.71s）。

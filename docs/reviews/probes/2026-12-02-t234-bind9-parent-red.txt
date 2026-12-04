@@ -1,0 +1,102 @@
+# T234 审核①绑定九轮 · 父提交红存档（脱敏）
+
+- 父版代码：`d07938fb25c825724c10c83e41b889dd3ad938ab`（本轮起点）——判别跑在
+  `%TEMP%\t234-bind9-red` **detached 工作树**（`git worktree add --detach …
+  d07938f`，运行身份/哈希核取该树），测试文件取自红测前置提交 `5882cd9`
+  （本轮工作树 `t234-impl` 的 `tests/test_t234_runner.py` 原样复制入树；驱动
+  与六模块保持父版字节——红跑即父版代码行为）。
+- 方式：pytest 全部经互斥包装 `<TEMP>\zc-disk\pytest_one.py` **前台串行**
+  （一次一个、不后台；本轮三段均未遇他方持锁、无等待行）；壳层单次前台
+  调用上限 10 分钟，runner 文件按判别段 / 全文件（除 E3）/ E3 单列三段。
+- 判别红合计 **8 条不同用例**（"codex 审核①第九次绑定"段 7 条 + 就地改紧的
+  `test_intent_claim_rejects_same_keys_different_content` 1 条）；其余 153 条
+  在父版全绿（含新钉住正例与既有 D2 三用例的认领链适配——见附注）。
+
+## 命令与分段计数（pytest 参数统一 `-q -p no:cacheprovider`）
+
+| 段 | 命令对象 | 结果 | 用时 |
+| --- | --- | --- | --- |
+| 0 | runner `-k "bind9 or same_keys_different_content"`（判别段预检） | **8 failed** / 1 passed | 60.98s |
+| 1 | runner 全文件 `-k "not third_batch_formal_complete"` | **8 failed** / 152 passed | 447.44s |
+| 2 | E3：`test_run_evidence_third_batch_formal_complete` | 1 passed（父版仍绿；必保项基线） | 575.71s |
+
+段 0 的 1 passed = `test_bind9_recovery_adopts_only_attested_twin`（配套钉住
+正例，父版与修后行为一致，非判别红）。段 0 与段 1 的 8 条失败一一相同。
+
+## short test summary info（段 1）
+
+```
+FAILED tests/test_t234_runner.py::test_intent_claim_rejects_same_keys_different_content
+FAILED tests/test_t234_runner.py::test_bind9_recovery_rejects_non_integer_ledger_keys
+FAILED tests/test_t234_runner.py::test_bind9_attest_keys_must_match_preceding_intent
+FAILED tests/test_t234_runner.py::test_bind9_attest_rejects_same_attempt_key_unreleased_twins
+FAILED tests/test_t234_runner.py::test_bind9_d2_source_must_be_in_registered_inventory
+FAILED tests/test_t234_runner.py::test_bind9_read_end_flags_unapproved_stage2_na_case
+FAILED tests/test_t234_runner.py::test_bind9_read_end_flags_unapproved_stage2_failure_only
+FAILED tests/test_t234_runner.py::test_bind9_final_total_check_names_unapproved_stage2_condition
+```
+
+## 每条红的父版失败点（脱敏摘录）
+
+- 矩阵 21a（改紧的 bind7 用例）`test_intent_claim_rejects_same_keys_different_content`：
+  DID NOT RAISE——planted 片（fill 名、键 {0}、内容不同、自哈希自洽）**全程保持
+  在盘**时 `_attest_entries` 把它与合法片**都列为认领候选**（两张未发布片完整
+  尝试键集相同；父版随后会一起登记、一起发布；旧测试在调用前把 planted 删掉，
+  证据边界未覆盖此路径）。
+- 矩阵 21a `test_bind9_recovery_rejects_non_integer_ledger_keys`：DID NOT
+  RAISE——`float-attest` 子例（attest 登记 `attempt_keys=[0.75]`、实际片键 {0}，
+  链核/采纳核 `int(0.75)==0` 判为匹配）即红；`str-attest`（`int("0")==0`）与
+  `float-intent`（意图行键 [0.5] 无人核）同样放行；`bool-attest` 子例父版碰巧以
+  "完整尝试键集合与登记不一致"拒绝（int(True)==1 ≠ 0），属回归红、非判别。
+  四个子例各用独立子目录。
+- 矩阵 21a `test_bind9_attest_keys_must_match_preceding_intent`：DID NOT
+  RAISE——`intent(keys=[0])` 前驱哈希正确、下一条 attest 与实际片都记键 [1]：
+  `_verify_checkpoint_chain` 只比 attest 与片（互相一致即过），首批认领覆盖核
+  也承认这张片（`_checkpoint_adopted_shards` 同样采纳）。
+- 矩阵 21a `test_bind9_attest_rejects_same_attempt_key_unreleased_twins`：DID
+  NOT RAISE——两张未发布片完整尝试键都为 {0}、内容不同（fill 命名 + 双胞胎
+  fill 序号名），`_attest_entries` 把两张都列为候选。
+- 矩阵 57-1 `test_bind9_d2_source_must_be_in_registered_inventory`：DID NOT
+  RAISE——已登记正式片检出 0/200（FAIL_power、release 已登记），同条件、同样
+  完整 200 键的**未登记副本**检出 200/200；账本 P4 行 source 绑副本、claim
+  PASS/allowed：读端只核在盘/摘要相符/片头条件/来源重算（副本全部满足）后
+  **读回 P4=PASS**——"补全键副本"反例（非 1 rep）；同用例正例子目录（已登记
+  正式片 + 合法 FAIL_power 行）父版即绿。
+- 矩阵 57-2 `test_bind9_read_end_flags_unapproved_stage2_na_case`：
+  `assert True is False`——S-6 首段 500 rep 全部结构不可检（na）+ 盘上完整未
+  获准第二段：写端 `_run_neg` 判 `complete=False`（既有用例钉住），父版读端
+  `_recompute_condition_conclusion` 得 **complete=True/NA_capacity/n_keys=
+  1000**（gate 对 na+满二段无 completion_reason）。
+- 矩阵 57-2 `test_bind9_read_end_flags_unapproved_stage2_failure_only`：
+  `assert True is False`——首段 PASS、第二段只有一次普通失败、零成功键：写端
+  仍判未完成，父版读端得 **complete=True/PASS/n_keys=500**。
+- 矩阵 57-2（收官端）`test_bind9_final_total_check_names_unapproved_stage2_
+  condition`：`assert 'N0-200' in named` 失败——非 D2 可追加负条件 N0-200
+  na+满二段，父版收官 73 条总核把它计作已核回（complete=True + NA_capacity ∈
+  合法终局），未点名（unverified 只有 55 条 1 rep 条件）；批次完成门虽因 55 条
+  1 rep 仍为 False，但该条件被漏判。D2 十六行齐（claim=True）、
+  `delivery_complete=True`（旧口径）与 bind8 轮记录一致。
+
+## 附注
+
+- **附注一（既有 D2 三用例适配，父版绿）**：读端来源库存核收紧后，
+  `test_d2_ledger_binds_manifest_and_missing_line`、
+  `test_d2_ledger_rejects_tampered_verdict`、
+  `test_d2_ledger_rejects_duplicate_batch_and_update_overwrite` 的来源片需有
+  release 登记行（`_claim_all_seeded`）——三处父版段落 1 中全绿（登记链不影响
+  父版行为），判别点不变（来源不符/行哈希/重复批）。
+- **附注二（判别段预检）**：段 0 先以 `-k` 跑判别子集（60.98s）确认 8 条红点
+  后，再以段 1/段 2 取全文件计数——两段失败清单逐条相同。
+- **附注三（红跑输出根）**：判别跑在 detached 工作树内进行，E3 与彩排用例照常
+  走真实 `%LOCALAPPDATA%\T234\runs\`（证据目录由用例 finally 按既定助手清理；
+  行 58 用例的嵌套彩排目录按本轮红测前置提交里已修的确切路径 finally 清理）。
+- **附注四（正例半段夹具修正，父版复跑复核）**：
+  `test_bind9_d2_source_must_be_in_registered_inventory` 的**正例半段**（已登记
+  正式片 + 合法 FAIL_power 行）首版夹具直接复用 `_d2_pos_seed`（P4 播的是检出
+  200/200 → 重算 PASS），账本 FAIL_power 行与之不符——修后实现树上判别段首跑
+  该半段 RuntimeError（夹具自身缺陷，非实现问题；父版红档未暴露它是因为父版在
+  攻击半段先失败、正例半段未执行）。修正为正例目录同样把 P4 正式片换播成检出
+  0/200 后：父版复跑（detached 树 + 修正后测试文件）**仍红在同一判别点**
+  （`pytest.raises(RuntimeError, match="库存|来源|登记")` DID NOT RAISE，3584
+  行，5.50s——判别力不受影响，正例半段在父版仍未执行到）；修后实现树判别段
+  **9 passed**（63.57s）。

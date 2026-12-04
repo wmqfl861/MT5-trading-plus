@@ -1,0 +1,36 @@
+# T234 审核①绑定四轮 + 评审②九轮 F11 · 父提交红存档（脱敏）
+- 提交：54a527a（红测前置，基于 4f7dcdf）
+- 命令：python -B -m pytest tests/test_t234_{calendar,generator,matcher,stats,gates,runner}.py -q --tb=no
+- 结果：15 failed / 204 passed in 86.91s——预期红 = bind4 运行层判别 15 条（完整族接口 3、运行级续算 4、阶段清单 3、write_shard -0.5、预检持久凭据、键 7 停止后 [8] 不开跑、资源挂回三路径、读端四字段、非 ±1 向量）；另两条设计为父提交绿（登记完成键漂移单独用例——核已存在，补的是独立判别；F11——变异杀）；F11 变异红证据见下段
+
+FF.                                                                      [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_t234_stats.py::test_sign_flip_test_rejects_non_pm1_vectors
+FAILED tests/test_t234_runner.py::test_gate_inputs_rejects_h4_envelope_truncated_to_one_record
+FAILED tests/test_t234_runner.py::test_gate_inputs_rejects_can_start_only_family
+FAILED tests/test_t234_runner.py::test_gate_inputs_rejects_incomplete_hypothesis_ids
+FAILED tests/test_t234_runner.py::test_resume_plan_blocks_unregistered_shard_cross_condition
+FAILED tests/test_t234_runner.py::test_resume_plan_checks_run_id_and_signature_identity
+FAILED tests/test_t234_runner.py::test_resume_plan_blocks_stop_in_other_condition_or_stage
+FAILED tests/test_t234_runner.py::test_stage_inventory_rejects_stop_key_outside_shard_header
+FAILED tests/test_t234_runner.py::test_stage_inventory_rejects_copied_inner_records
+FAILED tests/test_t234_runner.py::test_stage_inventory_enforces_schema_independently
+FAILED tests/test_t234_runner.py::test_write_shard_rejects_non_integer_rep_keys
+FAILED tests/test_t234_runner.py::test_fill_missing_precheck_sealed_stop_persists_credential
+FAILED tests/test_t234_runner.py::test_fill_missing_blocked_by_any_sealed_stop_in_stage
+FAILED tests/test_t234_runner.py::test_run_rep_attaches_measured_resources_on_all_sealed_paths
+FAILED tests/test_t234_runner.py::test_shard_inventory_rejects_incomplete_resource_fields
+15 failed, 204 passed in 86.91s (0:01:26)
+
+## 变异段（F11，评审②九轮）：删 fill_missing 的 extend 显式核
+- 变异：runner.py 的 stage1_decision != "extend" 拒绝分支替换为 pass（变异后还原，不留痕）
+- 命令：pytest tests/test_t234_runner.py::test_fill_missing_stage2_requires_extend_decision -q --tb=line
+- 结果：1 failed in 3.13s——pass 首段下变异放行 stage2（真跑一个 rep 后返回，未抛"未触发追加"）→ 用例红；原实现绿（3.13s 内含真实 rep 一条）；双向判别成立
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+E   Failed: DID NOT RAISE ValueError
+<temp> Failed: DID NOT RAISE ValueError
+=========================== short test summary info ===========================
+FAILED tests/test_t234_runner.py::test_fill_missing_stage2_requires_extend_decision
+1 failed in 3.13s

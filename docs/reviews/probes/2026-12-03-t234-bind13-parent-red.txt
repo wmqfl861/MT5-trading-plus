@@ -1,0 +1,96 @@
+# T234 审核①绑定十三次（第十三次绑定）· 父提交红存档（脱敏）
+
+- 父版代码：`9ef6f1a`（本轮起点 = 上轮送审顶 `20fe4c8` + 合并 main
+  `93d9600`）——判别跑在 `%TEMP%\t234-bind13-red` **detached 工作树**
+  （`git worktree add --detach … 9ef6f1a`；驱动与六模块、锚工具均保持父版
+  字节），测试文件取自本轮工作树 `t234-impl` 的
+  `tests/test_t234_runner.py` 原样复制入树（每次段前刷新——随红测提交
+  逐项追加），红跑即父版代码行为；`-k` 选择只点本段用例（bind13 四段：
+  `bind13_manifest` / `bind13_d2` / `bind13_writer` /
+  `bind13_driver_hash`），其余既有用例不进入本档。
+- 方式：pytest 全部经互斥包装 `<TEMP>\zc-disk\pytest_one.py` **前台串行**
+  （一次一个、不后台；工具把超长前台调用自动转后台时不干预，等锁不绕过），
+  环境带 `PYTHONDONTWRITEBYTECODE=1`，`-p no:cacheprovider`。
+- 四项各自的首败断言与读数见下四段；行号为**测试源码行号**。
+
+## 段一　阻断一（落盘原清单仍可丢失登记信息）——`-k bind13_manifest`
+
+命令对象：runner 文件 `-k bind13_manifest`（**3 failed / 1 passed**，
+15.44s；等锁 495s 后起跑——互斥锁先被另一代理的长测试占用）。
+
+- `test_bind13_manifest_explicit_null_shards_rejected_by_both_entries`：
+  首败断言 = 正式入口的 `pytest.raises(RuntimeError, match="shards")`
+  **DID NOT RAISE**（行 4585）——显式 `null` 被父版 `checkpoint.get("shards")
+  is None` 合并进缺键：恢复**通过且为待发布真片补写 1 条 release**（捕获
+  stdout：「幂等补写 1 条待发布 release」「登记 0 片 + 检查点补登 1 片」
+  ——2 行变 3 行，与裁决盘面一致）。
+- `test_bind13_manifest_falsy_shards_rejected_by_both_entries`：首败断言 =
+  `resume_plan` 一侧的 `pytest.raises(RuntimeError, match="shards")`
+  **DID NOT RAISE**（行 4619，`[]` 子例）——父版 `manifest.get("shards")
+  or {}` 把空假值吞成 `{}`（空盘四者均通过，与裁决盘面一致）。
+- `test_bind13_manifest_duplicate_members_rejected_from_raw_bytes`：首败
+  断言 = 解析层的 `pytest.raises(RuntimeError, match="重复")` **DID NOT
+  RAISE**（行 4666，错前真后子例）——父版普通 `json.loads` 末值保留后
+  返回 dict，读层静默。
+- `test_bind13_manifest_missing_key_and_reconciliation_controls_zero_append`
+  **父版即绿**（非判别红）：真正缺键视同 `{}` 的正例（首次 +1、再次 +0）
+  与五个对账负对照（零追加）在父版行为不变——本段唯一 passed，钉住
+  不回退。
+
+
+## 段二　阻断二（未经语义核验的归属翻转十六键全域主张）——`-k bind13_d2`
+
+命令对象：runner 文件 `-k bind13_d2`（**2 failed / 181 deselected**，
+21.99s；本段无等锁）。
+
+- `test_bind13_d2_readback_rejects_unverified_foreign_reassignment`（裁决
+  原文反例·按原样复现）：前提自证通过——伪造归属**之前**链核通过；伪造
+  后完整 `_verify_checkpoint_chain` 按裁决拒「片头与登记不一致」；随后
+  判别器走到 `pytest.fail`（行 4886，helper `_bind13_assert_readback_
+  flip_or_block` 的判别点）——**父版 `_require_d2_lines` 读回全部 16 键、
+  每行恰为 `complete=True / verdict=PASS / signout=allowed`、
+  `d2_claim_ok=True`**（判别器内三条断言全部通过后才 fail，翻转读数
+  即红档读数）：虚假外归属（`S-6` / stage 2、同片名同真摘要、行漏列）
+  把 `N2-400-b3` 从 False 翻成 True。
+- `test_bind13_d2_readback_rejects_only_fake_foreign_registration`（裁决
+  变体：stage 2 片**只有一组**虚假外条件登记、无真实发布）：同样走到
+  `pytest.fail`（行 4886）——父版读回 16 键全域主张，证实「仅拒重复
+  release 不足以闭合」。
+
+
+## 段三　写端 (i)（检查点规范字节落盘）——`-k bind13_writer`
+
+命令对象：runner 文件 `-k bind13_writer`（**2 failed / 181 deselected**，
+4.52s；本段无等锁）。
+
+- `test_bind13_writer_canonical_lines_pass_anchor_write_and_check`：首败
+  断言 = 行体字节对照 `assert cp_lines[-1] == anchor.canonical_line_bytes(
+  json.loads(cp_lines[-1]))` **失败**（父版实际产出
+  `b'{"kind": "r…0001.json"}\r'`——`json.dumps` 默认分隔符的非规范体＋
+  文本层 CRLF 行尾翻译 ≠ 规范字节）——父红**单独越过了驱动哈希门**：
+  manifest 已注入 `code_hashes["run_fixed.py"]`，故失败点不是锚工具的
+  驱动登记门，而是写端实际产出字节本身（同一字节喂锚工具 `write` 即命中
+  「检查点尾行不是规范 JSON」拒点）。
+- `test_bind13_writer_keeps_legacy_noncanonical_snapshot_bytes`：首败断言
+  = 追加行字节对照 `assert lines[1] == json.dumps(..., separators=(",",":"))…`
+  **失败**——父版追加行仍是非规范体；旧行原字节保留（前缀断言通过）。
+
+
+## 段四　写端 (ii)（登记驱动哈希并钉行尾）——`-k bind13_driver_hash`
+
+命令对象：runner 文件 `-k bind13_driver_hash`（**3 failed / 180
+deselected**，5.38s；本段无等锁。首跑只用 `bind13` 短前缀命名选中 1 条，
+两条 resume 侧用例更名归入 `bind13_driver_hash` 前缀后复跑，三例齐红）。
+
+- `test_bind13_driver_hash_registered_in_code_hashes`：首败断言 =
+  `assert "run_fixed.py" in hashes`（行 5081）——`AssertionError`，父版
+  `_module_hashes()` 只有六模块键（缺驱动登记）。
+- `test_bind13_driver_hash_resume_rejects_missing_registration`：首败断言
+  = `pytest.raises(ProtocolMismatchError, match="续算协议")` **DID NOT
+  RAISE**（行 5117）——父版六键清单与父版协议一致，缺登记对账放行。
+- `test_bind13_driver_hash_resume_rejects_crlf_entity_bytes`：首败断言 =
+  `assert "run_fixed.py" in runner.default_protocol()["code_hashes"]`
+  （行 5135）——父版协议无驱动键，CRLF 实体字节无从比对（裁决给出的
+  实体读数：LF 118,429 → CRLF 120,500，SHA-256 `aec11be2…fa18`，绿版
+  在受控检出复证）。
+

@@ -1,0 +1,16 @@
+# T234 评审②十轮 F12 · 变异红证据（临时副本实跑，脱敏）
+- 判别用例：test_fixed_batches_composition_and_order（提交 47a8b25）
+- 变异：临时 git worktree（--detach，评审判定所用副本）内把 fixed_batches 改回字典序三等分并删 45/27/1 内嵌断言，跑该用例后即弃
+- 原实现（主检出）：1 passed in 2.51s；变异副本：1 failed in 2.27s——判别成立
+
+F                                                                        [100%]
+================================== FAILURES ===================================
+E   AssertionError: assert ['A2-1000', '... 'C2-S6', ...] == ['C1-1000', '...000-b10', ...]
+      
+      At index 0 diff: 'A2-1000' != 'C1-1000'
+      Right contains 20 more items, first extra item: 'N2-339-b10'
+      Use -v to get more diff
+<temp> AssertionError: assert ['A2-1000', '... 'C2-S6', ...] == ['C1-1000', '...000-b10', ...]
+=========================== short test summary info ===========================
+FAILED tests/test_t234_runner.py::test_fixed_batches_composition_and_order - ...
+1 failed in 2.27s
