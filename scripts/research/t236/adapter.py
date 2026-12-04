@@ -17,11 +17,12 @@
   ``TimepointTable``；择优/过门/冲突只经 ``decision_v2.decide_timepoint``
   这一份实现，本模块不复制。
 - **E0 可调用复刻**：对每条可见收益按**该行所属的局面、动作**形成
-  ``r_net = r_gross − c_j``，再走现行 Wald 的行权拟合（``tables.ProbTable.fit``）、
-  查表回退与 ``decision.ev_lower``（z=1）；所得净下界直接填
-  ``ActionQuote.lower_net``，配真实冻结成本走共用入口的 ``≥ 2c_j`` 门。
-  池内不同成本的行各扣各的成本，报价时不再扣费。E0 覆盖比较
-  ``L_net ≤ θ_gross − c_j`` 的计量在 ``judge.py``（本模块只产净界报价）。
+  ``r_net = r_gross − c_j``，再走现行 Wald 的行权拟合（``tables.ProbTable.fit``，
+  伪样本与最小格取产品类常量 100／100）、查表回退与 ``decision.ev_lower``
+  （z=1）；所得净下界直接填 ``ActionQuote.lower_net``，配真实冻结成本走共用
+  入口的 ``≥ 2c_j`` 门。池内不同成本的行各扣各的成本，报价时不再扣费。
+  E0 覆盖比较 ``L_net ≤ θ_gross − c_j`` 的计量在 ``judge.py``（本模块只产
+  净界报价）。
 - **K6 `.10` 毛门的单独标记诊断报价**：真实净排序值 ``s = L − c_j`` 保留，
   仅在临时调用中传门参数 ``g = (gate − c_j)/2``——共用函数判
   ``s ≥ 2g`` 即实现毛门 ``L ≥ gate``；对冻结 K7 三档均有 ``g ≥ 0``（负 g
@@ -53,12 +54,17 @@ from scripts.research.t236 import generator as gen
 #: 估计器版本标识（现核 `ln 900` 版本；照录 T236-c 的版本命名）。
 ESTIMATOR_VERSION = "v2a-k1"
 
-#: E0 复刻的版本与冻结拟合参数（现行 Wald 口径：z=1；伪样本与最小格
-#: 为合成复刻的显式常量，逐值披露、不静默取缺省）。
+#: E0 复刻的版本与冻结拟合参数（现行 Wald 口径：z=1；伪样本与最小格为合成复刻
+#: 的显式常量，逐值披露、不静默取缺省）。第二轮（codex 2026-12-03 Q1 B1）起
+#: 正常入口固定 100／100：``E0_PRIOR_STRENGTH``、``E0_MIN_CELL`` 即现行产品
+#: Wald 的类常量 ``LevelDecisionV1.PRIOR_STRENGTH``／``MIN_CELL``（V2 同值，
+#: T107 登记值 ``research.gate.EXPECTED_ACCEPTANCE_CONSTANTS`` 亦同）——
+#: 可见行少于 100 的格照产品回退到父级。``e0_fit`` 的两个覆盖参数仅供对照，
+#: 其他取值不是签准口径。
 E0_PROB_VERSION = "wald-v1"
 E0_Z = 1.0
 E0_PRIOR_STRENGTH = 100
-E0_MIN_CELL = 1
+E0_MIN_CELL = 100
 
 #: 成本单位（D41 门是 2c_j 的 R 口径算术）。
 COST_UNIT = "R"
@@ -240,7 +246,9 @@ def estimate_sample(sample, *, query) -> V2AResult:
 
 @dataclass(frozen=True)
 class SelectedCell:
-    """由 ``selected_trade_key`` 及其代表行找回的被选查询格与成本。"""
+    """由 ``selected_trade_key`` 及其代表行找回的被选查询格与成本。
+    ``lower_gross`` 是 V2-A 报价的原毛下界记录列；E0（wald-v1）报价没有
+    这一列，此时为 ``None``，``lower_net`` 照录被选报价的净下界。"""
 
     situation: str
     action: str
@@ -248,6 +256,7 @@ class SelectedCell:
     c_j: float
     lower_gross: float
     cost_source: str
+    lower_net: float | None = None
 
     @property
     def cell(self) -> tuple[str, str, str]:
@@ -342,7 +351,7 @@ def recover_selection(table) -> SelectedCell | None:
             f"成本来源不含可解析格特征态：{quote.cost_source!r}——拒绝找回")
     return SelectedCell(situation=quote.situation, action=quote.action,
                         feature=parts[3], c_j=quote.c_j,
-                        lower_gross=quote.lower,
+                        lower_gross=quote.lower, lower_net=quote.lower_net,
                         cost_source=quote.cost_source)
 
 
@@ -367,7 +376,11 @@ def e0_net_rows(rows) -> tuple[gen.SampleRow, ...]:
 
 def e0_fit(net_rows, *, prior_strength: int = E0_PRIOR_STRENGTH,
            min_cell: int = E0_MIN_CELL) -> ProbTable:
-    """现行 Wald 行权拟合（``tables.ProbTable.fit``，group_by=feature）。"""
+    """现行 Wald 行权拟合（``tables.ProbTable.fit``，group_by=feature）。
+
+    正常入口不传覆盖参数：缺省在定义时绑定模块常量 100／100（产品类常量），
+    可见行少于 100 的格在 ``lookup`` 时回退到父级。覆盖参数只作对照，不是
+    签准口径。"""
     columns = {"situation": [], "action": [], "outcome": [], "net_r": [],
                "feature": []}
     for row in net_rows:
@@ -389,7 +402,8 @@ def e0_fit(net_rows, *, prior_strength: int = E0_PRIOR_STRENGTH,
 
 def e0_estimate(table: ProbTable, *, situation: str, action: str,
                 feature: str) -> CellEstimate:
-    """查表回退（格 → 父级 → 动作基准），照 ``ProbTable.lookup`` 现状。"""
+    """查表回退（格 → 父级 → 动作基准），照 ``ProbTable.lookup`` 现状：
+    格的行数 ≥ ``min_cell``（产品 100）取格，否则退到父级，再退到动作基准。"""
     return table.lookup(_require_str(situation, "situation"),
                         _require_str(action, "action"),
                         {"feature": _require_str(feature, "feature")})
