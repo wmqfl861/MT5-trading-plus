@@ -12,7 +12,10 @@
 - `d61.frozen` 按版本白名单：非法条目拒绝，双路径复得同一定向下界；带四键的两条
   路径上位等之后还核复得值不高于支持契约的 `max(b_o)`（2026-12-04 同步上界）；
 - 支持契约的形状与严格递增：冻结门与直存门共用一份契约校验，坏契约统一受控
-  `ValueError`；拒因里的闭区间按下端在前书写、越界字段点名（2026-12-04 第五批 Q2 (ii)(iv)）。
+  `ValueError`；拒因里的闭区间按下端在前书写、越界字段点名（2026-12-04 第五批 Q2 (ii)(iv)）；
+- 研究端 `PlanBook`／`check_support` 走同一份契约校验：坏契约受控 `ValueError`、显式传入的键值对
+  迭代器不洗成 Mapping；契约端点出口归一为内建 float，整数端点拒因点名「超出研究端整数区间」
+  （2026-12-04 第六批 Q2）。
 全部只用定点小样例（隔离合成输入；不读行情、不连终端、不联网）。
 """
 from __future__ import annotations
@@ -21,13 +24,15 @@ import importlib.util
 import inspect
 import json
 import math
+import struct
 import sys
 from array import array
-from collections import deque
+from collections import OrderedDict, UserDict, deque
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -1538,3 +1543,407 @@ def test_rejection_interval_follows_the_callers_contract():
         message = str(ei.value)
         _assert_interval_lower_end_first(message, a, b_max)
         assert ("lower_gross" in message) is (lower_gross is not None)
+
+
+# ------------------ PlanBook／check_support 走共用契约校验（codex 2026-12-04 第六批裁决 Q2）
+#
+# 研究端 PlanBook 与 check_support 原先各自「lo, hi = bounds 解包 + _require_finite」，与两门刚统一的
+# `_validated_support_contract` 不是一套口径。本段让两处入口改走共用校验：PlanBook 在 support=None 的
+# 既有缺省之后把**原对象**交 `_validated_support_contract`（显式传入的键值对迭代器不得先经 dict(...) 洗成
+# 合法 Mapping）；check_support 先验完整三结局契约，再按所查结局的闭区间核收益（成功仍返回 None）。
+# 同批并入：N-1／N-2（测试强度——整数端点的 float 归一、整份契约层面的拒因字段）、N-6（float 子类在契约
+# 端点出口归一、非 Mapping 拒因不带原对象 repr）、N-3（整数端点拒因点名「超出研究端整数区间」）。
+
+_N5_ENTRIES = {
+    "planbook": lambda support, value: sp.PlanBook(support=support),
+    "check_support": lambda support, value: sp.check_support("win", value, support),
+}
+# 连同共用校验与两门共五处入口：契约层面的拒因（非 Mapping、键集、整数端点）五处须是同一份文案。
+_ALL_ENTRIES = {
+    "shared": lambda support, value: sp._validated_support_contract(support),
+    "frozen": lambda support, value: _through_frozen_gate(support),
+    "direct": lambda support, value: _through_direct_gate(support),
+    **_N5_ENTRIES,
+}
+
+
+def _with_win(win_bounds):
+    """只动 win 的界；其余两结局合法（loss (−1.5, 0)、time (−1, 1)）。"""
+    return dict(BOUND_SUPPORT, win=win_bounds)
+
+
+# 独审记录点名的 18 类坏契约（只动 win 的界；其余两结局合法）。评审探针的向量表未入库，这里按评审记录
+# 争议 (c) 与 N-5 点名的类名复建。类别是**父版**（main `4288204`）的读数：
+#   _ACCEPTED    原先照收（11 类）——直接父红；
+#   _LEAKED      原先泄漏非受控异常（4 类）——直接父红（解包错误不点名契约）；
+#   _CONTROLLED  原已受控拒（3 类）——对照：修前修后都拒，修后拒因改出自共用校验。
+# 每项 = (win 的界的工厂, 类别, check_support 用的收益值)。收益值取**父版误解区间之内**的数：b"03" 一类
+# 被父版解包成 48、51，取 50.0——落进旧误解区间 [48, 51] 的收益父版照收，修后的拒点须在契约。
+_ACCEPTED, _LEAKED, _CONTROLLED = "accepted-by-parent", "leaked-by-parent", "controlled-reject"
+_PARENT_18 = [
+    pytest.param(lambda: b"03", _ACCEPTED, 50.0, id="bytes-b03"),
+    pytest.param(lambda: bytearray(b"03"), _ACCEPTED, 50.0, id="bytearray-b03"),
+    pytest.param(lambda: memoryview(b"03"), _ACCEPTED, 50.0, id="memoryview-b03"),
+    pytest.param(lambda: (3.0, 3.0), _ACCEPTED, 3.0, id="degenerate-tuple"),
+    pytest.param(lambda: range(0, 2), _ACCEPTED, 1.0, id="range"),
+    pytest.param(lambda: array("d", [0.0, 3.0]), _ACCEPTED, 1.0, id="array"),
+    pytest.param(lambda: deque([0.0, 3.0]), _ACCEPTED, 1.0, id="deque"),
+    pytest.param(lambda: {0.0, 3.0}, _ACCEPTED, 1.0, id="set"),
+    pytest.param(lambda: (x for x in (0.0, 3.0)), _ACCEPTED, 1.0, id="generator"),
+    pytest.param(lambda: {0: 0.0, 1: 3.0}, _ACCEPTED, 0.5, id="dict-bounds"),
+    pytest.param(lambda: (0.0, 2 ** 53 + 1), _ACCEPTED, 1.0, id="lossy-int-upper"),
+    pytest.param(lambda: (3.0,), _LEAKED, 1.0, id="len1-tuple"),
+    pytest.param(lambda: (0.0, 1.0, 3.0), _LEAKED, 1.0, id="len3-tuple"),
+    pytest.param(lambda: 3.0, _LEAKED, 1.0, id="scalar"),
+    pytest.param(lambda: None, _LEAKED, 1.0, id="none"),
+    pytest.param(lambda: (3.0, 0.0), _CONTROLLED, 1.0, id="reversed-tuple"),
+    pytest.param(lambda: "03", _CONTROLLED, 1.0, id="str"),
+    pytest.param(lambda: (False, 3.0), _CONTROLLED, 1.0, id="bool-endpoint"),
+]
+
+
+@pytest.mark.parametrize("entry", list(_N5_ENTRIES))
+@pytest.mark.parametrize("make_bounds,parent_class,value", _PARENT_18)
+def test_bad_contract_is_rejected_with_controlled_value_error_at_both_entries(
+        entry, make_bounds, parent_class, value):
+    """N-5 行为：坏契约在 PlanBook 建书处与 check_support 都受控 ValueError。原先照收的 11 类与原先泄漏
+    非受控异常的 4 类是直接父红；原已受控拒的 3 类是对照（修前修后都拒）。"""
+    with pytest.raises(ValueError) as ei:
+        _N5_ENTRIES[entry](_with_win(make_bounds()), value)
+    assert type(ei.value) is ValueError
+    if parent_class != _CONTROLLED:
+        # 解包错误恰是 ValueError 类：须另证拒因出自契约校验（点名出坏处的结局）。
+        assert "support['win']" in str(ei.value)
+
+
+@pytest.mark.parametrize("entry", list(_N5_ENTRIES))
+@pytest.mark.parametrize("make_bounds,parent_class,value", _PARENT_18)
+def test_both_entries_rejection_message_is_the_shared_validator_message(
+        entry, make_bounds, parent_class, value):
+    """N-5 拒因：两处入口的文案与共用校验逐字相同——同一份校验，不是各写一份。同一个契约对象
+    交两处（memoryview、生成器的 repr 带地址，换对象就换文案）。"""
+    support = _with_win(make_bounds())
+    with pytest.raises(ValueError) as shared:
+        sp._validated_support_contract(support)
+    with pytest.raises(ValueError) as ei:
+        _N5_ENTRIES[entry](support, value)
+    assert str(ei.value) == str(shared.value)
+
+
+@pytest.mark.parametrize("value", [50.0, 1.0], ids=["inside-misread-48-51", "outside"])
+@pytest.mark.parametrize("make_bounds", [lambda: b"03", lambda: bytearray(b"03"),
+                                         lambda: memoryview(b"03")],
+                         ids=["bytes", "bytearray", "memoryview"])
+def test_bytes_like_bounds_are_rejected_at_the_contract_not_at_the_range(
+        make_bounds, value):
+    """b"03" 一类：父版解包成 48、51。收益 50.0 落进旧误解区间 [48, 51] 时父版照收（直接父红）；收益 1.0
+    时父版拒的是「越出 [48.0, 51.0]」——区间核在拒，不是契约在拒。修后两个收益的拒因都与共用校验的
+    形状门逐字相同、不含越界文案：拒点确在契约。"""
+    support = _with_win(make_bounds())
+    with pytest.raises(ValueError) as shared:
+        sp._validated_support_contract(support)
+    with pytest.raises(ValueError) as ei:
+        sp.check_support("win", value, support)
+    message = str(ei.value)
+    assert message == str(shared.value)
+    assert "support['win'] 须为长度为 2 的 list 或 tuple（[下端, 上端]）" in message
+    assert "越出" not in message
+
+
+# 所查结局 win 合法、另一个结局坏。
+_OTHER_OUTCOME_BAD = {
+    "loss-degenerate": ({"win": (0.0, 3.0), "loss": (3.0, 3.0), "time": (-1.0, 1.0)},
+                        "loss"),
+    "time-bytes": ({"win": (0.0, 3.0), "loss": (-1.5, 0.0), "time": b"03"}, "time"),
+}
+
+
+@pytest.mark.parametrize("entry", list(_N5_ENTRIES))
+@pytest.mark.parametrize("label", list(_OTHER_OUTCOME_BAD))
+def test_whole_contract_is_validated_even_when_queried_outcome_is_legal(entry, label):
+    """所查结局合法、另一个结局坏：父版 check_support 只查 support['win']（照收），父版 PlanBook 允许
+    退化界、把 bytes 解包（照收）。修后验完整三结局契约，拒因点名先坏的那个结局。"""
+    contract, offender = _OTHER_OUTCOME_BAD[label]
+    support = dict(contract)
+    with pytest.raises(ValueError) as shared:
+        sp._validated_support_contract(support)
+    with pytest.raises(ValueError) as ei:
+        _N5_ENTRIES[entry](support, 1.0)
+    assert str(ei.value) == str(shared.value)
+    assert f"support[{offender!r}]" in str(ei.value)
+
+
+def _legal_contract():
+    return {"win": [0.0, 3.0], "loss": (-1.5, 0.0), "time": [-1.0, 1.0]}
+
+
+# 合法形状：元组对、列表对、混用、整数端点，以及 dict 之外的 Mapping。
+_LEGAL_N5 = {
+    "tuple-pairs": lambda: {"win": (0.0, 3.0), "loss": (-1.5, 0.0), "time": (-1.0, 1.0)},
+    "list-pairs": lambda: {"win": [0.0, 3.0], "loss": [-1.5, 0.0], "time": [-1.0, 1.0]},
+    "mixed-pairs": lambda: {"win": [0.0, 3.0], "loss": (-1.5, 0.0), "time": [-1, 1]},
+    "int-endpoints": lambda: {"win": [0, 3], "loss": [-1.5, 0], "time": [-1, 1]},
+    "mappingproxy": lambda: MappingProxyType(_legal_contract()),
+    "OrderedDict": lambda: OrderedDict(_legal_contract()),
+    "UserDict": lambda: UserDict(_legal_contract()),
+}
+
+
+@pytest.mark.parametrize("label", list(_LEGAL_N5))
+def test_legal_contract_shapes_keep_closed_interval_at_both_entries(label):
+    """合法的列表、元组（含整数端点与 dict 之外的 Mapping）两处入口都照收，check_support 成功仍返回
+    None；闭区间两端恰等照收、两端各越一 ulp 即拒（保留原值、不裁剪）；PlanBook.settle 走同一份契约。"""
+    contract = _LEGAL_N5[label]()
+    sp.PlanBook(support=contract)                       # 建书不抛
+    for outcome, (low, high) in (("win", (0.0, 3.0)), ("loss", (-1.5, 0.0)),
+                                 ("time", (-1.0, 1.0))):
+        for end in (low, high):                         # 闭区间：两端恰等照收
+            assert sp.check_support(outcome, end, contract) is None
+        for outside in (math.nextafter(low, -math.inf),
+                        math.nextafter(high, math.inf)):  # 越界一 ulp 即拒
+            with pytest.raises(ValueError) as ei:
+                sp.check_support(outcome, outside, contract)
+            assert repr(outside) in str(ei.value)      # 保留原值、不裁剪
+    # PlanBook.settle：两端恰等结算成功，gross_r 归一为内建 float；越一 ulp 在结算处即停、行保持未结算，
+    # 之后仍可按合法值结算（既有语义）。
+    book = sp.PlanBook(support=contract)
+    ends = (("win", 0.0), ("win", 3.0), ("loss", -1.5), ("loss", 0.0),
+            ("time", -1.0), ("time", 1.0))
+    for i, (outcome, gross) in enumerate(ends):
+        rid = book.register(_day(i) + "T13:00:00Z", situation="S1", action="A1",
+                            feature="f0")
+        book.settle(rid, outcome, gross)
+        assert book.rows()[rid].outcome == outcome
+        assert book.rows()[rid].gross_r == gross
+        assert type(book.rows()[rid].gross_r) is float
+    rid = book.register(_day(10) + "T13:00:00Z", situation="S1", action="A1",
+                        feature="f0")
+    for outcome, outside in (("win", math.nextafter(3.0, math.inf)),
+                             ("loss", math.nextafter(-1.5, -math.inf)),
+                             ("time", math.nextafter(1.0, math.inf)),
+                             ("time", math.nextafter(-1.0, -math.inf))):
+        with pytest.raises(ValueError):
+            book.settle(rid, outcome, outside)
+        assert book.rows()[rid].settled is False
+    book.settle(rid, "win", 1.5)
+    assert book.finalize()[-1]["outcome"] == "win"
+    assert book.finalize()[-1]["gross_r"] == 1.5
+
+
+def _pairs():
+    """显式传入的键值对迭代器：内容是一份合法契约，经 dict(...) 一洗就成了合法 Mapping。"""
+    return [("win", (0.0, 3.0)), ("loss", (-1.5, 0.0)), ("time", (-1.0, 1.0))]
+
+
+def test_planbook_hands_the_original_object_to_the_shared_contract_validator(monkeypatch):
+    """PlanBook：support=None 的既有缺省先行处理，之后把调用方传入的**原对象**交共用校验。"""
+    shared = sp._validated_support_contract
+    seen = []
+
+    def spy(support):
+        seen.append(support)
+        return shared(support)
+
+    monkeypatch.setattr(sp, "_validated_support_contract", spy)
+    contract = MappingProxyType({"win": [0.0, 3.0], "loss": (-1.5, 0.0),
+                                 "time": [-1.0, 1.0]})
+    sp.PlanBook(support=contract)
+    sp.PlanBook()                                      # support=None：既有缺省
+    assert len(seen) == 2 and seen[0] is contract
+    assert seen[1] is sp.DEFAULT_SUPPORT
+    # 原对象不经 dict(...)：键值对迭代器原样送到共用校验，由它拒（不洗成合法 Mapping）。
+    seen.clear()
+    pairs = _pairs()
+    with pytest.raises(ValueError, match="支持契约"):
+        sp.PlanBook(support=pairs)
+    assert len(seen) == 1 and seen[0] is pairs
+
+
+def test_check_support_hands_the_original_object_to_the_shared_contract_validator(
+        monkeypatch):
+    """check_support：调用方传入的契约原对象交共用校验（不先 dict(...) 洗），再按它的结果核收益。"""
+    shared = sp._validated_support_contract
+    seen = []
+
+    def spy(support):
+        seen.append(support)
+        return shared(support)
+
+    monkeypatch.setattr(sp, "_validated_support_contract", spy)
+    contract = MappingProxyType({"win": [0.0, 3.0], "loss": (-1.5, 0.0),
+                                 "time": [-1.0, 1.0]})
+    assert sp.check_support("win", 3.0, contract) is None
+    pairs = _pairs()
+    with pytest.raises(ValueError, match="支持契约"):
+        sp.check_support("win", 1.0, pairs)
+    assert len(seen) == 2 and seen[0] is contract and seen[1] is pairs
+
+
+# 显式传入的键值对迭代器：不是 Mapping，两处入口都拒，拒因点名契约与收到的类型。
+_ITERABLES_OF_PAIRS = {
+    "list-of-pairs": _pairs,
+    "tuple-of-pairs": lambda: tuple(_pairs()),
+    "set-of-pairs": lambda: set(_pairs()),
+    "generator-of-pairs": lambda: ((k, v) for k, v in _pairs()),
+    "list-iterator": lambda: iter(_pairs()),
+    "dict-items-view": lambda: dict(_pairs()).items(),
+}
+
+
+@pytest.mark.parametrize("entry", list(_N5_ENTRIES))
+@pytest.mark.parametrize("label", list(_ITERABLES_OF_PAIRS))
+def test_explicit_key_value_iterables_are_not_washed_into_a_mapping(entry, label):
+    """父版 PlanBook 先 dict(...) 再核——键值对迭代器被洗成合法 Mapping 照收（直接父红）；父版
+    check_support 拒是拒了，拒因却是「支持契约缺结局 'win'」。修后两处都按非 Mapping 拒。"""
+    obj = _ITERABLES_OF_PAIRS[label]()
+    with pytest.raises(ValueError) as ei:
+        _N5_ENTRIES[entry](obj, 1.0)
+    message = str(ei.value)
+    assert "支持契约" in message and f"收到 {type(obj).__name__}" in message
+
+
+# 非 Mapping：原对象 repr 与类型名不同的六种。
+_NOT_A_MAPPING = {
+    "float": lambda: 3.0,
+    "None": lambda: None,
+    "str": lambda: "win",
+    "empty-tuple": lambda: (),
+    "list-of-pairs": _pairs,
+    "bytes": lambda: b"03",
+}
+
+
+@pytest.mark.parametrize("entry,label", [
+    pytest.param(entry, label, id=f"{label}-{entry}")
+    for label in _NOT_A_MAPPING for entry in _ALL_ENTRIES
+    # PlanBook 的 support=None 是既有缺省（取 DEFAULT_SUPPORT），不是坏契约。
+    if not (entry == "planbook" and label == "None")])
+def test_non_mapping_rejection_names_the_contract_and_the_type_only(entry, label):
+    """N-2／N-6：非 Mapping 的拒因点名「支持契约」与收到的类型（按信息字段断言），类型名之后
+    不带原对象 repr。"""
+    obj = _NOT_A_MAPPING[label]()
+    assert repr(obj) != type(obj).__name__             # 前置：原对象 repr 与类型名可分
+    with pytest.raises(ValueError) as ei:
+        _ALL_ENTRIES[entry](obj, 1.0)
+    message = str(ei.value)
+    assert "支持契约" in message
+    assert message.endswith(f"收到 {type(obj).__name__}")
+
+
+class _ReprRaises:
+    """`__repr__` 会抛错的非 Mapping：拒因不得因为取原值 repr 而漏出非受控异常。"""
+
+    def __repr__(self):
+        raise RuntimeError("__repr__ must not be called by the contract validator")
+
+
+@pytest.mark.parametrize("entry", list(_ALL_ENTRIES))
+def test_non_mapping_whose_repr_raises_still_gets_a_controlled_value_error(entry):
+    obj = _ReprRaises()
+    with pytest.raises(ValueError) as ei:
+        _ALL_ENTRIES[entry](obj, 1.0)
+    assert type(ei.value) is ValueError
+    assert "支持契约" in str(ei.value) and "收到 _ReprRaises" in str(ei.value)
+
+
+# 键集：每项 = (契约的工厂, 收到的键集在拒因里的写法)。
+_KEY_SET = {
+    "empty": (dict, "[]"),
+    "missing-time": (lambda: {"win": (0.0, 3.0), "loss": (-1.5, 0.0)}, "['loss', 'win']"),
+    "extra-scratch": (lambda: dict(BOUND_SUPPORT, scratch=(0.0, 1.0)),
+                      "['loss', 'scratch', 'time', 'win']"),
+}
+
+
+@pytest.mark.parametrize("entry", list(_ALL_ENTRIES))
+@pytest.mark.parametrize("label", list(_KEY_SET))
+def test_key_set_rejection_names_expected_and_received_keys(entry, label):
+    """N-2：键集不对的拒因写期望的键集与收到的键集（按信息字段断言）。"""
+    make_contract, received = _KEY_SET[label]
+    with pytest.raises(ValueError) as ei:
+        _ALL_ENTRIES[entry](make_contract(), 1.0)
+    message = str(ei.value)
+    assert "支持契约" in message
+    assert "('win', 'loss', 'time')" in message       # 期望的键集
+    assert received in message                        # 收到的键集
+
+
+def test_integer_endpoints_come_out_as_builtin_float():
+    """N-1：整数端点经共用校验后，每个端点与直存门返回的包络都是内建 float。数值断言分不出「返回原始
+    端点」（整数与同值浮点 `==` 相等），须按类型断言。"""
+    contract = {"win": [0, 3], "loss": [-2, 0], "time": [-1, 1]}
+    assert all(type(x) is int for pair in contract.values() for x in pair)  # 前置
+    bounds = sp._validated_support_contract(contract)
+    assert all(type(x) is float for pair in bounds.values() for x in pair)
+    a, b_max = sp.validate_direct_lower_gross("v2a-k1", 1.0, contract)
+    assert (a, b_max) == (-2.0, 3.0)
+    assert type(a) is float and type(b_max) is float
+
+
+def test_integer_endpoints_at_the_research_interval_ends_are_accepted():
+    """N-3 口径保留：研究端对整数类型端点采用连续精确整数区间 abs(n) ≤ 2**53，±2**53 可收。"""
+    contract = {"win": (-(2 ** 53), 2 ** 53), "loss": (-1.5, 0.0), "time": (-1.0, 1.0)}
+    bounds = sp._validated_support_contract(contract)
+    assert bounds["win"] == (-(2.0 ** 53), 2.0 ** 53)
+    assert all(type(x) is float for pair in bounds.values() for x in pair)
+    sp.PlanBook(support=contract)
+    assert sp.check_support("win", 2 ** 53, contract) is None
+    assert sp.check_support("win", -(2 ** 53), contract) is None
+
+
+_OUTSIDE_IDS = ["2pow53+1", "2pow53+2", "2pow54", "1e16", "neg-2pow53+2", "1pow400"]
+
+
+@pytest.mark.parametrize("entry", list(_ALL_ENTRIES))
+@pytest.mark.parametrize("n", [2 ** 53 + 1, 2 ** 53 + 2, 2 ** 54, 10 ** 16,
+                               -(2 ** 53 + 2), 10 ** 400], ids=_OUTSIDE_IDS)
+def test_integer_endpoint_outside_research_interval_is_named_as_such(entry, n):
+    """N-3：区间之外的整数端点（含可精确表示的 2**53+2、2**54、10**16）五处入口都拒，拒因与共用校验
+    逐字相同，点名「超出研究端整数区间」——不再把可精确表示的整数误报为转换有损。"""
+    contract = {"win": (0.0, n), "loss": (-1.5, 0.0), "time": (-1.0, 1.0)}
+    with pytest.raises(ValueError) as shared:
+        sp._validated_support_contract(dict(contract))
+    with pytest.raises(ValueError) as ei:
+        _ALL_ENTRIES[entry](dict(contract), 1.0)
+    message = str(ei.value)
+    assert message == str(shared.value)
+    assert f"support['win'] 上端 超出研究端整数区间" in message
+    assert repr(n) in message
+    assert "有损" not in message and "溢出" not in message
+
+
+class _FloatSubclass(float):
+    """float 子类：契约端点出口须归一为内建 float（位串不变）。"""
+
+
+class _FloatSubclassOverridingFloat(_FloatSubclass):
+    """改写了 __float__ 的 float 子类：归一取的是**已验的**原始 binary64 值，不调用子类改写的 __float__。"""
+
+    def __float__(self):
+        return 1e308
+
+
+def test_float_subclass_endpoints_are_normalized_to_builtin_float_with_same_bits():
+    """N-6：已验的 float 子类在契约端点出口归一为内建 float——以子类实例断言类型与位串。位串是测试侧
+    按 binary64 大端手写的十六进制（每 4 位一组；−0.0 的符号位保留），不经被测模块。"""
+    contract = {"win": [_FloatSubclass(-0.0), _FloatSubclass(1.0000000000000002)],
+                "loss": (_FloatSubclass(-2.0), _FloatSubclass(0.0)),
+                "time": [_FloatSubclass(-1.0), _FloatSubclass(1.0)]}
+    assert type(contract["win"][0]) is not float       # 前置：端点确是子类实例
+    bits = ["8000 0000 0000 0000", "3ff0 0000 0000 0001",   # win：−0.0、1 + 2**−52
+            "c000 0000 0000 0000", "0000 0000 0000 0000",   # loss：−2.0、0.0
+            "bff0 0000 0000 0000", "3ff0 0000 0000 0000"]   # time：−1.0、1.0
+    bits = [grouped.replace(" ", "") for grouped in bits]
+    assert all(len(x) == 16 for x in bits)             # 前置：每条恰 8 字节
+    bounds = sp._validated_support_contract(contract)
+    assert all(type(x) is float for pair in bounds.values() for x in pair)
+    assert [struct.pack(">d", x).hex() for pair in bounds.values() for x in pair] \
+        == bits
+    a, b_max = sp.validate_direct_lower_gross("v2a-k1", 0.5, contract)
+    assert type(a) is float and type(b_max) is float
+    assert [struct.pack(">d", a).hex(), struct.pack(">d", b_max).hex()] \
+        == [bits[2], bits[1]]
+    # 归一不调用子类改写的 __float__：取的是已验的原始 binary64 值。
+    lying = {"win": [_FloatSubclassOverridingFloat(0.0), _FloatSubclassOverridingFloat(3.0)],
+             "loss": (-1.5, 0.0), "time": (-1.0, 1.0)}
+    assert sp._validated_support_contract(lying)["win"] == (0.0, 3.0)
