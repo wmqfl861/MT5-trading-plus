@@ -28,9 +28,11 @@
   `_validate_d61` 的 B-1 修复）。带四键的入口 `frozen` 必填——只存
   `lower_gross` 的直存另有入口 `validate_direct_lower_gross`；
   `recompute_lower_guard_from_frozen` 是纯复算函数、只返回复算值。支持契约
-  两门共用一份校验 `_validated_support_contract`（codex 2026-12-04 第五批
-  裁决 Q2 (ii)(iv)）：每个结局只收长度为 2 的 `list`／`tuple`，端点为无损
-  有限 binary64，逐结局要求下端 < 上端；坏契约统一抛受控的 `ValueError`。
+  共用一份校验 `_validated_support_contract`（codex 2026-12-04 第五批裁决
+  Q2 (ii)(iv) 的两门，与第六批 Q2 N-5 的 `PlanBook`／`check_support`）：每个
+  结局只收长度为 2 的 `list`／`tuple`，端点为无损有限 binary64，逐结局要求
+  下端 < 上端；坏契约统一抛受控的 `ValueError`；契约端点出口归一为内建
+  float。
 
 边界（D45/D62 与任务书）：本模块是**研究侧参考实现**，只依赖标准库、不
 import `mt5quant`、不读行情、不连终端、不联网；`src/mt5quant/prob/` 的生产
@@ -306,23 +308,19 @@ class PlanBook:
       `settle_missing`（已签缺失原因）；两者互斥。
     - 未结算的行在 `finalize()` 保持 (outcome, gross_r) = (None, None)——
       已计划而遇 end_of_data 或 purge 的缺失标记保留，不删行（P3）。
+    - `support` 是完整支持契约（三结局各有 `[下端, 上端]`）：缺省 `None` 取
+      `DEFAULT_SUPPORT`；显式传入的**原对象**交共用校验
+      `_validated_support_contract`（与两门、`check_support` 同一份——只收
+      Mapping 与长度为 2 的 `list`／`tuple`、逐结局下端 < 上端；键值对迭代器
+      不是契约），坏契约在建书处即拒（codex 2026-12-04 第六批裁决 Q2 N-5）。
     """
 
     def __init__(self, *, support: Mapping[str, tuple[float, float]] | None
                  = None):
-        chosen = dict(DEFAULT_SUPPORT if support is None else support)
-        if set(chosen) != set(OUTCOMES):
-            raise ValueError(
-                f"支持契约须恰好覆盖 {OUTCOMES}，收到 {sorted(chosen)!r}")
-        for outcome, bounds in chosen.items():
-            lo, hi = bounds
-            lo = _require_finite(lo, f"support[{outcome!r}] 下端")
-            hi = _require_finite(hi, f"support[{outcome!r}] 上端")
-            if lo > hi:
-                raise ValueError(
-                    f"support[{outcome!r}] 下端须 ≤ 上端，收到 {bounds!r}")
-            chosen[outcome] = (lo, hi)
-        self._support = chosen
+        # support=None 的既有缺省先行处理；显式传入的原对象直接交共用校验——不先经
+        # dict(...)（它会把键值对迭代器洗成合法 Mapping）。
+        self._support = _validated_support_contract(
+            DEFAULT_SUPPORT if support is None else support)
         self._rows: list[_PlanRow] = []
         self._feature_by_cell_day: dict[tuple[str, str, int], str] = {}
 
@@ -503,15 +501,14 @@ def check_support(outcome: str, gross_r, support: Mapping[str,
                                                           tuple[float, float]]
                   ) -> None:
     """支持契约核验（S2）：可见收益须在结局的闭区间 [a_o, b_o] 内；越界即停
-    （ValueError，不裁剪、保留原值——照录核 `_validate` 的现状语义）。"""
+    （ValueError，不裁剪、保留原值——照录核 `_validate` 的现状语义）。
+    先验**完整三结局契约**（`_validated_support_contract`，与两门、`PlanBook`
+    同一份——所查结局合法而别的结局坏也拒），再按指定结局的闭区间核收益；
+    成功返回 None（codex 2026-12-04 第六批裁决 Q2 N-5）。"""
     if outcome not in OUTCOMES:
         raise ValueError(f"结局须为 {OUTCOMES} 之一，收到 {outcome!r}")
     value = _require_finite(gross_r, "gross_r")
-    if outcome not in support:
-        raise ValueError(f"支持契约缺结局 {outcome!r}")
-    lo, hi = support[outcome]
-    lo = _require_finite(lo, f"support[{outcome!r}] 下端")
-    hi = _require_finite(hi, f"support[{outcome!r}] 上端")
+    lo, hi = _validated_support_contract(support)[outcome]
     if not lo <= value <= hi:
         raise ValueError(
             f"可见毛 R {value!r} 越出结局 {outcome!r} 的支持契约 "
@@ -992,21 +989,45 @@ def _bits64(x: float) -> bytes:
     return struct.pack(">d", x)
 
 
+def _contract_endpoint(value, name: str) -> float:
+    """支持契约的一个端点（**契约端点出口**）：类型与数值口径沿用
+    `_require_finite_binary64`（非布尔整数须在研究端整数区间 abs(n) ≤ 2**53
+    内、有限 float），只做两件契约专属的事——
+    ① 整数落在区间之外时，拒因点名「超出研究端整数区间」（codex 2026-12-04
+       第六批裁决 Q2 N-3）：`2**53+2`、`2**54` 这类整数可精确表示，不再误报为
+       转换有损；受理范围不变，`_require_finite_binary64` 自身的文案不动（冻结
+       四键仍用它）；
+    ② 已验的 float 子类归一为内建 float（同批 N-6）：取端点的原始 binary64 值
+       （`float.__float__`，不经子类改写的 `__float__`），位串不变。"""
+    try:
+        endpoint = _require_finite_binary64(value, name)
+    except ValueError:
+        if isinstance(value, int) and not isinstance(value, bool) \
+                and abs(value) > 2 ** 53:
+            raise ValueError(
+                f"{name} 超出研究端整数区间（研究端对整数类型端点采用连续精确"
+                f"整数区间 abs(n) ≤ 2**53，±2**53 可收），收到 {value!r}") from None
+        raise
+    return float.__float__(endpoint)
+
+
 def _validated_support_contract(support) -> dict[str, tuple[float, float]]:
-    """两门共用的支持契约校验（codex 2026-12-04 第五批裁决 Q2 (ii)(iv)；口径
-    镜像生产端 `plan_rows._validated_support`）。契约须为 Mapping、键集恰为
+    """支持契约的共用校验（codex 2026-12-04 第五批裁决 Q2 (ii)(iv)：冻结门与
+    直存门共用；第六批 Q2 N-5：研究端 `PlanBook` 与 `check_support` 也走它；
+    口径镜像生产端 `plan_rows._validated_support`）。契约须为 Mapping、键集恰为
     `OUTCOMES`；每个结局的界**只收长度为 2 的 `list`／`tuple`**
     （`[下端, 上端]`）——`bytes`、`bytearray`、`memoryview`、字符串、集合与
     其它序列一律拒（它们能被解包成两个整数或两个数，但不是契约）；两端都是
-    无损的有限 binary64 数（`_require_finite_binary64`：整数须能无损转换；
-    布尔、NaN、±Inf、字符串、`Decimal` 等一律拒）；逐结局要求下端 < 上端
-    （退化界、反向界都拒）。坏契约统一抛受控的 `ValueError`，消息点名结局与
-    收到的形状或端点。返回归一为 float 的 `{结局: (下端, 上端)}`；只核契约
-    本身，不核任何结果值。"""
+    无损的有限 binary64 数（`_contract_endpoint` → `_require_finite_binary64`：
+    整数须在研究端整数区间 abs(n) ≤ 2**53 内；布尔、NaN、±Inf、字符串、
+    `Decimal` 等一律拒）；逐结局要求下端 < 上端（退化界、反向界都拒）。坏契约
+    统一抛受控的 `ValueError`，消息点名结局与收到的形状或端点（非 Mapping
+    只写收到的类型，不带原对象 repr）。返回归一为内建 float 的
+    `{结局: (下端, 上端)}`；只核契约本身，不核任何结果值。"""
     if not isinstance(support, Mapping):
         raise ValueError(
             "支持契约须为三结局各有 [下端, 上端] 的映射（入口收完整契约，"
-            f"不只收全局下端 a），收到 {type(support).__name__} {support!r}")
+            f"不只收全局下端 a），收到 {type(support).__name__}")
     if set(support) != set(OUTCOMES):
         raise ValueError(
             f"支持契约须恰好覆盖 {OUTCOMES}，收到 "
@@ -1023,8 +1044,8 @@ def _validated_support_contract(support) -> dict[str, tuple[float, float]]:
                 f"support[{outcome!r}] 须为长度为 2 的 list 或 tuple"
                 f"（[下端, 上端]），收到长度 {len(pair)} 的 "
                 f"{type(pair).__name__} {pair!r}")
-        lo = _require_finite_binary64(pair[0], f"support[{outcome!r}] 下端")
-        hi = _require_finite_binary64(pair[1], f"support[{outcome!r}] 上端")
+        lo = _contract_endpoint(pair[0], f"support[{outcome!r}] 下端")
+        hi = _contract_endpoint(pair[1], f"support[{outcome!r}] 上端")
         if not lo < hi:
             raise ValueError(
                 f"support[{outcome!r}] 须严格递增（下端 < 上端），"
