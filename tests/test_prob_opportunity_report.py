@@ -87,6 +87,45 @@ def test_old_record_must_match_known_template_and_full_key(override):
         opportunity_from_report(_old_report(**override))
 
 
+_SPOOF_PREFIXES = [
+    "\ufeff",     # BOM（Cf）
+    "\u0000",     # NUL（Cc）
+    "\u200b",     # 零宽空格（Cf）
+    "\u200c",     # 零宽不连字（Cf）
+    "\u2060",     # 词连接符（Cf）
+    "\u00ad",     # 软连字符（Cf）
+]
+
+
+@pytest.mark.parametrize("prefix", _SPOOF_PREFIXES)
+@pytest.mark.parametrize("shape", ["legacy-template", "v1", "opp-other"])
+def test_old_record_with_invisible_prefix_is_rejected_even_with_full_key(prefix, shape):
+    """codex 2026-12-03 合并裁决 Q3（S1 独审非阻断 1、第一至三批补审 N-1）：带前导控制／
+    格式字符的仿冒串进 `opp:` 命名空间，在原串上不合任一已知格式——即使记录带完整
+    15 字段键，也不得构成可读、可桥接的旧记录（原版把 BOM + v1 串读成 LegacyOpportunity
+    并建桥到 v1 键空间）。"""
+    if shape == "legacy-template":
+        spoof = prefix + OLD_ID
+    elif shape == "v1":
+        spoof = prefix + V1_ID
+    else:
+        spoof = prefix + "opp:x"
+    report = _old_report(opportunity_id=spoof)
+    with pytest.raises(ModelSchemaError, match="opp: 命名空间"):
+        opportunity_from_report(report)
+
+
+@pytest.mark.parametrize("spoof", [
+    "opp:tk-v2:2026-12-01T13:00:00Z:A3",             # 未知 tk 版本拼成旧模板形状
+    "opp:Tk-v2:2026-12-01T13:00:00Z:A3",
+    "opp:P001-v1:2026-12-01T13:00:00.000000Z:A1",    # 零微秒带 6 位小数节
+])
+def test_old_record_with_unknown_tk_version_or_noncanonical_time_is_rejected(spoof):
+    """`tk-` 版本段保留、已知版本只有 `tk-v1`；时点规范化后须得原串（S1 独审非阻断 2）。"""
+    with pytest.raises(ModelSchemaError):
+        opportunity_from_report(_old_report(opportunity_id=spoof))
+
+
 def test_old_record_without_complete_key_is_displayable_but_not_bridgeable():
     partial = _old_report()
     del partial["trade_key"]
