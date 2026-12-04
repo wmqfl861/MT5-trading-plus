@@ -411,3 +411,145 @@ codex 裁决 `docs/reviews/2026-12-02-t236c-sign-codex-ruling.md`（D127）裁�
 - **界的形状与严格递增**：另立一个研究端小提交，同时覆盖冻结门和已签直存门（两门共用一份契约校验；每个结局只收长度为 2 的 `list`／`tuple`，逐结局要求 `lo < hi`；结果值仍核闭区间 `[a, max(b_o)]`，合法结果恰等上端应收）。改到已签直存门须有固定 SHA 的独立 D62、D125 引用文件回归和分支 CI。
 - **父红取证块**：现版保留——它保存六例在旧签名下真正照收的证据；以后清理时先把父提交、旧调用、六例实得值和红测落点固化到父红档，再删条件块。
 - **校验重复与拒因**：去重并入上条小提交；同次补一条能检出闭区间端点颠倒的消息断言，并核 `L` 与仅 `G` 越界的字段点名。镜像已有越界值、上端和区间，超出量只登记、不新增格式化计算。文档串订正（`frozen` 必填、直存另有入口、纯复算函数只返回复算值）随该小提交。
+
+### 12.8 界的形状与严格递增（codex 第五批 Q2 (ii)(iv)）
+
+- **性质**：研究端小提交（分支 `t236c-contract-shape`，自 main `2181dc9`；GLM-5.4／max 执行者，未评审自己的实现——D62 另派、固定 SHA）。裁决原文见 `docs/reviews/2026-12-04-d129-batch5-codex-ruling.md` Q2 (ii)(iv)。**本提交改到已签的直存门** `validate_direct_lower_gross`：合入前须有待合入固定 SHA 的独立 D62、D125 引用文件回归与分支 CI——D62 另派，分支 CI 归主会话（本节落笔时未做）；D125 引用文件回归的读数见下（实现提交 `c494c3d`）。
+- **参照**：生产端 `src/mt5quant/prob/plan_rows.py::_validated_support`（只收 `tuple`／`list` 二元组、端点无损有限 binary64、严格 `lo < hi`），只读；本次未改 `src/`。
+- **标注**：【已验证】本节的 pytest 读数均为经互斥包装前台串行实际跑过的结果；探针读数（不经 pytest 的直接调用）另注。克隆在 `<临时目录>`（占位写法）。
+
+#### 勘误（追加；上文原文保留不改）
+
+**勘误（2026-12-04；codex 第五批 Q2 (ii)(iv)）**【已验证】：上文 §12.2「契约校验」行的「每个结局的界恰为二元序列（元组或 JSON 数组，字符串不算）」「下界 ≤ 上界」、同节「未改」行的「`validate_direct_lower_gross`（契约校验同口径，代码各自一份）」、§12.6 自报第 3 条（`_support_envelope` 比直存门多一条形状检查、两处代码各自一份）——自本提交起不再成立：契约校验只有一份 `_validated_support_contract`，两门都走它；界的形状收紧为只收长度为 2 的 `list`／`tuple`，逐结局要求下端 < 上端。§12.2 的两条越界拒因文案（「须落在闭区间 … 内」）、§12.3 的父红取证块与 §12.7 的裁决登记不受影响。
+
+#### 改动与签名
+
+| 函数 | 修前（main `2181dc9`） | 修后（`c494c3d`） |
+| --- | --- | --- |
+| `_validated_support_contract`（新增私有） | 不存在（两门各写一份） | `_validated_support_contract(support) -> dict[str, tuple[float, float]]`：只核契约本身，返回归一为 float 的 `{结局: (下端, 上端)}` |
+| `_support_envelope` | 自带契约循环（二元 `Sequence`、下端 ≤ 上端） | `_support_envelope(support) -> tuple[float, float]`（签名不变）：调用共用校验，只导出 `(a, max(b_o))` |
+| `check_frozen_consistency`（冻结门） | 契约校验在 `_support_envelope` 里（见上一行） | 签名、核验顺序、拒因文案都不变；经 `_support_envelope` 走共用校验 |
+| `validate_direct_lower_gross`（直存门） | 自带契约循环（靠解包取两端） | 签名不变：删去自带的契约循环，改调 `_support_envelope(support)`；版本先核、`lower_gross` 类型门、闭区间核与返回值不变 |
+
+- **共用校验的受理范围**（两门逐字相同）：契约须为 Mapping；键集恰为 `('win', 'loss', 'time')`；每个结局的界**只收 `list`／`tuple` 且长度为 2**——`bytes`、`bytearray`、`memoryview`、字符串、集合与其它序列（`range`、`array`、`deque` 等）一律拒；两端经 `_require_finite_binary64`（非布尔整数绝对值 ≤ 2**53 按该数收、有限 float 收；布尔、NaN、±Inf、有损整数、字符串、`Decimal`、`Fraction`、`None` 拒）；逐结局下端 < 上端（退化界、反向界都拒）。
+- **拒因文案**（两门逐字相同，都点名结局）：非 Mapping——「支持契约须为三结局各有 [下端, 上端] 的映射（入口收完整契约，不只收全局下端 a），收到 float 3.0」；键集——「支持契约须恰好覆盖 ('win', 'loss', 'time')，收到 […]」（不变）；形状——「support['win'] 须为长度为 2 的 list 或 tuple（[下端, 上端]），收到 bytes b'03'」，`list`／`tuple` 错长时写「收到长度 1 的 tuple (3.0,)」；端点——沿用 `_require_finite_binary64` 的文案；顺序——「support['win'] 须严格递增（下端 < 上端），收到 (3.0, 3.0)」。
+- **行为不变的部分**：结果值仍核闭区间 `[a, max(b_o)]`，上端恰等照收（双写／仅四键／直存三形态的正例保留，另加四种合法形状下的同一断言）；两门的签名、核验顺序、越界拒因文案都不变；§12.3 的父红取证块原样保留；既有 198 例无一需要迁移（它们用到的契约全是严格递增的 `list`／`tuple`）。
+- **文档串订正清单**（(iv)，只改说明文字）：① 模块说明补「带四键的入口 `frozen` 必填——只存 `lower_gross` 的直存另有入口 `validate_direct_lower_gross`」「`recompute_lower_guard_from_frozen` 是纯复算函数、只返回复算值」「支持契约两门共用一份校验」；② `check_frozen_consistency`：「`lower_gross` 与 `frozen` 至少核其一」改为「`frozen`（四键）必填……`lower_gross` 可选（双写）」，「完整、已校验的支持契约」改为「完整支持契约（本入口自己校验……）」，拒绝面补「退化或反向」；③ `recompute_lower_guard_from_frozen`：补「纯复算函数：只返回复算值 `(L, G)`——不核位等、不核支持上界或闭区间，也不是承诺验证完整冻结记录的入口」；④ `_recompute_v2a_k1`：补 docstring「纯复算原语……只返回复算值」；⑤ `_support_envelope` 与 `validate_direct_lower_gross`：说明改为引用共用校验。
+- **提交链**（分支 `t236c-contract-shape`，自 main `2181dc9`）：`e6da101` 红测（只改 `tests/test_t236_sparse.py`，新增 153 例；blob `5daad95f`）→ `c494c3d` 实现（只改 `scripts/research/t236/sparse.py`；blob `48f3728b`；父版 blob `5d978070`）→ 说明（本提交，只改本文档）。
+
+#### 两门的对照表（`win` 的界；其余两结局合法）
+
+| `win` 的界 | 冻结门 修前 | 直存门 修前 | 修后（两门相同） |
+| --- | --- | --- | --- |
+| `b"03"` | 拒（形状门，点名结局） | **照收**：解包成 48、51，`max(b_o)` 成了 51.0 | 拒（形状门） |
+| `bytearray(b"03")` | **照收**：是 `Sequence`，当成 `(48.0, 51.0)` | **照收** | 拒 |
+| `memoryview(b"03")` | **照收** | **照收** | 拒 |
+| 退化界 `(3.0, 3.0)`／`[3.0, 3.0]`／`(-0.0, 0.0)` | **照收** | **照收** | 拒（须严格递增） |
+| 反向界 `(3.0, 0.0)`／`[3.0, 0.0]` | 拒（「下端须 ≤ 上端」） | 拒（同左） | 拒（「须严格递增」） |
+| 错长 `(3.0,)`／`[3.0]` | 拒（形状门） | **漏出**解包 `ValueError`（不点名结局） | 拒（形状门，写明长度 1） |
+| 错长 `(0.0, 1.0, 3.0)`／`[…]` | 拒（形状门） | **漏出**解包 `ValueError` | 拒（写明长度 3） |
+| 合法列表 `[0.0, 3.0]` | 收 `(0.5, 0.5)` | 收 `(-1.5, 3.0)` | 收，返回值不变 |
+| 合法元组 `(0.0, 3.0)` | 收 | 收 | 收 |
+| 字符串 `"03"` | 拒（形状门） | 拒（端点类型门：解包成 `'0'`、`'3'`） | 拒（形状门） |
+| 集合 `{0.0, 3.0}`／`frozenset` | 拒（不是 `Sequence`） | **照收**（解包顺序无保证） | 拒 |
+| `range(0, 2)`／`array('d', …)`／`deque(…)` | **照收**（是 `Sequence`） | **照收** | 拒 |
+| 不可迭代 `3.0`／`None` | 拒（形状门） | **漏出** `TypeError` | 拒 |
+| 端点 bool／NaN／±Inf／有损整数／字符串／`Decimal`／`Fraction`／`None` | 拒（端点门） | 拒（端点门） | 拒（文案不变） |
+| 无损整数端点（含上端 `2**53`） | 收 | 收 | 收 |
+
+#### 直接父红读数（红测提交 `e6da101`；其 `sparse.py` 即 main `2181dc9` 的 blob `5d978070`）
+
+命令：`<venv python> %TEMP%\zc-disk\pytest_one.py tests/test_t236_sparse.py -q -rA --tb=line -p no:cacheprovider`（互斥包装前台串行）。读数：**72 failed, 279 passed in 2.01s**（2026-12-04 14:37:21–14:37:25 UTC；等锁 385 秒）。
+
+裁决点名的九类，逐条（行为用例 `test_support_contract_shape_behaves_the_same_in_both_gates`；坏契约须受控 `ValueError` 且点名结局，合法须照收）：
+
+| 类别 | 冻结门（父版） | 直存门（父版） |
+| --- | --- | --- |
+| `b"03"` | 绿（父版已拒，文案点名结局） | **红**：照收 |
+| `bytearray(b"03")` | **红**：照收 | **红**：照收 |
+| `memoryview(b"03")` | **红**：照收 | **红**：照收 |
+| 退化界（元组／列表） | **红**：照收 | **红**：照收 |
+| 反向界（元组／列表） | 绿（父版已拒） | 绿（父版已拒） |
+| 错长 1（元组／列表） | 绿（父版已拒） | **红**：漏出解包 `ValueError` |
+| 错长 3（元组／列表） | 绿（父版已拒） | **红**：漏出解包 `ValueError` |
+| 合法列表／元组 | 绿 | 绿 |
+
+行为用例合计 74 例（37 × 两门）：**27 红／47 绿**。27 红 = 照收 19（冻结门 8：`bytearray`、`memoryview`、退化界 ×3、`range`、`array`、`deque`；直存门 11：`bytes`、`bytearray`、`memoryview`、退化界 ×3、集合、`frozenset`、`range`、`array`、`deque`）+ 漏异常 8（直存门：错长与空序列 6 例漏出解包 `ValueError`、`3.0` 与 `None` 2 例漏出 `TypeError`）。47 绿 = 父版已拒且点名结局的 17 例（冻结门 14：`bytes`、反向界 ×2、错长与空序列 ×6、字符串、集合、`frozenset`、不可迭代 ×2；直存门 3：反向界 ×2、字符串）+ 两门各 10 例端点（20）+ 两门各 5 例合法正例（10）。
+
+其余失败 45 项：
+
+- 拒因文案用例 `test_support_contract_rejection_names_outcome_and_what_was_received` 44 红／20 绿（32 × 两门）。44 红 = 上面 19 例照收的同一批 + 文案红 25（父版已拒，但文案不满足新断言：冻结门 14——`bytes`、反向界 ×2、错长 ×4、字符串、集合、`frozenset`、空序列 ×2、不可迭代 ×2 写的是「二元序列」或「下端须 ≤ 上端」；直存门 11——反向界 ×2、错长 ×4、字符串、空序列 ×2、不可迭代 ×2 是解包错误、`TypeError` 或端点门文案）。20 绿 = 两门的 10 例端点（`_require_finite_binary64` 的文案未改）。
+- 存在性红 1：`test_both_gates_route_through_one_shared_contract_validator`（父版没有 `_validated_support_contract`）。
+
+父版绿 279 项 = 行为用例 47 绿与文案用例 20 绿（见上）+ (iv) 的 10 例消息断言（闭区间次序 6 + 3、换契约 1——父版文案本来就对，按设计绿；检出力见下面的变异探针）+ 四种合法形状 4 例 + 与本次无关或契约本就合法的既有 198 例。
+
+#### 修后读数（实现提交 `c494c3d`；逐文件、互斥包装前台串行）
+
+| 文件 | 读数 | 时刻（UTC）／等锁 |
+| --- | --- | --- |
+| `tests/test_t236_sparse.py` | **351 passed in 1.62s**，0 失败、0 跳过 | 14:44:11–14:44:14／未等锁 |
+| `tests/test_prob_opportunity_id.py` | **166 passed in 0.96s** | 14:47:30–14:47:32／未等锁 |
+| `tests/test_t236_generator.py` | **34 passed in 2.60s** | 14:47:40–14:47:44／未等锁 |
+| `tests/test_repo_hygiene.py` | **11 passed in 10.60s** | 14:48:03–14:48:15／未等锁 |
+| `tests/test_t217_static_gate.py` | **32 passed, 3 skipped in 15.77s**（3 跳 = 本机无 ruff 的三项） | 14:48:34–14:48:51／未等锁 |
+| `tests/test_repo_hygiene.py`（说明提交前的工作树，含本文档改动） | **11 passed in 10.86s** | 14:57:26–14:57:38／未等锁 |
+| `tests/test_t217_static_gate.py`（同上） | **32 passed, 3 skipped in 17.25s** | 14:57:48–14:58:07／未等锁 |
+
+末两行取自说明提交前的工作树（除写入这两行读数外，与说明提交同内容）。
+
+修后逐类：行为 74 例全绿（两门对同一份 37 例契约表的受理一致：5 例合法形状照收并返回同一包络，32 例坏契约都拒）；文案 64 例全绿；(iv) 10 例与合法形状 4 例绿；既有 198 例绿。另用一份只读探针（临时目录、直接调用两门、不经 pytest）在修前与修后各跑 48 份契约（含坏在别的结局、整份契约缺失或键集不对的）：修前冻结门收 14／拒 34、直存门收 18／拒 30；修后两门都是收 4／拒 44，收的只有 `legal-tuple`／`legal-list`／`legal-json-ints`／`ep-big-int-2-53` 四份。
+
+#### (iv) 的断言与检出力（变异探针）
+
+新增断言 `_assert_interval_lower_end_first(message, a, b_max)`：要求 `a < b_max` 且拒因含 `[{a!r}, {b_max!r}]`——两端取测试侧独立算出的值（`a = min(下端)`、`max(b_o) = max(上端)`，不经被测模块）。用到它的用例：`test_upper_bound_rejection_names_the_field_and_writes_interval_in_order`（`_UPPER_RED` 三种 × 双写／仅四键：闭区间次序、`max(b_o)`、字段点名——双写的 `L` 越界点名 `lower_gross`、仅四键不点名、仅 `G` 越界点名 `frozen.guard` 且不提 `lower_gross` 与 `L`）、`test_direct_gate_rejection_names_lower_gross_and_writes_interval_in_order`（直存门高于上端 0.25、高一 ulp、低于下端三例）、`test_rejection_interval_follows_the_callers_contract`（换一份契约，两门的区间随之变）。
+
+在 `c494c3d` 的工作树上逐支临时变异、跑完 `git checkout` 还原（树已核净）；选择式 `-k "interval_in_order or interval_follows or self_consistent_records_above_max_b"`，共 16 例：
+
+| 变异 | 临时改动 | 读数 |
+| --- | --- | --- |
+| M1 | 冻结门 `inside` 写成 `[max(b_o), a]`（端点颠倒） | **7 败 9 过**：新用例 6 例全红、换契约 1 例红；直存门 3 例与既有 `test_upper_bound_rejects_self_consistent_records_above_max_b` 6 例照绿——既有用例不核区间次序，颠倒只有新断言能检出（14:45:12–14:45:13，未等锁） |
+| M2 | 直存门「越出支持契约范围 [max(b_o), a]」 | **4 败 12 过**：直存门 3 例全红、换契约 1 例红（14:45:29–14:45:31，等锁 15 秒） |
+| M3＋M4 | 双写 `L` 文案去掉「lower_gross 与」；`G` 文案去掉「frozen.guard 与」 | **9 败 7 过**：既有用例 4 例与新用例同 4 例（双写 `L` ×2、仅 `G` ×2）红、换契约 1 例红；仅四键 `L` ×2 照绿（14:45:32–14:45:33，未等锁） |
+| M5 | 仅四键 `L` 文案也写「lower_gross 与」 | **5 败 11 过**：既有用例 2 例与新用例 2 例（仅四键 `L` ×2）红、换契约 1 例红（14:45:34–14:45:36，未等锁） |
+
+#### 超出量登记（只登记；文案不含超出量，不新增格式化计算）
+
+| 用例 | 越界者 | 值 | 界 | 超出量 |
+| --- | --- | --- | --- | --- |
+| `L = G = 3.25` | `L`（先核）、`G` | 3.25 | `max(b_o) = 3.0` | 0.25 |
+| 高一 ulp | `L`、`G` | 3.0000000000000004 | 3.0 | 2**-51（4.44e-16） |
+| 仅 `G` | `G` | 3.25 | 3.0 | 0.25（`L = 2.25` 在界内） |
+| 直存高于上端 | `lower_gross` | 3.25 | 3.0 | 0.25 |
+| 直存高一 ulp | `lower_gross` | 3.0000000000000004 | 3.0 | 2**-51 |
+| 直存低于下端 | `lower_gross` | −1.75 | `a = −1.5` | 低于下端 0.25 |
+| 换契约 `[−1.75, 2.5]` | `L = G = 2.75` | 2.75 | 2.5 | 0.25；直存 3.0 超出 0.5 |
+
+镜像的拒因只写越界值、最大上端与闭区间（生产端另算超出量），本提交没有给它加格式化计算。
+
+#### D125 清单（于实现提交 `c494c3d` 的树上检索）
+
+| 函数 | 直接引用文件（`rg -l -F -- '<函数名>' tests/`） | 间接或同名命中及理由 | 实际跑过的全文件 |
+| --- | --- | --- | --- |
+| `_validated_support_contract`（新增） | `tests/test_t236_sparse.py` | 无其它文件；本文件一处 `monkeypatch.setattr(sp, "_validated_support_contract", spy)`——路由用例，spy 包住真函数后原样转调，不替换行为 | `tests/test_t236_sparse.py`（351 过） |
+| `_support_envelope`（签名不变，改调共用校验） | `tests/test_t236_sparse.py` | 记号 `support_envelope` 在 `tests/` 无其它文件 | 同上 |
+| `validate_direct_lower_gross`（签名不变，调用方式变：改经 `_support_envelope`） | `tests/test_t236_sparse.py` | 记号 `direct_lower_gross` 无其它文件；`lower_gross` 的其它命中 `tests/test_prob_d61_whitelist.py`、`tests/test_prob_model_v2.py` 是生产端 `d61` 块的字段名，不引用研究镜像 | 同上 |
+| `check_frozen_consistency`（签名与调用方式不变，只订正 docstring） | `tests/test_t236_sparse.py` | 记号 `frozen_consistency` 无其它文件（§12.5 的同前缀名字结论不变） | 同上 |
+| `recompute_lower_guard_from_frozen`、`_recompute_v2a_k1`（只加 docstring） | `tests/test_t236_sparse.py` | 记号 `recompute_lower` 无其它文件 | 同上 |
+| `_require_finite_binary64`（未改；共用校验新调用它） | 无（`rg` 空输出） | —— | 由第一行的文件覆盖 |
+
+- **加载方式**：`tests/` 里按路径加载 `scripts/research/t236/sparse.py` 的只有 `tests/test_t236_sparse.py`（`spec_from_file_location("t236c_sparse", …)`，别名 `sp`）；记号 `t236c_sparse` 无其它文件。提到该路径的另三处（`tests/opp_id_vectors.py`、`tests/test_prob_opportunity_id.py`、`tests/fixtures/opp_id_classify_vectors.json`）只涉机会 ID 预期表。
+- **与任务书的一处出入**：任务书说 `tests/test_prob_opportunity_id.py`「按路径加载同一份 `sparse.py`」——现版该文件只在注释里提到它（第 4、188 行），导入的是生产端 `opportunity_id` 与共用预期表；照跑全文件（166 过）。
+- **任务书点名的另三文件**：`tests/test_t236_generator.py` 导入 `scripts.research.t236.generator`，`generator.py` 不引用 `sparse.py`；`tests/test_repo_hygiene.py` 与 `tests/test_t217_static_gate.py` 是守卫（卫生扫描、钉死文件）。四个文件都照跑全文件，读数见上表。
+- **`scripts/`、`src/`**：调用点只有 `sparse.py` 自己（`_validated_support_contract(` 在第 1045 行的 `_support_envelope` 里；`_support_envelope(` 在第 1079 行的 `check_frozen_consistency` 与第 1139 行的 `validate_direct_lower_gross` 里）。
+
+#### 未做与自报
+
+**未做**：没有改 `src/`、`config/gates.toml`、T217 钉死文件、锁箱与留出数据；没有改 `PlanBook`／`check_support` 的契约口径（它们不是本裁决的两门；§10 的 N4 记录项原样留存）；没有做自审（D62 另派）；没有跑分支 CI（克隆的 origin 是本地仓库，CI 须由主会话在待合入 SHA 上触发）；没有合并、没有改写历史评审记录；本机没有 ruff，E9／F401／F821／F841 未真跑（只用标准库 AST 做了 F401 近似：两个改动的 `.py` 除 `from __future__ import annotations` 外无未用导入）；没有更新 `docs/STATUS.md` 与 `docs/ops/phase-f-log.md` 里的提及。
+
+**自报**：
+
+1. `list`／`tuple` 的子类照收（与生产端 `isinstance(pair, (tuple, list))` 同口径）；没有改成精确类型判定。
+2. 退化界与反向界共用一句「须严格递增（下端 < 上端）」——两者的区别只在收到的端点里；没有另写「退化」字样。
+3. 行为用例与文案用例分开：前者只在父版照收或漏异常时红（27 例，直接父红）；后者另有 25 例在父版是文案红（父版已拒）——两者在 12.8 的父红表里分开计。
+4. 取证探针（只读）与变异探针（逐支改工作树、跑完还原）放在临时目录；变异的四次 pytest 也经互斥包装前台串行，等锁照常记录（父红一次等 385 秒、变异 M2 等锁 15 秒，其余未等）。
+5. 共用校验的私名 `_validated_support_contract` 被路由用例（monkeypatch）与本文档钉住；改名须同改。
