@@ -9,12 +9,14 @@
   （同一机会日内的信号共享同一份成本分母，不按信号数放大）；
 - 机会 ID `opp:tk-v1:<SHA-256>`：规范化规则逐字写死并有手算向量，生产端与
   读端同一函数，旧可读串原样保留、跨版联结凭完整键；
-- `d61.frozen` 按版本白名单：非法条目拒绝，双路径复得同一定向下界。
+- `d61.frozen` 按版本白名单：非法条目拒绝，双路径复得同一定向下界；带四键的两条
+  路径上位等之后还核复得值不高于支持契约的 `max(b_o)`（2026-12-04 同步上界）。
 全部只用定点小样例（隔离合成输入；不读行情、不连终端、不联网）。
 """
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import json
 import math
 import sys
@@ -798,10 +800,10 @@ def test_frozen_value_type_and_radius_surface():
     # （guard/复算自洽也救不了——父版不核半径正性，DID NOT RAISE）。
     with pytest.raises(ValueError):
         sp.check_frozen_consistency(
-            "v2a-k1", _frozen(radius=0.0, guard=0.75), -2.0)
+            "v2a-k1", _frozen(radius=0.0, guard=0.75), sp.DEFAULT_SUPPORT)
     with pytest.raises(ValueError):
         sp.check_frozen_consistency(
-            "v2a-k1", _frozen(radius=-0.25, guard=1.0), -2.0,
+            "v2a-k1", _frozen(radius=-0.25, guard=1.0), sp.DEFAULT_SUPPORT,
             lower_gross=1.0)
     # 条件门：显式告诉校验器「没有目标计划日」时不作半径正性要求——
     # 规则是条件的（零计划日模型行仍被 planned_days≥1 约束在别处拒绝）。
@@ -823,17 +825,17 @@ def test_frozen_recompute_exact_hand_vector_bit_equality():
     # → lower = guard = max(−2, .75 − 0 − .25) = .5（binary64 精确可表）。
     lower, guard = sp.recompute_lower_guard_from_frozen(_frozen(), -2.0)
     assert lower == 0.5 and guard == 0.5
-    out = sp.check_frozen_consistency("v2a-k1", _frozen(), -2.0,
+    out = sp.check_frozen_consistency("v2a-k1", _frozen(), sp.DEFAULT_SUPPORT,
                                       lower_gross=0.5)
     assert out == (0.5, 0.5)
     # 双路径须复得同一定向下界：差一 ulp 即拒。
     bumped = math.nextafter(0.5, math.inf)
     with pytest.raises(ValueError):
-        sp.check_frozen_consistency("v2a-k1", _frozen(), -2.0,
+        sp.check_frozen_consistency("v2a-k1", _frozen(), sp.DEFAULT_SUPPORT,
                                     lower_gross=bumped)
     with pytest.raises(ValueError):
-        sp.check_frozen_consistency("v2a-k1", _frozen(guard=bumped), -2.0,
-                                    lower_gross=0.5)
+        sp.check_frozen_consistency("v2a-k1", _frozen(guard=bumped),
+                                    sp.DEFAULT_SUPPORT, lower_gross=0.5)
     # 有界方向：支持端点 a 压过复算值时取 a。
     lower2, guard2 = sp.recompute_lower_guard_from_frozen(
         _frozen(center=-5.0, mean_w=-5.0, guard=-2.0, radius=0.25), -2.0)
@@ -847,14 +849,16 @@ def test_frozen_guard_lower_signed_zero_bit_equality():
     frozen_neg_guard = _frozen(center=0.25, mean_w=0.25, radius=0.25,
                                guard=-0.0)
     with pytest.raises(ValueError):
-        sp.check_frozen_consistency("v2a-k1", frozen_neg_guard, -2.0)
+        sp.check_frozen_consistency("v2a-k1", frozen_neg_guard,
+                                    sp.DEFAULT_SUPPORT)
     # lower_gross 存 −0.0 而复算 +0.0：同样拒（父版放行，DID NOT RAISE）。
     frozen_ok = _frozen(center=0.25, mean_w=0.25, radius=0.25, guard=0.0)
     with pytest.raises(ValueError):
-        sp.check_frozen_consistency("v2a-k1", frozen_ok, -2.0,
+        sp.check_frozen_consistency("v2a-k1", frozen_ok, sp.DEFAULT_SUPPORT,
                                     lower_gross=-0.0)
     # 同值正零路径自洽可过（对照）：guard=+0.0、lower_gross=+0.0。
-    lower, guard = sp.check_frozen_consistency("v2a-k1", frozen_ok, -2.0,
+    lower, guard = sp.check_frozen_consistency("v2a-k1", frozen_ok,
+                                               sp.DEFAULT_SUPPORT,
                                                lower_gross=0.0)
     assert lower == 0.0 and guard == 0.0
     # down64 是「精确有理数 → 各出口一次向下舍入」：精确零必须得 +0.0
@@ -874,7 +878,7 @@ def test_frozen_recompute_d400_display_sanity_and_display_rejection():
     # 但显示值不能逐位判等（方案原话）：拿显示值当冻结 guard 做位等一致性
     # 核对会被拒——只能存 lower_gross 的生产路径不受影响。
     with pytest.raises(ValueError):
-        sp.check_frozen_consistency("v2a-k1", display, -2.0)
+        sp.check_frozen_consistency("v2a-k1", display, sp.DEFAULT_SUPPORT)
     # 直接保存 lower_gross 仍合法（裁决第 2 项）：不供 frozen 不经此门。
     assert sp.recompute_lower_guard_from_frozen is not None
 
@@ -964,11 +968,11 @@ def test_four_key_path_with_core_values_double_write_rejected_5ulp():
     assert _ulp_diff(guard_core, guard_recomp) == 5
     # 双写（lower_gross + frozen 同供）必须逐位相等——不等即整条拒绝。
     with pytest.raises(ValueError):
-        sp.check_frozen_consistency("v2a-k1", core, -2.0,
+        sp.check_frozen_consistency("v2a-k1", core, sp.DEFAULT_SUPPORT,
                                     lower_gross=lower_core)
     # 单供 frozen 的路径同样拒：包内 guard 与复算 guard 差 5 ulp（自洽锚）。
     with pytest.raises(ValueError):
-        sp.check_frozen_consistency("v2a-k1", core, -2.0)
+        sp.check_frozen_consistency("v2a-k1", core, sp.DEFAULT_SUPPORT)
     # 合法侧不回归：直存路径接受核的 lower（表行一）。
     assert sp.validate_direct_lower_gross("v2a-k1", lower_core,
                                           sp.DEFAULT_SUPPORT) == (-2.0, 4.0)
@@ -984,7 +988,8 @@ def test_both_paths_clamp_at_a_four_key_path_usable():
     assert core["radius"] > 0.0
     lower, guard = sp.recompute_lower_guard_from_frozen(core, -2.0)
     assert lower == -2.0 and guard == -2.0
-    out = sp.check_frozen_consistency("v2a-k1", core, -2.0, lower_gross=-2.0)
+    out = sp.check_frozen_consistency("v2a-k1", core, sp.DEFAULT_SUPPORT,
+                                      lower_gross=-2.0)
     assert out == (-2.0, -2.0)              # 双写被接受（位等）
 
 
@@ -1041,3 +1046,253 @@ def test_leading_mark_is_not_skipped_and_outside_namespace_strings_are_kept():
     assert sp.classify_opportunity_id("\u0301opp:x") == ("legacy", "\u0301opp:x")
     assert sp.classify_opportunity_id("\ufeffopp-0001") == ("legacy", "\ufeffopp-0001")
     assert sp.classify_opportunity_id("\u200blegacy-x") == ("legacy", "\u200blegacy-x")
+
+
+# ------------------ 同步上界（codex 2026-12-04 合并裁决 Q3 ③）：入口收完整支持契约
+#
+# 生产端 `_validate_d61` 的 B-1 修复（e06573c）给带四键的两条路径补了上界：复得的 L 与 G
+# 均须不高于 max(b_o)（闭区间 [a, max(b_o)]；位等只证明四键与 lower_gross 互相自洽）。研究端
+# 镜像 `check_frozen_consistency` 原先只收全局下端 support_a、没有上端可核，对同一双写照收
+# （独审探针 P16／N-4）。修后入口收**完整、已校验的支持契约**（三结局各有 [下界, 上界]），
+# 导出 a = min(下端) 与 max(b_o) = max(上端)，位等之后再核上端；没有缺省无穷上界，也没有
+# 可选参数可以跳过。裁决手例的支持契约：a = −1.5、max(b_o) = 3.0。
+
+BOUND_SUPPORT = {"win": (0.0, 3.0), "loss": (-1.5, 0.0), "time": (-1.0, 1.0)}
+_B_A, _B_MAX = -1.5, 3.0
+_ULP_ABOVE_3 = 3.0000000000000004          # math.nextafter(3.0, inf)：高一 ulp
+
+# 六种直接父红的四键（都自洽：guard 与复得值位等）。每项 = (四键, (L, G), 越界者)。
+_UPPER_RED = {
+    "L=G=3.25": ({"center": 3.5, "mean_w": 3.5, "guard": 3.25, "radius": 0.25},
+                 (3.25, 3.25), "L"),
+    "L=G=3.0+1ulp": ({"center": math.nextafter(3.25, math.inf),
+                      "mean_w": math.nextafter(3.25, math.inf),
+                      "guard": _ULP_ABOVE_3, "radius": 0.25},
+                     (_ULP_ABOVE_3, _ULP_ABOVE_3), "L"),
+    "G=3.25,L=2.25": ({"center": 3.0, "mean_w": 3.5, "guard": 3.25,
+                       "radius": 0.25}, (2.25, 3.25), "G"),
+}
+# 上端恰等（L = G = 3.0 = max(b_o)）的自洽四键。
+_EXACT_AT_BOUND = {"center": 3.25, "mean_w": 3.25, "guard": 3.0, "radius": 0.25}
+
+
+def _parent_has_support_a() -> bool:
+    """被测入口是否仍带标量参数 support_a（父版 main af5b1af 的签名：没有上端可核）。"""
+    return "support_a" in inspect.signature(sp.check_frozen_consistency).parameters
+
+
+@pytest.mark.parametrize("form", ["dual-write", "four-key-only"])
+@pytest.mark.parametrize("label", list(_UPPER_RED))
+def test_upper_bound_rejects_self_consistent_records_above_max_b(label, form):
+    frozen, (lower_expect, guard_expect), offender = _UPPER_RED[label]
+    lower_gross = lower_expect if form == "dual-write" else None
+    # 前置（父版与修后走同一 _recompute_v2a_k1）：四键自洽——复得值就是给出的 L、G，
+    # 位等门放行；越出闭区间 [a, max(b_o)] 的是复得值本身。
+    assert sp._recompute_v2a_k1(frozen, _B_A) == (lower_expect, guard_expect)
+    assert max(lower_expect, guard_expect) > _B_MAX
+    if _parent_has_support_a():
+        # 直接父红取证：同一记录按父版旧用法只传全局下端 a——父版照收。本块只在被测
+        # 入口仍带 support_a 参数时可达（修后签名下不可达，不构成旧用法的保留）。
+        accepted = sp.check_frozen_consistency("v2a-k1", frozen, _B_A,
+                                               lower_gross=lower_gross)
+        pytest.fail(f"父版只收 support_a、没有上端可核：越出 max(b_o)={_B_MAX!r} 的自洽"
+                    f"记录被收 {accepted!r}")
+    with pytest.raises(ValueError) as ei:
+        sp.check_frozen_consistency("v2a-k1", frozen, BOUND_SUPPORT,
+                                    lower_gross=lower_gross)
+    message = str(ei.value)
+    assert "最大上端" in message and repr(_B_MAX) in message    # 拒因点名上界
+    assert "位等" not in message                                 # 不是被位等门拦下
+    if offender == "L":
+        assert "毛下界 L" in message and repr(lower_expect) in message
+        # 双写点名 lower_gross；仅四键不虚指 lower_gross。
+        assert ("lower_gross" in message) is (form == "dual-write")
+    else:
+        assert "frozen.guard" in message and "保护下界 G" in message
+        assert repr(guard_expect) in message and "lower_gross" not in message
+
+
+def test_upper_bound_exact_equality_accepted_in_three_forms():
+    assert sp._recompute_v2a_k1(_EXACT_AT_BOUND, _B_A) == (3.0, 3.0)
+    # 双写：lower_gross 与复得值位等，且恰在上端。
+    assert sp.check_frozen_consistency("v2a-k1", _EXACT_AT_BOUND, BOUND_SUPPORT,
+                                       lower_gross=3.0) == (3.0, 3.0)
+    # 仅四键：复得 L = G 恰在上端。
+    assert sp.check_frozen_consistency("v2a-k1", _EXACT_AT_BOUND,
+                                       BOUND_SUPPORT) == (3.0, 3.0)
+    # 直存（frozen=null）：核下界恰在上端（既有直存门，本次未改）。
+    assert sp.validate_direct_lower_gross("v2a-k1", 3.0, BOUND_SUPPORT) \
+        == (_B_A, _B_MAX)
+
+
+def test_upper_bound_edge_neighbors_only_g_at_bound_and_one_ulp_below():
+    # 仅 G 恰在上端、L 在界内（L = 2.5、G = 3.0）：两种带四键的形态都收。
+    g_at_bound = {"center": 3.0, "mean_w": 3.25, "guard": 3.0, "radius": 0.25}
+    assert sp._recompute_v2a_k1(g_at_bound, _B_A) == (2.5, 3.0)
+    assert sp.check_frozen_consistency("v2a-k1", g_at_bound, BOUND_SUPPORT) \
+        == (2.5, 3.0)
+    assert sp.check_frozen_consistency("v2a-k1", g_at_bound, BOUND_SUPPORT,
+                                       lower_gross=2.5) == (2.5, 3.0)
+    # 低一 ulp 收：半径 2**-51 → L = G = 3 − 2**-51 = 2.9999999999999996。
+    one_below = math.nextafter(3.0, -math.inf)
+    assert one_below == 2.9999999999999996
+    below = {"center": 3.0, "mean_w": 3.0, "guard": one_below,
+             "radius": 2.0 ** -51}
+    assert sp._recompute_v2a_k1(below, _B_A) == (one_below, one_below)
+    assert sp.check_frozen_consistency("v2a-k1", below, BOUND_SUPPORT,
+                                       lower_gross=one_below) == (one_below,
+                                                                  one_below)
+    assert sp.check_frozen_consistency("v2a-k1", below, BOUND_SUPPORT) \
+        == (one_below, one_below)
+
+
+def test_direct_store_and_four_key_paths_agree_on_upper_bound():
+    # P16：同一个 3.25 走直存一直被拒（直存门早就核 [a, max(b_o)]）；修后带四键的
+    # 两条路径同口径（见上面的六种父红）。
+    with pytest.raises(ValueError, match="支持契约范围"):
+        sp.validate_direct_lower_gross("v2a-k1", 3.25, BOUND_SUPPORT)
+
+
+_BAD_CONTRACTS = [
+    pytest.param(None, id="missing-None"),
+    pytest.param(-1.5, id="old-positional-scalar-a"),
+    pytest.param(-2.0, id="old-positional-scalar-default-a"),
+    pytest.param(3.0, id="scalar-b-is-not-a-contract"),
+    pytest.param("win", id="str"),
+    pytest.param([("win", (0.0, 3.0))], id="list-of-pairs"),
+    pytest.param((), id="tuple"),
+    pytest.param({}, id="empty-mapping"),
+    pytest.param({"win": (0.0, 3.0)}, id="missing-outcomes"),
+    pytest.param(dict(BOUND_SUPPORT, scratch=(0.0, 1.0)), id="extra-outcome"),
+    pytest.param(dict(BOUND_SUPPORT, win=(3.0,)), id="one-endpoint"),
+    pytest.param(dict(BOUND_SUPPORT, win=(0.0, 1.0, 3.0)), id="three-endpoints"),
+    pytest.param(dict(BOUND_SUPPORT, win=3.0), id="bounds-not-a-sequence"),
+    pytest.param(dict(BOUND_SUPPORT, win="03"), id="bounds-str"),
+    pytest.param(dict(BOUND_SUPPORT, loss=(0.0, -1.5)), id="lower-above-upper"),
+    pytest.param(dict(BOUND_SUPPORT, win=(0.0, float("inf"))), id="upper-inf"),
+    pytest.param(dict(BOUND_SUPPORT, win=(0.0, float("-inf"))),
+                 id="upper-neg-inf"),
+    pytest.param(dict(BOUND_SUPPORT, win=(float("nan"), 3.0)), id="lower-nan"),
+    pytest.param(dict(BOUND_SUPPORT, win=(False, 3.0)), id="lower-bool"),
+    pytest.param(dict(BOUND_SUPPORT, win=(0.0, True)), id="upper-bool"),
+    pytest.param(dict(BOUND_SUPPORT, win=("0.0", "3.0")), id="str-endpoints"),
+    pytest.param(dict(BOUND_SUPPORT, win=(0.0, None)), id="upper-null"),
+    pytest.param(dict(BOUND_SUPPORT, win=(0.0, 2 ** 53 + 1)),
+                 id="lossy-int-upper"),
+]
+
+
+@pytest.mark.parametrize("bad", _BAD_CONTRACTS)
+def test_check_frozen_consistency_rejects_missing_or_bad_support_contract(bad):
+    # 自洽且落在界内的记录（L = G = 3.0）：坏的只有契约本身——一律 ValueError。
+    with pytest.raises(ValueError):
+        sp.check_frozen_consistency("v2a-k1", _EXACT_AT_BOUND, bad)
+    # 双写形态同拒：上端不能靠坏契约或随附的 lower_gross 绕过。
+    with pytest.raises(ValueError):
+        sp.check_frozen_consistency("v2a-k1", _EXACT_AT_BOUND, bad,
+                                    lower_gross=3.0)
+
+
+def test_check_frozen_consistency_signature_takes_required_full_contract():
+    params = inspect.signature(sp.check_frozen_consistency).parameters
+    # 唯一的签名变化：support_a → support（必填、无缺省；没有可选的上端旁路参数）。
+    assert list(params) == ["version", "frozen", "support", "lower_gross",
+                            "has_planned_days", "support_strictly_increasing"]
+    assert params["support"].default is inspect.Parameter.empty
+    assert "support_a" not in params
+    # 旧用法（关键字只传 support_a）不再受理：没有放宽的兼容别名。
+    with pytest.raises(TypeError):
+        sp.check_frozen_consistency("v2a-k1", _EXACT_AT_BOUND, support_a=-1.5)
+
+
+def test_check_frozen_consistency_derives_a_and_b_max_from_contract():
+    # max(b_o) 取各结局上端的最大值（这里 time 的 3.0）：恰等照过。
+    support = {"win": (0.0, 2.0), "loss": (-1.5, 0.0), "time": (-1.0, 3.0)}
+    assert sp.check_frozen_consistency("v2a-k1", _EXACT_AT_BOUND, support,
+                                       lower_gross=3.0) == (3.0, 3.0)
+    # 每个结局的上端都不到 3.0 → max(b_o) = 2.5：同一记录越界。
+    tighter = {"win": (0.0, 2.0), "loss": (-1.5, 0.0), "time": (-1.0, 2.5)}
+    with pytest.raises(ValueError, match="最大上端"):
+        sp.check_frozen_consistency("v2a-k1", _EXACT_AT_BOUND, tighter,
+                                    lower_gross=3.0)
+    # a 取各结局下端的最小值（loss 的 −1.6），不写死 −2：两路截在 a 的既有行为保留。
+    support_a16 = dict(support, loss=(-1.6, 0.0))
+    clamped = {"center": -1.5, "mean_w": -1.5, "guard": -1.6, "radius": 0.25}
+    assert sp._recompute_v2a_k1(clamped, -1.6) == (-1.6, -1.6)
+    assert sp.check_frozen_consistency("v2a-k1", clamped, support_a16,
+                                       lower_gross=-1.6) == (-1.6, -1.6)
+    # JSON 形态（界是数组、端点是整数）照收：无损整数按该数接收。
+    as_json = {"win": [0, 3], "loss": [-1.5, 0], "time": [-1, 1]}
+    assert sp.check_frozen_consistency("v2a-k1", _EXACT_AT_BOUND, as_json,
+                                       lower_gross=3) == (3.0, 3.0)
+
+
+def test_bit_equality_is_checked_before_upper_bound():
+    # 位等先于上界：既不自洽又越界的记录按位等拒——既有的位等与下端行为不被上界核改写。
+    bad_guard = {"center": 3.5, "mean_w": 3.5, "guard": 3.3, "radius": 0.25}
+    assert sp._recompute_v2a_k1(bad_guard, _B_A) == (3.25, 3.25)
+    with pytest.raises(ValueError, match="位等") as ei:
+        sp.check_frozen_consistency("v2a-k1", bad_guard, BOUND_SUPPORT)
+    assert "最大上端" not in str(ei.value)
+    good_guard = dict(bad_guard, guard=3.25)
+    with pytest.raises(ValueError, match="位等") as ei:
+        sp.check_frozen_consistency("v2a-k1", good_guard, BOUND_SUPPORT,
+                                    lower_gross=3.3)
+    assert "最大上端" not in str(ei.value)
+
+
+# 核的真实合法导出不受影响：直接调用隔离核 `mt5quant.prob.d61_v2a`（按文件路径加载、
+# 纯标准库；只用合成行），把核返回的 lower/guard/center/mean_w/radius 交镜像核。
+_CORE_PATH = ROOT / "src" / "mt5quant" / "prob" / "d61_v2a.py"
+
+
+def _core_export(n):
+    """n 个计划日各一行、结局按 win/loss/time 轮转（毛收益 1.0 / −1.0 / 0.1）的核导出。"""
+    mod = sys.modules.get("t236c_core")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("t236c_core", _CORE_PATH)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["t236c_core"] = mod
+        spec.loader.exec_module(mod)
+    rows = [mod.PlanRow(d, "S1", "A2", "f0", ("win", "loss", "time")[d % 3],
+                        (1.0, -1.0, 0.1)[d % 3]) for d in range(n)]
+    res = mod.estimate_v2a(rows, query=("S1", "A2", "f0"), support=BOUND_SUPPORT)
+    frozen = {"center": res.center, "mean_w": res.mean_w, "guard": res.guard,
+              "radius": res.radius}
+    return res, frozen
+
+
+@pytest.mark.parametrize("n,layer", [(1, "action"), (99, "action"), (400, "cell")])
+def test_real_core_export_inside_bound_passes_in_all_three_forms(n, layer):
+    res, frozen = _core_export(n)
+    assert res.selected_layer == layer
+    # 该格的四键复得值与核 lower/guard 位等（S5 的 5 ulp 格不在此列）。
+    assert sp._recompute_v2a_k1(frozen, _B_A) == (res.lower, res.guard)
+    assert _B_A <= res.lower <= _B_MAX and _B_A <= res.guard <= _B_MAX
+    # 仅四键 / 双写：照过，返回值就是核的 lower/guard。
+    assert sp.check_frozen_consistency("v2a-k1", frozen, BOUND_SUPPORT) \
+        == (res.lower, res.guard)
+    assert sp.check_frozen_consistency("v2a-k1", frozen, BOUND_SUPPORT,
+                                       lower_gross=res.lower) \
+        == (res.lower, res.guard)
+    # 直存：核下界照过。
+    assert sp.validate_direct_lower_gross("v2a-k1", res.lower, BOUND_SUPPORT) \
+        == (_B_A, _B_MAX)
+
+
+def test_real_core_export_one_ulp_off_rejected_by_bit_equality_not_bound():
+    # n=100：四键复得值与核 lower/guard 实测差一 ulp（S5 同型）——双写与仅四键仍按
+    # 位等拒，值在界内、拒因不是上界；该格的合法写法是直存核 lower。
+    res, frozen = _core_export(100)
+    assert res.selected_layer == "cell"
+    lower_recomp, guard_recomp = sp._recompute_v2a_k1(frozen, _B_A)
+    assert _ulp_diff(res.lower, lower_recomp) == 1
+    assert _ulp_diff(res.guard, guard_recomp) == 1
+    assert _B_A <= res.lower <= _B_MAX
+    for lower_gross in (res.lower, None):
+        with pytest.raises(ValueError, match="位等") as ei:
+            sp.check_frozen_consistency("v2a-k1", frozen, BOUND_SUPPORT,
+                                        lower_gross=lower_gross)
+        assert "最大上端" not in str(ei.value)
+    assert sp.validate_direct_lower_gross("v2a-k1", res.lower, BOUND_SUPPORT) \
+        == (_B_A, _B_MAX)

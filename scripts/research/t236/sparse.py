@@ -22,7 +22,10 @@
   按核的口径（精确有理数算术 + binary64 定向舍入）复得毛下界，位等判等
   （8 字节，差一 ulp、零的符号位不同均拒）；直存路径（只存核返回的
   `lower_gross`、`frozen=null`）先核版本再核支持范围
-  `a ≤ lower_gross ≤ max(b_o)`；双写须两位等。
+  `a ≤ lower_gross ≤ max(b_o)`；双写须两位等。带四键的两条路径上位等之后
+  还核复得的 `L`、`G` 不高于 `max(b_o)`——`a` 与 `max(b_o)` 取自调用方传入
+  的完整支持契约（codex 2026-12-04 合并裁决 Q3 ③，镜像生产端
+  `_validate_d61` 的 B-1 修复）。
 
 边界（D45/D62 与任务书）：本模块是**研究侧参考实现**，只依赖标准库、不
 import `mt5quant`、不读行情、不连终端、不联网；`src/mt5quant/prob/` 的生产
@@ -979,20 +982,68 @@ def _bits64(x: float) -> bytes:
     return struct.pack(">d", x)
 
 
-def check_frozen_consistency(version, frozen: Mapping, support_a, *,
-                             lower_gross=None, has_planned_days: bool = True,
+def _support_envelope(support) -> tuple[float, float]:
+    """完整支持契约 → `(a, max(b_o))`（codex 2026-12-04 合并裁决 Q3 ③）。
+
+    承诺验证完整冻结记录的入口，上端必须来自调用方传入的契约：三结局各有
+    `[下界, 上界]` 的映射——须为 Mapping、键集恰为 `OUTCOMES`、每个结局的界
+    恰为二元序列、两端都是有限 binary64 数（整数须能无损转换；数值口径同
+    `validate_direct_lower_gross`）、下界 ≤ 上界。`a = min(下界)`、
+    `max(b_o) = max(上界)`。契约缺失、形状不符、含非有限数一律 ValueError：
+    参数必填，没有缺省值，也没有无穷上界的旁路。"""
+    if not isinstance(support, Mapping):
+        raise ValueError(
+            "支持契约须为三结局各有 [下界, 上界] 的映射（入口收完整契约，"
+            f"不只收全局下端 a），收到 {support!r}")
+    if set(support) != set(OUTCOMES):
+        raise ValueError(
+            f"支持契约须恰好覆盖 {OUTCOMES}，收到 "
+            f"{sorted(str(k) for k in support)!r}")
+    lows = []
+    highs = []
+    for outcome in OUTCOMES:
+        bounds = support[outcome]
+        if isinstance(bounds, (str, bytes)) or not isinstance(bounds, Sequence) \
+                or len(bounds) != 2:
+            raise ValueError(
+                f"support[{outcome!r}] 须为 [下界, 上界] 二元序列，收到 {bounds!r}")
+        lo = _require_finite_binary64(bounds[0], f"support[{outcome!r}] 下端")
+        hi = _require_finite_binary64(bounds[1], f"support[{outcome!r}] 上端")
+        if lo > hi:
+            raise ValueError(
+                f"support[{outcome!r}] 下端须 ≤ 上端，收到 {(lo, hi)!r}")
+        lows.append(lo)
+        highs.append(hi)
+    return min(lows), max(highs)
+
+
+def check_frozen_consistency(version, frozen: Mapping, support: Mapping[str,
+                             tuple[float, float]], *, lower_gross=None,
+                             has_planned_days: bool = True,
                              support_strictly_increasing: bool = True
                              ) -> tuple[float, float]:
-    """双路径一致性（裁决第 2 项 + D127 三-1）：lower_gross 与 frozen 至少
-    核其一；同时供两条路径时，冻结量复算值与所存值必须**逐位相等**（定向
-    下界）；frozen 内存的 guard 也必须与复算值位等（内部自洽锚）。差一 ulp
-    即拒。`has_planned_days`/`support_strictly_increasing` 透传白名单核的
-    radius > 0 条件门（缺省 True = 生产常态，见 `frozen_whitelist_check`）。"""
+    """双路径一致性（裁决第 2 项 + D127 三-1）与支持上界（codex 2026-12-04
+    合并裁决 Q3 ③）：`lower_gross` 与 `frozen` 至少核其一；同时供两条路径时，
+    冻结量复算值与所存值必须**逐位相等**（定向下界）；`frozen` 内存的 guard 也
+    必须与复算值位等（内部自洽锚）。差一 ulp 即拒。
+
+    `support` 是调用方传入的**完整、已校验的支持契约**（三结局各有
+    `[下界, 上界]` 的映射，形状与数值口径见 `_support_envelope`），由它导出
+    `a = min(下界)` 与 `max(b_o) = max(上界)`——复算沿用 `_recompute_v2a_k1`
+    （`L`、`G` 都取 `max(a, …)`、出口一次向下舍入）。位等之后再核 `L ≤
+    max(b_o)` 与 `G ≤ max(b_o)`（闭区间 `[a, max(b_o)]`；下端由截断保证，
+    不必再核）：位等只证明四键与 `lower_gross` 互相自洽，自洽的越界值核产
+    不出，一律拒，拒因点名最大上界与越界的那一个。契约缺失、形状不符、含非
+    有限数一律拒——参数必填，没有缺省无穷上界，也没有可选参数能跳过上端核。
+    `has_planned_days`/`support_strictly_increasing` 透传白名单核的
+    radius > 0 条件门（缺省 True = 生产常态，见 `frozen_whitelist_check`）。
+    返回 `(L, G)`。"""
     nums = frozen_whitelist_check(version, frozen,
                                   has_planned_days=has_planned_days,
                                   support_strictly_increasing
                                   =support_strictly_increasing)
-    lower, guard = _recompute_v2a_k1(nums, support_a)
+    a, b_max = _support_envelope(support)
+    lower, guard = _recompute_v2a_k1(nums, a)
     # 位等判等（D127 三-1）：8 字节 `struct.pack(">d")` 比较——`!=` 会把
     # `+0.0` 与 `−0.0` 判成相同；差一 ulp、零的符号位不同均拒绝。
     if _bits64(nums["guard"]) != _bits64(guard):
@@ -1007,6 +1058,24 @@ def check_frozen_consistency(version, frozen: Mapping, support_a, *,
                 f"lower_gross {stored!r} 与冻结量复算值 {lower!r} 不 8 字节"
                 "位等（差一 ulp、零的符号位不同也拒；只存 lower_gross 的生产"
                 "路径不受影响）")
+    # 支持上界（codex 2026-12-04 合并裁决 Q3 ③，镜像生产端 `_validate_d61` 的 B-1
+    # 修复）：带四键的两条路径上复得的 L 与 G 均须不高于 max(b_o)。位等只证明
+    # 四键与 lower_gross 互相自洽——自洽的越界值核产不出、普通 JSON 手造可得，
+    # 此前能从本入口进入。仅四键路径同样核：否则删掉同一记录的 lower_gross 仍可
+    # 交付越界的毛下界。L、G 都取 max(a, …) 且出口向下舍入，恒有 a ≤ L ≤ G，
+    # 下端不必再核。
+    inside = f"[a, max(b_o)] = [{a!r}, {b_max!r}]"
+    if lower > b_max:
+        raise ValueError(
+            f"{'lower_gross 与' if lower_gross is not None else ''}按四键复得的"
+            f"毛下界 L ({lower!r}) 高于支持契约最大上端 max(b_o) = {b_max!r}；"
+            f"须落在闭区间 {inside} 内（四键互相自洽不等于落在支持内——越界的"
+            "自洽值核产不出，一律拒）")
+    if guard > b_max:
+        raise ValueError(
+            f"frozen.guard 与按四键复得的保护下界 G ({guard!r}) 高于支持契约"
+            f"最大上端 max(b_o) = {b_max!r}；须落在闭区间 {inside} 内（四键互相"
+            "自洽不等于落在支持内——越界的自洽值核产不出，一律拒）")
     return lower, guard
 
 
