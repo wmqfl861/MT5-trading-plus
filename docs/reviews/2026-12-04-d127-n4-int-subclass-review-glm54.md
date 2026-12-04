@@ -164,3 +164,102 @@
 - **证据**：读数全部记在本记录；原始输出、探针与变异脚本在 `%TEMP%\<自建目录>`，交件后按任务书删除。
 - **git**：克隆内只读命令加变异施加与 `git checkout -- <单文件>` 复原、一次 `git checkout --detach` 取直接父红、`git archive main src` 导出父版源码；写操作只有建分支 `d127-n4-int-subclass-review`、暂存本文件、`git commit --only -- <本文件>`（身份经单次 `-c` 传入）、`git push origin d127-n4-int-subclass-review`。不改 git 配置、不合并、不建 worktree、不 amend／rebase。
 - **越限声明**：无。未连接终端，未 `import MetaTrader5`，未触碰计划任务、生产根、T217 钉死文件与 `config/gates.toml`，未结束任何进程。
+
+---
+
+## 十二、增量复核（订正提交 `de85563`／`65cdd84`／`7b24b70`）
+
+- **评审人**：同一 D62 独立评审会话（主会话续派），**未参与该实现**，以上一节的七项非阻断为据。模型与思考等级同前（GLM-5.4／max，依据同前）。脱敏会话标识同前（`n4rev-192044…`；续派轮自建临时目录的随机后缀 `n4inc-2039…`）。以上各节正文未动。
+- **UTC 时段（系统时钟）**：2026-12-04T20:39:30Z 起（读续派指令、克隆、核对分支顶）至本节入库。最后一次非入库卫生的 pytest 读数取于 21:09:59Z（变异 M3），入库卫生内容扫描取于 20:45:16Z，本节的入库卫生测试读数记在交件报告里。
+- **被审 SHA**：分支 `d127-n4-int-subclass`，顶 `7b24b70c1961908ed265f9f6cbd6d8125ecdff44`（克隆检出后 `git rev-parse HEAD` 前 7 位 `7b24b70`），在上一轮审过的 `6861235` 之上四个提交：`cfbd99e`（上一轮独审记录，本文件 blob `29f0c071`）→ `de85563`（红测，只改 `tests/test_prob_d61_whitelist.py`，+62／−4）→ `65cdd84`（修复，只改 `src/mt5quant/prob/model_v2.py`，+5／−1）→ `7b24b70`（说明，只改 `docs/research/d127-b2-bound-2026-12-03.md`，+2）。提交时刻 20:12:30Z、20:21:31Z、20:25:10Z、20:25:10Z。`git merge-base main d127-n4-int-subclass` 仍是 `9e34329`；克隆时 main 已前移到 `3255535`（T234 恢复路径的合入），`git diff --name-only 9e34329 main` 与被审的四个文件零交集。
+- **文件指纹**：`model_v2.py` blob `5774218a`（检出态 SHA-256 `7770d316…`；`6861235` 时 `77068e92…`）；测试文件 blob `4fa686f`（`6861235` 时 `48a2b361`）；说明文档 blob `bf8e077`。八支变异施加后都以 `git checkout -- <单文件>` 复原，并核 SHA-256 回到 `7770d316…`。
+- **分支 CI**：续派指令载「#777 在跑」。本评审不联网，未核验，未据它下任何结论。
+
+### 结论
+
+**一句话结论。** 签出。订正恰好落在上一节的非阻断 N-1、N-2、N-3、N-4 上：`65cdd84` 只把 `float` 路径的 `float(value)` 放回 `try`（消息沿用原文），整数分支一行未动；直接父红 2 败（异常逸出）→ 修后全过。与上一轮读数逐条比较：重建的 272 条探针在基线版与上一轮修后版上重现上一轮的全部统计数字，上一轮修后版（`6861235`）与本轮修后版（`7b24b70`）272 条逐条相同；`float` 路径探针里只有「`float` 子类重写 `__float__` 并抛 `OverflowError`／`ValueError`」一类由逸出变回 `ModelSchemaError`，`float` 相关各段与基线版逐字相同。上一轮存活的 M2、M5 现在各由一支新例独立钉住；十文件 1229 过 3 跳；`INT_BOUNDS` 兼容回归确实经文件装载三种形态、端点是整数写法。无阻断项；非阻断 3 项（本节末）。
+
+### （一）直接父红与修后
+
+- **搭法**：`git checkout --detach de85563`。其父即 `cfbd99e`；`model_v2.py` blob `82f1832`、SHA-256 `77068e92…`，就是上一轮审过的修后版；测试文件 blob `4fa686f`。`65cdd84` 与它的差异只是 `float` 路径的 `try`（`git diff 6861235 7b24b70 -- src/mt5quant/prob/model_v2.py` 的 +5／−1 全在 `float` 路径），所以这次检出与「在顶上撤掉 `float` 路径的 `try`」等价，没有再单独施加那一支。
+- **父红读数**：整文件 **2 败 110 过**（pytest 5.72 秒，21:06:51–21:06:58Z，等锁 0）。两败都是 `test_float_subclass_conversion_errors_stay_a_schema_error`：`[OverflowError]` 与 `[ValueError]`，第 724 行 `mv._require_binary64(given, "frozen['guard']")`，异常从 `model_v2.py:238`（`result = float(value)`）逸出——`E   OverflowError: float subclass refusing to convert` 与 `E   ValueError: float subclass refusing to convert`。其余 110 例在父版即过：四支重写子类例与改写后的兼容回归是钉现状。
+- **修后读数**：顶 `7b24b70` 整文件 **112 过**（21:01:24–21:01:33Z，与另三份文件同一次调用）。
+- **两条参数例各有判别力**：把 `float` 路径改成只收 `OverflowError`（M8），`[ValueError]` 一例败（第 724 行，`ValueError` 从 `model_v2.py:239` 逸出）。
+
+### （二）与上一轮读数逐条比较
+
+- **重建**：上一轮的探针脚本与输出已随临时目录删除；本轮按上一轮最终版逐字重建 272 条探针与 `float` 路径探针。三份源码都加载顶 `7b24b70` 的测试文件（`de85563` 只动第 670 行以后，探针用到的辅助函数与常量未变）。
+- **重建等价的证据**：基线版 `9e34329` 与上一轮修后版 `6861235`（`git archive` 导出件，`model_v2.py` 的 SHA-256 分别是 `584139f5…` 与 `77068e92…`，与上一节所载相同）上重跑——各版判定计数（基线 accept 186／reject 77／leak 3；上一轮修后 accept 135／reject 126／leak 5）与两版比较统计（same 202，即 meta 2、G1 137、G2 37、G3 22、G4 4；diff 70）与第七节的数字逐个相同。
+- **272 条**：`6861235` 对 `7b24b70` **逐条相同**（判定、返回位串、异常类名、消息全文；内存地址归一后 0 差异；不归一时的 3 条差异只是 `object` 的 repr 地址）。这一组里没有「`float` 子类转换抛错」的用例，所以不出现那一类的变化。
+- **`float` 路径探针**（上一轮 18 条加本轮两段）：
+  - 上一轮 18 条里 `6861235` 对 `7b24b70` 的差异只有 2 行——`FRaiseOver(1.0)`、`FRaiseValue(1.0)` 由逸出 `OverflowError`／`ValueError` 变为 `ModelSchemaError`（「F 的整数无法转为有限 binary64（溢出），收到 1.0」），`PlanBook` 端点同；其余 16 行相同。
+  - 红测取值（`1.5`、`-0.0`、`-2.0`）在校验器、`PlanBook` 端点、`check_support` 三个入口上同样由逸出变为受控拒，消息点名字段（`frozen['guard']`、`支持契约 'win' 下端`、`支持契约 'loss' 下端`）；存储值 `1.0` 而自述 `7.0` 的 `float` 子类与内建 `1.5`、`-0.0` 读数同上一轮。
+  - 模型校验入口 `validate_model_v2`：`lower_gross`、`frozen.center` 为该子类时由逸出变为受控拒并点名（`estimator.per_cell[0].d61.lower_gross`、`estimator.per_cell[0].d61.frozen['center']`）。
+  - 基线版 `9e34329` 对 `7b24b70`：`float` 相关各段逐字相同，原行为已恢复；差异只有 4 条 `int` 子类对照里的 3 行（`IRaiseFloat(5)`、`IRaiseValue(5)` 由「溢出」拒变为收 `5.0`；`IRaiseFloat(2**53+1)` 由「溢出」拒变为「无损」拒）——这是 N-4 修复按本值判定的预期效果，上一轮已记。
+
+### （三）四支重写子类例的判别力
+
+`test_int_subclass_overrides_cannot_bypass_the_builtin_value_check` 的四个参数例由 `_overriding_int_subclasses()` 给出：`ByFloat`（`__float__` 返回 `float(2**53)`）、`ByInt`（`__int__` 返回 `2**53`）、`ByIndex`（`__index__` 返回 `2**53`）、`ByEq`（`__eq__` 恒真）；每个都断言 `maker(2**53+1)` 抛 `ModelSchemaError`（`match="无损"`）、`maker(2**53+2)` 返回内建 `float` 且位串等于内建转换。就地施加于顶 `7b24b70`，每次跑整文件：
+
+| 支 | 改动 | 已提交测试 | 命中断言与两侧实值 | 上一轮 |
+| --- | --- | --- | --- | --- |
+| M2 | `number = int.__int__(value)` → `number = int(value)` | **1 败 111 过**（5.04 秒，21:07:32–21:07:38Z） | `[ByInt]` 第 755 行 `with pytest.raises(ModelSchemaError, match="无损")`，`Failed: DID NOT RAISE ModelSchemaError`（`ByInt(2**53+1)` 借 `__int__` 自称 `2**53` 被接受） | 存活 |
+| M5 | `result = float(number)` → `result = float(value)` | **1 败 111 过**（5.17 秒，21:07:48–21:07:54Z） | `[ByFloat]` 第 757 行 `out = mv._require_binary64(maker(2**53 + 2), "x")`，`ModelSchemaError: x 的整数须能无损转为 binary64，收到 9007199254740994`（`__float__` 自述 `2**53`，可精确本值被误拒） | 存活 |
+| M8 | `float` 路径 `except (OverflowError, ValueError)` → `except OverflowError` | **1 败 111 过**（5.41 秒，21:08:18–21:08:25Z） | `[ValueError]` 第 724 行，`ValueError` 逸出 | 新 |
+| M1 | `isinstance(value, int)` → `type(value) is int` | **9 败 103 过**（5.39 秒，21:08:26–21:08:32Z） | 原来的 5 例，加新四支各在第 755 行 `DID NOT RAISE` | 上一轮 6 败：子类溢出例这次被 `float` 路径的 `try` 收下，不再败 |
+| M4 | `Fraction(result) != number` → `abs(number) > 2**53` | **10 败 102 过**（6.86 秒，21:08:44–21:08:52Z） | 原来的 6 例，加新四支各在第 757 行拒「x 的整数须能无损转为 binary64，收到 9007199254740994」 | 上一轮 6 败 |
+| M3 | 去掉先拒 `bool` | **2 败 110 过**（5.36 秒，21:09:52–21:09:59Z） | 同上一轮（第 299 行、第 644 行 `DID NOT RAISE`） | 同 |
+| M6 | `Fraction(result) != number` → `Fraction(result) != value` | **112 过，存活**（4.61 秒，21:08:53–21:08:59Z） | 无 | 存活 |
+| M10 | `float` 路径的消息换成另一条受控消息（「须为有限 binary64 数，收到 …」，类型仍是 `ModelSchemaError`） | **112 过，存活**（4.97 秒，21:09:45–21:09:51Z） | 无 | 新 |
+
+| 参数例 | M2 | M5 | M8 | M1 | M4 | M6 | M10 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `[ByFloat]` | 过 | **败** | 过 | 败 | 败 | 过 | 过 |
+| `[ByInt]` | **败** | 过 | 过 | 败 | 败 | 过 | 过 |
+| `[ByIndex]` | 过 | 过 | 过 | 败 | 败 | 过 | 过 |
+| `[ByEq]` | 过 | 过 | 过 | 败 | 败 | 过 | 过 |
+| `float` 子类 `[OverflowError]` | 过 | 过 | 过 | 过 | 过 | 过 | 过 |
+| `float` 子类 `[ValueError]` | 过 | 过 | **败** | 过 | 过 | 过 | 过 |
+
+**读法。** 续派指令点名的两支都打红了：M2（把 `int.__int__(value)` 换成 `int(value)`）由 `[ByInt]` 独立钉住，让子类 `__float__` 改道的 M5 由 `[ByFloat]` 独立钉住，各有专属的失败参数例。`[ByIndex]`、`[ByEq]` 随 M1、M4 一起败，但目前没有只有它们能杀的变异，属钉现状。M6 仍存活：M6 变异体上评审探针 `Ev(2**53+1)`（重写 `numerator` 为本值减 1、`denominator` 为 1）被接受为 `4340000000000000`，`Ev` 的其余 6 个本值被误拒；已提交的四支里没有这一类子类，`ByEq` 的 `__eq__` 不在 `Fraction.__eq__` 的比较路径上。
+
+### （四）`INT_BOUNDS` 的兼容回归
+
+`test_integer_rules_from_json_files_are_unchanged` 改用 `INT_BOUNDS = {"win": (-2, 4), "loss": (-2, 4), "time": (-2, 1)}`（与 `DEFAULT_LIKE` 同值、整数写法），核结果也按 `INT_BOUNDS` 取。评审探针重现它的三个 record，落盘后经 `load_model_v2`：
+
+| record | 形态 | `lower_gross` | `frozen` | 文件里的端点 | 修后版 |
+| --- | --- | --- | --- | --- | --- |
+| `_d61(res, lower_gross=0)` | 直存 | `0`（整数） | `None` | `"bounds": {"win": [-2, 4], "loss": [-2, 4], "time": [-2, 1]}` | 装载，3000 字节 |
+| `_d61(res, lower_gross=None, frozen=_frozen(res))` | 仅四键 | `None` | 核导出的四个浮点 | 同上 | 装载，3121 字节 |
+| `_d61(res, frozen=_frozen(res))` | 双写 | 核返回的浮点 | 核导出的四个浮点 | 同上 | 装载，3135 字节 |
+
+装载后三处端点的类型都是内建 `int`；`expected_sha256` 是落盘字节的哈希。基线版、上一轮修后版、本轮修后版三份源码上输出逐字相同。docstring（「普通 JSON 的整数端点与整数 `lower_gross`……三种形态都收」）现在与用例一致——上一节的 N-3 已订正。
+
+### （五）说明、提交说明与入库卫生
+
+- **`de85563`**：说明列的三类内容（N-1 的红测、重写子类例、兼容回归改写）与「父版 2 败」逐项对应 diff 与本节读数。
+- **`65cdd84`**：说明的「`float` 路径放回 `try`」「收为点名字段的 `ModelSchemaError`（消息沿用原文）」「整数分支与内建 `float` 的结果不变」「1229 过 3 跳」「只改 `model_v2.py`」，逐项对应 diff、第（二）节与本节的十文件读数。行内注释与代码一致；`_require_binary64` 文档串未动。
+- **`7b24b70`** 与 §10 订正段：直接父 2 败 ✔；并入的测试强度与兼容回归改写 ✔；rg 勘误——`rg -l -F -- '_require_binary64' tests/ src/ scripts/` 命中 `model_v2.py`、`plan_rows.py`、`tests/test_prob_d61_whitelist.py` 三个文件，测试文件里现在是第 628、636、645、724、727、756、757 行 ✔；1229 过 3 跳 ✔；范围外两项（上一节 N-5、N-6）登记送裁 ✔；订正时刻「20:25 UTC」与提交时刻相符。§10 原有的不实句（rg 读数）以追加勘误处理、原文保留。一处措辞出入：订正段写「两支测试强度用例」，diff 里是两个新测试函数共 6 例，其中 `float` 子类两例是 N-1 的红测；按「两个函数」读可以成立，不如提交说明精确。
+- **入库卫生内容扫描（20:45:16Z）**：对象是三份提交说明全文、`cfbd99e..7b24b70` 合并 diff、三份改动文件在顶的全文；形状同上一节，另加仓库卫生测试自己的五种形状。形状命中 84 处——邮箱 2 处是 `@pytest.mark.parametrize` 装饰器，长串 82 处是分隔线注释、测试函数名、仓库内文档路径。**实质命中 0。** `git diff --check` 无空白错误；三个 blob 内无 CR。
+- **十文件读数**（顶 `7b24b70`，经互斥包装前台串行）：第 1 份文件与第 2–4 份同一次调用 586 过（7.93 秒，21:01:24–21:01:33Z，等锁 0）；第 5、6 份一次调用 239 过（155.38 秒，21:01:43–21:04:20Z，等锁 0）；第 7–10 份一次调用 404 过 3 跳（31.86 秒，21:06:02–21:06:36Z，发起前等锁 90 秒）。逐文件：`test_prob_d61_whitelist.py` 112、`test_prob_plan_rows.py` 168、`test_prob_model_v2.py` 110、`test_prob_day_cost.py` 196、`test_t237_4_acceptance.py` 48、`test_t78_model_loading.py` 191、`test_opp_id_writer_switch.py` 10、`test_t236_sparse.py` 351、`test_repo_hygiene.py` 11、`test_t217_static_gate.py` 32 过 3 跳（ruff 未装）。合计 **1229 过 3 跳**，与主会话所报相同。
+
+### 阻断项与非阻断项
+
+**阻断项：无。** 会构成阻断的判别条件逐条为否：两条 `float` 子类例在 `cfbd99e` 上不红（否，2 败、异常逸出）；修后内建 `float` 与整数分支的读数与上一轮有出入（否，272 条逐条相同，`float` 相关与基线版逐字相同）；M2 或让子类 `__float__` 改道的变异仍存活（否，M2、M5 各 1 败）；兼容回归没有经文件装载三种形态或端点不是整数（否）；§10 订正或提交说明与代码不符（否）；入库内容有敏感信息（否）。
+
+**非阻断项（不阻断签出）：**
+
+| # | 观察 | 证据 | 建议 |
+| --- | --- | --- | --- |
+| I-1 | **上一节 N-2 的残留**：M6 存活——「与子类实例直接比较」的弱写法仍无回归钉；`[ByIndex]`、`[ByEq]` 两支目前是钉现状 | 本节（三）的 M6 行与探针读数 | 补一支重写 `numerator`／`denominator` 的子类例即可钉住；可与 `ByEq` 并列 |
+| I-2 | N-1 的红测只断言异常类型，没有钉消息文本与字段名（M10 存活）；「点名字段」「消息沿用原文」是代码事实，没有测试钉 | 本节（三）的 M10 行 | 可给 `pytest.raises` 加 `match`，并断言字段名在消息里 |
+| I-3 | **范围外，三版相同**：`float` 子类重写 `__float__` 抛 `RuntimeError` 或返回非 `float` 时仍逸出；`support.bounds` 端点走 `_require_finite` 而不是本校验器，该路径对子类抛的 `ValueError` 收为消息只有原异常文本的 `ModelSchemaError`（不带字段名） | 第（二）节的模型入口读数；返回非 `float` 一类见上一节第七节 | 属上一节 N-5 的范围（`_require_finite` 口径按裁决不改），登记 |
+
+### 过程自报
+
+- **pytest 共 13 次**（含本节入库卫生 1 次）：十文件 3 次、直接父红 1 次、变异 8 次、入库卫生 1 次。全部经互斥包装、前台串行、一次一个进程。等锁：为发起而做的只读轮询两次共 885 秒——第一次 450 秒未果退出（20:46–20:53Z），第二次 435 秒后发起（20:54–21:01Z；另一会话从 20:38:53Z 持有约 22 分钟），另 90 秒与 15 秒；包装内部等锁 0。单次最长墙钟 157 秒。
+- **后台轮询**：起初开过一个只读的后台轮询（只查锁目录，不跑 pytest），随即用所属任务的 TaskStop 停掉，改用前台轮询。
+- **返工（只影响评审人自己的工具）**：施加脚本补 M10 条目时一次把转义写坏（脚本语法错误），两次 `mut.sh` 调用在施加步骤中止、没有跑 pytest、受控文件未动；重写脚本后重跑。比较脚本的内存地址归一开关与首版不同，本节的比较结果以归一后的口径为准，另附不归一的数字。
+- **未做**：没有单独施加「撤掉 `float` 路径 `try`」的变异（以检出 `de85563` 代替，二者等价）；没有施加 M9；没有跑十文件之外的文件；没有核验分支 CI 与主会话的自述时段。
+- **git**：克隆内只读命令、变异施加与复原、一次 `git checkout --detach de85563`、`git archive` 导出基线版与上一轮修后版源码；写操作只有建分支 `d127-n4-int-subclass-review-inc`、暂存本文件、`git commit --only -- <本文件>`（身份经单次 `-c` 传入）、推送该分支。不改 git 配置、不合并、不建 worktree、不 amend／rebase。
+- **越限声明**：无。未连接终端，未 `import MetaTrader5`，未触碰计划任务、生产根、T217 钉死文件与 `config/gates.toml`，未结束任何不是自己启动的进程。
