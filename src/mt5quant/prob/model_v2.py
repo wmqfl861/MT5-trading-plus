@@ -217,19 +217,27 @@ def _opt_int(v, name: str, *, minimum=None) -> int | None:
 
 def _require_binary64(value, name: str) -> float:
     """有限 binary64 数（D127 白名单口径）：bool、字符串、null、容器、NaN/Inf 拒；
-    整数须能**无损**转为有限 binary64（转换溢出或有损均拒），按该数接收。"""
+    整数须能**无损**转为有限 binary64（转换溢出或有损均拒），按该数接收。整数及其子类
+    （codex 2026-12-04 第六批 Q2 N-4）都按内建整数本值做同一检查——子类不得借自身的
+    转换或比较改道。"""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise _err(f"{name} 须为有限 binary64 数（拒 bool/字符串/null/容器），"
                    f"收到 {value!r}")
-    try:
-        result = float(value)
-    except (OverflowError, ValueError) as e:
-        raise _err(f"{name} 的整数无法转为有限 binary64（溢出），"
-                   f"收到 {value!r}") from e
+    if isinstance(value, int):
+        number = int.__int__(value)
+        try:
+            result = float(number)
+        except (OverflowError, ValueError) as e:
+            raise _err(f"{name} 的整数无法转为有限 binary64（溢出），"
+                       f"收到 {value!r}") from e
+        if not math.isfinite(result):
+            raise _err(f"{name} 须为有限 binary64 数，收到 {value!r}")
+        if Fraction(result) != number:
+            raise _err(f"{name} 的整数须能无损转为 binary64，收到 {value!r}")
+        return result
+    result = float(value)
     if not math.isfinite(result):
         raise _err(f"{name} 须为有限 binary64 数，收到 {value!r}")
-    if type(value) is int and Fraction(result) != value:
-        raise _err(f"{name} 的整数须能无损转为 binary64，收到 {value!r}")
     return result
 
 
