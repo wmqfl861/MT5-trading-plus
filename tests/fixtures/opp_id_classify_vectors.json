@@ -113,6 +113,8 @@
     {"id": "legacy-fraction-zero-6-digit", "input": "opp:P001-v1:2026-12-01T13:00:00.000000Z:A1", "expect": "reject", "source": "codex", "note": "零微秒带 6 位小数节：规范化后不带小数节，往返不一致"},
     {"id": "legacy-leading-format-outside-namespace", "input": "\ufeffopp-0001", "expect": "legacy", "source": "codex", "note": "不在命名空间的带格式字符旧串：原样保留"},
     {"id": "legacy-leading-zwsp-opaque", "input": "\u200blegacy-x", "expect": "legacy", "source": "codex", "note": "不在命名空间的带格式字符旧串：原样保留"},
-    {"id": "legacy-leading-mark-mn-not-stripped", "input": "\u0301${V1}", "expect": "legacy", "source": "codex", "note": "组合标记 Mn 不加入前导剥离：不进命名空间，原样保留"}
+    {"id": "legacy-leading-mark-mn-not-stripped", "input": "\u0301${V1}", "expect": "legacy", "source": "codex", "note": "组合标记 Mn 不加入前导剥离：不进命名空间，原样保留"},
+    {"id": "legacy-leading-mark-me-cyrillic", "input": "\u0488${V1}", "expect": "legacy", "source": "codex", "note": "组合标记 Me（西里尔字母组合标记）不加入前导剥离：不进命名空间，原样保留（独审非阻断 1 补向量）"},
+    {"id": "legacy-leading-mark-me-combining", "input": "\u20dd${V1}", "expect": "legacy", "source": "codex", "note": "组合标记 Me（组合封闭字母）不加入前导剥离：不进命名空间，原样保留"}
   ]
 }
