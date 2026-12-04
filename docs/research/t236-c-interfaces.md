@@ -316,3 +316,89 @@ codex 裁决 `docs/reviews/2026-12-02-t236c-sign-codex-ruling.md`（D127）裁�
 **S5 实测读数（如实报告，未凑裁决手例的数）**：目标格 400 个计划日各一行、毛收益均 `9/16 R`、默认支持契约（a=−2、b=4、selected_layer=cell）——核返回 `lower=guard=0x1.2e724f684da45p-7`、`center=mean_w=0x1.2000000000000p-1`（9/16）、`radius=0x1.1b4636c25ec97p-1`（核导出什么取什么）；用导出 radius 走四键复算复得 `0x1.2e724f684da40p-7`，与核 lower **实测相差 5 ulp**——与裁决三-1(c) 手例**逐位一致**（该格应直存核下界）；据此断言**双写被拒**（`check_frozen_consistency` 两条路径不位等即整条 ValueError），直存路径接受核 lower。另加一例：目标格 1 个计划日，两条路径都截在 a=−2.0 且逐位相等（radius=`0x1.6217c472f67bdp+3`）→ **双写被接受、四键路径可用**。
 
 提交序列（并入 main → 各项「测试提交 → 父版红 → 实现与文档提交」→ 全量跑绿 → 哈希回填）：并入 main（§8 表）→ S1 测试 `77d06b9` / 实现 `c88c6d5` → S2 `afd3485` / `1f2a060` → S3 `379a344` / `af65241` → S4 `edfc4fd` / `c82113a` → S5 测试 `d4489da` + 笔误修正 `053186b` / 实现（本提交）。父版红读数：S1 4 failed（classify 拒真实旧模板/建桥解包失败）、S2 1 failed（`assert None is not None`）、S3 DID NOT RAISE（父版接受 2**53+1）、S4 DID NOT RAISE（父版放行 −0.0 guard）、S5 2 failed + 1 passed（直存函数不存在；clamp 用例按设计父版绿——它钉的是必须存续的合格行为；首跑中该用例的 KeyError 属测试笔误，修正提交 `053186b` 后重跑，红档如实记录两段）。定点测试 34→44 例（S1 +4、S2 +1、S3 +1、S4 +1、S5 +3）。
+
+## 12. 2026-12-04 同步上界（codex 合并裁决 Q3 ③）
+
+- **性质**：研究端镜像 `scripts/research/t236/sparse.py::check_frozen_consistency` 的独立研究提交（分支 `t236c-mirror-bound`，自 main `af5b1af`；GLM-5.4／max 执行者，未评审自己的实现——D62 另派）。裁决原文见 `docs/reviews/2026-12-04-d129-batch4-codex-ruling.md` Q3 ③；**本节落笔时「依赖该镜像的双写安全主张」仍挂起**，待独审与主会话合入。
+- **参照**：生产端 `src/mt5quant/prob/model_v2.py::_validate_d61`（main `af5b1af` 只读；B-1 修复 `e06573c`）。本次未改 `src/`。
+- **标注**：【已验证】本节读数均为在参考实现上经互斥包装前台串行实际跑过的结果；克隆在 `<临时目录>`（占位写法）。
+
+### 12.1 勘误（追加；上文原文保留不改）
+
+**勘误（2026-12-04；codex 合并裁决 Q3 ③）**【已验证】：上文 §11 S3 行的「`a` 取自支持契约参数、不写死 −2（用例钉 a=−2 与 a=−1.6 复算随 a 变）」——「支持契约参数」是修前签名第三参 `support_a`（只收全局下端、没有上端可核），该参数自本提交起不存在，只传下端的旧用法不再受理；`a` 与 `max(b_o)` 改由调用方传入的完整支持契约导出。另：上文 §4 把三种写法的范围核只写在直存一格（「且 `a ≤ lower_gross ≤ max(b_o)`」），§11 S5 实测读数的「`check_frozen_consistency` 两条路径不位等即整条 ValueError」也只点了位等——修前的研究端镜像确实只核位等、不核范围（独审探针 P16／N-4：同一 B-1 双写收 `(3.25, 3.25)`）。自本提交起研究端镜像与生产端 B-1 修复同口径：带四键的两条路径在位等之后另核 `L ≤ max(b_o)`、`G ≤ max(b_o)`，§4「拒绝面」相应另含「复得的 `L` 或 `G` 高于 `max(b_o)`」与「支持契约缺失、形状不符、含非有限数」。§4 其余各句（版本先核、必填键、类型、复算公式、位等、直存范围）不受影响。`docs/reviews/` 下的历史评审记录与探针红档不改写。
+
+### 12.2 改动与签名
+
+| | 签名 |
+| --- | --- |
+| 修前（main `af5b1af`） | `check_frozen_consistency(version, frozen, support_a, *, lower_gross=None, has_planned_days=True, support_strictly_increasing=True) -> (lower, guard)` |
+| 修后（`f64891c`） | `check_frozen_consistency(version, frozen, support, *, lower_gross=None, has_planned_days=True, support_strictly_increasing=True) -> (lower, guard)` |
+
+- **第三参**：由标量全局下端 `support_a` 改为**必填的完整支持契约** `support`——三结局各有 `[下界, 上界]` 的映射。没有缺省值（没有无穷上界），没有可选的上端旁路参数；不保留 `support_a` 参数或兼容别名（按位置传标量 → `ValueError`，关键字 `support_a=` → `TypeError`）。关键字参数集与返回值 `(L, G)` 不变。
+- **契约校验**（新增私有 `_support_envelope(support) -> (a, max(b_o))`，数值口径同 `validate_direct_lower_gross`）：须为 Mapping；键集恰为 `{win, loss, time}`；每个结局的界恰为二元序列（元组或 JSON 数组，字符串不算）；两端都是有限 binary64 数（整数须无损转换，`_require_finite_binary64`）；下界 ≤ 上界。`a = min(下界)`、`max(b_o) = max(上界)`。契约缺失（`None`）、形状不符、含非有限数一律 `ValueError`。
+- **核验顺序**：白名单核 → 契核准出 `(a, max(b_o))` → `_recompute_v2a_k1(nums, a)`（定向舍入与 `max(a, …)` 截断不变）→ `frozen.guard` 与 `G`、在场的 `lower_gross` 与 `L` 的 8 字节位等（不变）→ **新增**：`L` 高于 `max(b_o)` 即拒，再核 `G` 高于 `max(b_o)` 即拒。`L`、`G` 都取 `max(a, …)` 且出口向下舍入，恒有 `a ≤ L ≤ G`，下端不必再核；既有下端行为（截在 `a`）未删。
+- **拒因文案**：`L` 越界——「lower_gross 与按四键复得的毛下界 L (3.25) 高于支持契约最大上端 max(b_o) = 3.0；须落在闭区间 [a, max(b_o)] = [-1.5, 3.0] 内（四键互相自洽不等于落在支持内——越界的自洽值核产不出，一律拒）」，仅四键时不带开头的「lower_gross 与」；`G` 越界——「frozen.guard 与按四键复得的保护下界 G (3.25) 高于支持契约最大上界 max(b_o) = 3.0；须落在闭区间 … 内（…）」。文案不含超出量。
+- **未改**：`validate_direct_lower_gross`（契约校验同口径，代码各自一份）、`recompute_lower_guard_from_frozen` 与 `_recompute_v2a_k1`（仍只收 `a` 的纯复算原语，不核位等也不核范围，不是「承诺验证完整冻结记录的入口」）。
+- **提交链**（分支 `t236c-mirror-bound`，自 main `af5b1af`）：`bebfe23` 红测（只改 `tests/test_t236_sparse.py`：新增 39 例，既有 6 个用例的 12 处调用迁到新签名）→ `f64891c` 实现（只改 `scripts/research/t236/sparse.py`）→ 说明（本提交，只改本文档）。
+
+### 12.3 直接父红读数（红测提交 `bebfe23`；其 `sparse.py` 即 main `af5b1af` 的 blob `c93a83b8`）
+
+命令：`<venv python> %TEMP%\zc-disk\pytest_one.py tests/test_t236_sparse.py -q -rA --tb=line -p no:cacheprovider`（互斥包装前台串行；未等锁）。读数：**21 failed, 177 passed in 1.50s**（2026-12-04 11:22:20–11:22:23 UTC）。支持契约 `{"win": (0.0, 3.0), "loss": (-1.5, 0.0), "time": (-1.0, 1.0)}`：`a = −1.5`、`max(b_o) = 3.0`。
+
+六种直接父红（`test_upper_bound_rejects_self_consistent_records_above_max_b`；四键自洽、复得值越界；父版按旧用法只传 `a = −1.5` 照收，用例以 `pytest.fail` 报「父版只收 support_a、没有上端可核」）：
+
+| 取值 | 四键 | 复得 (L, G) | 形态 | 父版 |
+| --- | --- | --- | --- | --- |
+| `L = G = 3.25` | center=mean_w=3.5、guard=3.25、radius=0.25 | (3.25, 3.25) | 双写（`lower_gross=3.25`） | 被收 `(3.25, 3.25)` |
+| 同上 | 同上 | 同上 | 仅四键 | 被收 `(3.25, 3.25)` |
+| 高一 ulp | center=mean_w=3.2500000000000004、guard=3.0000000000000004、radius=0.25 | (3.0000000000000004, 3.0000000000000004) | 双写 | 被收同值 |
+| 同上 | 同上 | 同上 | 仅四键 | 被收同值 |
+| 仅 `G = 3.25` | center=3.0、mean_w=3.5、guard=3.25、radius=0.25 | (2.25, 3.25)——`L` 在界内 | 双写（`lower_gross=2.25`） | 被收 `(2.25, 3.25)` |
+| 同上 | 同上 | 同上 | 仅四键 | 被收 `(2.25, 3.25)` |
+
+其余 15 项失败：
+
+- 行为红 4 项：`test_check_frozen_consistency_rejects_missing_or_bad_support_contract` 的三条按位置只传标量（`old-positional-scalar-a`、`old-positional-scalar-default-a`、`scalar-b-is-not-a-contract`）DID NOT RAISE——父版受理只传下端的旧用法；`test_check_frozen_consistency_signature_takes_required_full_contract`（`At index 2 diff: 'support_a' != 'support'`）。
+- 迁移红 11 项（父版没有契约参数，传映射即 `support_a 须为有限数`，拒因与修后不同）：`test_frozen_recompute_exact_hand_vector_bit_equality`、`test_frozen_guard_lower_signed_zero_bit_equality`、`test_both_paths_clamp_at_a_four_key_path_usable`、`test_upper_bound_exact_equality_accepted_in_three_forms`、`test_upper_bound_edge_neighbors_only_g_at_bound_and_one_ulp_below`、`test_check_frozen_consistency_derives_a_and_b_max_from_contract`、`test_bit_equality_is_checked_before_upper_bound`、`test_real_core_export_inside_bound_passes_in_all_three_forms[1-action／99-action／400-cell]`、`test_real_core_export_one_ulp_off_rejected_by_bit_equality_not_bound`。
+
+父版绿 177 项：按设计父版绿的新用例 21 项——契约拒绝面 20 条（父版把映射当 `support_a` 拒于类型门，拒因与修后不同）与 `test_direct_store_and_four_key_paths_agree_on_upper_bound`（直存门未改）；迁移的既有用例 3 项因同一句「`support_a` 须为有限数」而过（`test_frozen_value_type_and_radius_surface`、`test_frozen_recompute_d400_display_sanity_and_display_rejection`、`test_four_key_path_with_core_values_double_write_rejected_5ulp`，不构成父版行为证据）；其余 153 项与本次无关的既有用例照过。
+
+### 12.4 修后读数（逐文件、互斥包装前台串行）
+
+| 文件 | 读数 | 时刻（UTC）／等锁 |
+| --- | --- | --- |
+| `tests/test_t236_sparse.py`（实现提交 `f64891c`） | **198 passed in 1.41s**，0 失败、0 跳过 | 11:24:14–11:24:17／未等锁 |
+| `tests/test_repo_hygiene.py`（说明提交前的工作树） | **11 passed in 10.34s**，0 失败、0 跳过 | 11:27:10–11:27:22／未等锁 |
+| `tests/test_t217_static_gate.py`（说明提交前的工作树） | **32 passed, 3 skipped in 16.31s**，0 失败（3 跳 = 本机无 ruff 的三项） | 11:28:00–11:28:18／未等锁 |
+
+后两行取自说明提交前的工作树（除本表这两行读数外，与说明提交同内容）；D125 没有列出其他引用文件，故逐文件跑全的就是这三个文件。
+
+修后逐类：六种直接父红全部转拒，拒因点名「最大上端」与越界者（`L` 或 `frozen.guard`／`G`），双写的 `L` 例另点名 `lower_gross`、仅四键不提，且都不提「位等」；上端恰等（`L = G = 3.0`）的双写、仅四键、直存三形态都收；仅 `G` 恰在上端（`L = 2.5`）两种带四键形态收；低一 ulp（2.9999999999999996）收；契约缺失／形状不符／含非有限数 23 例在仅四键与双写形态下都 `ValueError`；签名参数恰为 `version／frozen／support／lower_gross／has_planned_days／support_strictly_increasing`、`support` 必填；`a` 取下端最小值（−1.6，不写死 −2）、`max(b_o)` 取上端最大值、JSON 形态照收；既不自洽又越界的记录仍按位等拒（位等先于上界）。
+
+核的真实合法导出（直接调用隔离核 `mt5quant.prob.d61_v2a`：按文件路径加载、只用合成行——n 个计划日各一行、结局按 win/loss/time 轮转、毛收益 1.0／−1.0／0.1、支持契约同上；数值取自临时目录探针，与用例同一输入）：
+
+| n | 选中层 | 核 lower = guard | 四键复得 | 修后 |
+| --- | --- | --- | --- | --- |
+| 1 | action | −1.5（截在 a） | 位等 | 仅四键、双写、直存三形态都收 |
+| 99 | action | −0.8007526720827122 | 位等 | 三形态都收 |
+| 400 | cell | −0.37920254842770473 | 位等 | 三形态都收 |
+| 100 | cell | −0.7869050968554094 | −0.7869050968554095（差一 ulp） | 双写与仅四键仍按**位等**拒（值在界内，拒因不提上界）；直存照过 |
+
+既有用例迁移后语义不变：`DEFAULT_SUPPORT`（a=−2、max(b_o)=4）下原接受／拒绝逐一保持——S5 的 5 ulp 格双写与仅四键仍拒、1 计划日格双写仍收、直存路径接受核 lower。
+
+### 12.5 D125 清单（签名变更；于实现提交 `f64891c` 的树上检索）
+
+- `rg -l -F -- 'check_frozen_consistency' tests/` → **只列 `tests/test_t236_sparse.py`**。别名与替身补查：`rg -n -F -e 'check_frozen' -e 'frozen_consistency' -e 'frozen_check' tests/` 在该文件之外只命中无关的同前缀名字（`check_frozen_lineage`、`check_frozen_spec`、`check_frozen_config`、`_candidate_frozen_check`，分属 `tests/test_iterate_dual_lineage.py`、`tests/test_iterate_official.py`、`tests/test_preflight_integrity.py`、`tests/test_prob_p1_cli.py`、`tests/test_rehearse.py`）；`tests/` 里加载 `scripts/research/t236/sparse.py` 的只有该文件，没有 `monkeypatch` 式替身；其余提到该模块的 `tests/opp_id_vectors.py`、`tests/test_prob_opportunity_id.py`、`tests/fixtures/opp_id_classify_vectors.json` 只涉机会 ID 向量。故逐文件跑全的引用文件只有 `tests/test_t236_sparse.py`（读数见 12.4）。
+- `rg -n -F -- 'check_frozen_consistency' scripts/ src/ docs/` → 调用点只有定义本身（`scripts/research/t236/sparse.py`：`af5b1af` 在第 982 行、修后在第 1020 行）；`scripts/` 与 `src/` 没有其他调用点。文档提及：`docs/STATUS.md:3`、`docs/ops/phase-f-log.md:3125`、`docs/research/d127-b2-bound-2026-12-03.md:54、70`、本文档 `:134、136、256、258、312、313、316`、`docs/reviews/2026-12-02-t236-c-spec-review.md:163、164`、`docs/reviews/2026-12-03-d127-b2-bound-review-glm54.md:144、188`、`docs/reviews/2026-12-04-d129-batch4-codex-ruling.md:58`、`docs/reviews/probes/2026-12-02-t236c-d127-parent-red.txt:141`。描述旧签名的句子以 12.1 的追加勘误更正；历史评审记录不改写。
+
+### 12.6 未做与自报
+
+**未做**：没有改 `src/`、`config/gates.toml`、T217 钉死文件、锁箱与留出数据、真实 tick／市场数据；没有改 `validate_direct_lower_gross`、`recompute_lower_guard_from_frozen`、`_recompute_v2a_k1`；没有做变异表或自审（D62 另派）；没有合并、没有改写历史评审记录；没有更新 `docs/STATUS.md` 与 `docs/ops/phase-f-log.md` 里的提及。
+
+**自报**：
+
+1. 分支基于任务书点名的 main `af5b1af`；开工核对时 main 已前移到 `f574c73`（仅文档合并，第一父 `af5b1af`），经主会话确认不改基，合入由主会话用合并提交处理。
+2. 父红取证块：`test_upper_bound_rejects_self_consistent_records_above_max_b` 保留一段只在被测入口仍带 `support_a` 参数（父版签名）时才执行的旧用法调用（按位置只传 `a = −1.5`），用来取得「父版照收」的直接父红；修后签名下不可达，`scripts/` 里没有旧用法。
+3. `_support_envelope` 比直存门多一条显式的「界恰为二元序列」形状检查（直存门对不可解包的界抛解包错误）；数值口径相同。两处代码各自一份，未为去重而改直存门。
+4. 真实核导出的正例依赖具体格：n=1、99、400 四键复得与核位等，n=100 差一 ulp（S5 同型）；核若变更（K16），用例的前置断言会失效。
+5. 拒因文案不含超出量（生产端另行钉「超出 0.25」等）；镜像只点名越界值、最大上界与闭区间。
