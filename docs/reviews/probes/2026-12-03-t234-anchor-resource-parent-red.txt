@@ -1,0 +1,63 @@
+T234 锚工具补修 (d) 父红档：资源表「首败 → 原键成功」两用例组在直接父版 93d9600 上行为红
+================================================================================================
+
+- 日期：2026-12-03，系统时钟 UTC（date -u 取读，跑批约 00:35Z–00:37Z）。
+- 被测工具：scripts/ops/t234_review_anchor.py @ 93d9600（未修版；
+  Git blob 90b9c8aa132b9242e6ff7b22efda8000a482369c，与 codex 第十三次
+  裁决对象表所列 main 锚工具同一 blob）。
+- 红测：tests/test_t234_review_anchor.py 新增 4 例（提交 1 版本）：
+  test_resource_recovery_collect_keeps_both_source_shards /
+  test_resource_recovery_estimate_counts_complete_rep_once /
+  test_resource_recovery_anchor_union_merges_recovery_without_double_count /
+  test_resource_recovery_e2e_first_fail_then_original_key_success。
+- 方式：工作区仓库本地克隆到 %TEMP% 下全新目录，detached 到 93d9600
+  （93d9600ea304dd6027d2df0428a50eb742507c8d），将提交 1 的测试文件拷入其
+  tests/（克隆副本内唯一改动）。用克隆而非 git archive 副本的原因：端到端
+  用例须以 `git show <钉住的写端提交>:<路径>` 提取真实写端源码树（本检出
+  在写端合入前无 scripts/research/t234/），archive 副本无对象库会把该用例
+  变成夹具错误而非行为红；三个单元用例在 archive 副本中同样复红（先行
+  核过，红点逐字一致）。克隆用后按确切路径删除。
+- 运行：互斥包装（%TEMP%\zc-disk\pytest_one.py，<venv> 的 python，
+  -p no:cacheprovider，PYTHONDONTWRITEBYTECODE=1），前台串行一次；
+  命令行路径均为占位符。选择器：`-k resource_recovery`。
+- 读数：4 failed, 21 deselected in 4.01s（0 collected error；既有 21 例
+  全部未被选中）。四例均为**断言失败**（行为红），无夹具错误。
+
+四例首败断言（pytest 原样行，仅路径占位符化）：
+
+1. test_resource_recovery_collect_keeps_both_source_shards
+     >   assert sts == ["failed", "ok", "failed"], sts  # 修前：N1-x 只剩首败行
+     E   AssertionError: ['failed', 'failed']
+     E   assert ['failed', 'failed'] == ['failed', 'ok', 'failed']
+     E     At index 1 diff: 'failed' != 'ok'
+     （tests/test_t234_review_anchor.py:759）
+2. test_resource_recovery_estimate_counts_complete_rep_once
+     >   assert len(by_sid["N1-x"]) == 2
+     E   AssertionError: assert 1 == 2
+     E    +  where 1 = len([{'scenario': 'N1-x', 'role': 'neg', 'original_key': 0,
+           'source_shard': 'shard-N1-x-stage1-00000-00001.json', ...}])
+     （tests/test_t234_review_anchor.py:789）
+3. test_resource_recovery_anchor_union_merges_recovery_without_double_count
+     >   assert len(n1) == 2  # 首败行不重复计数（批 1 旧行被批 2 补记覆盖）
+     E   assert 1 == 2
+     E    +  where 1 = len([{'attempt_detail': "RuntimeError('boom-first')",
+           'attempt_status': 'failed', 'm_nz_by_hypothesis': {},
+           'original_key': 0, ...}])
+     （tests/test_t234_review_anchor.py:824）
+4. test_resource_recovery_e2e_first_fail_then_original_key_success
+     >   assert sts == ["failed", "ok"], sts  # 修前：['failed']
+     E   AssertionError: ['failed']
+     E   assert ['failed'] == ['failed', 'ok']
+     （tests/test_t234_review_anchor.py:996）
+
+方向核对（对 codex 第十三次裁决 (d) 原文「恢复前后都只输出 failed」）：
+
+- 四例的失败点全部在「恢复成功片应产出第二行 / ok 行」的断言上，父版
+  实际值都是只剩首败行（failed）；
+- 两例贯通链的**恢复前对照**（只有首败时：单行 failed、wall=首败片实测、
+  无 attempt_index 字段、估算 first_segment_seconds==0.0、该情景被排除）
+  在父版上**全部通过**——即父版对「无恢复片」情形的输出与任务书要求
+  保留的既有行为一致，红只在恢复片被跳过这一点上，判别隔离成立；
+- 端到端例在父版上完整走通真实写端两轮（首片 rep=0 失败被封存
+  failed_reps=[0]、六行检查点、原键恢复片 rep=0 成功落盘、批 1 锚在检查
+  点增长后 check 仍 pass），失败仅在锚内资源行与从锚出表只有 failed 行。

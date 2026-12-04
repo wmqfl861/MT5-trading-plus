@@ -35,6 +35,7 @@ import json
 import re
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -650,6 +651,702 @@ def test_resource_table_from_anchors_union(tmp_path):
     assert table["missing_scenarios"] == ["A9-d"]
     assert got["P5-z"]["wall_seconds"] == 0.9
     assert got["P5-z"]["row_source_anchor"] == "anchor-batch2-001.json"
+
+
+# ------------------------------------ 验收 4b：首败→原键恢复（裁决十三 (d)）
+#
+# codex 第十三次绑定裁决 (d)（docs/reviews/2026-12-02-t234-audit1-bind13-
+# codex-ruling.md「第 6 点写端后续项的裁决原文」后 (d) 段）：同一追加式检
+# 查点上「首败 → 原键成功 → 实际留锚 → 从锚出表」贯通，保留首败与成功两
+# 份来源片名、摘要和资源，完整 rep 仅计一次。修前 `collect_resource_rows`
+# 「首次记下该情景后跳过其余片」（按情景名去重），恢复前后都只输出
+# failed／首败片用量；`resource-table` 把该情景从估算中排除。
+
+
+def _build_recovery_run_dir(base: Path) -> tuple[Path, dict]:
+    """首败→原键恢复的合成运行目录（裁决 (d) 情景最小规模）：N1-x 首片
+    rep=0 失败（wall=1.25，两条合法意图中的第一条），P5-z 只有首败片；
+    恢复片由 `_release_recovery_shard` 在批 1 锚之后追加（原键重试，第二
+    条合法意图）。返回 (运行目录, {首片名: 摘要})。"""
+    reg = _registry()
+    d = base / f"{COMMIT}-{RUN_ID}"
+    d.mkdir(parents=True)
+    lines: list[dict] = []
+    inv: dict = {}
+    names: dict = {}
+
+    def add(obj: dict) -> None:
+        prev = _sha(_canon_line(lines[-1])) if lines else "genesis"
+        lines.append(dict(obj, prev=prev))
+
+    def release_shard(sid: str, payload: dict, name: str) -> str:
+        sha = _write_shard(d, payload, name)
+        keys = sorted(int(k) for k in payload["records"])
+        failed = sorted(payload["meta"]["failed_reps"])
+        att_keys = sorted(set(keys) | set(failed)
+                          | {int(k) for k in payload["meta"]["resources"]})
+        add({"kind": "intent", "scenario": sid, "stage": 1,
+             "keys": [0] if sid == "N1-x" else list(reg[sid]["stage1_reps"][:1])})
+        add({"kind": "attest", "scenario": sid, "stage": 1, "shard": name,
+             "sha256": sha, "keys": keys, "failed_keys": failed,
+             "attempt_keys": att_keys})
+        add({"kind": "release", "shard": name, "sha256": sha})
+        inv[name] = {"sha256": sha}
+        names[name] = sha
+        return sha
+
+    fail_res = {"wall_seconds": 1.25, "peak_tracemalloc_bytes": 11111,
+                "output_bytes": 0, "status": "failed",
+                "error": "RuntimeError('boom-first')"}
+    pa, na = _make_shard("N1-x", 1, {}, {"0": fail_res}, failed=[0])
+    release_shard("N1-x", pa, na)
+    pp, np5 = _make_shard(
+        "P5-z", 1, {},
+        {"0": {"wall_seconds": 0.5, "peak_tracemalloc_bytes": 3333,
+               "output_bytes": 0, "status": "failed",
+               "error": "ValueError('x')"}}, failed=[0])
+    release_shard("P5-z", pp, np5)
+    (d / "checkpoint.jsonl").write_bytes(
+        b"".join(_canon_line(ln) + b"\n" for ln in lines))
+    d2_body = {"batch": 1, "rows": {}}
+    d2_line = dict(d2_body, line_sha256=_sha(_canon_line(d2_body)))
+    (d / "d2-rows.jsonl").write_bytes(_canon_line(d2_line) + b"\n")
+    manifest = {"commit": COMMIT, "run_id": RUN_ID,
+                "code_hashes": {"run_fixed.py": DRIVER},
+                "signature_v2_sha256": SIG, "conditions": reg,
+                "shards": inv, "generated_utc": "2026-12-03T00:00:00Z"}
+    (d / "manifest.json").write_bytes(
+        json.dumps(manifest, ensure_ascii=False, sort_keys=True,
+                   indent=1).encode("utf-8"))
+    return d, names
+
+
+def _release_recovery_shard(d: Path) -> tuple[str, str]:
+    """原键恢复：为 N1-x 追加第二条合法意图（keys=[0]）与恢复成功片
+    （rep=0 ok，wall=2.5）的 intent→attest→release 三行，并更新 manifest
+    的 shards 登记。返回 (恢复片名, 摘要)。"""
+    path = d / "checkpoint.jsonl"
+    lines = [json.loads(x.decode("utf-8")) for x in _nonempty_lines(
+        path.read_bytes())]
+    pb, _plain = _make_shard("N1-x", 1, {"0": _rep_out("N1-x", "neg", [6, 5])},
+                             {"0": _ok_res(2.5, 2222, 555)})
+    # 恢复片命名对齐写端 fill 惯例（与首片不同名，绝不覆盖既有片）
+    nb = "shard-N1-x-stage1-fill-00000-00001-001.json"
+    sb = _write_shard(d, pb, nb)
+    _chain_append(lines, {"kind": "intent", "scenario": "N1-x", "stage": 1,
+                          "keys": [0]})
+    _chain_append(lines, {"kind": "attest", "scenario": "N1-x", "stage": 1,
+                          "shard": nb, "sha256": sb, "keys": [0],
+                          "failed_keys": [], "attempt_keys": [0]})
+    _chain_append(lines, {"kind": "release", "shard": nb, "sha256": sb})
+    path.write_bytes(b"".join(_canon_line(o) + b"\n" for o in lines))
+    mpath = d / "manifest.json"
+    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    manifest["shards"][nb] = {"sha256": sb}
+    mpath.write_bytes(json.dumps(manifest, ensure_ascii=False,
+                                 sort_keys=True, indent=1).encode("utf-8"))
+    return nb, sb
+
+
+def test_resource_recovery_collect_keeps_both_source_shards(tmp_path):
+    """【父版红/实现后绿】同一追加式检查点上首败片与原键恢复成功片都已
+    发布时，两份来源都进资源行（首败与成功的片名、摘要、资源都在）；
+    修前按情景名去重、恢复片被跳过（只输出首败行）。"""
+    d, names = _build_recovery_run_dir(tmp_path / "r1")
+    name_b, sha_b = _release_recovery_shard(d)
+    manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+    rows = t234_review_anchor.collect_resource_rows(d, manifest)
+    sts = [r["attempt_status"] for r in rows]
+    assert sts == ["failed", "ok", "failed"], sts  # 修前：N1-x 只剩首败行
+    assert [(r["scenario"], r.get("attempt_index")) for r in rows] == \
+        [("N1-x", 0), ("N1-x", 1), ("P5-z", None)]
+    first, recovered, only_fail = rows
+    assert first["source_shard"] in names
+    assert first["source_sha256"] == names[first["source_shard"]]
+    assert first["wall_seconds"] == 1.25
+    assert first["attempt_detail"] == "RuntimeError('boom-first')"
+    assert recovered["source_shard"] == name_b
+    assert recovered["source_sha256"] == sha_b
+    assert recovered["wall_seconds"] == 2.5
+    assert recovered["m_nz_by_hypothesis"] == {"1": 6, "2": 5}
+    assert recovered["original_key"] == 0
+    # 无恢复片（只有首败）的既有情形输出不变：单行、无 attempt_index 字段
+    assert only_fail["scenario"] == "P5-z"
+    assert only_fail["attempt_status"] == "failed"
+    assert "attempt_index" not in only_fail
+
+
+def test_resource_recovery_estimate_counts_complete_rep_once(tmp_path):
+    """【父版红/实现后绿】resource-table 估算里完整 rep 只计一次且不丢成
+    功段：N1-x 首败 1.25s 不进估算、恢复成功 2.5s × n_stage1(4) 恰计一次；
+    无首败（一次成功）与只有首败两种既有情形的估算输出不变。"""
+    d, _names = _build_recovery_run_dir(tmp_path / "r1")
+    _release_recovery_shard(d)
+    table = t234_review_anchor.build_resource_table(run_dir=d)
+    by_sid: dict = {}
+    for r in table["rows"]:
+        by_sid.setdefault(r["scenario"], []).append(r)
+    assert sorted(by_sid) == ["N1-x", "P5-z"]
+    assert len(by_sid["N1-x"]) == 2
+    assert table["missing_scenarios"] == ["A9-d", "N2-y"]
+    est = table["estimate"]
+    assert est["first_segment_seconds"] == pytest.approx(2.5 * 4)
+    # N1-x 是可追加负条件（n_stage1=4）：最坏 = 首段 + 2.5×500，恰计一次
+    assert est["worst_case_seconds"] == pytest.approx(2.5 * 4 + 2.5 * 500)
+    assert est["estimate_rows"] == ["N1-x"]
+    assert est["excluded_rows_from_estimate"] == ["P5-z"]
+
+
+def test_resource_recovery_anchor_union_merges_recovery_without_double_count(
+        tmp_path):
+    """【父版红/实现后绿】实际留锚贯通的对照两则：①恢复前（只有首败）从
+    锚出表与修前相同（单行 failed、不进估算、无 attempt_index）；②后批锚
+    重读累计目录：首败行不重复计数（不出现第三行）、成功行不丢（并集两行
+    溯源到批 2 锚的补记）、估算恰计一次完整 rep。"""
+    d, _names = _build_recovery_run_dir(tmp_path / "r1")
+    root = tmp_path / ANCHOR_ROOT_NAME
+    adir = root / f"{COMMIT}-{RUN_ID}"
+    res1 = t234_review_anchor.write_anchor(d, 1, COMMIT, anchor_root=root)
+    assert res1["resource_rows"] == 2
+    pre = t234_review_anchor.build_resource_table(anchors_dir=adir)
+    assert len(pre["rows"]) == 2
+    pre_n1 = [r for r in pre["rows"] if r["scenario"] == "N1-x"][0]
+    assert pre_n1["attempt_status"] == "failed"
+    assert pre_n1["wall_seconds"] == 1.25
+    assert "attempt_index" not in pre_n1
+    assert pre["estimate"]["first_segment_seconds"] == 0.0
+    assert pre["estimate"]["excluded_rows_from_estimate"] == ["N1-x", "P5-z"]
+    # 原键恢复成功并发布（检查点追加三行）→ 批 2 实际留锚
+    _release_recovery_shard(d)
+    res2 = t234_review_anchor.write_anchor(d, 2, COMMIT, anchor_root=root)
+    assert Path(res2["anchor"]).name == "anchor-batch2-001.json"
+    table = t234_review_anchor.build_resource_table(anchors_dir=adir)
+    n1 = [r for r in table["rows"] if r["scenario"] == "N1-x"]
+    assert len(n1) == 2  # 首败行不重复计数（批 1 旧行被批 2 补记覆盖）
+    sts = sorted(r["attempt_status"] for r in n1)
+    assert sts == ["failed", "ok"], sts  # 修前：只有 ['failed']
+    ok_row = [r for r in n1 if r["attempt_status"] == "ok"][0]
+    assert ok_row["wall_seconds"] == 2.5
+    assert ok_row["row_source_anchor"] == "anchor-batch2-001.json"
+    est = table["estimate"]
+    assert est["first_segment_seconds"] == pytest.approx(2.5 * 4)
+    assert est["worst_case_seconds"] == pytest.approx(2.5 * 4 + 2.5 * 500)
+    assert est["estimate_rows"] == ["N1-x"]
+
+
+# ---------------------------- 验收 4b-neg：四道 fail-closed 核的负例
+#
+# 独立评审（2026-12-03）的变异表：实现新增的连续性核、单调性核、多行 ok
+# 拒、attempt_index 类型核在入库测试里没有负例——删掉任何一道都全绿
+# （存活变异 M3／M4／M5／M8）。下面逐道补负例，另钉并集「同键后锚补记」
+# （M7）与估算「取 ok 行、不取末行」（M10）。前两道核与类型核只住在
+# anchors 路径（run_dir 路径的 attempt_index 由工具自产恒合法），负例一律
+# 伪造锚：先由工具诚实留锚，再就地改写锚内 resource_rows。
+
+_ATT2 = "shard-N1-x-stage1-fill-00000-00001-002.json"
+_ATT3 = "shard-N1-x-stage1-fill-00000-00001-003.json"
+
+
+def _append_attempt(d: Path, sid: str, *, ok: bool, wall: float,
+                    name: str, error: str | None = None) -> str:
+    """为情景 sid 再追加一条原键意图（keys=[0]）与一张 rep=0 尝试片的
+    intent→attest→release 三行（ok=False：失败封存片，failed_reps=[0]；
+    ok=True：成功片），并把片登记进 manifest。返回片摘要。"""
+    if ok:
+        payload, _plain = _make_shard(
+            sid, 1, {"0": _rep_out(sid, "neg", [6, 5])},
+            {"0": _ok_res(wall, 2222, 555)})
+        keys, failed = [0], []
+    else:
+        payload, _plain = _make_shard(sid, 1, {}, {"0": {
+            "wall_seconds": wall, "peak_tracemalloc_bytes": 11111,
+            "output_bytes": 0, "status": "failed",
+            "error": error or "RuntimeError('boom')"}}, failed=[0])
+        keys, failed = [], [0]
+    sha = _write_shard(d, payload, name)
+    path = d / "checkpoint.jsonl"
+    lines = [json.loads(x.decode("utf-8")) for x in _nonempty_lines(
+        path.read_bytes())]
+    _chain_append(lines, {"kind": "intent", "scenario": sid, "stage": 1,
+                          "keys": [0]})
+    _chain_append(lines, {"kind": "attest", "scenario": sid, "stage": 1,
+                          "shard": name, "sha256": sha, "keys": keys,
+                          "failed_keys": failed, "attempt_keys": [0]})
+    _chain_append(lines, {"kind": "release", "shard": name, "sha256": sha})
+    path.write_bytes(b"".join(_canon_line(o) + b"\n" for o in lines))
+    mpath = d / "manifest.json"
+    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    manifest["shards"][name] = {"sha256": sha}
+    mpath.write_bytes(json.dumps(manifest, ensure_ascii=False,
+                                 sort_keys=True, indent=1).encode("utf-8"))
+    return sha
+
+
+def _three_attempt_dir(base: Path) -> Path:
+    """N1-x 三次尝试（首败 1.25 → 再败 1.75 → 成功 2.5，attempt_index
+    0／1／2）的合成运行目录；P5-z 仍只有首败。"""
+    d, _names = _build_recovery_run_dir(base)
+    _append_attempt(d, "N1-x", ok=False, wall=1.75, name=_ATT2,
+                    error="RuntimeError('boom-second')")
+    _append_attempt(d, "N1-x", ok=True, wall=2.5, name=_ATT3)
+    return d
+
+
+def _anchor_rows(anchor_path: Path) -> list:
+    return json.loads(anchor_path.read_text(encoding="utf-8"))["resource_rows"]
+
+
+def _forge_anchor_rows(adir: Path, name: str, rows: list) -> None:
+    """就地改写一份已留锚的 resource_rows（伪造锚；其余字段不动）。"""
+    path = adir / name
+    anchor = json.loads(path.read_text(encoding="utf-8"))
+    anchor["resource_rows"] = rows
+    path.write_bytes(_canon_line(anchor))
+
+
+def _manifest_of(d: Path) -> dict:
+    return json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+
+
+# 诚实行序号 → 伪造行序号；None＝抽掉该行
+_REINDEX = {
+    "gap": {0: 0, 1: None, 2: 2},          # 抽掉中间一次尝试
+    "not-from-zero": {0: None, 1: 1, 2: None},  # 不自 0 起
+    "gap-high": {0: 0, 1: 1, 2: 3},        # 末次跳号
+}
+
+
+@pytest.mark.parametrize("shape", sorted(_REINDEX))
+def test_anchor_union_rejects_non_contiguous_attempts(tmp_path, shape):
+    """【负例·连续性核】伪造锚里情景的 attempt_index 不自 0 连续即受控拒，
+    消息点名锚文件与情景：抽掉中间一次 [0, 2]、不自 0 起 [1]、末次跳号
+    [0, 1, 3]。移除该核则三形态都静默出表。"""
+    remap = _REINDEX[shape]
+    d = _three_attempt_dir(tmp_path / "r1")
+    root = tmp_path / ANCHOR_ROOT_NAME
+    res = t234_review_anchor.write_anchor(d, 1, COMMIT, anchor_root=root)
+    anchor_path = Path(res["anchor"])
+    rows = _anchor_rows(anchor_path)
+    n1 = [r for r in rows if r["scenario"] == "N1-x"]
+    assert [r["attempt_index"] for r in n1] == [0, 1, 2]  # 诚实锚：连续
+    forged = [r for r in rows if r["scenario"] != "N1-x"] + [
+        dict(r, attempt_index=remap[r["attempt_index"]]) for r in n1
+        if remap[r["attempt_index"]] is not None]
+    forged_n1 = sorted(r["attempt_index"] for r in forged
+                       if r["scenario"] == "N1-x")
+    assert forged_n1 != list(range(len(forged_n1)))  # 伪造确已不连续
+    _forge_anchor_rows(anchor_path.parent, anchor_path.name, forged)
+    with pytest.raises(t234_review_anchor.ToolError) as ei:
+        t234_review_anchor.build_resource_table(
+            anchors_dir=anchor_path.parent)
+    msg = str(ei.value)
+    assert "attempt_index 不连续" in msg and "N1-x" in msg
+    assert anchor_path.name in msg
+
+
+@pytest.mark.parametrize("later", ["batch2-seq1", "batch2-seq2"])
+def test_anchor_union_rejects_later_anchor_dropping_recorded_attempts(
+        tmp_path, later):
+    """【负例·单调性核】后批锚（或同批再留的下一序号锚）的尝试集少于先前
+    锚已记录的尝试——成功行被抽掉、只剩首败行——即受控拒，消息点名锚文件、
+    情景与两个尝试集；移除该核则并集静默沿用旧行、出表与诚实锚无异。"""
+    d, _names = _build_recovery_run_dir(tmp_path / "r1")
+    _release_recovery_shard(d)
+    root = tmp_path / ANCHOR_ROOT_NAME
+    t234_review_anchor.write_anchor(d, 1, COMMIT, anchor_root=root)
+    _append_new_batch_line(d)
+    res2 = t234_review_anchor.write_anchor(d, 2, COMMIT, anchor_root=root)
+    if later == "batch2-seq2":  # 同批重复留证另起序号、保留原锚
+        res2 = t234_review_anchor.write_anchor(d, 2, COMMIT, anchor_root=root)
+    anchor_path = Path(res2["anchor"])
+    assert anchor_path.name == {"batch2-seq1": "anchor-batch2-001.json",
+                                "batch2-seq2": "anchor-batch2-002.json"}[later]
+    rows = _anchor_rows(anchor_path)
+    forged = [r for r in rows if r.get("attempt_index") != 1]  # 抽掉成功行
+    assert len(forged) == len(rows) - 1
+    _forge_anchor_rows(anchor_path.parent, anchor_path.name, forged)
+    with pytest.raises(t234_review_anchor.ToolError) as ei:
+        t234_review_anchor.build_resource_table(
+            anchors_dir=anchor_path.parent)
+    msg = str(ei.value)
+    assert "少于先前锚" in msg and "N1-x" in msg
+    assert anchor_path.name in msg
+    assert "[0]" in msg and "[0, 1]" in msg  # 当前后者、先前前者
+
+
+@pytest.mark.parametrize("via", ["run_dir", "anchors"])
+def test_resource_table_rejects_multiple_ok_attempts(tmp_path, via):
+    """【负例·多行 ok 拒】同一情景出现多于一行 attempt_status=ok 即受控拒，
+    消息点名情景、行数与各源片名；run_dir 与 anchors 两路径一致。改为静默
+    取首行则不拒。anchors 路径的锚取自工具在只有一行 ok 时所留，再把第三
+    次尝试（成功）的行并入——不依赖 write 对多行 ok 的取舍（评审 N5 待裁）。"""
+    d, _names = _build_recovery_run_dir(tmp_path / "r1")
+    name_b, _sha_b = _release_recovery_shard(d)
+    root = tmp_path / ANCHOR_ROOT_NAME
+    res = t234_review_anchor.write_anchor(d, 1, COMMIT, anchor_root=root)
+    _append_attempt(d, "N1-x", ok=True, wall=3.0, name=_ATT3)
+    rows3 = t234_review_anchor.collect_resource_rows(d, _manifest_of(d))
+    assert [(r["scenario"], r["attempt_status"], r["attempt_index"])
+            for r in rows3[:3]] == [("N1-x", "failed", 0),
+                                    ("N1-x", "ok", 1), ("N1-x", "ok", 2)]
+    if via == "run_dir":
+        kwargs = {"run_dir": d}
+    else:
+        anchor_path = Path(res["anchor"])
+        _forge_anchor_rows(anchor_path.parent, anchor_path.name, rows3)
+        kwargs = {"anchors_dir": anchor_path.parent}
+    with pytest.raises(t234_review_anchor.ToolError) as ei:
+        t234_review_anchor.build_resource_table(**kwargs)
+    msg = str(ei.value)
+    assert "N1-x" in msg and "2 行" in msg
+    assert name_b in msg and _ATT3 in msg
+
+
+_BAD_INDEX = [
+    ("ok", "1"),    # 字符串
+    ("ok", 1.0),    # 浮点（与 1 同值）
+    ("ok", -1),     # 负数
+    ("ok", True),   # 布尔（与 1 同值）
+    ("ok", False),  # 布尔（与 0 同值）
+    ("ok", None),   # null
+    ("failed", "x"),
+]
+
+
+@pytest.mark.parametrize("which,bad", _BAD_INDEX,
+                         ids=["ok-str", "ok-float", "ok-negative", "ok-true",
+                              "ok-false", "ok-null", "failed-str"])
+def test_anchor_union_rejects_bad_attempt_index_type(tmp_path, which, bad):
+    """【负例·类型核】锚内资源行的 attempt_index 不是非负整数（字符串、
+    浮点、负数、布尔、null；成功行与失败行各取）即受控拒，消息点名锚文件
+    与原值。移除该核则同值形态静默并入、其余以别的拒点或不受控的异常收场
+    ——都不是本核的受控拒。"""
+    d, _names = _build_recovery_run_dir(tmp_path / "r1")
+    _release_recovery_shard(d)
+    root = tmp_path / ANCHOR_ROOT_NAME
+    res = t234_review_anchor.write_anchor(d, 1, COMMIT, anchor_root=root)
+    anchor_path = Path(res["anchor"])
+    rows = _anchor_rows(anchor_path)
+    target = [r for r in rows
+              if r["scenario"] == "N1-x" and r["attempt_status"] == which]
+    assert len(target) == 1
+    target[0]["attempt_index"] = bad
+    _forge_anchor_rows(anchor_path.parent, anchor_path.name, rows)
+    with pytest.raises(t234_review_anchor.ToolError) as ei:
+        t234_review_anchor.build_resource_table(
+            anchors_dir=anchor_path.parent)
+    msg = str(ei.value)
+    assert "attempt_index 非法" in msg and repr(bad) in msg
+    assert anchor_path.name in msg
+
+
+def test_anchor_union_later_anchor_reattributes_unchanged_ok_rows(tmp_path):
+    """【负例·并集补记】同键（情景, attempt_index）一律按（批, 序号）后者为
+    准：内容未变的 ok 行也由后批锚补记（溯源到后批锚），不只是失败后恢复
+    的行；并集各行与 run_dir 实时取行逐字段相同（只多 row_source_anchor）。"""
+    d = build_run_dir(tmp_path / "r1")
+    root = tmp_path / ANCHOR_ROOT_NAME
+    t234_review_anchor.write_anchor(d, 1, COMMIT, anchor_root=root)
+    _append_new_batch_line(d)
+    res2 = t234_review_anchor.write_anchor(d, 2, COMMIT, anchor_root=root)
+    assert Path(res2["anchor"]).name == "anchor-batch2-001.json"
+    table = t234_review_anchor.build_resource_table(
+        anchors_dir=Path(res2["anchor"]).parent)
+    assert {r["row_source_anchor"] for r in table["rows"]} == \
+        {"anchor-batch2-001.json"}
+    live = {(r["scenario"], r.get("attempt_index", 0)): r
+            for r in t234_review_anchor.collect_resource_rows(
+                d, _manifest_of(d))}
+    assert sorted((k[0], v["attempt_status"], v["wall_seconds"])
+                  for k, v in live.items()) == [
+        ("A9-d", "sealed_stop", 0.4), ("N1-x", "ok", 1.25),
+        ("N2-y", "ok", 2.5), ("P5-z", "failed", 0.5)]
+    assert len(table["rows"]) == len(live) == 4
+    for r in table["rows"]:
+        key = (r["scenario"], r.get("attempt_index", 0))
+        assert {k: v for k, v in r.items() if k != "row_source_anchor"} == \
+            live[key]
+
+
+def test_resource_table_estimate_takes_ok_row_not_last_row(tmp_path):
+    """【负例·估算取行】估算取该情景的 ok 行，而不是该情景的末行：合成
+    「成功片先于失败片发布」的乱序形态（链序 0=ok、1=failed）时首段仍 =
+    ok 片实测 × n_stage1。乱序对诚实写端不可达（已完成键不得重跑）、工具
+    现行口径是不拒——是否改为受控拒属待裁项（评审 N10），裁为拒时本例
+    改为拒断言。"""
+    d = build_run_dir(tmp_path / "r1", released=("N1-x",))
+    _append_attempt(d, "N1-x", ok=False, wall=99.0,
+                    name="shard-N1-x-stage1-fill-00000-00001-001.json")
+    rows = t234_review_anchor.collect_resource_rows(d, _manifest_of(d))
+    assert [(r["scenario"], r["attempt_status"], r["attempt_index"])
+            for r in rows] == [("N1-x", "ok", 0), ("N1-x", "failed", 1)]
+    table = t234_review_anchor.build_resource_table(run_dir=d)
+    est = table["estimate"]
+    assert est["first_segment_seconds"] == pytest.approx(1.25 * 4)  # 非 99.0×4
+    assert est["worst_case_seconds"] == pytest.approx(1.25 * 4 + 1.25 * 500)
+    assert est["estimate_rows"] == ["N1-x"]
+    assert est["excluded_rows_from_estimate"] == []
+
+
+# ------------------------------------------------- 验收 4c：真实写端贯通
+#
+# 裁决 (d) 验收链的端到端：两片均由 T234 真实写端产出（runner 的真实 rep
+# 计算与封存、run_fixed 的真实 intent/attest/release 追加），锚工具 write
+# 落到隔离的 LOCALAPPDATA 缺省锚根，resource-table 从锚出表。
+#
+# 写端两项硬前置（裁决十三 (i) 规范行字节、(ii) manifest 登记驱动哈希）
+# 未落地期间的测试侧桥接（不改写端代码，(i)(ii) 落地后均为幂等空操作）：
+# ① 检查点行规范化落盘——prev 链本就按规范字节计算，重序列化不改任何行
+#   内容；② manifest 补登记 code_hashes["run_fixed.py"]（提取文件原字节
+#   SHA-256，与 git blob 内容字节同值）；③ D2 行经写端 `_append_d2_rows`
+#   以批 3 产出（批 3 无新增 D2 条件，rows={} 是写端契约内的合法空行）。
+
+def _t234_module_names() -> list:
+    """``sys.modules`` 里 ``t234`` 包及其子模块的条目名（``t234``、``t234.*``）。"""
+    return sorted(n for n in sys.modules
+                  if n == "t234" or n.startswith("t234."))
+
+
+@pytest.fixture
+def isolated_t234_modules():
+    """隔离 ``t234`` 包的导入（独立评审阻断 B1 的闭合）。
+
+    端到端用例把从钉住提交提取到临时目录的 ``t234.*`` 导入 ``sys.modules``；
+    ``monkeypatch.delitem`` 的撤销只复原被删的旧条目，新导入的不复原。写端
+    线合入后的同会话里，排在其后的 ``tests/test_t234_runner.py`` 进程内
+    ``from t234 import run_fixed`` 会拿到钉住的旧驱动（假红）。
+
+    进入时快照 ``sys.modules`` 里 ``t234`` 与 ``t234.*`` 条目及 ``sys.path``；
+    退出时删除新增条目、复原被删／被换的条目、``sys.path`` 原样复原。随后
+    核对：仍有残留（新增条目未清、原有条目未复原、``sys.path`` 不等）即
+    报错——pytest 记 teardown error。清理与核对分开写：清理被移除时由核对
+    报错。"""
+    modules_before = {n: sys.modules[n] for n in _t234_module_names()}
+    path_before = list(sys.path)
+    yield
+    for name in _t234_module_names():
+        if name not in modules_before:
+            del sys.modules[name]
+    sys.modules.update(modules_before)
+    sys.path[:] = path_before
+    left = [n for n in _t234_module_names()
+            if sys.modules[n] is not modules_before.get(n)]
+    lost = [n for n in modules_before if n not in sys.modules]
+    if left or lost or sys.path != path_before:
+        raise AssertionError(
+            f"t234 模块隔离未复原：残留 {left}、丢失 {lost}、"
+            f"sys.path {'有' if sys.path != path_before else '无'}改动")
+
+
+E2E_WRITER_PIN = "9ef6f1aa5c453774c6e2b6348bff9372d0e63912"
+E2E_COMMIT = "e2e0" * 10
+E2E_RUN_ID = "anchor-d-e2e"
+E2E_SIG = "a1" * 32
+E2E_WRITER_FILES = (
+    "scripts/research/t234/__init__.py",
+    "scripts/research/t234/calendar.py",
+    "scripts/research/t234/gates.py",
+    "scripts/research/t234/generator.py",
+    "scripts/research/t234/matcher.py",
+    "scripts/research/t234/runner.py",
+    "scripts/research/t234/run_fixed.py",
+    "scripts/research/t234/stats.py",
+    "docs/research/t234-synthetic-prestudy-plan-2026-12-01.md",
+    "src/mt5quant/validation/prob_mode.py",
+)
+
+
+def _extract_pinned_writer(base: Path) -> Path:
+    """从钉住的写端提交按 `git show <pin>:<路径>` 原始字节提取源码树到隔
+    离目录（本仓库工作树在写端合入前无 scripts/research/t234/）。"""
+    for rel in E2E_WRITER_FILES:
+        out = subprocess.run(["git", "show", f"{E2E_WRITER_PIN}:{rel}"],
+                             capture_output=True, cwd=str(REPO_ROOT))
+        if out.returncode != 0:
+            raise RuntimeError(
+                f"无法从钉住的写端提交提取 {rel}（真实写端贯通测试的依赖；"
+                f"git show {E2E_WRITER_PIN[:12]} 不可达）："
+                f"{out.stderr.decode('utf-8', 'replace')[:200]}")
+        dst = base / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(out.stdout)
+    return base
+
+
+def _e2e_run_one_round(fixed_mod, runner_mod, run_dir: Path, keys: list,
+                       failing: bool) -> None:
+    """一轮真实写端「意图→补算→认领→发布」（run_fixed.run_batch 逐块同序）；
+    failing=True 时只向 rep 注入失败，封存/资源/检查点行仍是写端真实代码。"""
+    real = runner_mod.run_scenario_rep
+    if failing:
+        def flaky(sid, rep):
+            if rep == 0:
+                raise RuntimeError("boom-first")
+            return real(sid, rep)
+        runner_mod.run_scenario_rep = flaky
+    try:
+        fixed_mod._append_intent(run_dir, "S-3", 1, keys)
+        runner_mod.fill_missing(run_dir, "S-3", 1, missing=keys)
+        fixed_mod._append_attest(
+            run_dir, fixed_mod._attest_entries(run_dir, "S-3", 1, keys))
+        fixed_mod._append_checkpoint(
+            run_dir,
+            fixed_mod._release_entries_for_intent(run_dir, "S-3", 1, keys))
+    finally:
+        runner_mod.run_scenario_rep = real
+
+
+def test_resource_recovery_e2e_first_fail_then_original_key_success(
+        tmp_path, monkeypatch, isolated_t234_modules):
+    """【父版红/实现后绿】裁决 (d) 贯通验收：同一追加式检查点上「首败 →
+    原键成功 → 实际留锚 → 从锚出表」。真实写端产出两片（首片 rep=0 失败、
+    原键恢复成功，六行检查点）；write 落到隔离 LOCALAPPDATA 的缺省锚根；
+    从锚出表核对：首败与成功两份来源片名、摘要、资源都在，完整 rep 恰计
+    一次（首段 = 恢复片 rep=0 实测 × n_stage1，首败不进估算），估算含首段
+    与最坏两段；恢复前出表与修前相同；批 1 锚在检查点增长后仍 check 通过。
+
+    模块隔离（评审 B1）：``t234*`` 条目与 ``sys.path`` 的复原由
+    ``isolated_t234_modules`` 夹具负责——本例新导入的条目不得残留到同会话
+    的后续用例（写端线合入后 ``tests/test_t234_runner.py`` 进程内
+    ``from t234 import run_fixed`` 须拿到仓库现行驱动）。"""
+    lad = tmp_path / "lad"  # 隔离 LOCALAPPDATA（绝不触真实 %LOCALAPPDATA%）
+    monkeypatch.setenv("LOCALAPPDATA", str(lad))
+    wrepo = _extract_pinned_writer(tmp_path / "writer_repo")
+    # 提取树置于搜索路径首；既有 t234* 条目先删，保证下面导入的是提取树
+    # （被删条目由夹具在退出时复原）
+    sys.path.insert(0, str(wrepo / "scripts" / "research"))
+    for stale in _t234_module_names():
+        del sys.modules[stale]
+    from t234 import runner as t234runner  # noqa: E402
+    from t234 import run_fixed as t234fixed  # noqa: E402
+    from t234 import stats as t234stats  # noqa: E402
+
+    # 哈希来源桥接：隔离目录无 git 对象，写端 git_blob_sha256 以提取文件
+    # 原字节 SHA-256 替代（git cat-file blob 对 LF 内容同值语义）
+    monkeypatch.setattr(
+        t234stats, "git_blob_sha256",
+        lambda rel: hashlib.sha256((wrepo / rel).read_bytes()).hexdigest())
+
+    run_dir = tmp_path / "runs" / f"{E2E_COMMIT}-{E2E_RUN_ID}"
+    run_dir.mkdir(parents=True)
+
+    def bridge() -> None:
+        """批末 manifest（真实 build_manifest）+ 驱动哈希登记 + 检查点行
+        规范化落盘；D2 行经写端函数以批 3 产出（幂等）。"""
+        man = t234runner.build_manifest(run_dir, commit=E2E_COMMIT,
+                                        run_id=E2E_RUN_ID,
+                                        signature_sha256=E2E_SIG)
+        man.setdefault("code_hashes", {})["run_fixed.py"] = _sha(
+            (wrepo / "scripts/research/t234/run_fixed.py").read_bytes())
+        t234runner.write_manifest(run_dir, man)
+        cp = run_dir / "checkpoint.jsonl"
+        cp.write_bytes(b"".join(
+            _canon_line(json.loads(x.decode("utf-8"))) + b"\n"
+            for x in _nonempty_lines(cp.read_bytes())))
+        t234fixed._append_d2_rows(run_dir, 3, {})
+
+    # —— 首败：真实写端产出首片（rep=0 失败被封存，rep=1 成功）——
+    _e2e_run_one_round(t234fixed, t234runner, run_dir, [0, 1], failing=True)
+    with pytest.raises(RuntimeError, match="核账缺已完成键"):
+        t234fixed._check_inventories(run_dir, "S-3", 1, [0, 1])  # 驱动中止点
+    shards1 = t234runner.list_shards(run_dir, "S-3", 1)
+    assert len(shards1) == 1
+    sh_a = t234runner.load_shard(shards1[0])
+    assert sh_a["meta"]["failed_reps"] == [0]
+    assert sh_a["meta"]["resources"]["0"]["status"] == "failed"
+    wall_fail = sh_a["meta"]["resources"]["0"]["wall_seconds"]
+    bridge()
+    # —— 恢复前对照（只有首败）：从锚出表与修前相同 ——
+    res1 = t234_review_anchor.write_anchor(run_dir, 1, E2E_COMMIT)
+    adir = lad / "T234" / "review-anchors" / f"{E2E_COMMIT}-{E2E_RUN_ID}"
+    assert Path(res1["anchor"]) == adir / "anchor-batch1-001.json"
+    pre = t234_review_anchor.build_resource_table(anchors_dir=adir)
+    assert len(pre["rows"]) == 1
+    row_a = pre["rows"][0]
+    assert row_a["scenario"] == "S-3"
+    assert row_a["attempt_status"] == "failed"
+    assert row_a["source_shard"] == shards1[0].name
+    assert row_a["source_sha256"] == sh_a["sha256"]
+    assert row_a["wall_seconds"] == wall_fail
+    assert "attempt_index" not in row_a
+    assert pre["estimate"]["first_segment_seconds"] == 0.0
+    assert pre["estimate"]["excluded_rows_from_estimate"] == ["S-3"]
+    # —— 原键成功：真实写端原键补算（第二条合法意图，keys=[0]）——
+    _e2e_run_one_round(t234fixed, t234runner, run_dir, [0], failing=False)
+    cp_lines = _nonempty_lines((run_dir / "checkpoint.jsonl").read_bytes())
+    assert len(cp_lines) == 6  # 六行检查点：两条合法意图 × intent/attest/release
+    kinds = [json.loads(x.decode("utf-8"))["kind"] for x in cp_lines]
+    assert kinds == ["intent", "attest", "release"] * 2
+    shards2 = t234runner.list_shards(run_dir, "S-3", 1)
+    assert len(shards2) == 2
+    sh_b_path = [p for p in shards2 if p.name != shards1[0].name]
+    assert len(sh_b_path) == 1
+    sh_b = t234runner.load_shard(sh_b_path[0])
+    assert sorted(int(k) for k in sh_b["records"]) == [0]
+    wall_ok = sh_b["meta"]["resources"]["0"]["wall_seconds"]
+    assert wall_ok > 0
+    bridge()
+    # —— 实际留锚（批 2）→ 从锚出表 ——
+    res2 = t234_review_anchor.write_anchor(run_dir, 2, E2E_COMMIT)
+    anchor2 = json.loads(Path(res2["anchor"]).read_text(encoding="utf-8"))
+    rows = anchor2["resource_rows"]
+    sts = [r["attempt_status"] for r in rows]
+    assert sts == ["failed", "ok"], sts  # 修前：['failed']
+    assert [r.get("attempt_index") for r in rows] == [0, 1]
+    assert rows[0]["source_shard"] == shards1[0].name
+    assert rows[0]["wall_seconds"] == wall_fail
+    assert rows[1]["source_shard"] == sh_b_path[0].name
+    assert rows[1]["source_sha256"] == sh_b["sha256"]
+    assert rows[1]["wall_seconds"] == wall_ok
+    table = t234_review_anchor.build_resource_table(anchors_dir=adir)
+    assert table["n_expected"] == 73  # 真实注册表全集
+    assert len(table["missing_scenarios"]) == 72
+    s3 = [r for r in table["rows"] if r["scenario"] == "S-3"]
+    assert [r["attempt_status"] for r in s3] == ["failed", "ok"]
+    assert all(r["row_source_anchor"] == "anchor-batch2-001.json" for r in s3)
+    est = table["estimate"]
+    n_stage1 = json.loads(
+        (run_dir / "manifest.json").read_text(encoding="utf-8")
+    )["conditions"]["S-3"]["n_stage1"]
+    assert n_stage1 == 500  # 真实注册表：负对照首段 500（codex 的放大基数）
+    assert est["first_segment_seconds"] == pytest.approx(wall_ok * n_stage1)
+    assert est["estimate_rows"] == ["S-3"]
+    assert "S-3" not in est["excluded_rows_from_estimate"]
+    assert est["worst_case_seconds"] == pytest.approx(
+        est["first_segment_seconds"])  # S-3 无追加路径（stage2_reps 空）
+    # 两份锚对增长后的运行目录均 check 通过（前缀未变）
+    assert t234_review_anchor.check_anchor(
+        run_dir, Path(res1["anchor"]))["verdict"] == "pass"
+    assert t234_review_anchor.check_anchor(
+        run_dir, Path(res2["anchor"]))["verdict"] == "pass"
+
+
+@pytest.fixture
+def _preloaded_t234_entry():
+    """夹具自测的外层种子：按参数序先于 ``isolated_t234_modules`` 进入、晚于
+    它退出——退出段核对复原结果，随后自清（种子不得越出本例存活）。"""
+    sentinel = types.ModuleType("t234._b1_sentinel")
+    sys.modules[sentinel.__name__] = sentinel
+    path_before = list(sys.path)
+    yield sentinel
+    try:
+        assert sys.modules.get("t234._b1_sentinel") is sentinel  # 被删的复原
+        assert "t234._b1_added" not in sys.modules  # 新增的删除
+        assert sys.path == path_before  # sys.path 复原
+    finally:
+        sys.modules.pop("t234._b1_sentinel", None)
+
+
+def test_isolated_t234_modules_fixture_restores_state(
+        _preloaded_t234_entry, isolated_t234_modules):
+    """【B1】夹具自测：用例内删掉既有 ``t234.*`` 条目、新增条目、改
+    ``sys.path``，退出后三者复原（核对在外层种子夹具的退出段——它晚于被测
+    夹具退出）。"""
+    assert sys.modules["t234._b1_sentinel"] is _preloaded_t234_entry
+    del sys.modules["t234._b1_sentinel"]
+    sys.modules["t234._b1_added"] = types.ModuleType("t234._b1_added")
+    sys.path.insert(0, "b1-fixture-selftest-no-such-dir")
+    assert "t234._b1_sentinel" not in sys.modules  # 确已删掉，待夹具复原
 
 
 # ------------------------------------------------------------- 验收 5：边界
