@@ -78,19 +78,11 @@ def signal_event_crosses_utc_day(signal, event) -> bool:
 # --------------------------------------------------------------- 毛 R（S3）
 
 
-def _finite(value, name: str) -> float:
-    """有限数校验；超出 binary64 范围的大整数在 `math.isfinite` 处抛 OverflowError，
-    一并收为 ModelSchemaError（fail-closed 的错误类型不外溢）。"""
-    try:
-        return _require_finite(value, name)
-    except OverflowError as e:
-        raise _err(f"{name} 的整数超出 binary64 范围（溢出），收到 {value!r}") from e
-
 
 def gross_r_exact(profit, initial_risk) -> float:
     """毛 R = 扣费前毛利（账户货币）÷ 初始风险金额（S3；风险金额须 > 0）。"""
-    value = _finite(profit, "profit")
-    risk = _finite(initial_risk, "initial_risk")
+    value = _require_finite(profit, "profit")
+    risk = _require_finite(initial_risk, "initial_risk")
     if risk <= 0.0:
         raise _err(f"initial_risk 须 > 0，收到 {initial_risk!r}")
     return value / risk
@@ -102,7 +94,7 @@ def gross_r_from_engine_trade(*, gross, slippage_cost, spread_cost, commission,
     滑点，故 扣费前毛利 = `gross + slippage_cost + spread_cost`；引擎净额 =
     `gross − commission + swap`；各除以初始风险金额。止损越幅损失属毛收益的
     负向部分、成本只扣一次。"""
-    vals = {name: _finite(value, name) for name, value in (
+    vals = {name: _require_finite(value, name) for name, value in (
         ("gross", gross), ("slippage_cost", slippage_cost),
         ("spread_cost", spread_cost), ("commission", commission),
         ("swap", swap), ("initial_risk", initial_risk))}
@@ -144,7 +136,7 @@ def check_support(outcome, gross_r, support: Mapping) -> float:
     （保留原值、不裁剪——照录核 `_validate` 的现状语义）。返回该收益的 binary64 值。"""
     if not isinstance(outcome, str) or outcome not in OUTCOMES:
         raise _err(f"结局须为 {OUTCOMES} 之一，收到 {outcome!r}")
-    value = _finite(gross_r, "gross_r")
+    value = _require_finite(gross_r, "gross_r")
     lo, hi = _validated_support(support)[outcome]
     if not lo <= value <= hi:
         raise _err(f"可见毛 R {value!r} 越出结局 {outcome!r} 的支持契约 "
