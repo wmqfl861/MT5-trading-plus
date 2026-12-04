@@ -10,7 +10,9 @@
 - 机会 ID `opp:tk-v1:<SHA-256>`：规范化规则逐字写死并有手算向量，生产端与
   读端同一函数，旧可读串原样保留、跨版联结凭完整键；
 - `d61.frozen` 按版本白名单：非法条目拒绝，双路径复得同一定向下界；带四键的两条
-  路径上位等之后还核复得值不高于支持契约的 `max(b_o)`（2026-12-04 同步上界）。
+  路径上位等之后还核复得值不高于支持契约的 `max(b_o)`（2026-12-04 同步上界）；
+- 支持契约的形状与严格递增：冻结门与直存门共用一份契约校验，坏契约统一受控
+  `ValueError`；拒因里的闭区间按下端在前书写、越界字段点名（2026-12-04 第五批 Q2 (ii)(iv)）。
 全部只用定点小样例（隔离合成输入；不读行情、不连终端、不联网）。
 """
 from __future__ import annotations
@@ -20,7 +22,10 @@ import inspect
 import json
 import math
 import sys
+from array import array
+from collections import deque
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
@@ -1296,3 +1301,240 @@ def test_real_core_export_one_ulp_off_rejected_by_bit_equality_not_bound():
         assert "最大上端" not in str(ei.value)
     assert sp.validate_direct_lower_gross("v2a-k1", res.lower, BOUND_SUPPORT) \
         == (_B_A, _B_MAX)
+
+
+# ------------------ 界的形状与严格递增（codex 2026-12-04 第五批裁决 Q2 (ii)(iv)）
+#
+# 两门共用一份契约校验 `_validated_support_contract`：冻结门 `check_frozen_consistency`（经
+# `_support_envelope`）与直存门 `validate_direct_lower_gross` 对同一份契约须同一受理、同一拒因。
+# 每个结局只收长度为 2 的 list／tuple；端点为无损有限 binary64；逐结局要求 lo < hi；坏契约统一
+# 抛受控 ValueError，消息点名结局与收到的形状或端点。结果值的核验不变：仍核闭区间 [a, max(b_o)]。
+# 下面各用例只动 "win" 一个结局；记录取 `_frozen()`（L = G = 0.5）、直存值取 0.5——落在只动
+# 一个结局的任何契约的包络内，受理与否只取决于契约校验本身。
+
+_ACCEPT, _SHAPE, _ORDER, _ENDPOINT = "accept", "shape", "order", "endpoint"
+
+
+def _through_frozen_gate(support):
+    return sp.check_frozen_consistency("v2a-k1", _frozen(), support,
+                                       lower_gross=0.5)
+
+
+def _through_direct_gate(support):
+    return sp.validate_direct_lower_gross("v2a-k1", 0.5, support)
+
+
+_GATES = {"frozen": _through_frozen_gate, "direct": _through_direct_gate}
+
+
+def _envelope(contract):
+    """测试侧独立算的 (a, max(b_o))，不经被测模块。"""
+    lows = [float(bounds[0]) for bounds in contract.values()]
+    highs = [float(bounds[1]) for bounds in contract.values()]
+    return min(lows), max(highs)
+
+
+# 每项 = (win 的界, 类别, 坏端点的下标)。类别：accept 照收；shape 形状不对；order 退化或
+# 反向；endpoint 端点不是无损有限 binary64。第一段是裁决点名的九类（两入口各覆盖一遍）。
+_CONTRACT_CASES = [
+    pytest.param(b"03", _SHAPE, None, id="bytes-b03"),
+    pytest.param(bytearray(b"03"), _SHAPE, None, id="bytearray-b03"),
+    pytest.param(memoryview(b"03"), _SHAPE, None, id="memoryview-b03"),
+    pytest.param((3.0, 3.0), _ORDER, None, id="degenerate-tuple"),
+    pytest.param([3.0, 3.0], _ORDER, None, id="degenerate-list"),
+    pytest.param((3.0, 0.0), _ORDER, None, id="reversed-tuple"),
+    pytest.param([3.0, 0.0], _ORDER, None, id="reversed-list"),
+    pytest.param((3.0,), _SHAPE, None, id="len1-tuple"),
+    pytest.param([3.0], _SHAPE, None, id="len1-list"),
+    pytest.param((0.0, 1.0, 3.0), _SHAPE, None, id="len3-tuple"),
+    pytest.param([0.0, 1.0, 3.0], _SHAPE, None, id="len3-list"),
+    pytest.param([0.0, 3.0], _ACCEPT, None, id="legal-list"),
+    pytest.param((0.0, 3.0), _ACCEPT, None, id="legal-tuple"),
+    # 形状的其余拒绝面：字符串、集合、其它序列、空序列、不可迭代。
+    pytest.param("03", _SHAPE, None, id="str"),
+    pytest.param({0.0, 3.0}, _SHAPE, None, id="set"),
+    pytest.param(frozenset({0.0, 3.0}), _SHAPE, None, id="frozenset"),
+    pytest.param(range(0, 2), _SHAPE, None, id="range"),
+    pytest.param(array("d", [0.0, 3.0]), _SHAPE, None, id="array"),
+    pytest.param(deque([0.0, 3.0]), _SHAPE, None, id="deque"),
+    pytest.param((), _SHAPE, None, id="len0-tuple"),
+    pytest.param([], _SHAPE, None, id="len0-list"),
+    pytest.param(3.0, _SHAPE, None, id="scalar"),
+    pytest.param(None, _SHAPE, None, id="none"),
+    # 退化界的另一种写法：−0.0 与 +0.0 数值相等。
+    pytest.param((-0.0, 0.0), _ORDER, None, id="degenerate-signed-zero"),
+    # 端点：无损有限 binary64 之外一律拒。
+    pytest.param((False, 3.0), _ENDPOINT, 0, id="lower-bool"),
+    pytest.param((0.0, True), _ENDPOINT, 1, id="upper-bool"),
+    pytest.param((float("nan"), 3.0), _ENDPOINT, 0, id="lower-nan"),
+    pytest.param((0.0, float("inf")), _ENDPOINT, 1, id="upper-inf"),
+    pytest.param((0.0, float("-inf")), _ENDPOINT, 1, id="upper-neg-inf"),
+    pytest.param((0.0, 2 ** 53 + 1), _ENDPOINT, 1, id="upper-lossy-int"),
+    pytest.param(("0.0", 3.0), _ENDPOINT, 0, id="lower-str"),
+    pytest.param((Decimal("0.5"), 3.0), _ENDPOINT, 0, id="lower-decimal"),
+    pytest.param((Fraction(1, 2), 3.0), _ENDPOINT, 0, id="lower-fraction"),
+    pytest.param((0.0, None), _ENDPOINT, 1, id="upper-none"),
+    # 合法：无损整数端点（含 2**53 这个端点）照收。
+    pytest.param((0, 3), _ACCEPT, None, id="legal-int-tuple"),
+    pytest.param([0, 3], _ACCEPT, None, id="legal-int-list"),
+    pytest.param((0.0, 2 ** 53), _ACCEPT, None, id="legal-upper-2pow53"),
+]
+
+
+@pytest.mark.parametrize("gate", list(_GATES))
+@pytest.mark.parametrize("bounds,kind,bad", _CONTRACT_CASES)
+def test_support_contract_shape_behaves_the_same_in_both_gates(gate, bounds,
+                                                              kind, bad):
+    """行为：合法的列表／元组照收并导出同一包络；坏契约一律受控 ValueError 且点名
+    结局——既不照收，也不漏出解包错误或 TypeError。"""
+    support = dict(BOUND_SUPPORT, win=bounds)
+    if kind == _ACCEPT:
+        expected = (0.5, 0.5) if gate == "frozen" else _envelope(support)
+        assert _GATES[gate](support) == expected
+        return
+    with pytest.raises(ValueError) as ei:
+        _GATES[gate](support)
+    assert type(ei.value) is ValueError
+    assert "support['win']" in str(ei.value)
+
+
+_BAD_CONTRACT_CASES = [case for case in _CONTRACT_CASES
+                       if case.values[1] != _ACCEPT]
+
+
+@pytest.mark.parametrize("gate", list(_GATES))
+@pytest.mark.parametrize("bounds,kind,bad", _BAD_CONTRACT_CASES)
+def test_support_contract_rejection_names_outcome_and_what_was_received(
+        gate, bounds, kind, bad):
+    """拒因（去重后两门同一份文案）：点名结局 win、收到的形状或端点。"""
+    with pytest.raises(ValueError) as ei:
+        _GATES[gate](dict(BOUND_SUPPORT, win=bounds))
+    message = str(ei.value)
+    if kind == _SHAPE:
+        assert "support['win'] 须为长度为 2 的 list 或 tuple（[下端, 上端]）" in message
+        if isinstance(bounds, (list, tuple)):
+            assert f"收到长度 {len(bounds)} 的 {type(bounds).__name__} " in message
+        else:
+            assert f"收到 {type(bounds).__name__} " in message
+    elif kind == _ORDER:
+        ends = (float(bounds[0]), float(bounds[1]))
+        assert f"support['win'] 须严格递增（下端 < 上端），收到 {ends!r}" in message
+    else:
+        assert f"support['win'] {'下端' if bad == 0 else '上端'}" in message
+        assert repr(bounds[bad]) in message
+
+
+def test_both_gates_route_through_one_shared_contract_validator(monkeypatch):
+    """两门共用一份契约校验：两门各自把契约送到同一个 `_validated_support_contract`。"""
+    shared = getattr(sp, "_validated_support_contract", None)
+    assert shared is not None, "父版没有共用的契约校验函数（两门各写一份）"
+    seen = []
+
+    def spy(support, *args, **kwargs):
+        seen.append(support)
+        return shared(support, *args, **kwargs)
+
+    monkeypatch.setattr(sp, "_validated_support_contract", spy)
+    assert _through_frozen_gate(BOUND_SUPPORT) == (0.5, 0.5)
+    assert _through_direct_gate(BOUND_SUPPORT) == (-1.5, 3.0)
+    assert len(seen) == 2 and seen[0] is BOUND_SUPPORT \
+        and seen[1] is BOUND_SUPPORT
+
+
+# 四种合法形状（元组对／列表对／混用／整数端点），包络都是 a = −1.5、max(b_o) = 3.0。
+_LEGAL_CONTRACTS = {
+    "tuple-pairs": {"win": (0.0, 3.0), "loss": (-1.5, 0.0), "time": (-1.0, 1.0)},
+    "list-pairs": {"win": [0.0, 3.0], "loss": [-1.5, 0.0], "time": [-1.0, 1.0]},
+    "mixed-pairs": {"win": [0.0, 3.0], "loss": (-1.5, 0.0), "time": [-1, 1]},
+    "int-endpoints": {"win": [0, 3], "loss": [-1.5, 0], "time": [-1, 1]},
+}
+
+
+@pytest.mark.parametrize("contract", _LEGAL_CONTRACTS.values(),
+                         ids=list(_LEGAL_CONTRACTS))
+def test_legal_contract_shapes_keep_closed_interval_and_exact_upper_end(
+        contract):
+    # 结果值仍核闭区间 [a, max(b_o)]：上端恰等的三种形态（双写／仅四键／直存）在每种
+    # 合法形状下都照收；直存值恰等下端照收，越出两端（各一 ulp）即拒。
+    a, b_max = _envelope(contract)
+    assert (a, b_max) == (-1.5, 3.0)
+    assert sp.check_frozen_consistency("v2a-k1", _EXACT_AT_BOUND, contract,
+                                       lower_gross=3.0) == (3.0, 3.0)
+    assert sp.check_frozen_consistency("v2a-k1", _EXACT_AT_BOUND, contract) \
+        == (3.0, 3.0)
+    assert sp.validate_direct_lower_gross("v2a-k1", 3.0, contract) \
+        == (a, b_max)
+    assert sp.validate_direct_lower_gross("v2a-k1", a, contract) == (a, b_max)
+    for outside in (_ULP_ABOVE_3, math.nextafter(a, -math.inf)):
+        with pytest.raises(ValueError):
+            sp.validate_direct_lower_gross("v2a-k1", outside, contract)
+
+
+# (iv) 拒因：闭区间按下端在前书写；越界字段点名。超出量不进文案（只登记在接口说明）。
+
+_A_TEST, _BMAX_TEST = _envelope(BOUND_SUPPORT)             # −1.5、3.0：测试侧独立算
+
+
+def _assert_interval_lower_end_first(message, a, b_max):
+    """拒因里的闭区间必须写成 [下端, 上端]：两端取测试侧独立算出的 a 与 max(b_o)，且
+    a < max(b_o)（相等时正写与颠倒写同串，检不出）。实现把两端写反时本断言必须红。"""
+    assert a < b_max
+    assert f"[{a!r}, {b_max!r}]" in message
+
+
+@pytest.mark.parametrize("form", ["dual-write", "four-key-only"])
+@pytest.mark.parametrize("label", list(_UPPER_RED))
+def test_upper_bound_rejection_names_the_field_and_writes_interval_in_order(
+        label, form):
+    # 双写的 L 越界点名 lower_gross；仅四键不点名；仅 G 越界点名 frozen.guard。
+    frozen, (lower_expect, guard_expect), offender = _UPPER_RED[label]
+    lower_gross = lower_expect if form == "dual-write" else None
+    with pytest.raises(ValueError) as ei:
+        sp.check_frozen_consistency("v2a-k1", frozen, BOUND_SUPPORT,
+                                    lower_gross=lower_gross)
+    message = str(ei.value)
+    _assert_interval_lower_end_first(message, _A_TEST, _BMAX_TEST)
+    assert f"最大上端 max(b_o) = {_BMAX_TEST!r}" in message
+    assert "位等" not in message
+    if offender == "L":
+        assert f"按四键复得的毛下界 L ({lower_expect!r})" in message
+        if form == "dual-write":
+            assert f"lower_gross 与按四键复得的毛下界 L ({lower_expect!r})" in message
+        else:
+            assert "lower_gross" not in message
+        assert "frozen.guard" not in message
+    else:
+        assert f"frozen.guard 与按四键复得的保护下界 G ({guard_expect!r})" in message
+        assert "lower_gross" not in message and "毛下界 L" not in message
+
+
+@pytest.mark.parametrize("value", [3.25, _ULP_ABOVE_3, -1.75],
+                         ids=["above-3.25", "above-1ulp", "below-a"])
+def test_direct_gate_rejection_names_lower_gross_and_writes_interval_in_order(
+        value):
+    with pytest.raises(ValueError) as ei:
+        sp.validate_direct_lower_gross("v2a-k1", value, BOUND_SUPPORT)
+    message = str(ei.value)
+    assert message.startswith(f"lower_gross {value!r} 越出支持契约范围 ")
+    assert "a ≤ lower_gross ≤ max(b_o)" in message
+    _assert_interval_lower_end_first(message, _A_TEST, _BMAX_TEST)
+
+
+def test_rejection_interval_follows_the_callers_contract():
+    # 换一份契约，两门拒因里的区间随之变（不是写死的常数）。
+    contract = {"win": [0.0, 2.5], "loss": [-1.75, 0.0], "time": [-1.0, 1.0]}
+    a, b_max = _envelope(contract)
+    assert (a, b_max) == (-1.75, 2.5)
+    with pytest.raises(ValueError) as ei:
+        sp.validate_direct_lower_gross("v2a-k1", 3.0, contract)
+    _assert_interval_lower_end_first(str(ei.value), a, b_max)
+    # 四键复得 L = G = 2.75 > 2.5：双写与仅四键都拒，区间同样取自这份契约。
+    above = {"center": 3.0, "mean_w": 3.0, "guard": 2.75, "radius": 0.25}
+    assert sp._recompute_v2a_k1(above, a) == (2.75, 2.75)
+    for lower_gross in (2.75, None):
+        with pytest.raises(ValueError) as ei:
+            sp.check_frozen_consistency("v2a-k1", above, contract,
+                                        lower_gross=lower_gross)
+        message = str(ei.value)
+        _assert_interval_lower_end_first(message, a, b_max)
+        assert ("lower_gross" in message) is (lower_gross is not None)
