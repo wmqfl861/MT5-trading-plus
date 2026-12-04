@@ -5895,3 +5895,468 @@ def test_bind14_d2_full_batch_claim_is_the_gate_return_value(tmp_path,
         and res["d2_claim_ok"] is t234gates.d2_claim_ok(captured["rows"])
     assert res["d2_merged_rows"]["N2-400-b3"] == {
         "complete": False, "verdict": "PASS", "signout": "allowed"}
+
+
+# ===========================================================================
+# codex 审核①第十五次 Q2 ⑧（合并裁决 D129 Q7 第 1 位）——恢复路径核后重读
+# （争议 ⑧）：独审 §8 的 V0／V2／V1／V3／V5 直接父对照＋无清单恢复对照
+# ===========================================================================
+#
+# 位置（第十五次签准的固定顶 453c98f 的驱动行号）：`_resume_checkpoint` 在
+# L1299 调 `_verify_checkpoint_chain` 却不取返回值，其后候选登记（L1319 →
+# `_checkpoint_adopted_shards` L585）、待发布选择（L1334 → L566 → L539）与
+# 追加端（L568 → `_append_checkpoint` L678）三次以 `_read_lines` **重读**
+# 检查点；无清单路径的补发布（L1295）同样重读 L1292 扫描已核过的盘面。
+# 手法同 B9（`_bind14_interleave_after_verify`）：包装真实的核验步骤，**真实
+# 核验通过之后**改盘面，再返回已核结果。逐行读数：候选片（候选清单 `ext`
+# 相对原清单登记多出的片）、对账完成键（`resume_plan` 返回的 completed）、
+# 检查点行数（外部变化前→外部变化后→本进程之后）与本进程净追加、下一次
+# 链核。通过时读数随输出打印（`-rP`／`-s`），不符合时整表进失败消息。
+
+
+def _rr8_outcome(fn):
+    """一次调用的结果三分：accept／reject（RuntimeError 子类＝受控拒）／
+    uncontrolled（其余异常类型——裸异常照录）。"""
+    try:
+        return ("accept", fn())
+    except RuntimeError as exc:
+        return ("reject", type(exc).__name__, str(exc))
+    except Exception as exc:  # noqa: BLE001 —— 不受控的异常类型照录
+        return ("uncontrolled", type(exc).__name__, str(exc))
+
+
+def _rr8_forge_line(d, obj, broken_prev=False):
+    """外部写者的一条检查点行：prev 取当前盘上末行的规范字节哈希（与正式
+    写端同形——规范行体＋显式 LF）；`broken_prev=True` 时写 genesis（链断）。"""
+    from t234 import run_fixed
+    lines = run_fixed._read_lines(d, run_fixed.CHECKPOINT_FILE)
+    prev = (hashlib.sha256(run_fixed._canonical_line(lines[-1])).hexdigest()
+            if lines else "genesis")
+    if broken_prev:
+        prev = "genesis"
+    with open(Path(d) / run_fixed.CHECKPOINT_FILE, "ab") as fh:
+        fh.write(run_fixed._canonical_line(dict(obj, prev=prev)) + b"\n")
+
+
+def _rr8_hooks(monkeypatch, registered, forge=None, at=None):
+    """交错夹具：`at` 点名的真实步骤**通过之后**执行一次 `forge()`。
+    - "verify"：包装 `run_fixed._verify_checkpoint_chain`（有清单路径 L1299
+      的那一次链核——与 B9 同型）；
+    - "inventory"：包装 `run_fixed._full_directory_inventory`（无清单路径＝
+      首批扫描 L1292 的链核与认领覆盖核之后、L1295 补发布之前；该步是扫描
+      的最后一步，空目录态同样经过）；
+    - "reconcile"：包装 `runner.resume_plan`（原清单全部对账通过之后、
+      L1334 补发布之前）。
+    `runner.resume_plan` 的包装同时记录候选登记（候选清单 `ext` 相对原清单
+    登记 `registered` 多出的片）与对账完成键（返回的 completed；抛错记拒）。
+    返回 state：`fired`、`cp_after`（外部写者落盘之后的检查点字节）、
+    `plans`、`real_verify`（未经包装的链核，供「下一次链核」读数）。"""
+    from t234 import run_fixed
+    real_verify = run_fixed._verify_checkpoint_chain
+    real_inventory = run_fixed._full_directory_inventory
+    real_plan = runner.resume_plan
+    state = {"fired": 0, "cp_after": None, "plans": [],
+             "real_verify": real_verify}
+
+    def _fire(out_dir):
+        if forge is not None and not state["fired"]:
+            state["fired"] += 1
+            forge()
+            cp = Path(out_dir) / run_fixed.CHECKPOINT_FILE
+            state["cp_after"] = cp.read_bytes() if cp.is_file() else b""
+
+    def _verify(out_dir):
+        lines = real_verify(out_dir)  # 真实链核：触发之前的盘面通过
+        if at == "verify":
+            _fire(out_dir)
+        return lines
+
+    def _inventory(out_dir):
+        out = real_inventory(out_dir)
+        if at == "inventory":
+            _fire(out_dir)
+        return out
+
+    def _plan(*args, **kwargs):
+        ext = kwargs.get("manifest")
+        cands = sorted(set(ext["shards"]) - set(registered)) if (
+            isinstance(ext, dict) and isinstance(ext.get("shards"), dict)) \
+            else []
+        try:
+            plan = real_plan(*args, **kwargs)
+        except Exception as exc:
+            state["plans"].append(
+                {"candidates": cands, "completed": None,
+                 "raised": "%s: %s" % (type(exc).__name__, str(exc)[:40])})
+            raise
+        state["plans"].append(
+            {"candidates": cands, "completed": plan["completed"]})
+        if at == "reconcile":
+            _fire(kwargs.get("out_dir", args[0] if args else None))
+        return plan
+
+    monkeypatch.setattr(run_fixed, "_verify_checkpoint_chain", _verify)
+    monkeypatch.setattr(run_fixed, "_full_directory_inventory", _inventory)
+    monkeypatch.setattr(runner, "resume_plan", _plan)
+    return state
+
+
+def _rr8_releases(raw):
+    return [ln["shard"] for ln in
+            (json.loads(x) for x in raw.splitlines() if x.strip())
+            if ln.get("kind") == "release"]
+
+
+def _rr8_run(d, monkeypatch, sig, registered=(), forge=None, at=None):
+    """在盘面 `d` 上实走一次正式恢复 `_resume_checkpoint`（交错按 `forge`／
+    `at`），返回读数：外部变化前／后与本进程之后的检查点字节、本进程净追加
+    字节（外部变化后的字节之后的部分）、恢复结果三分、对账记录、下一次链核
+    （未经包装的 `_verify_checkpoint_chain`）、驱动日志。"""
+    from t234 import run_fixed
+    logs = []
+    monkeypatch.setattr(run_fixed, "_log", lambda msg: logs.append(msg))
+    state = _rr8_hooks(monkeypatch, registered, forge, at)
+    cp = d / run_fixed.CHECKPOINT_FILE
+    before = cp.read_bytes() if cp.is_file() else b""
+    out = _rr8_outcome(
+        lambda: run_fixed._resume_checkpoint(d, ["S-3"], "rid", sig))
+    external = state["cp_after"] if state["fired"] else before
+    after = cp.read_bytes() if cp.is_file() else b""
+    chain = _rr8_outcome(lambda: state["real_verify"](d))
+    net = after[len(external):] if after.startswith(external) else None
+    return {"before": before, "external": external, "after": after,
+            "net": net, "out": out,
+            "plan": state["plans"][-1] if state["plans"] else None,
+            "chain": chain, "fired": state["fired"], "logs": list(logs)}
+
+
+_RR8_STALE = "已变化|核验之后|受控退出|零追加"
+
+
+def _rr8_fmt(label, r, names):
+    """一行读数：恢复结果｜候选片｜对账完成键｜检查点行数（外部变化前→
+    外部变化后→本进程之后；外部变化后的字节长度与 SHA-256 前 12 位）与
+    本进程净追加｜下一次链核。"""
+    import re
+    p = r["plan"]
+    if p is None:
+        cands = done = "—（未到对账）"
+    else:
+        cands = "[%s]" % ", ".join(names.get(n, n) for n in p["candidates"])
+        done = ("拒（%s）" % p["raised"]) if p["completed"] is None \
+            else str(p["completed"])
+    net = "?" if r["net"] is None else \
+        "%d 行/%d B" % (r["net"].count(b"\n"), len(r["net"]))
+    if r["chain"][0] == "accept":
+        chain = "通过"
+    else:
+        chain = "拒「%s」" % re.sub(r"\s+", " ", r["chain"][2])[:36]
+    if r["out"][0] == "accept":
+        out = "接受"
+    else:
+        out = "%s %s「%s」" % (
+            "受控拒" if r["out"][0] == "reject" else "不受控异常",
+            r["out"][1], re.sub(r"\s+", " ", r["out"][2])[:44])
+    return ("%s：恢复 %s｜候选片 %s｜对账完成键 %s｜检查点 %d→%d→%d 行"
+            "（外部变化后 %d B，sha256 %s…）、本进程净追加 %s｜下一次链核 %s"
+            % (label, out, cands, done, r["before"].count(b"\n"),
+               r["external"].count(b"\n"), r["after"].count(b"\n"),
+               len(r["external"]),
+               hashlib.sha256(r["external"]).hexdigest()[:12], net, chain))
+
+
+def _rr8_problems(r, expect, pattern, foreign, net, gain, chain):
+    """判别器：返回该行不符合预期的问题列表（空＝符合）。
+    `expect`＝恢复须受控拒绝还是接受；`pattern`＝拒绝消息须命中的正则；
+    `foreign`＝不得进入候选登记的片；`net`＝本进程净追加行数；`gain`＝
+    本进程允许新增的 release 片名；`chain`＝下一次链核（"accept"＝通过，
+    其余为拒绝消息须命中的正则）。另核：对账完成键不得超出真片的 {0}。"""
+    import re
+    problems = []
+    if expect == "reject":
+        if r["out"][0] != "reject":
+            problems.append(
+                "恢复须受控拒绝，实际%s" % (
+                    "接受" if r["out"][0] == "accept"
+                    else "不受控异常 " + r["out"][1]))
+        elif not re.search(pattern, r["out"][2]):
+            problems.append("拒点消息未命中 /%s/：%s"
+                            % (pattern, r["out"][2][:60]))
+    elif r["out"][0] != "accept":
+        problems.append("恢复须接受，实际 %s：%s"
+                        % (r["out"][1], r["out"][2][:60]))
+    p = r["plan"]
+    if p is not None:
+        hit = sorted(set(p["candidates"]) & set(foreign))
+        if hit:
+            problems.append("候选登记含外来片 %s" % hit)
+        if p["completed"] is not None and set(p["completed"]) - {0}:
+            problems.append("对账完成键被改成 %s" % p["completed"])
+    got_net = None if r["net"] is None else r["net"].count(b"\n")
+    if got_net != net:
+        problems.append("本进程净追加须 %d 行，实际 %s"
+                        % (net, "不可分辨" if got_net is None
+                           else "%d 行" % got_net))
+    added = set(_rr8_releases(r["after"])) - set(_rr8_releases(r["external"]))
+    if added != set(gain):
+        problems.append("本进程新增 release %s（应恰为 %s）"
+                        % (sorted(added) or "无", sorted(gain) or "无"))
+    if chain == "accept":
+        if r["chain"][0] != "accept":
+            problems.append("下一次链核应通过，实际拒「%s」" % r["chain"][2][:40])
+    elif r["chain"][0] != "reject" or not re.search(chain, r["chain"][2]):
+        problems.append("下一次链核须拒且命中 /%s/，实际%s"
+                        % (chain, "通过" if r["chain"][0] == "accept"
+                           else "拒「%s」" % r["chain"][2][:40]))
+    return problems
+
+
+def test_rr8_manifest_recovery_consumes_verified_view(tmp_path, monkeypatch):
+    """第十五次 Q2 ⑧（独审 §8·有清单路径；直接父红）：验链通过之后、候选
+    登记／待发布选择／追加 `prev` 之前盘面被改——父版三处重读采信未核行：
+    V1／V3（Y＋伪造的孤立 release 行，prev 分别正确与 genesis）接受，候选
+    登记含 Y、对账完成键由 `[0]` 变 `[0, 1]`，并在伪造行之后补 1 条
+    release（2→4）；V5（对账通过之后、补发布之前插伪造 attest，指向不存在
+    的片）接受，为未经核验的认领行补写发布凭据（2→5）。修后：L1299 的已核
+    行贯穿候选登记与待发布选择——伪造行不在已核视图，Y 不获接纳、对账按
+    「磁盘出现原 manifest 未登记的分片」拒；V5 的待发布集合只含真片，追加
+    前核对盘上检查点与已核视图逐行相等，变化即受控退出。已核前缀失效时
+    本进程**净追加零**、不取得发布凭据、完成键不增；下一次链核对遗留的
+    伪造行照旧拒。对照：V0（无插入）首次 +1、重试 +0；V2（只放 Y，不插行）
+    两版同拒。"""
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    sig = _bind14_signature()
+    env0 = runner.run_scenario_rep("S-3", 0)
+    env1 = runner.run_scenario_rep("S-3", 1)
+    ghost = "shard-S-3-stage1-fill-00002-00003-001.json"
+    y_name = "shard-S-3-stage1-00001-00002.json"
+
+    def _ledger(i):
+        # 底账＝B1 的待发布片（intent、attest 两行）＋原生清单（登记该片）
+        d = tmp_path / ("m%d" % i)
+        d.mkdir()
+        p = _bind13_pending_true_shard(d, env0)
+        man = runner.build_manifest(d, commit=_BIND14_COMMIT, run_id="rid",
+                                    signature_sha256=sig)
+        runner.write_manifest(d, man)
+        return d, p.name, tuple(man["shards"])
+
+    def _put_y(d):
+        return runner.write_shard(d, "S-3", stage=1, rep_lo=1, rep_hi=2,
+                                  records={1: env1},
+                                  resources={"1": _four_field_ok()})
+
+    def _orphan_release(d, broken):
+        def _forge():
+            y = _put_y(d)
+            _rr8_forge_line(d, {"kind": "release", "shard": y.name,
+                                "sha256": runner.load_shard(y)["sha256"]},
+                            broken_prev=broken)
+        return _forge
+
+    def _ghost_attest(d):
+        def _forge():
+            _rr8_forge_line(d, {
+                "kind": "attest", "scenario": "S-3", "stage": 1,
+                "shard": ghost, "sha256": "a" * 64, "keys": [2],
+                "failed_keys": [], "attempt_keys": [2]})
+        return _forge
+
+    _, true, registered = _ledger(0)
+    assert registered == (true,)  # 前提自证：原生清单只登记待发布真片
+    names = {true: "真片", y_name: "Y", ghost: "幽灵片"}
+    rows = [
+        ("V0 对照（无插入）", None, None,
+         dict(expect="accept", pattern=None, foreign=(), net=1, gain=[true],
+              chain="accept")),
+        ("V2 对照（只放 Y，不插行）",
+         lambda d: (lambda: _put_y(d)), "verify",
+         dict(expect="reject", pattern="未登记", foreign=(y_name,), net=0,
+              gain=(), chain="accept")),
+        ("V1 Y＋孤立 release（prev 正确）",
+         lambda d: _orphan_release(d, False), "verify",
+         dict(expect="reject", pattern="未登记|" + _RR8_STALE,
+              foreign=(y_name,), net=0, gain=(), chain="孤立|断裂")),
+        ("V3 Y＋孤立 release（prev=genesis，链断）",
+         lambda d: _orphan_release(d, True), "verify",
+         dict(expect="reject", pattern="未登记|" + _RR8_STALE,
+              foreign=(y_name,), net=0, gain=(), chain="孤立|断裂")),
+        ("V5 对账后、补发布前插伪造 attest（不存在的片）",
+         _ghost_attest, "reconcile",
+         dict(expect="reject", pattern=_RR8_STALE, foreign=(), net=0,
+              gain=(), chain="丢失")),
+    ]
+    readings, bad = [], []
+    for i, (label, make_forge, at, want) in enumerate(rows):
+        d, _, registered_i = _ledger(i + 1)
+        forge = make_forge(d) if make_forge else None
+        r = _rr8_run(d, monkeypatch, sig, registered=registered_i,
+                     forge=forge, at=at)
+        readings.append(_rr8_fmt(label, r, names))
+        problems = _rr8_problems(r, **want)
+        if make_forge is None:
+            # 诚实待发布：首次 +1（已核 attest 的 release）之后重试 +0
+            run_fixed._resume_checkpoint(d, ["S-3"], "rid", sig)
+            if (d / run_fixed.CHECKPOINT_FILE).read_bytes() != r["after"]:
+                problems.append("重试不是 +0")
+        if problems:
+            bad.append("  %s" % "；".join(problems))
+    table = "\n".join(readings)
+    print(table)
+    if bad:
+        pytest.fail(
+            "父版红判别点（第十五次 Q2 ⑧·有清单路径）：%d/%d 行不符合——\n%s\n"
+            "逐行读数：\n%s"
+            % (len(bad), len(rows), "\n".join(bad), table))
+
+
+def test_rr8_no_manifest_scan_threads_verified_view(tmp_path, monkeypatch):
+    """第十五次 Q2 ⑧（无清单恢复对照；直接父红）：首批中断路径的扫描
+    （L1292：链核＋认领覆盖核）通过之后、补发布（L1295）之前盘面被改——父版
+    补发布以重读的盘面选待发布集合、以重读的末行算 `prev`：①扫描后插 Y＋
+    伪造的孤立 release 行→本进程的 release 接在伪造行之后（2→4，下一次链核
+    拒「孤立 release」）；②扫描后插伪造 attest（指向不存在的片）→为未经
+    核验的认领行补写发布凭据（2→4，下一次链核拒「检查点登记的分片丢失」）；
+    ③空目录态扫描后出现一条伪造 attest→父版为它补写 release（1→2 行）。
+    修后：扫描的已核行贯穿补发布——待发布集合只含已核 attest，追加前核对
+    盘上检查点与已核视图逐行相等，变化即受控退出、本进程净追加零；空目录
+    的已核视图为空、无待发布即不写。对照：首批中断·诚实待发布首次 +1、
+    重试 +0；空目录·诚实不产生检查点文件。"""
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    sig = _bind14_signature()
+    env0 = runner.run_scenario_rep("S-3", 0)
+    env1 = runner.run_scenario_rep("S-3", 1)
+    ghost = "shard-S-3-stage1-fill-00002-00003-001.json"
+    y_name = "shard-S-3-stage1-00001-00002.json"
+
+    def _ledger(i, empty=False):
+        d = tmp_path / ("n%d" % i)
+        d.mkdir()
+        if empty:
+            return d, None
+        return d, _bind13_pending_true_shard(d, env0).name
+
+    def _put_y(d):
+        return runner.write_shard(d, "S-3", stage=1, rep_lo=1, rep_hi=2,
+                                  records={1: env1},
+                                  resources={"1": _four_field_ok()})
+
+    def _orphan_release(d):
+        def _forge():
+            y = _put_y(d)
+            _rr8_forge_line(d, {"kind": "release", "shard": y.name,
+                                "sha256": runner.load_shard(y)["sha256"]})
+        return _forge
+
+    def _ghost_attest(d):
+        def _forge():
+            _rr8_forge_line(d, {
+                "kind": "attest", "scenario": "S-3", "stage": 1,
+                "shard": ghost, "sha256": "a" * 64, "keys": [2],
+                "failed_keys": [], "attempt_keys": [2]})
+        return _forge
+
+    _, true = _ledger(0)
+    names = {true: "真片", y_name: "Y", ghost: "幽灵片"}
+    rows = [
+        ("N0 对照·首批中断诚实待发布", False, None, None,
+         dict(expect="accept", pattern=None, foreign=(), net=1, gain=[true],
+              chain="accept")),
+        ("N-V1 扫描后插 Y＋孤立 release（prev 正确）", False,
+         _orphan_release, "inventory",
+         dict(expect="reject", pattern=_RR8_STALE, foreign=(y_name,), net=0,
+              gain=(), chain="孤立|断裂")),
+        ("N-V5 扫描后插伪造 attest（不存在的片）", False,
+         _ghost_attest, "inventory",
+         dict(expect="reject", pattern=_RR8_STALE, foreign=(), net=0,
+              gain=(), chain="丢失")),
+        ("N-空目录·诚实", True, None, None,
+         dict(expect="accept", pattern=None, foreign=(), net=0, gain=(),
+              chain="accept")),
+        ("N-空目录·扫描后出现伪造 attest（不存在的片）", True,
+         _ghost_attest, "inventory",
+         dict(expect="accept", pattern=None, foreign=(), net=0, gain=(),
+              chain="丢失")),
+    ]
+    readings, bad = [], []
+    for i, (label, empty, make_forge, at, want) in enumerate(rows):
+        d, _ = _ledger(i + 1, empty)
+        forge = make_forge(d) if make_forge else None
+        r = _rr8_run(d, monkeypatch, sig, forge=forge, at=at)
+        readings.append(_rr8_fmt(label, r, names))
+        problems = _rr8_problems(r, **want)
+        if make_forge is None:
+            run_fixed._resume_checkpoint(d, ["S-3"], "rid", sig)  # 重试
+            cp = d / run_fixed.CHECKPOINT_FILE
+            if empty:
+                if cp.exists():
+                    problems.append("空目录·诚实产生了检查点文件")
+            elif cp.read_bytes() != r["after"]:
+                problems.append("重试不是 +0")
+        if problems:
+            bad.append("  %s" % "；".join(problems))
+    table = "\n".join(readings)
+    print(table)
+    if bad:
+        pytest.fail(
+            "父版红判别点（第十五次 Q2 ⑧·无清单路径）：%d/%d 行不符合——\n%s\n"
+            "逐行读数：\n%s"
+            % (len(bad), len(rows), "\n".join(bad), table))
+
+
+def test_rr8_multi_pending_consecutive_prev_and_retry_idempotent(
+        tmp_path, monkeypatch):
+    """第十五次 Q2 ⑧ 正例钉（两版一致，不回退）：合法的**多条**待发布认领
+    （同一意图行下互不重叠的两张片，attest 已写、release 未写）在两条恢复
+    路径（有清单／无清单）上各自补写 2 条 release——`prev` 连续相接（首条
+    接在已核视图末行即最后一条 attest 的规范字节哈希上，第二条接在第一条
+    release 上），下一次链核通过、已核库存两片俱在；同一身份重试 +0
+    （幂等）；全文逐行规范字节、显式 LF、无 CR。"""
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    sig = _bind14_signature()
+    envs = {k: runner.run_scenario_rep("S-3", k) for k in (0, 1)}
+    for tag, with_manifest in (("manifest", True), ("scan", False)):
+        d = tmp_path / ("multi-" + tag)
+        d.mkdir()
+        run_fixed._append_intent(d, "S-3", 1, [0, 1])
+        pa = runner.write_shard(d, "S-3", stage=1, rep_lo=0, rep_hi=1,
+                                records={0: envs[0]},
+                                resources={"0": _four_field_ok()})
+        pb = runner.write_shard(d, "S-3", stage=1, rep_lo=1, rep_hi=2,
+                                records={1: envs[1]},
+                                resources={"1": _four_field_ok()})
+        run_fixed._append_attest(d, run_fixed._attest_entries(d, "S-3", 1,
+                                                               [0, 1]))
+        if with_manifest:
+            runner.write_manifest(d, runner.build_manifest(
+                d, commit=_BIND14_COMMIT, run_id="rid", signature_sha256=sig))
+        cp = d / run_fixed.CHECKPOINT_FILE
+        raw0 = cp.read_bytes()
+        assert [ln["kind"] for ln in run_fixed._read_lines(
+            d, run_fixed.CHECKPOINT_FILE)] == ["intent", "attest", "attest"]
+        run_fixed._resume_checkpoint(d, ["S-3"], "rid", sig)
+        raw1 = cp.read_bytes()
+        assert raw1.startswith(raw0) and b"\r" not in raw1
+        assert raw1.endswith(b"\n") and not raw1.endswith(b"\n\n")
+        added = [json.loads(x) for x in
+                 raw1[len(raw0):].decode("utf-8").splitlines()]
+        assert [ln["kind"] for ln in added] == ["release", "release"]
+        assert [ln["shard"] for ln in added] == [pa.name, pb.name]
+        head = [json.loads(x) for x in raw0.decode("utf-8").splitlines()]
+        prev = hashlib.sha256(
+            run_fixed._canonical_line(head[-1])).hexdigest()
+        for ln in added:  # prev 连续相接：已核视图末行 → release₁ → release₂
+            assert ln["prev"] == prev
+            prev = hashlib.sha256(run_fixed._canonical_line(ln)).hexdigest()
+        for raw_line in raw1.split(b"\n")[:-1]:  # 逐行规范字节（独立口径）
+            assert raw_line == json.dumps(
+                json.loads(raw_line), ensure_ascii=False, sort_keys=True,
+                separators=(",", ":")).encode("utf-8")
+        run_fixed._verify_checkpoint_chain(d)
+        assert set(run_fixed._registered_shard_inventory(d)) == {pa.name,
+                                                                 pb.name}
+        run_fixed._resume_checkpoint(d, ["S-3"], "rid", sig)  # 重试 +0
+        assert cp.read_bytes() == raw1
