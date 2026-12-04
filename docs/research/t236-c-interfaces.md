@@ -553,3 +553,143 @@ codex 裁决 `docs/reviews/2026-12-02-t236c-sign-codex-ruling.md`（D127）裁�
 3. 行为用例与文案用例分开：前者只在父版照收或漏异常时红（27 例，直接父红）；后者另有 25 例在父版是文案红（父版已拒）——两者在 12.8 的父红表里分开计。
 4. 取证探针（只读）与变异探针（逐支改工作树、跑完还原）放在临时目录；变异的四次 pytest 也经互斥包装前台串行，等锁照常记录（父红一次等 385 秒、变异 M2 等锁 15 秒，其余未等）。
 5. 共用校验的私名 `_validated_support_contract` 被路由用例（monkeypatch）与本文档钉住；改名须同改。
+
+#### 订正（追加；codex 2026-12-04 第六批 Q2；上文原文保留不改）
+
+**订正一（N-3，研究端整数端点；裁决可入库文字，逐字）**【已验证】：研究端对整数类型端点采用连续精确整数区间 `abs(n) ≤ 2**53`。`±2**53` 可收。`2**53+2`、`2**54` 及相应负值虽可精确表示，研究端仍拒，生产 `plan_rows._validated_support` 按实际无损往返可收。”拒因写“超出研究端整数区间”，避免将这些数误报为转换有损。第五批另记的模型支持上端 `2**53+3` 舍入规则保留其原字段归属（§12.7 第一条）。——受理范围没有变（上文「非布尔整数绝对值 ≤ 2**53 按该数收」仍成立）；变的是拒因：自 §12.9 的实现提交起，契约端点写「`support['win'] 上端 超出研究端整数区间（研究端对整数类型端点采用连续精确整数区间 abs(n) ≤ 2**53，±2**53 可收），收到 9007199254740994`」，不再把可精确表示的整数说成转换有损。上文与本节各处转述的 `_require_finite_binary64` 旧文案「（转换溢出或有损即拒）」自该提交起只适用于冻结四键（`frozen_whitelist_check` 未改，见 §12.9「未做与自报」）。
+
+**订正二（N-6，归一与拒因；改动范围止于支持契约）**【已验证】：自 §12.9 的实现提交起，① 上文「拒因文案」行里非 Mapping 的「收到 float 3.0」改为「收到 float」——只写收到的类型，不带原对象 repr（`__repr__` 会抛错的非 Mapping 也得到受控 `ValueError`）；② 上文「改动与签名」表与共用校验文档串里的「返回归一为 float」对 float 子类端点也成立——契约端点出口把已验的 float 子类归一为内建 float，位串不变（此前返回的是子类实例，独审 `g12`）。上文「未做」里「没有改 `PlanBook`／`check_support` 的契约口径」「§10 的 N4 记录项原样留存」两句自 §12.9 起不再成立。
+
+### 12.9 `PlanBook`／`check_support` 走共用契约校验（codex 第六批 Q2）
+
+- **性质**：研究端小提交（分支 `t236c-planbook-contract`，自 main `4288204`；GLM-5.4／max 执行者，未评审自己的实现——D62 另派、固定 SHA）。裁决原文见 `docs/reviews/2026-12-04-d129-batch6-codex-ruling.md` Q2：N-5（本节主体），并入 N-1、N-2 的测试强度与 N-6；N-3 的文字订正记在上节「订正」块。**本提交改到 `check_support` 这道已签的门**：合入前须有待合入固定 SHA 的独立 D62、D125 引用文件回归与分支 CI——D62 另派，分支 CI 归主会话（本节落笔时未做）；D125 引用文件回归的读数见下（实现提交 `df17807`）。
+- **参照**：生产端 `src/mt5quant/prob/plan_rows.py` 的 `_validated_support` 与 `check_support`（先验完整契约、再核闭区间、成功返回收益值），只读；本次未改 `src/`。
+- **标注**：【已验证】本节的 pytest 读数均为经互斥包装前台串行实际跑过的结果；探针读数（不经 pytest 的直接调用）另注。克隆在 `<临时目录>`（占位写法）。
+
+#### 勘误（追加；上文原文保留不改）
+
+**勘误（2026-12-04；codex 第六批 Q2 N-5）**【已验证】：§2.4 的 `check_support(outcome, gross_r, support)` 一行补一句——先验完整三结局契约（与两门、`PlanBook` 同一份 `_validated_support_contract`），再按所查结局的闭区间核收益；所查结局合法而别的结局坏也拒。§10 的 N4 记录项「`PlanBook` 支持契约允许 `lo == hi`」自本提交起在研究端不再成立（逐结局下端 < 上端，与核、与生产端同口径）。§2.3 所列结算语义不受影响（登记、结算、缺失行、`finalize()` 的代码未改，既有用例照绿）。
+
+#### 改动与签名
+
+| 函数 | 修前（main `4288204`） | 修后（`df17807`） |
+| --- | --- | --- |
+| `PlanBook.__init__` | `dict(support)` → 键集 → 逐结局解包 → `_require_finite` → 下端 ≤ 上端（键值对迭代器经 `dict(...)` 洗成合法 Mapping；退化界照收） | 签名不变：`support=None` 的既有缺省（`DEFAULT_SUPPORT`）先行处理，之后把调用方传入的**原对象**交 `_validated_support_contract` |
+| `check_support` | 缺结局 → 解包 → `_require_finite` → 所查结局的闭区间（只核所查结局） | 签名与返回值不变（成功返回 `None`）：先过完整三结局契约（`_validated_support_contract`），再按所查结局的闭区间核收益 |
+| `_contract_endpoint`（新增私有） | 不存在 | `_contract_endpoint(value, name) -> float`：契约端点出口——类型与数值口径沿用 `_require_finite_binary64`，只做两件契约专属的事：整数落在研究端整数区间之外时拒因点名「超出研究端整数区间」（N-3；受理范围不变）；已验的 float 子类归一为内建 float（N-6；取端点的原始 binary64 值，不经子类改写的 `__float__`） |
+| `_validated_support_contract` | 两端直接调 `_require_finite_binary64`；非 Mapping 拒因带原对象 repr | 签名不变：两端改经 `_contract_endpoint`；非 Mapping 拒因只写收到的类型 |
+| `check_frozen_consistency`、`validate_direct_lower_gross`、`_support_envelope`、`_require_finite_binary64`、`frozen_whitelist_check` | —— | 代码未改（两门经共用校验间接受到 N-3 文案与 N-6 归一的影响） |
+
+- **行为不变的部分**：`PlanBook` 的 `register`、`settle`、`settle_missing`、`rows`、`finalize`、`counts`、`expected_layer` 一行未改；`settle` 仍调 `check_support`，越界结算被拒后行保持未结算、之后仍可按合法值结算；`check_support` 的核验次序仍是「结局词表 → `gross_r` 有限 → 契约 → 闭区间」，越界拒因文案不变（保留原值、不裁剪），成功仍返回 `None`；合法契约的受理面不变（列表、元组、整数端点、dict 之外的 Mapping）。
+- **受理面收紧的部分**（都是裁决明文）：`PlanBook` 不再收键值对迭代器与其它非 Mapping；`PlanBook` 与 `check_support` 都不再收退化界（下端 = 上端）、`bytes` 一类与其它能解包的序列、有损整数端点；`check_support` 不再只核所查结局（别的结局坏、键集缺或多都拒）。
+- **文档串随改**：模块说明（共用校验的四处入口、契约端点出口归一）、`PlanBook` 类说明（补 `support` 一条）、`check_support` 与 `_validated_support_contract` 的说明。
+- **提交链**（分支 `t236c-planbook-contract`，自 main `4288204`）：`866f0ba` 红测（只改 `tests/test_t236_sparse.py`，新增 185 例；blob `f9f8f24c`，基线 `5daad95f`）→ `df17807` 实现（只改 `scripts/research/t236/sparse.py`；blob `2f29c4f1`，父版 blob `48f3728b`）→ 说明（本提交，只改本文档）。
+
+#### 两处入口的对照表（`win` 的界；其余两结局合法；`check_support` 所查结局为 `win`）
+
+| `win` 的界（或契约） | `PlanBook` 修前 | `check_support` 修前 | 修后（两处相同，也与共用校验相同） |
+| --- | --- | --- | --- |
+| `b"03"`／`bytearray(b"03")`／`memoryview(b"03")` | **照收**：解包成 48、51，`_support['win']` 成了 `(48.0, 51.0)`，之后 `settle(win, 50.0)` 结算成功、`settle(win, 2.0)` 反被拒 | **照收**（收益 50.0 落在误解区间 [48, 51]）；收益 1.0 时拒，但拒因是「可见毛 R 1.0 越出结局 'win' 的支持契约 [48.0, 51.0]」——区间核在拒 | 拒（形状门，点名 `support['win']`；与收益值无关） |
+| 退化界 `(3.0, 3.0)` | **照收** | **照收**（收益 3.0） | 拒（须严格递增） |
+| `range(0, 2)`／`array('d', …)`／`deque(…)`／`{0.0, 3.0}`／生成器 | **照收**（解包取两端） | **照收** | 拒（形状门） |
+| `dict` 界 `{0: 0.0, 1: 3.0}` | **照收**：解包取到键 0、1，成了 `(0.0, 1.0)` | **照收**（收益 0.5） | 拒（形状门） |
+| 有损整数上端 `(0.0, 2**53+1)` | **照收**：舍入为 `9007199254740992.0` | **照收** | 拒（端点门） |
+| 错长 `(3.0,)`／`(0.0, 1.0, 3.0)` | **漏出**解包 `ValueError`（不点名契约） | **漏出**解包 `ValueError` | 拒（形状门，写明长度） |
+| 不可迭代 `3.0`／`None`（界的值） | **漏出** `TypeError` | **漏出** `TypeError` | 拒（形状门） |
+| 反向界 `(3.0, 0.0)` | 拒（「下端须 ≤ 上端」） | 拒——由**区间核**拒，拒因里的区间写反成 `[3.0, 0.0]` | 拒（「须严格递增（下端 < 上端）」） |
+| 字符串 `"03"` | 拒（解包成 `'0'`、`'3'`，端点门「须为有限数」） | 拒（同左） | 拒（形状门） |
+| 布尔端点 `(False, 3.0)` | 拒（端点门「须为有限数，收到 False」） | 拒（同左） | 拒（端点门「须为有限 binary64 数，收到布尔 False」） |
+| 所查结局合法、另一个结局坏（`loss=(3.0, 3.0)`；`time=b"03"`） | **照收** | **照收**（只查 `support['win']`） | 拒，点名先坏的那个结局（`support['loss']`、`support['time']`） |
+| 键值对迭代器（列表、元组、集合、生成器、迭代器、`dict.items()` 视图） | **照收**（`dict(...)` 洗成合法 Mapping） | 拒——拒因是「支持契约缺结局 'win'」，不写收到的类型 | 拒（「支持契约须为三结局各有 [下端, 上端] 的映射（入口收完整契约，不只收全局下端 a），收到 list」等） |
+| 键集缺 `time`／多 `scratch` | 拒（键集，文案已对） | **照收**（所查结局 `win` 在） | 拒（键集：「支持契约须恰好覆盖 ('win', 'loss', 'time')，收到 […]」） |
+| 合法列表、元组、混用、整数端点；`mappingproxy`、`OrderedDict`、`UserDict` | 收 | 收，返回 `None`；闭区间两端恰等照收、两端各越一 ulp 即拒 | 同左，返回值不变；`PlanBook.settle` 走同一份契约 |
+| `support=None`（仅 `PlanBook`） | 取 `DEFAULT_SUPPORT` | —— | 不变（既有缺省先行处理，`None` 送到共用校验的是 `DEFAULT_SUPPORT`） |
+
+前三行到「有损整数上端」是独审点名的「原先照收」11 类，「错长」与「不可迭代」两行是「原先泄漏非受控异常」4 类，「反向界」「字符串」「布尔端点」三行是「原已受控拒」3 类；合计 18 类坏契约。评审探针的向量表没有入库，这张表按评审记录（`docs/reviews/2026-12-04-t236c-contract-shape-review-glm54.md` 争议 (c)、N-5）点名的类名复建；`check_support` 的收益值取在父版误解区间之内（评审探针用 1.0，`bytes` 一类 3 例当时是被区间核拒的），所以这里 `check_support` 的「原先照收」是 11 类。
+
+#### 直接父红读数（红测提交 `866f0ba`；其 `sparse.py` 即 main `4288204` 的 blob `48f3728b`）
+
+命令：`<venv python> %TEMP%\zc-disk\pytest_one.py tests/test_t236_sparse.py -q -rA --tb=line -p no:cacheprovider`（互斥包装前台串行）。读数：**158 failed, 378 passed in 3.26s**（2026-12-04 21:27:55–21:28:00 UTC；未等锁）。新增 185 例里 158 红、27 绿；既有 351 例全绿。
+
+| 用例 | 例数 | 父版红 | 父版绿 | 父版失败点 |
+| --- | --- | --- | --- | --- |
+| `test_bad_contract_is_rejected_with_controlled_value_error_at_both_entries` | 36 | **30** | 6 | 原先照收 11 类 × 两入口 = 22 红（`DID NOT RAISE ValueError`）；原先泄漏 4 类 × 两入口 = 8 红（错长 4 例红在「拒因不点名契约」——解包错误恰是 `ValueError` 类；`3.0`、`None` 4 例红在漏出 `TypeError`）。绿 6 = 原已受控拒 3 类 × 两入口（**对照**） |
+| `test_both_entries_rejection_message_is_the_shared_validator_message` | 36 | 36 | 0 | 上面的 30 例同批；另 6 例是受控拒的文案红（`PlanBook`：反向界「下端须 ≤ 上端」、字符串与布尔端点「须为有限数」；`check_support`：反向界是越界文案、字符串与布尔端点「须为有限数」） |
+| `test_bytes_like_bounds_are_rejected_at_the_contract_not_at_the_range` | 6 | 6 | 0 | 收益 50.0（误解区间内）× 3：`DID NOT RAISE`——直接父红；收益 1.0 × 3：父版拒因「可见毛 R 1.0 越出结局 'win' 的支持契约 [48.0, 51.0]」 |
+| `test_whole_contract_is_validated_even_when_queried_outcome_is_legal` | 4 | 4 | 0 | `DID NOT RAISE`（两入口都照收） |
+| `test_planbook_hands_…`、`test_check_support_hands_…`（路由） | 2 | 2 | 0 | `len(seen) == 2` 实得 0——两处入口不调用共用校验 |
+| `test_explicit_key_value_iterables_are_not_washed_into_a_mapping` | 12 | 12 | 0 | `PlanBook` 6：`DID NOT RAISE`（洗成 Mapping 照收）；`check_support` 6：拒因「支持契约缺结局 'win'」不写收到的类型 |
+| `test_non_mapping_rejection_names_the_contract_and_the_type_only` | 29 | 29 | 0 | 共用校验、冻结门、直存门 18：拒因带原对象 repr（「收到 float 3.0」）；`PlanBook` 5：照收 1、`dict(...)` 漏出 `TypeError` 2、`dict(...)` 的 `ValueError` 1、拒因无类型名 1；`check_support` 6：漏出 `TypeError` 4、拒因无类型名 2 |
+| `test_non_mapping_whose_repr_raises_still_gets_a_controlled_value_error` | 5 | 5 | 0 | 共用校验、冻结门、直存门 3：漏出 `RuntimeError`；`PlanBook`、`check_support` 2：漏出 `TypeError` |
+| `test_key_set_rejection_names_expected_and_received_keys` | 15 | 3 | 12 | `check_support` 3 红：空契约的拒因是「支持契约缺结局 'win'」；缺 `time`、多 `scratch` 照收。其余四入口 12 例父版文案已对（绿） |
+| `test_integer_endpoint_outside_research_interval_is_named_as_such` | 30 | 30 | 0 | 共用校验、冻结门、直存门 18：文案是「（转换溢出或有损即拒）」；`PlanBook`、`check_support` 12：照收 8、漏出 `OverflowError` 2（`10**400`，两处入口各一）、负值 2 例父版分别由「下端须 ≤ 上端」与区间核拒（文案不符） |
+| `test_float_subclass_endpoints_are_normalized_to_builtin_float_with_same_bits` | 1 | 1 | 0 | 返回的是 float 子类实例 |
+| `test_legal_contract_shapes_keep_closed_interval_at_both_entries` | 7 | 0 | 7 | 对照：合法形状父版本就照收 |
+| `test_integer_endpoints_come_out_as_builtin_float` | 1 | 0 | 1 | 强度用例（父版本就归一；检出力见下面的 V4） |
+| `test_integer_endpoints_at_the_research_interval_ends_are_accepted` | 1 | 0 | 1 | 口径保留的对照 |
+| 合计 | 185 | 158 | 27 | 30 + 36 + 6 + 4 + 2 + 12 + 29 + 5 + 3 + 30 + 1 = 158；6 + 12 + 7 + 1 + 1 = 27 |
+
+**直接父红与对照的划分**（行为用例，按裁决的三类）：原先照收 22 例、原先泄漏 8 例是直接父红，共 30 例；原已受控拒 6 例是对照（修前修后都拒，修后拒因改出自共用校验——这 6 例的文案差异记在文案用例里，不混入直接父红）。`b"03"` 一类的拒点证明：收益 50.0 与 1.0 在修后的拒因逐字相同，都是形状门，不含「越出」。
+
+#### 修后读数（实现提交 `df17807`；逐文件、互斥包装前台串行）
+
+| 文件 | 读数 | 时刻（UTC）／等锁 |
+| --- | --- | --- |
+| `tests/test_t236_sparse.py` | **536 passed in 2.55s**，0 失败、0 跳过 | 21:32:15–21:32:19／未等锁 |
+| `tests/test_t236_adapter.py`（D125 直接引用：`sp.PlanBook()`、`sp.DEFAULT_SUPPORT`） | **20 passed in 2.97s** | 21:32:19–21:32:24／未等锁 |
+| `tests/test_prob_plan_rows.py`（D125 同名命中：生产端 `PlanBook`／`check_support`） | **168 passed in 1.36s** | 21:32:24–21:32:27／未等锁 |
+| `tests/test_prob_opportunity_id.py` | **166 passed in 1.01s** | 21:32:38–21:32:40／未等锁 |
+| `tests/test_t236_generator.py` | **34 passed in 2.67s** | 21:32:40–21:32:44／未等锁 |
+| `tests/test_repo_hygiene.py` | **11 passed in 10.63s** | 21:32:44–21:32:56／未等锁 |
+| `tests/test_t217_static_gate.py` | **32 passed, 3 skipped in 17.00s**（3 跳 = 本机无 ruff 的三项） | 21:32:57–21:33:15／未等锁 |
+| `tests/test_repo_hygiene.py`（说明提交前的工作树，含本文档改动） | **11 passed in 10.99s** | 21:38:58–21:39:11／未等锁 |
+| `tests/test_t217_static_gate.py`（同上） | **32 passed, 3 skipped in 16.30s** | 21:39:11–21:39:29／未等锁 |
+
+末两行取自说明提交前的工作树（含本文档；受测稿与本提交只差自报第 8 条所列的几句文字，定稿上的复跑结果不写进本文件）。修后逐类：新增 185 例全绿（行为 36、文案 36、`b"03"` 一类 6、另一个结局坏 4、路由 2、键值对迭代器 12、非 Mapping 29、repr 抛错 5、键集 15、整数区间外 30、float 子类 1、合法形状 7、整数端点归一 1、±2**53 1）；既有 198 例与 §12.8 的 153 例全绿。
+
+只读探针（临时目录、直接调用、不经 pytest；同一组向量交五处入口）：修后 18 类坏契约在 `PlanBook`、`check_support`、共用校验、冻结门、直存门五处都是受控 `ValueError`，两处新入口的文案与共用校验逐字相同（文案用例对 18 类 × 两入口逐字断言；18 类都点名 `support['win']` 的形状、顺序或端点）；整数端点契约 `{win: [0, 3], loss: [-2, 0], time: [-1, 1]}` 的六个端点与直存门包络都是内建 float，位串与修前相同；float 子类端点的六个端点由子类实例变为内建 float，位串不变（`8000 0000 0000 0000`、`3ff0 0000 0000 0001`、`c000 0000 0000 0000`、全零、`bff0 0000 0000 0000`、`3ff0 0000 0000 0000`）。
+
+#### 测试强度的检出力（变异探针；杀 V4、V9）
+
+在 `df17807` 的工作树上逐支临时变异（按字节替换，断言目标片段恰有一处，先过语法）、经互斥包装跑 `tests/test_t236_sparse.py` 整文件 536 例、`git checkout` 还原并核 SHA-256 回到原值。
+
+| 变异 | 临时改动 | 读数 | 杀它的用例与断言 |
+| --- | --- | --- | --- |
+| V4 | 共用校验返回原始端点（`bounds[outcome] = (pair[0], pair[1])`），不归一为 float | **3 败／533 过**（21:33:49–21:33:53，未等锁） | `test_integer_endpoints_come_out_as_builtin_float`：`all(type(x) is float for … in bounds.values() …)` 与直存门包络的 `type(a) is float and type(b_max) is float`（整数端点下实得 `int`）；`test_integer_endpoints_at_the_research_interval_ends_are_accepted`：同型的类型断言；`test_float_subclass_endpoints_are_normalized_to_builtin_float_with_same_bits`：子类实例的类型断言 |
+| V9a | 非 Mapping 的拒因去掉类型名、保留原对象 repr（独审 V9 的同型） | **44 败／492 过**（21:33:53–21:33:58，未等锁） | `test_non_mapping_rejection_names_the_contract_and_the_type_only` 29 例：`message.endswith(f"收到 {type(obj).__name__}")`；`test_non_mapping_whose_repr_raises_still_gets_a_controlled_value_error` 5 例：repr 抛错即漏出 `RuntimeError`；`test_explicit_key_value_iterables_are_not_washed_into_a_mapping` 12 例里 10 例：`f"收到 {type(obj).__name__}" in message`（`dict_items` 的 repr 里恰含类型名，那 2 例照绿） |
+| V9b | 非 Mapping 的拒因只去掉类型名（不带 repr） | **46 败／490 过**（21:33:58–21:34:02，未等锁） | 同上三用例 29 + 5 + 12 例全红 |
+
+独审的 V4、V9 在上一提交各自存活（351 过），本提交并入的 N-1、N-2 断言把它们杀掉。
+
+#### D125 清单（于实现提交 `df17807` 的树上检索，`rg` 14.1.1）
+
+| 函数 | 直接引用文件（`rg -l -F -- '<函数名>' tests/`） | 间接或同名命中及理由 | 实际跑过的全文件 |
+| --- | --- | --- | --- |
+| `PlanBook`（签名不变；`__init__` 调用方式变：原对象交共用校验） | `tests/test_t236_sparse.py`、`tests/test_t236_adapter.py`、`tests/test_prob_plan_rows.py` | `tests/test_t236_adapter.py:61` 以 `from scripts.research.t236 import sparse as sp` 导入研究模块，`:163` `sp.PlanBook()`、`:170` `sp.DEFAULT_SUPPORT`——真实引用（上一轮评审记「按路径加载的只有 `tests/test_t236_sparse.py`」说的是按路径加载；包导入另有一处）。`tests/test_prob_plan_rows.py` 的 `PlanBook`、`check_support` 是生产端 `pr`（`mt5quant.prob.plan_rows`）——同名，不引用研究模块 | 三个文件全跑 |
+| `check_support`（签名与返回值不变；调用方式变：先验完整契约） | `tests/test_t236_sparse.py`、`tests/test_prob_plan_rows.py` | 同名：生产端（上一行） | 同上 |
+| `_validated_support_contract`（签名不变；两端改经 `_contract_endpoint`，非 Mapping 拒因去 repr） | `tests/test_t236_sparse.py` | 无其它文件。本文件三处 `monkeypatch.setattr(sp, "_validated_support_contract", spy)`——§12.8 的路由用例一处、本提交两处；spy 都包住真函数后原样转调，不替换行为。`getattr(sp, "_validated_support_contract", None)` 一处是存在性检查 | `tests/test_t236_sparse.py` |
+| `_contract_endpoint`（新增私有） | 无（`rg` 空输出） | 只经 `_validated_support_contract` 覆盖；用例不直接引用它 | 由上一行覆盖 |
+| `validate_direct_lower_gross`、`check_frozen_consistency`、`_support_envelope`（代码未改，经共用校验间接受影响） | `tests/test_t236_sparse.py` | 无其它文件 | 同上 |
+| `_require_finite_binary64`（未改） | 无（`rg` 空输出） | —— | —— |
+| `DEFAULT_SUPPORT`（未改；`PlanBook` 的缺省仍取它） | `tests/test_t236_sparse.py`、`tests/test_t236_adapter.py` | —— | 两文件全跑 |
+
+- **加载方式**：按路径加载 `scripts/research/t236/sparse.py` 的是 `tests/test_t236_sparse.py`（`spec_from_file_location("t236c_sparse", …)`，别名 `sp`）；按包导入的是 `tests/test_t236_adapter.py`（别名也是 `sp`）。提到该路径的另三处（`tests/opp_id_vectors.py`、`tests/test_prob_opportunity_id.py`、`tests/fixtures/opp_id_classify_vectors.json`）只涉机会 ID 预期表。`tests/test_t236_generator.py` 导入的是 `generator`，`generator.py`、`adapter.py`、`judge.py` 都不导入 `sparse`。
+- **`scripts/`、`src/`**：没有模块导入研究端 `sparse`；`_validated_support_contract(` 的调用点只有 `sparse.py` 自己（`PlanBook.__init__`、`check_support`、`_support_envelope` 三处），`_contract_endpoint(` 只在 `_validated_support_contract` 里两处；`src/mt5quant/prob/plan_rows.py` 与 `opportunity_id.py` 只是文档性提及该参考实现的路径。生产端 `check_support` 的调用点在生产端 `PlanBook.settle`（`src/` 未改）。
+- **任务书点名的五文件**全部照跑全文件；另加 D125 查出的 `tests/test_t236_adapter.py` 与同名命中的 `tests/test_prob_plan_rows.py`。读数见上表。
+
+#### 未做与自报
+
+**未做**：没有改 `src/`、`config/gates.toml`、T217 钉死文件、锁箱与留出数据；没有做自审（D62 另派）；没有跑分支 CI（克隆的 origin 是本地仓库，CI 须由主会话在待合入 SHA 上触发）；没有跑全量套件；没有合并、没有改写历史评审记录；本机没有 ruff，E9／F401／F821／F841 未真跑（守卫的本地回退 F401 扫描随 `tests/test_t217_static_gate.py` 跑过；另用标准库 `symtable` 做了 F821／F841 近似：两个改动的 `.py` 没有 F821 命中，F841 的候选只有「赋值后在嵌套作用域里引用」的既有同型）；没有更新 `docs/STATUS.md` 与 `docs/ops/phase-f-log.md` 里的提及。**冻结四键的整数拒因没有改**：`frozen_whitelist_check` 仍用 `_require_finite_binary64` 自己的文案「（转换溢出或有损即拒）」，`center=2**54` 这类可精确表示的整数在那里仍被说成转换有损——按裁决 N-6 行「改动范围止于支持契约」，是否随订正请主会话送裁。
+
+**与裁决的一处出入（交主会话送裁）**：裁决 N-5 写「`check_support` 验完整三结局契约，再按指定结局的闭区间核收益，成功仍返回 `None`」。研究端 `sparse.check_support` 的现行返回值就是 `None`，本提交保持不变并以用例钉住（`assert sp.check_support(…) is None`）。生产端同名函数 `plan_rows.check_support` 成功时返回收益的 binary64 值（`tests/test_prob_plan_rows.py` 的 `test_check_support_closed_interval_endpoints_accepted` 断言 `== 0.0` 等）——裁决文字对生产端不成立；本提交不动 `src/`，两端在这一点上仍不同。
+
+**自报**：
+
+1. **红测提交 amend 过一次**（推送之前、本地私有分支）。首稿红测 `05dafd9` 在父版上取到 159 败／378 过（21:21:28–21:21:33 UTC）后写实现；修后头两跑（21:24:30–21:24:35 的 12 败、21:26:00–21:26:05 的 2 败）暴露三处测试自身的错：手写位串里 −2.0 的一条零数错了、`None` 被排进 `PlanBook` 的非 Mapping 表（`support=None` 是既有缺省）、memoryview 与生成器的拒因带地址而两处用了不同对象。订正后 amend 成 `866f0ba`（测试文件 blob `f9f8f24c`），在它上面重取父红 158／378（上表）；实现提交的 `sparse.py` 与订正前逐字节相同。订正没有放宽断言（位串改成 4 位一组的写法并加长度前置；非 Mapping 表去掉 `None` 一例、29 例；「不含 repr」由子串断言改成 `endswith`）。
+2. 独审 18 类向量的表是按评审记录点名的类名复建的（评审探针未入库）；`check_support` 一侧的收益值取在父版误解区间之内，与评审探针的取值不同（见对照表下的一段）。
+3. 归一用 `float.__float__(x)` 取端点的原始 binary64 值，不用 `float(x)`——后者会调用子类改写的 `__float__`；用一例改写了 `__float__` 的子类钉住。归一在比较下端 < 上端之前完成，比较用的是内建 float。
+4. N-3 的文案只在契约端点出口改（`_contract_endpoint` 把 `_require_finite_binary64` 的拒因转写），受理范围仍由 `_require_finite_binary64` 一处决定；冻结四键的文案未改（见「未做」）。
+5. 非 Mapping 拒因的括注「入口收完整契约，不只收全局下端 a」来自冻结门的历史语境，没有改；`PlanBook`／`check_support` 报出的也是这一句。
+6. 行为用例与文案用例分开计：直接父红是行为用例里的 30 例（照收 22 + 泄漏 8）；受控拒 6 例是对照，它们的 6 例文案红记在文案用例里。
+7. 取证探针（只读）与变异探针（逐支改工作树、跑完还原并核 SHA-256）放在临时目录；全部 pytest 经互斥包装前台串行、一次一份，本节读数没有一次等锁。
+8. 上表末两行的卫生与守卫读数取于 21:38:58–21:39:29 UTC 的工作树（当时这两格还是占位符）。此后只订正了本节的三处文字（订正一的引文补全、探针一段的类数、自报第 1 条的时刻）并填入这两格；定稿上的复跑结果不写进本文件（写进来又要再跑），见最终报告。
