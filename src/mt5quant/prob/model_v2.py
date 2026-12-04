@@ -246,6 +246,15 @@ def _same_binary64(x: float, y: float) -> bool:
     return struct.pack(">d", x) == struct.pack(">d", y)
 
 
+def _excess_text(diff: Fraction) -> str:
+    """上界消息里的超出量：普通差沿用浮点写法（读数与此前逐位相同）；精确差超出 binary64 时
+    `float()` 会抛 `OverflowError`，改打印精确有理数文本——拒因仍是 `ModelSchemaError`。"""
+    try:
+        return repr(float(diff))
+    except OverflowError:
+        return f"{diff.numerator}/{diff.denominator}（精确值，超出 binary64）"
+
+
 def _hex64(v, name: str) -> str:
     if not isinstance(v, str) or not _HEX64.fullmatch(v):
         raise _err(f"{name} 须为 64 位小写十六进制 SHA-256，收到 {v!r}")
@@ -670,17 +679,18 @@ def _validate_d61(d61: dict, estimator_name: str,
     # 早已核 [a, max(b_o)]，这里补齐带四键的两条路径——复得的 L 与 G 均须不高于
     # max(b_o)。位等只证明四键与 lower_gross 互相自洽，自洽的越界值（核产不出、普通
     # JSON 手造可得）此前能从装载入口进入。仅四键路径的上界是新增收紧：否则删掉同一
-    # 记录的 lower_gross 仍可交付越界的毛下界。两者都取 max(a, …)，下端不必再核。
+    # 记录的 lower_gross 仍可交付越界的毛下界。两者都取 max(a, …)，下端不必再核。超出量只在
+    # 精确差放得进 binary64 时用浮点写法，否则打印精确有理数（_excess_text）。
     inside = f"[全局支持下端 a, 最大上端] [{a_float!r}, {float(b_max)!r}]"
     if Fraction(lower_exact) > b_max:
         raise _err(
             f"{where}：{'lower_gross 与' if lower is not None else ''}按四键复得的毛下界 L "
             f"({lower_exact!r}) 高于最大上端 {float(b_max)!r}（超出 "
-            f"{float(Fraction(lower_exact) - b_max)!r}）；须落在 {inside} 内")
+            f"{_excess_text(Fraction(lower_exact) - b_max)}）；须落在 {inside} 内")
     if Fraction(guard_exact) > b_max:
         raise _err(
             f"{where}：frozen.guard 与按四键复得的保护下界 G ({guard_exact!r}) 高于最大上端 "
-            f"{float(b_max)!r}（超出 {float(Fraction(guard_exact) - b_max)!r}）；须落在 {inside} 内")
+            f"{float(b_max)!r}（超出 {_excess_text(Fraction(guard_exact) - b_max)}）；须落在 {inside} 内")
 
 
 
