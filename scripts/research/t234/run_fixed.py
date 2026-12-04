@@ -572,9 +572,11 @@ def _complete_pending_releases(out_dir: Path,
     **第十五次 Q2 ⑧（争议 ⑧·追加端）**：待发布集合与追加的 `prev` 同出
     **一份已核视图**——调用方传入本次验链／首批扫描返回的已核行
     （`checkpoint_lines`；未传则现场验链），两处都不重读文件。追加之前
-    `_append_checkpoint` 先核盘上检查点与该视图逐行相等：核验之后盘面再变
-    即已核前缀失效，受控退出、本进程**零追加**（须重新从验链、对账开始）。
-    合法多条待发布的 `prev` 连续相接与重试幂等（首次 +1、重试 +0）不变。"""
+    `_append_checkpoint` 先核盘上检查点与该视图逐行规范字节相等：核验之后
+    盘面再变即已核前缀失效，受控退出、本进程**零追加**（须重新从验链、对账
+    开始）。合法多条待发布的 `prev` 连续相接与重试幂等（首次 +1、重试 +0）
+    不变；无待发布时不写任何行——交回批次之前的出口核对由调用方
+    `_resume_checkpoint` 经 `_require_recovery_exit_view` 完成。"""
     verified = _verified_checkpoint_lines(out_dir, checkpoint_lines)
     entries = _pending_release_entries(out_dir, verified)
     if entries:
@@ -688,39 +690,81 @@ def _read_lines(out_dir: Path, name: str) -> list:
             path.read_text(encoding="utf-8").splitlines() if ln.strip()]
 
 
-def _require_checkpoint_prefix(out_dir: Path, verified_lines: list) -> None:
-    """**写前核对**（第十五次 Q2 ⑧·争议 ⑧·追加端）：盘上检查点须与本次
-    核验的**已核视图逐行相等**（行数与每行的解析内容）——恢复补发布的
-    `prev` 只能接在本次验链通过的那段前缀上。核验之后盘面再变（追加、
-    改写、删除、出现不可解析的行）即已核前缀失效：受控退出（RuntimeError
-    ——不写任何字节；调用方在本函数之后才打开追加句柄），本进程零追加、
-    不补写发布凭据，须重新从验链、对账开始。比较口径是解析后的行（与链核
-    同一读法 `_read_lines`）：`prev` 链按前一行**解析体**的规范字节计算，
-    旧快照的非规范行字节不影响前缀是否相符。"""
+def _require_checkpoint_prefix(out_dir: Path, verified_lines: list,
+                               *, written: int = 0) -> None:
+    """**写前核对**（第十五次 Q2 ⑧·争议 ⑧·追加端；codex 2026-12-04 第六批裁决
+    Q1·R2 逐行规范字节）：盘上检查点须与本次核验的**已核视图逐行规范字节
+    相等**——行数相同，且每行解析体的 `_canonical_line`（键排序、紧凑分隔、
+    UTF-8）逐字节相同才放行；恢复补发布的 `prev` 只能接在本次验链通过的那段
+    前缀上。放行判断与首个差异行的定位出自同一次逐行比较。核验之后盘面再变
+    ——多出、缺少、某行起内容不同（含**数值同值的类型改写**：`1`→`1.0`／
+    `true`、`[0]`→`[0.0]`／`[false]` 解析后 Python 相等、规范字节不同）、出现
+    不可解析的行——即已核前缀失效：受控退出（RuntimeError——不写任何字节；
+    调用方在本函数之后才打开追加句柄），须重新从验链、对账开始。只改键序、
+    分隔空白、空行与 LF／CRLF 行尾的旧快照解析体不变、规范字节相同，照常可
+    恢复，原字节原样保留（追加端只以二进制追加规范行；`prev` 按前一行解析体
+    的规范字节计算）。`written`＝本次恢复在此之前已为已核认领补写的 release
+    行数，只进消息（追加端打开句柄前的那次核对恒为 0）。"""
+    clause = ("本进程零追加、不补写发布凭据" if not written
+              else f"本进程此前已为已核认领补写 {written} 条 release、"
+                   "此后不再追加")
+    tail = ("——已核前缀失效，受控退出：" + clause
+            + "，须重新从验链、对账开始（第十五次 Q2 ⑧：追加的 prev 只能接在"
+              "与本次核验相符的前缀上）")
     try:
         current = _read_lines(out_dir, CHECKPOINT_FILE)
-    except ValueError as exc:  # json.JSONDecodeError 等的基类
+    except ValueError as exc:  # json.JSONDecodeError／UnicodeDecodeError 的基类
         raise RuntimeError(
             f"检查点在本次核验之后已变化（{CHECKPOINT_FILE} 出现不可解析的"
-            f"行：{exc}）——已核前缀失效，受控退出：本进程零追加、不补写发布"
-            "凭据，须重新从验链、对账开始（第十五次 Q2 ⑧：追加的 prev 只能"
-            "接在与本次核验相符的前缀上）") from exc
-    if current == verified_lines:
+            f"行：{exc}）" + tail) from exc
+    first_diff = next((i for i, (disk, view) in enumerate(
+        zip(current, verified_lines))
+        if _canonical_line(disk) != _canonical_line(view)), None)
+    if first_diff is None and len(current) == len(verified_lines):
         return
     n_verified, n_current = len(verified_lines), len(current)
-    first_diff = next((i for i, (a, b) in enumerate(
-        zip(current, verified_lines)) if a != b), None)
     if first_diff is not None:
-        detail = f"第 {first_diff + 1} 行起内容不同"
+        disk = _canonical_line(current[first_diff]).decode("utf-8")
+        view = _canonical_line(verified_lines[first_diff]).decode("utf-8")
+        detail = f"第 {first_diff + 1} 行起内容不同（盘上 {disk}／已核视图 {view}）"
     elif n_current > n_verified:
         detail = f"盘上多出 {n_current - n_verified} 行"
     else:
         detail = f"盘上少 {n_verified - n_current} 行"
     raise RuntimeError(
         f"检查点在本次核验之后已变化（{CHECKPOINT_FILE}：已核视图 "
-        f"{n_verified} 行、盘上现有 {n_current} 行，{detail}）——已核前缀"
-        "失效，受控退出：本进程零追加、不补写发布凭据，须重新从验链、对账"
-        "开始（第十五次 Q2 ⑧：追加的 prev 只能接在与本次核验相符的前缀上）")
+        f"{n_verified} 行、盘上现有 {n_current} 行，{detail}）" + tail)
+
+
+def _release_lines(checkpoint_lines: list, entries: list[dict]) -> list[dict]:
+    """将要追加的 release 行（**纯计算、不读盘**）：由已核视图与发布集合算出
+    ——首条的 `prev` 接在视图末行解析体的规范字节哈希上（视图为空则
+    genesis），其后逐行续接。追加端 `_append_checkpoint` 据此落盘；恢复出口
+    的写前核对据此得到期望的盘面（已核视图＋这些行）。"""
+    prev = (hashlib.sha256(_canonical_line(checkpoint_lines[-1])).hexdigest()
+            if checkpoint_lines else "genesis")
+    out: list = []
+    for e in entries:
+        line = {"kind": "release", "shard": e["shard"],
+                "sha256": e["sha256"], "prev": prev}
+        prev = hashlib.sha256(_canonical_line(line)).hexdigest()
+        out.append(line)
+    return out
+
+
+def _require_recovery_exit_view(out_dir: Path, verified: list) -> None:
+    """**恢复出口的写前核对**（codex 2026-12-04 第六批裁决 Q1·R1）：两条恢复
+    路径在**成功交回批次之前**核对盘上检查点＝已核视图＋本进程刚为已核认领
+    补写的 release 行——**无待发布项时同样核对**（已核视图为空亦然）。此前
+    写前核对只在有待发布、打开追加句柄之前到达：恢复路径无可写时返回「接
+    受」，批次随即在已变化的盘面上补片（`_complete_stage` 以盘上末行取
+    `prev`、把在盘未发布的认领全列为发布对象），核后出现的伪造认领因此得到
+    release。有待发布项时打开追加句柄之前的那次核对不变；这里期望的盘面含
+    本进程合法补写的行——不拿旧视图误拒刚写的 release。"""
+    written = _release_lines(verified,
+                             _pending_release_entries(out_dir, verified))
+    _require_checkpoint_prefix(out_dir, list(verified) + written,
+                               written=len(written))
 
 
 def _append_checkpoint(out_dir: Path, entries: list[dict],
@@ -731,22 +775,18 @@ def _append_checkpoint(out_dir: Path, entries: list[dict],
     拒绝。
     **第十五次 Q2 ⑧（争议 ⑧·追加端）**：`checkpoint_lines`＝本次核验的
     已核视图（恢复补发布传入）——`prev` 接在**已核视图的末行**上，且写前
-    先经 `_require_checkpoint_prefix` 核盘上检查点与该视图逐行相等，不等
-    即受控退出、不打开追加句柄（本进程零追加）。不传（`_complete_stage`
-    与证据夹具的批中序列）时沿用既有口径：`prev` 取当前盘上末行。"""
+    先经 `_require_checkpoint_prefix` 核盘上检查点与该视图逐行规范字节相等，
+    不等即受控退出、不打开追加句柄（本进程零追加）。不传（`_complete_stage`
+    与证据夹具的批中序列）时沿用既有口径：`prev` 取当前盘上末行。追加的行
+    由 `_release_lines` 从视图与发布集合算出。"""
     if not entries:
         return
     if checkpoint_lines is None:
         checkpoint_lines = _read_lines(out_dir, CHECKPOINT_FILE)
     else:
         _require_checkpoint_prefix(out_dir, checkpoint_lines)
-    prev = (hashlib.sha256(_canonical_line(checkpoint_lines[-1])).hexdigest()
-            if checkpoint_lines else "genesis")
     with open(Path(out_dir) / CHECKPOINT_FILE, "ab") as fh:
-        for e in entries:
-            line = {"kind": "release", "shard": e["shard"],
-                    "sha256": e["sha256"], "prev": prev}
-            prev = hashlib.sha256(_canonical_line(line)).hexdigest()
+        for line in _release_lines(checkpoint_lines, entries):
             # **绑定十三次·写端(i)**：规范行体＋显式 LF（同 `_append_intent`）
             fh.write(_canonical_line(line) + b"\n")
 
@@ -1362,7 +1402,14 @@ def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
     `_checkpoint_adopted_shards` 与 `_complete_pending_releases`，核后、
     读前的盘面变化不进入内存决策；追加之前核对盘上检查点与该视图逐行
     相等，已核前缀失效即受控退出、本进程零追加
-    （`_require_checkpoint_prefix`）。"""
+    （`_require_checkpoint_prefix`）。
+    **codex 2026-12-04 第六批裁决 Q1·R1（恢复出口）**：两条路径都在**成功
+    交回批次之前**经 `_require_recovery_exit_view` 核对盘上检查点＝已核视图
+    ＋本进程刚补写的 release 行——**无待发布项时同样核对**（写前核对此前
+    只在有待发布、打开追加句柄之前到达：恢复路径无可写时返回「接受」，批
+    次随即在已变化的盘面上补片，核后出现的伪造认领得到 release）。有待发布
+    项时打开追加句柄之前的那次核对不变；核验之后、交回之前盘面再变即受控
+    退出，不进入补片。"""
     mp = out_dir / "manifest.json"
     # 绑定六轮（争议①）：两条恢复路径都先消费运行级停止凭据
     runner.consume_run_level_credentials(out_dir)
@@ -1372,6 +1419,8 @@ def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
         # 窗口——核验通过后幂等补发布，再决定是否补 rep。第十五次 Q2 ⑧：
         # 补发布只消费扫描返回的已核行（不重读文件）
         _complete_pending_releases(out_dir, checkpoint_lines=verified)
+        # 第六批 Q1·R1：交回批次之前核对盘上检查点（无待发布即原样相等）
+        _require_recovery_exit_view(out_dir, verified)
         _log("首批中断对账：全目录全套核 + 停止凭据扫描通过（无原清单）")
         return None
     checkpoint = runner.read_manifest(mp)
@@ -1414,6 +1463,8 @@ def _resume_checkpoint(out_dir: Path, sids: list[str], run_id: str,
     # 片先获补发布，原键补算不再被判认领歧义。第十五次 Q2 ⑧：待发布集合
     # 与追加的 prev 同出本次验链返回的已核视图；写前核盘上检查点未变
     _complete_pending_releases(out_dir, checkpoint_lines=verified)
+    # 第六批 Q1·R1：交回批次之前核对盘上检查点（已核视图＋刚补写的 release）
+    _require_recovery_exit_view(out_dir, verified)
     _log(f"原检查点对账通过（登记 {len(shards_raw)} 片"
          f" + 检查点补登 {len(ext['shards']) - len(shards_raw)} 片）"
          "——开始按原键补片")
