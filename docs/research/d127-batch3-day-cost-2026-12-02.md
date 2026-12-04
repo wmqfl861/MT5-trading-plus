@@ -73,6 +73,7 @@
 - `cost_pair` → `tests/test_prob_d61_whitelist.py`、`tests/test_prob_day_cost.py`、`tests/test_prob_model_v2.py`、`tests/test_t237_4_acceptance.py`
 - `denominator_id`、`weighting="day"` → `tests/test_prob_day_cost.py`、`tests/test_prob_model_v2.py`
 - `_validate_cost`、`reconcile_day_pricing`、`day_equal_weight_cost`、`denominator_id_for_days`、`validate_day_id`、`DayEqualCost`、`day_cost_pair`、`DAYS_ID` → 仅 `tests/test_prob_day_cost.py`（新名字）
+- **2026-12-03 补列（第一至三批定点补审 N-12）**：`tests/test_t78_model_loading.py` 对 `build_model_v2`、`cost_pair`、`d40_row`、`d61_bound`、`per_cell_entry`、`save_model_v2`、`load_model_v2` 有真实引用，不在上列；评审在工作树补跑整文件 191 过。`validate_day_id` 的往返闸门此前没有已提交用例钉住（N-6、变异 C-M11），由 `docs/research/d127-b2-bound-2026-12-03.md` 补测试闭合。
 - `src/` 里 `cost_pair` 的调用方只有 `src/mt5quant/strategies/library/prob/level_decision_v2.py`（写端，行权三键形，调用方式未变）与 `model_v2.day_cost_pair`。
 
 上列测试文件全部在 §2 的绿测里（另加 `test_prob_label_end_of_data.py`、`test_prob_opportunity_report.py`、`test_opp_id_writer_switch.py`）。

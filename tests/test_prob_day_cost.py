@@ -22,6 +22,7 @@ import json
 import math
 import re
 import struct
+from datetime import date
 
 import pytest
 
@@ -78,10 +79,21 @@ def test_validate_day_id_accepts_strict_dates(value):
     "2027-1-4", "20270104", "27-01-04", "2027-01-04T00:00:00Z", " 2027-01-04", "2027-01-04 ",
     "2027-01-04\n", "2027-02-30", "2027-13-01", "2027-00-10", "2027-01-00", "2027-01-32",
     "２０２７-０１-０４", "", b"2027-01-04", 20270104, None, "2027-01-04 x", "2027-01-04/",
+    "2027-W01-1",
 ])
 def test_validate_day_id_rejects_non_strict(value):
     with pytest.raises(ModelSchemaError):
         mv.validate_day_id(value)
+
+
+def test_day_id_round_trip_gate_rejects_iso_week_spelling():
+    """往返闸门独立承重（第一至三批定点补审 N-6、变异 C-M11；codex 2026-12-03 合并裁决 Q2）：
+    `2027-W01-1` 长度为 10、`date.fromisoformat` 可解析（Python 3.11 起的 ISO 周日期写法），
+    长度门拦不住它，只有「`isoformat()` 须得原串」这道门拒；同一日的规范写法照收。"""
+    assert date.fromisoformat("2027-W01-1").isoformat() == "2027-01-04"
+    with pytest.raises(ModelSchemaError, match="往返"):
+        mv.validate_day_id("2027-W01-1")
+    assert mv.validate_day_id("2027-01-04") == "2027-01-04"
 
 
 def test_denominator_id_ruling_hand_example():
