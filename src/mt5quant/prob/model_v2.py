@@ -235,7 +235,11 @@ def _require_binary64(value, name: str) -> float:
         if Fraction(result) != number:
             raise _err(f"{name} 的整数须能无损转为 binary64，收到 {value!r}")
         return result
-    result = float(value)
+    try:
+        result = float(value)
+    except (OverflowError, ValueError) as e:      # float 子类重写 __float__：照修复前的版本收为 ModelSchemaError
+        raise _err(f"{name} 的整数无法转为有限 binary64（溢出），"
+                   f"收到 {value!r}") from e
     if not math.isfinite(result):
         raise _err(f"{name} 须为有限 binary64 数，收到 {value!r}")
     return result
