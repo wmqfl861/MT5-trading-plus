@@ -41,6 +41,11 @@ T226（宣布部署完成之前的核对）：假角色照样写真实角色第�
 expected-<magic>.json、对账成功轮的 reconcile_clean；四个反例开关（一起来就退出、对账一直
 不 clean、不写意图、心跳的 deployment_sha 是假的）见 fake_roles 的参数。run_ps1 的 prelude
 在调脚本之前点源一个 .ps1，用 global 函数盖住 Get-Date（可控时钟）或 Add-Content（故障注入）。
+
+T245 8.1（测试进程表封闭）：T245-b 的缺席核验读整机进程表，宿主上另有角色进程时六项用例确定性
+红。现在本文件每个用例都经同一个 prelude 接管被测脚本对 Win32_Process 的查询——被测脚本只看得到
+本用例可证明归属的进程和显式写明的合成行，结果与宿主上跑着什么无关。输入表（喂给被测脚本的）与
+真实清理名单（夹具收尾会结束的进程）是两本账，见下面「T245 8.1」一节的 process_table。
 """
 from __future__ import annotations
 
@@ -55,11 +60,13 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from tests.conftest import powershell_report
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "scripts" / "demo_run.ps1"
@@ -178,27 +185,48 @@ def run_ps1(*args: str, timeout: float = 120.0, env: dict | None = None,
     prelude（T226）：一个 .ps1 文件，在调脚本之前先点源进同一个会话——里面定义的
     global 函数会盖住同名 cmdlet（Get-Date、Add-Content），脚本在子作用域里看到的
     就是它们。只用来给"实际生产路径"注入可控时钟或故障，被测的脚本本身一字不改。
+    T245 8.1：process_table 夹具装上之后（本文件的用例都是），每次调用先点源接管的
+    prelude，再点源这里给的 prelude——被测脚本对 Win32_Process 的查询只看得到本用例
+    可证明归属的进程和显式的合成行。别的文件不经夹具直接调用时不接管，行为照旧。
     """
     def _q(s: str) -> str:
         if s.startswith("-") and all(c.isalnum() or c == "-" for c in s):
             return s
         return "'" + s.replace("'", "''") + "'"
-    before = (". " + _q(str(prelude)) + "; ") if prelude is not None else ""
+    table = _PROCESS_TABLE
+    sources = [str(table.prelude)] if table is not None else []
+    sources += [str(prelude)] if prelude is not None else []
+    before = "".join(". " + _q(source) + "; " for source in sources)
     inner = ("try { [Console]::OutputEncoding=[Text.Encoding]::UTF8 } "
              "catch { }; " + before + "& " + _q(str(script or SCRIPT)) + " "
              + " ".join(_q(a) for a in args)
              + " 6>&1 2>&1")
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
            "-Command", inner]
-    if env is not None and env.get("T222_FAKE_ROLES") == "1":
-        import tempfile
-        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-            proc = subprocess.run(cmd, stdout=out, stderr=err, timeout=timeout, env=env)
-            out.seek(0)
-            err.seek(0)
-            return subprocess.CompletedProcess(proc.args, proc.returncode,
-                                               stdout=out.read(), stderr=err.read())
-    return subprocess.run(cmd, capture_output=True, timeout=timeout, env=env)
+
+    def _run() -> subprocess.CompletedProcess:
+        if env is not None and env.get("T222_FAKE_ROLES") == "1":
+            import tempfile
+            with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+                proc = subprocess.run(cmd, stdout=out, stderr=err, timeout=timeout, env=env)
+                out.seek(0)
+                err.seek(0)
+                return subprocess.CompletedProcess(proc.args, proc.returncode,
+                                                   stdout=out.read(), stderr=err.read())
+        return subprocess.run(cmd, capture_output=True, timeout=timeout, env=env)
+
+    if table is None:
+        return _run()
+    table.before_launch()
+    try:
+        return _run()
+    finally:
+        # 超时、失败也一样要走到：脚本这次登记的启动器要收进真实清理名单，夹具收尾才结束得了它们
+        table.after_launch()
+
+
+# T245 8.1：process_table 夹具装上的进程表封闭；None = 不接管（别的文件不经夹具直接调 run_ps1 时）。
+_PROCESS_TABLE = None
 
 
 def out_text(proc: subprocess.CompletedProcess) -> str:
@@ -861,8 +889,10 @@ def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting
     trigger_after_deploy_ready_prelude 在启动器打印某一行之后写进去），没给就是对账的心跳出现的
     时候（那时风控已经过了 T222 的核对）；reconcile_wait_bad 是对账要等到哪个角色的心跳坏了才
     clean——最终核对要等对账 clean 才能结束，所以这个次序不靠机器快慢。
-    退出时写停机文件，等这次启动登记过的启动器都走了；等不走的（用例自己失败时）按 PID
-    结束整棵树——只结束这次启动登记过的那些。pytest 进程本身死掉（不管怎么死的）时，假角色
+    退出时写停机文件，等真实清理名单里的启动器都走了；等不走的（用例自己失败时）按 PID
+    结束整棵树——名单（_owned_trees_to_end）里只有被测脚本在本次启动里登记、夹具经句柄核过
+    创建时刻的启动器（T245 8.1）；测试自己手写进登记的 PID 不在名单里，由持有它的用例自己
+    结束。pytest 进程本身死掉（不管怎么死的）时，假角色
     看到主人不在（T222_FAKE_OWNER_PID）自己就退，不用等收尾——按秒的寿命上限没有了（T239）：
     慢跑机上第一次启动的假角色会在第二次启动的核对之前到寿命自退，启动被实现正确地判成失败
     （CI #524 的时序假象）。
@@ -887,19 +917,18 @@ def fake_roles(tmp_path, data, *, stall="", degraded="", foreign_pid="", waiting
         env["T224_FAKE_GATEWAY"] = str(queries_file)
     if account:
         env["T224_FAKE_ACCOUNT"] = str(account)
+    if _PROCESS_TABLE is not None:
+        _PROCESS_TABLE.watch(data)        # T245 8.1：这个数据目录的登记归进程表夹具盯着
     try:
         yield SimpleNamespace(env=env, stop=stop, record=queries_file,
                               queries=lambda: _read_jsonl(queries_file))
     finally:
         stop.write_text("stop", encoding="utf-8")
-        launchers = _launchers(data)
+        launchers = _owned_trees_to_end(data)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and any(_process_alive(p) for p in launchers):
             time.sleep(0.2)
-        for pid in launchers:
-            if _process_alive(pid):
-                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                               capture_output=True)
+        _force_end_trees(data)
 
 
 def two_magics(tmp_path) -> Path:
@@ -1820,15 +1849,12 @@ def fixed_demo_launch(tmp_path, roles, dep, sha, cfg_dir, *extra, prelude=None) 
 
 
 def _stop_registered_trees(data: Path) -> None:
-    """按登记结束这次启动的启动器整棵树（只结束 instances.json 里登记过的 PID），等到都不在为止——
-    和 fake_roles 退出时做的是同一件事，只是不写停机文件（停机文件会让下一次启动的假角色一起来就退）。"""
-    for pid in _launchers(data):
-        if _process_alive(pid):
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline and any(_process_alive(p) for p in _launchers(data)):
-        time.sleep(0.2)
-    assert not any(_process_alive(p) for p in _launchers(data)), "登记过的启动器还有没退出的"
+    """按登记结束这次启动的启动器整棵树，等到都不在为止——和 fake_roles 退出时做的是同一件事，
+    只是先不写停机文件（停机文件会让下一次启动的假角色一起来就退）。T245 8.1 起只结束真实清理
+    名单（_owned_trees_to_end）：被测脚本登记、夹具经句柄核过创建时刻的启动器。"""
+    _force_end_trees(data)
+    left = _owned_trees_to_end(data)
+    assert not left, f"登记过的启动器还有没退出的：{left}"
 
 
 @pytest.mark.parametrize("variant", ["restart", "recover"])
@@ -2679,6 +2705,700 @@ def test_t239b_fake_role_survives_a_reader_holding_the_heartbeat_handle(tmp_path
             proc.wait(timeout=15)
 
 
+# ------------------------------------------------ T245 8.1：测试进程表封闭
+# （codex 2026-12-03 合并裁决 Q6 的 8.1；12-04 合并裁决 Q7 第 4 位）
+#
+# T245-b 的缺席核验（scripts/demo_run.ps1 的 Get-TreeAbsentIssues）读的是整机进程表：宿主上只要有
+# 另一个命令行带角色脚本名的进程（别的数据目录的角色、另一份 pytest 起的假角色），六项要走到
+# 归档／启动的用例就确定性失败——连"期望拒绝"的孤儿 pause 用例也失败：缺席核验先于残留核对，
+# 它要断言的 pause 行根本不会打印。用例的输入不能取决于宿主上跑着什么。
+#
+#   · 接管（process_table 夹具，本文件每个用例自动装上）：经 run_ps1 现有的 prelude 点源一段
+#     PowerShell（_TAKEOVER_PRELUDE），只接管 Get-CimInstance 对 Win32_Process 的查询。被测脚本
+#     看到的进程表——下称"输入表"——只有两类行：
+#       本用例可证明归属的真实进程：跑被测脚本的那个 PowerShell 会话（$PID）和它按创建时刻核过
+#         父子链的子孙（脚本自己起的假角色都在这一支），加上台账 roots 里逐个经句柄核过
+#         （PID，创建时刻）的进程及其子孙；
+#       台账里显式写明的合成行：PID 取 4k+1（Windows 的进程号都是 4 的倍数），没有对应的进程。
+#     其余行一律不给被测脚本看。原语义不变的四样：真查询失败照原样上抛（被测脚本于是按
+#     "进程表读不出来"拒绝）；命令行不可读（真实行可以置盲，合成行可以不带命令行）；相关子进程
+#     （真实行的父 PID、创建时刻原样，缺席核验认得出"登记 pid 的子进程"）；其他 CIM 类（原样
+#     交给真 cmdlet）。
+#   · 真实清理名单（夹具收尾会结束的进程）和输入表是两本账。名单只收两种进程：被测脚本在本次
+#     启动里新登记、夹具打开句柄核过创建时刻的启动器（run_ps1 返回之后收进 ProcessTable.held），
+#     和测试自己的子进程交回 PID 的那个孤儿（own_pid）。合成 PID 没有进程、打不开句柄，进不了
+#     名单。结束之前经握着的句柄再核一次；句柄不关，这个 PID 就不会被别的进程复用。测试自己
+#     手写进登记的 PID（诱饵、合成行）夹具不替它收尾——由持有它的用例自己结束。
+#   · 旧投影（按创建时刻截整张表，只留晚于 pytest 进程创建时刻的行）不再使用，只作历史证据：
+#     docs/reviews/2026-12-03-t245-supplement-review-glm54.md 第九节。
+#   · 带固定部署的 Demo 路径另有一处读进程表：live_supervisor.py 的 snapshot() 自己起一个
+#     PowerShell 会话发 Get-CimInstance，不经 prelude。它只按登记的 PID、创建时刻和 argv 核对
+#     登记的进程树，不按角色脚本名扫全表，异目录的噪声对它不可见（8.1 的裁决只接管 prelude
+#     这一路）。
+
+SYNTHETIC_CREATED = "2026-12-01T20:00:00.0000000Z"      # 合成行的创建时刻：显式写明的固定值
+
+
+def _synthetic_pid(n: int) -> int:
+    """第 n 个合成行的 PID（T245 8.1）：2 000 000 001 起，每次加 4。Windows 的进程号都是 4 的倍数
+    （句柄表索引左移两位），4k+1 的编号不会是这台机器上任何进程的 PID——被测脚本照常把它当
+    进程表里的一行处理，测试的收尾却不可能拿它结束任何东西。"""
+    return 2_000_000_001 + 4 * n
+
+
+# 接管的 prelude（点源进运行被测脚本的会话）。只含函数定义和一个台账路径；被测脚本本身不改。
+_TAKEOVER_PRELUDE = r'''# T245 8.1：测试进程表封闭
+# 本文件由 tests/test_demo_run_ps1.py 的 process_table 夹具生成，经 run_ps1 的 prelude 点源进运行
+# 被脚本的会话。只接管 Get-CimInstance 对 Win32_Process 的查询（文件末尾的 global:Get-CimInstance）。
+# 被测脚本看到的进程表只有两类行：
+#   · 本用例可证明归属的真实进程——这个 PowerShell 会话（$PID）按创建时刻核过父子链的子孙（脚本
+#     自己起的假角色都在这一支），加上台账 roots 里逐个核过（PID，创建时刻）的进程及其子孙；
+#   · 台账里显式写明的合成行。
+# 其余行一律不给被测脚本看。真查询失败照原样上抛；其他 CIM 类原样交给真 cmdlet。
+# 台账（UTF-8 的 JSON）：{"roots": [{"pid", "created"}], "synthetic": [{"pid", "parent",
+# "created", "cmd", "exe"}], "blind": [pid]}。
+$global:T245Ledger = '{ledger}'
+
+function T245-IsProcessQuery($Arguments) {
+    # 纯函数：这组实参是不是在查 Win32_Process——位置参数、-ClassName <名>、-ClassName:<名>
+    # （PowerShell 把这种写法拆成 "-ClassName:" 和名字两个实参）三种写法都算
+    $items = @($Arguments | ForEach-Object { if ($null -eq $_) { "" } else { [string]$_ } })
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        $item = $items[$i]
+        if ($i -eq 0 -and $item -ieq "Win32_Process") { return $true }
+        if ($item -ieq "-ClassName" -and $i + 1 -lt $items.Count -and $items[$i + 1] -ieq "Win32_Process") { return $true }
+        if ($item -ieq "-ClassName:" -and $i + 1 -lt $items.Count -and $items[$i + 1] -ieq "Win32_Process") { return $true }
+        if ($item -match "^-ClassName:(.+)$" -and $Matches[1] -ieq "Win32_Process") { return $true }
+    }
+    return $false
+}
+
+function T245-ToUtc($Value) {
+    # 纯函数：台账或合成行里的时刻 → UTC 的 DateTime。JSON 里的串按 DateTimeOffset 解析——
+    # [DateTime]'…Z' 得到的是本地 Kind 的值，在这里是坑
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [DateTime]) { return ([DateTime]$Value).ToUniversalTime() }
+    return ([DateTimeOffset]::Parse([string]$Value, [Globalization.CultureInfo]::InvariantCulture)).UtcDateTime
+}
+
+function T245-Select-OwnedRows($Rows, $Roots) {
+    # 纯函数：整张真实进程表 $Rows → 本用例可证明归属的行（原对象，不复制）。
+    #   $Roots：每个是 @{ pid = <pid>; created = <登记的创建时刻，$null 表示不比> }。
+    #   根：这一行在表里，且创建时刻与登记的相差不超过 1 秒（被测脚本核启动器用的同一个容差）；
+    #        PID 上已经是别的进程的不算；进程已经不在的不算，也不报错。
+    #   子孙：从根出发沿父 PID 走，每一环子进程的创建时刻都不早于父进程的（口径同被测脚本的
+    #        Get-ChildMap：早于的是父 PID 被复用之前留下的陈旧链接）。
+    $byPid = @{}
+    foreach ($row in @($Rows)) { $byPid[[int]$row.ProcessId] = $row }
+    $kids = @{}
+    foreach ($row in @($Rows)) {
+        $parentRow = $byPid[[int]$row.ParentProcessId]
+        if ($null -eq $parentRow -or $null -eq $row.CreationDate -or $null -eq $parentRow.CreationDate) { continue }
+        if (([DateTime]$row.CreationDate) -lt ([DateTime]$parentRow.CreationDate)) { continue }
+        $parent = [int]$row.ParentProcessId
+        if (-not $kids.ContainsKey($parent)) { $kids[$parent] = New-Object System.Collections.ArrayList }
+        [void]$kids[$parent].Add([int]$row.ProcessId)
+    }
+    $owned = @{}
+    $queue = New-Object System.Collections.Generic.Queue[int]
+    foreach ($root in @($Roots)) {
+        $row = $byPid[[int]$root.pid]
+        if ($null -eq $row -or $null -eq $row.CreationDate) { continue }
+        if ($null -ne $root.created) {
+            $registered = T245-ToUtc $root.created
+            if ($null -eq $registered) { continue }
+            if ([math]::Abs((([DateTime]$row.CreationDate).ToUniversalTime() - $registered).TotalSeconds) -gt 1) { continue }
+        }
+        if (-not $owned.ContainsKey([int]$root.pid)) {
+            $owned[[int]$root.pid] = $true
+            $queue.Enqueue([int]$root.pid)
+        }
+    }
+    while ($queue.Count -gt 0) {
+        $current = $queue.Dequeue()
+        if (-not $kids.ContainsKey($current)) { continue }
+        foreach ($kid in @($kids[$current])) {
+            if ($owned.ContainsKey($kid)) { continue }
+            $owned[$kid] = $true
+            $queue.Enqueue($kid)
+        }
+    }
+    foreach ($row in @($Rows)) {
+        if ($owned.ContainsKey([int]$row.ProcessId)) { $row }
+    }
+}
+
+function global:T245-RealProcessQuery {
+    # 真查询（模块限定名，绕开下面盖住它的同名函数）。隔离单测把它换成交回手写行的替身。
+    CimCmdlets\Get-CimInstance @args
+}
+
+function global:Get-CimInstance {
+    if (-not (T245-IsProcessQuery $args)) { return CimCmdlets\Get-CimInstance @args }
+    try {
+        $ledger = [IO.File]::ReadAllText($global:T245Ledger) | ConvertFrom-Json
+    } catch {
+        throw "T245 process-table takeover: the ledger cannot be read or parsed, so the process table counts as unreadable. $($_.Exception.Message)"
+    }
+    # 真查询：调用方的 -ErrorAction 等实参原样带过去，失败照原样上抛——不吞掉，也不换成空表
+    $all = @(T245-RealProcessQuery @args)
+    $roots = @(@{ pid = $PID; created = $null })
+    foreach ($entry in @($ledger.roots)) { $roots += @{ pid = [int]$entry.pid; created = $entry.created } }
+    $visible = @(T245-Select-OwnedRows $all $roots)
+    $blind = @($ledger.blind | ForEach-Object { [int]$_ })
+    $out = New-Object System.Collections.ArrayList
+    foreach ($row in $visible) {
+        $rowPid = [int]$row.ProcessId
+        if ($blind -contains $rowPid) {
+            # 命令行置盲：换成交不出命令行的五个字段的行（父 PID、创建时刻、映像原样），语义同
+            # 读不到命令行的真实行
+            $row = [pscustomobject]@{ ProcessId = $rowPid; ParentProcessId = [int]$row.ParentProcessId
+                CreationDate = $row.CreationDate; CommandLine = $null; ExecutablePath = [string]$row.ExecutablePath }
+        }
+        [void]$out.Add($row)
+    }
+    foreach ($entry in @($ledger.synthetic)) {
+        $created = T245-ToUtc $entry.created
+        $command = [string]$entry.cmd
+        if ([string]::IsNullOrEmpty($command)) { $command = $null }
+        # 创建时刻按真行的口径给：本地 Kind 的 DateTime（CIM cmdlet 交回的就是这一种）
+        [void]$out.Add([pscustomobject]@{ ProcessId = [int]$entry.pid; ParentProcessId = [int]$entry.parent
+            CreationDate = $created.ToLocalTime(); CommandLine = $command; ExecutablePath = [string]$entry.exe })
+    }
+    return $out
+}
+'''
+
+# 下面几条隔离单测共用的手写行（PowerShell）：创建时刻 = 2026-11-30T10:00:00Z 加 $Offset 秒
+_STUB_ROW = '''
+function Stub-Row([int]$Id, [int]$Parent, $Offset) {
+    $created = $null
+    if ($null -ne $Offset) {
+        $created = ([DateTimeOffset]::Parse("2026-11-30T10:00:00Z", [Globalization.CultureInfo]::InvariantCulture)).UtcDateTime.AddSeconds([double]$Offset)
+    }
+    [pscustomobject]@{ ProcessId = $Id; ParentProcessId = $Parent; CreationDate = $created
+        CommandLine = "cmd-$Id"; ExecutablePath = "exe-$Id"; Tag = "same object" }
+}
+'''
+
+_FILETIME_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
+
+
+def _open_process_handle(pid: int):
+    """打开进程的句柄——只要"查询"和"同步"两项权限，不结束任何东西。返回 (kernel32, 句柄)；
+    打不开（进程已经不在、或没有权限）返回 None。句柄握着的时候这个 PID 不会被别的进程复用。"""
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.GetProcessTimes.restype = wintypes.BOOL
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    handle = kernel.OpenProcess(0x00100000 | 0x1000, False, pid)     # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    return kernel, handle
+
+
+def _created_utc(kernel, handle) -> str | None:
+    """句柄所指进程的创建时刻：GetProcessTimes，写成 UTC、七位小数——与 .NET 的 o 格式同口径
+    （被测脚本登记启动器写的 $p.StartTime.ToUniversalTime().ToString('o') 就是它）。读不出来返回 None。"""
+    from ctypes import wintypes
+    stamps = [wintypes.FILETIME() for _ in range(4)]
+    if not kernel.GetProcessTimes(handle, *[ctypes.byref(stamp) for stamp in stamps]):
+        return None
+    ticks = (stamps[0].dwHighDateTime << 32) | stamps[0].dwLowDateTime      # 1601-01-01 起的 100 纳秒数
+    moment = _FILETIME_EPOCH + timedelta(microseconds=ticks // 10)
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{ticks % 10_000_000:07d}Z"
+
+
+def _still_running(kernel, handle) -> bool:
+    return kernel.WaitForSingleObject(handle, 0) == 0x102                # WAIT_TIMEOUT：还在
+
+
+def _same_moment(created: str, started: str) -> bool:
+    """两个时刻串是不是同一个时刻（相差不超过 1 秒——被测脚本核"登记的启动器还是不是那一个"
+    用的也是这个容差）。任一个读不出来、或者不带时区，返回 False。"""
+    try:
+        gap = (utc(created) - utc(started)).total_seconds()
+    except (ValueError, TypeError):
+        return False
+    return abs(gap) <= 1.0
+
+
+def _registry_identities(data: Path) -> dict[int, str]:
+    """数据目录的登记（instances.json）里每一条的身份：{pid: started_utc}。登记不存在、读不出、
+    不是合法 JSON 时返回空；pid 不是正整数、started_utc 读不出的条目略过。收尾和启动前的登记
+    快照都经它——坏登记不在收尾的时候再抛一次。"""
+    try:
+        entries = read_instances(data)["instances"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    found: dict[int, str] = {}
+    for entry in entries:
+        try:
+            pid = int(entry["pid"])
+            started = str(entry["started_utc"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if pid > 0:
+            found[pid] = started
+    return found
+
+
+class ProcessTable:
+    """一份用例的输入表台账和真实清理名单（T245 8.1）。
+
+    输入表（被测脚本看得到的）：roots 里可证明归属的真实进程及其子孙 + synthetic 里的显式合成行；
+    blind 是输入表里命令行置盲的真实进程。台账 table.json 每次 run_ps1 起被测脚本之前写一次，
+    接管的 prelude 每次被问到 Win32_Process 时读它。
+
+    真实清理名单（夹具收尾会结束的进程）不写进台账，被测脚本看不到：held 里是夹具握着句柄、经
+    句柄核过创建时刻的进程——被测脚本在本次启动里新登记的启动器（run_ps1 返回之后收进来）和
+    own_pid 登记的孤儿。合成行没有进程、打不开句柄，进不了 held。"""
+
+    def __init__(self, folder: Path):
+        folder.mkdir(parents=True)
+        self.prelude = folder / "win32-process.ps1"
+        self.ledger = folder / "table.json"
+        self.roots: dict[int, str] = {}            # 输入表：pid → 创建时刻（经句柄读出）
+        self.synthetic: list[dict] = []            # 输入表：显式合成行
+        self.blind: set[int] = set()               # 输入表：命令行置盲的真实进程
+        self.watched: list[Path] = []              # fake_roles 交给它盯着的登记目录
+        self.held: dict[int, tuple] = {}           # 真实清理名单：pid → (kernel32, 句柄, 创建时刻)
+        self._before: dict[Path, dict[int, str]] = {}
+        quoted = str(self.ledger).replace("'", "''")
+        self.prelude.write_text(_TAKEOVER_PRELUDE.replace("{ledger}", quoted), encoding="utf-8-sig")
+        self.write()
+
+    @property
+    def synthetic_pids(self) -> set[int]:
+        return {row["pid"] for row in self.synthetic}
+
+    def add_synthetic(self, *, cmd: str | None, exe: str = "", parent: int = 0,
+                      created: str = SYNTHETIC_CREATED) -> int:
+        """输入表里显式加一行合成的，返回它的 PID。cmd 给 None 的话这一行读不出命令行。"""
+        pid = _synthetic_pid(len(self.synthetic) + 1)
+        assert not _process_alive(pid), f"合成 PID {pid} 上居然有进程：换一个编号"
+        self.synthetic.append({"pid": pid, "parent": parent, "created": created, "cmd": cmd, "exe": exe})
+        return pid
+
+    def unreadable_command_line(self, pid: int) -> None:
+        """输入表里这个真实进程的行照给（父 PID、创建时刻、映像原样），命令行读不出来。"""
+        self.blind.add(pid)
+
+    def own(self, proc) -> int:
+        """测试自己起的进程（持有 Popen 对象）登记进输入表的 roots：PID + 经句柄读出的创建时刻。
+        它不在真实清理名单里——没经被测脚本登记，收尾由持有它的用例自己结束。"""
+        pid = int(proc.pid)
+        opened = _open_process_handle(pid)
+        assert opened is not None, f"PID {pid} 上打不开进程句柄，登记不了归属"
+        kernel, handle = opened
+        try:
+            created = _created_utc(kernel, handle)
+        finally:
+            kernel.CloseHandle(handle)
+        assert created is not None, f"PID {pid} 的创建时刻读不出来"
+        self.roots[pid] = created
+        return pid
+
+    def own_pid(self, pid: int) -> None:
+        """不是经 Popen 对象、而是测试自己的子进程交回的文件里读到的 PID（孤儿用例的孙进程）：
+        打开句柄、读创建时刻，登记进输入表的 roots；句柄一直握着（held）——它因此也在真实清理
+        名单里，收尾经这个句柄核对后结束。"""
+        opened = _open_process_handle(pid)
+        assert opened is not None, f"PID {pid} 上打不开进程句柄，登记不了归属"
+        kernel, handle = opened
+        created = _created_utc(kernel, handle)
+        if created is None:
+            kernel.CloseHandle(handle)
+            raise AssertionError(f"PID {pid} 的创建时刻读不出来")
+        self.held[pid] = (kernel, handle, created)
+        self.roots[pid] = created
+
+    def watch(self, data: Path) -> None:
+        if data not in self.watched:
+            self.watched.append(data)
+
+    def write(self) -> None:
+        """把输入表写成台账（接管的 prelude 读的那一份）。真实清理名单不写在这里。"""
+        doc = {"roots": [{"pid": pid, "created": created} for pid, created in sorted(self.roots.items())],
+               "synthetic": self.synthetic, "blind": sorted(self.blind)}
+        self.ledger.write_text(json.dumps(doc, ensure_ascii=True), encoding="utf-8")
+
+    def before_launch(self) -> None:
+        """run_ps1 起被测脚本之前：记下各登记目录现有的身份，写台账。"""
+        self._before = {data: _registry_identities(data) for data in self.watched}
+        self.write()
+
+    def after_launch(self) -> None:
+        """run_ps1 返回之后（超时、失败也一样）：被测脚本这次新写进登记的启动器逐个打开句柄，
+        登记的 started_utc 和句柄读出的创建时刻对得上（相差不超过 1 秒）才收——收进 held（真实
+        清理名单）和 roots（下次启动时被测脚本还要看得到它们：重启、恢复的用例）。测试在启动之前
+        手写进登记的条目不算新；脚本没登记过的进程一律不给它背书。"""
+        for data in self.watched:
+            before = self._before.get(data, {})
+            for pid, started in _registry_identities(data).items():
+                if before.get(pid) == started or pid in self.held or pid in self.synthetic_pids:
+                    continue
+                opened = _open_process_handle(pid)
+                if opened is None:
+                    continue                    # 已经不在了：没有东西要结束，也不用给它看
+                kernel, handle = opened
+                created = _created_utc(kernel, handle)
+                if created is None or not _same_moment(created, started):
+                    kernel.CloseHandle(handle)
+                    continue                    # 登记的身份和这个 PID 上的进程对不上：不背书
+                self.held[pid] = (kernel, handle, created)
+                self.roots[pid] = created
+
+    def cleanup_list(self, data: Path) -> list[int]:
+        """真实清理名单：登记里此刻还在、且本夹具为它握着经核对的句柄的启动器。合成 PID、测试
+        手写进登记的 PID 都不在名单里。"""
+        return [pid for pid in sorted(_registry_identities(data))
+                if pid not in self.synthetic_pids and pid in self.held
+                and _still_running(self.held[pid][0], self.held[pid][1])]
+
+    def end(self, pids: list[int]) -> None:
+        """结束名单里的进程树：每个 PID 都握着句柄——句柄不关，这个 PID 就不会被别的进程复用，
+        taskkill /PID 落不到别人头上；结束之前经句柄再核一次创建时刻。之后最多等 30 秒。"""
+        for pid in pids:
+            kernel, handle, created = self.held[pid]
+            if _created_utc(kernel, handle) != created or not _still_running(kernel, handle):
+                continue
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and any(
+                _still_running(self.held[pid][0], self.held[pid][1]) for pid in pids):
+            time.sleep(0.2)
+
+    def close(self) -> None:
+        for kernel, handle, _created in self.held.values():
+            kernel.CloseHandle(handle)
+        self.held.clear()
+
+
+@pytest.fixture(autouse=True)
+def process_table(tmp_path, monkeypatch):
+    """T245 8.1：本文件每个用例一份。装上之后 run_ps1 每次起被测脚本都先点源接管的 prelude，
+    被测脚本对 Win32_Process 的查询只看得到本用例可证明归属的进程和显式的合成行。要往输入表里
+    放东西的用例把 process_table 写进参数（own / own_pid / add_synthetic /
+    unreadable_command_line）。用例结束时关掉握着的句柄。"""
+    table = ProcessTable(tmp_path / "process-table")
+    monkeypatch.setitem(globals(), "_PROCESS_TABLE", table)
+    yield table
+    table.close()
+
+
+def _owned_trees_to_end(data: Path) -> list[int]:
+    """真实清理名单（T245 8.1）：夹具装上了就是 ProcessTable.cleanup_list——被测脚本登记、夹具经
+    句柄核过、此刻还在的启动器。没装上（只有别的文件不经夹具调用时才会这样）照老样子取登记里
+    还活着的全部 PID。"""
+    if _PROCESS_TABLE is None:
+        return [pid for pid in _launchers(data) if _process_alive(pid)]
+    return _PROCESS_TABLE.cleanup_list(data)
+
+
+def _force_end_trees(data: Path) -> None:
+    """结束真实清理名单里的启动器整棵树。"""
+    pids = _owned_trees_to_end(data)
+    if _PROCESS_TABLE is None:
+        for pid in pids:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+    else:
+        _PROCESS_TABLE.end(pids)
+
+
+def _ps_single_quoted(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
+def _takeover_report(process_table, folder: Path, body: str) -> str:
+    """点源接管 prelude 之后跑一段测试自己的 PowerShell，报告经 UTF-8 文件交回（conftest 的
+    powershell_report）。下面几条只考 prelude 自己：真查询换成交回手写行的替身，不发 CIM 查询、
+    不起任何角色、不结束任何进程。"""
+    return powershell_report(folder, ". " + _ps_single_quoted(str(process_table.prelude)) + "\n" + body)
+
+
+def test_t245_takeover_recognises_every_spelling_of_a_win32_process_query(tmp_path, process_table):
+    """接管只认 Win32_Process 这一个类：位置参数、-ClassName <名>、-ClassName:<名>（PowerShell 把
+    它拆成两个实参，或者并成一个）三种写法都算；别的类、差一个字母的类名、空实参都不算。
+    只考 prelude 的纯函数 T245-IsProcessQuery。"""
+    report = _takeover_report(process_table, tmp_path, """
+$shapes = @(
+    @('Win32_Process', '-ErrorAction', 'Stop'),
+    @('-ClassName', 'Win32_Process', '-Filter', 'ProcessId = 1'),
+    @('-ClassName:', 'Win32_Process'),
+    @('-ClassName:Win32_Process'),
+    @('win32_process'),
+    @('Win32_OperatingSystem'),
+    @('-ClassName', 'Win32_LogicalDisk'),
+    @('Win32_ProcessExtra'),
+    @(),
+    @('-Filter', "Name = 'Win32_Process'")
+)
+$answers = @($shapes | ForEach-Object { [int](T245-IsProcessQuery $_) })
+[System.IO.File]::WriteAllText($env:MT5_CHILD_REPORT, ($answers -join ''), (New-Object System.Text.UTF8Encoding($false)))
+""")
+    assert report == "1111100000", report
+
+
+def test_t245_takeover_keeps_only_rows_this_case_can_vouch_for(tmp_path, process_table):
+    """输入表的归属规则（纯函数 T245-Select-OwnedRows）：根的创建时刻与登记的对不上就不要
+    （PID 已是别的进程），进程不在也不报错；子孙沿父 PID 走，每一环子进程都不早于父进程
+    （陈旧链接不算），没有创建时刻的那一环断开；无关的行一律不给。交回的是原对象，不复制。"""
+    report = _takeover_report(process_table, tmp_path, _STUB_ROW + """
+$rows = @(
+    (Stub-Row 100 1 0), (Stub-Row 101 100 1), (Stub-Row 102 101 2), (Stub-Row 103 100 -30),
+    (Stub-Row 200 1 -5), (Stub-Row 104 999 3), (Stub-Row 105 100 $null), (Stub-Row 106 105 1)
+)
+$round1 = @(T245-Select-OwnedRows $rows @(@{ pid = 100; created = $null }))
+$base = ([DateTimeOffset]::Parse("2026-11-30T10:00:00Z", [Globalization.CultureInfo]::InvariantCulture)).UtcDateTime
+$more = @((Stub-Row 300 1 10.5), (Stub-Row 301 300 11), (Stub-Row 400 1 25), (Stub-Row 401 400 26))
+$round2 = @(T245-Select-OwnedRows ($rows + $more) @(
+    @{ pid = 300; created = "2026-11-30T10:00:10.0000000Z" },
+    @{ pid = 400; created = $base.AddSeconds(20) },
+    @{ pid = 500; created = "2026-11-30T10:00:00.0000000Z" }
+))
+$text = "r1=" + (($round1 | ForEach-Object { $_.ProcessId }) -join ',') +
+    ";r2=" + (($round2 | ForEach-Object { $_.ProcessId }) -join ',') +
+    ";same=" + [object]::ReferenceEquals($round2[0], $more[0]) +
+    ";still-tagged=" + ($round1[1].Tag -ceq 'same object')
+[System.IO.File]::WriteAllText($env:MT5_CHILD_REPORT, $text, (New-Object System.Text.UTF8Encoding($false)))
+""")
+    assert report == "r1=100,101,102;r2=300,301;same=True;still-tagged=True", report
+
+
+def test_t245_takeover_feeds_owned_rows_blind_copies_and_synthetic_rows(tmp_path, process_table):
+    """接管的 Get-CimInstance 交回什么（真查询换成交回手写行的替身）：会话自己的行和它按创建
+    时刻核过的子进程、台账 roots 里身份对得上的进程及其子进程——都是原对象；命令行置盲的行
+    换成交不出命令行的副本（父 PID、创建时刻、映像原样）；合成行追加在后，创建时刻是本地
+    Kind（同真行的口径）。无关的行、身份对不上的 PID、没有创建时刻的那一环，都不交回。调用方
+    的实参（-ErrorAction Stop）原样带到真查询。"""
+    process_table.roots[300] = "2026-11-30T10:00:10.0000000Z"      # 与行上的创建时刻差半秒：算
+    process_table.roots[400] = "2026-11-30T10:00:20.0000000Z"      # 行上的进程晚 5 秒才建：PID 已是别人的
+    process_table.roots[500] = "2026-11-30T10:00:00.0000000Z"      # 表里没有这个进程：略过
+    process_table.unreadable_command_line(101)
+    command = '"C:\\elsewhere\\venv\\Scripts\\python.exe" -u C:\\elsewhere\\live_runner.py --data-dir C:\\elsewhere\\data --loop'
+    synthetic = process_table.add_synthetic(cmd=command, exe="C:\\elsewhere\\venv\\Scripts\\python.exe",
+                                            parent=7)
+    process_table.write()
+    report = json.loads(_takeover_report(process_table, tmp_path, _STUB_ROW + """
+function global:T245-RealProcessQuery {
+    $global:StubSeen += , @($args)
+    Stub-Row $PID 1 0
+    Stub-Row 101 $PID 1
+    Stub-Row 200 1 -5
+    Stub-Row 300 1 10.5
+    Stub-Row 301 300 11
+    Stub-Row 400 1 25
+    Stub-Row 401 400 26
+    Stub-Row 105 $PID $null
+    Stub-Row 106 105 1
+}
+$global:StubSeen = @()
+$out = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+$rows = @($out | ForEach-Object {
+    [ordered]@{ pid = [int]$_.ProcessId; parent = [int]$_.ParentProcessId
+        created = $(if ($null -ne $_.CreationDate) { $_.CreationDate.ToString('o') } else { $null })
+        kind = $(if ($null -ne $_.CreationDate) { [string]$_.CreationDate.Kind } else { '' })
+        cmd = $_.CommandLine; exe = $_.ExecutablePath
+        same = ($_.PSObject.Properties['Tag'] -ne $null) }
+})
+$report = [ordered]@{ session = $PID; seen = @($global:StubSeen | ForEach-Object { $_ -join '|' }); rows = $rows }
+[System.IO.File]::WriteAllText($env:MT5_CHILD_REPORT, (ConvertTo-Json -InputObject $report -Depth 5 -Compress), (New-Object System.Text.UTF8Encoding($false)))
+"""))
+    session = report["session"]
+    assert report["seen"] == ["Win32_Process|-ErrorAction|Stop"], report
+    rows = {row["pid"]: row for row in report["rows"]}
+    assert sorted(rows) == sorted([session, 101, 300, 301, synthetic]), report
+    assert rows[session] == {"pid": session, "parent": 1, "created": "2026-11-30T10:00:00.0000000Z",
+                             "kind": "Utc", "cmd": f"cmd-{session}", "exe": f"exe-{session}", "same": True}
+    # 置盲的子进程：父 PID、创建时刻、映像原样，命令行读不出来；它是副本，不是原对象
+    assert rows[101] == {"pid": 101, "parent": session, "created": "2026-11-30T10:00:01.0000000Z",
+                         "kind": "Utc", "cmd": None, "exe": "exe-101", "same": False}
+    assert rows[300]["same"] is True and rows[300]["cmd"] == "cmd-300", report
+    assert rows[301] == {"pid": 301, "parent": 300, "created": "2026-11-30T10:00:11.0000000Z",
+                         "kind": "Utc", "cmd": "cmd-301", "exe": "exe-301", "same": True}
+    # 合成行：创建时刻是本地 Kind 的同一个时刻
+    assert rows[synthetic] == {"pid": synthetic, "parent": 7, "cmd": command, "same": False,
+                               "exe": "C:\\elsewhere\\venv\\Scripts\\python.exe", "kind": "Local",
+                               "created": rows[synthetic]["created"]}, report
+    assert utc(rows[synthetic]["created"]) == utc(SYNTHETIC_CREATED), report
+
+
+def test_t245_takeover_lets_a_failed_query_fail_and_an_unreadable_ledger_fail(tmp_path, process_table):
+    """"查询失败"的原语义：真查询抛出来，接管不吞、不换成空表——带不带 -ErrorAction Stop 都
+    照原样上抛（被测脚本于是按"进程表读不出来"拒绝）。台账读不出来也一样：先于真查询就抛，
+    真查询根本不发。"""
+    report = _takeover_report(process_table, tmp_path, """
+function global:T245-RealProcessQuery { throw 'injected: the Win32_Process query failed' }
+try { $null = @(Get-CimInstance Win32_Process -ErrorAction Stop); $failed = 'NO-ERROR' }
+catch { $failed = $_.Exception.GetType().Name + '|' + $_.Exception.Message }
+try { $null = @(Get-CimInstance Win32_Process); $plain = 'NO-ERROR' }
+catch { $plain = $_.Exception.GetType().Name }
+[System.IO.File]::WriteAllText($env:MT5_CHILD_REPORT, "failed=$failed;plain=$plain", (New-Object System.Text.UTF8Encoding($false)))
+""")
+    assert report == ("failed=RuntimeException|injected: the Win32_Process query failed;"
+                      "plain=RuntimeException"), report
+    process_table.ledger.unlink()
+    report = _takeover_report(process_table, tmp_path, _STUB_ROW + """
+function global:T245-RealProcessQuery { $global:StubCalled = $true; Stub-Row $PID 1 0 }
+$global:StubCalled = $false
+try { $null = @(Get-CimInstance Win32_Process -ErrorAction Stop); $unreadable = 'NO-ERROR' }
+catch { $unreadable = $_.Exception.Message }
+$text = "unreadable=" + ($unreadable -match 'ledger') + ";stub=" + $global:StubCalled
+[System.IO.File]::WriteAllText($env:MT5_CHILD_REPORT, $text, (New-Object System.Text.UTF8Encoding($false)))
+""")
+    assert report == "unreadable=True;stub=False", report
+
+
+def test_t245_takeover_leaves_other_cim_classes_alone_and_fails_with_the_real_query(tmp_path, process_table):
+    """对着真的 CIM 查询（Windows）：其他类原样交给真 cmdlet（Win32_OperatingSystem 的标题与
+    直接调真 cmdlet 的相同）；Win32_Process 只交回这个会话和它按创建时刻核过父子链的子孙——期望
+    集由探针用真表独立算一遍，位置参数和 -ClassName 两种写法结果相同，交回的还是真行
+    （CimInstance）；真查询失败（不存在的命名空间）照原样上抛。"""
+    report = json.loads(_takeover_report(process_table, tmp_path, r"""
+$os = Get-CimInstance Win32_OperatingSystem
+$realOs = CimCmdlets\Get-CimInstance Win32_OperatingSystem
+$byPosition = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+$byName = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
+$onlyMine = @(Get-CimInstance Win32_Process -Filter "ProcessId = $PID")
+$real = @(CimCmdlets\Get-CimInstance Win32_Process -ErrorAction Stop)
+$byPid = @{}
+foreach ($r in $real) { $byPid[[int]$r.ProcessId] = $r }
+$kids = @{}
+foreach ($r in $real) {
+    $p = $byPid[[int]$r.ParentProcessId]
+    if ($null -eq $p) { continue }
+    if (([DateTime]$r.CreationDate) -lt ([DateTime]$p.CreationDate)) { continue }
+    $k = [int]$r.ParentProcessId
+    if (-not $kids.ContainsKey($k)) { $kids[$k] = New-Object System.Collections.ArrayList }
+    [void]$kids[$k].Add([int]$r.ProcessId)
+}
+$want = New-Object System.Collections.ArrayList
+$queue = New-Object System.Collections.Generic.Queue[int]
+$queue.Enqueue($PID)
+while ($queue.Count -gt 0) {
+    $c = $queue.Dequeue()
+    [void]$want.Add($c)
+    if ($kids.ContainsKey($c)) { foreach ($kid in @($kids[$c])) { $queue.Enqueue($kid) } }
+}
+try { $null = @(Get-CimInstance Win32_Process -Namespace 'root/T245Nope' -ErrorAction Stop); $failed = 'NO-ERROR' }
+catch { $failed = $_.Exception.GetType().Name }
+$report = [ordered]@{
+    session = $PID
+    otherClassUntouched = ((-not [string]::IsNullOrEmpty([string]$os.Caption)) -and ([string]$os.Caption -ceq [string]$realOs.Caption))
+    want = (@($want | Sort-Object -Unique) -join ',')
+    gotPositional = (@($byPosition | ForEach-Object { [int]$_.ProcessId } | Sort-Object -Unique) -join ',')
+    gotNamed = (@($byName | ForEach-Object { [int]$_.ProcessId } | Sort-Object -Unique) -join ',')
+    onlyMine = $onlyMine.Count
+    rowType = $(if ($byPosition.Count -gt 0) { $byPosition[0].GetType().FullName } else { '' })
+    failedQuery = $failed
+}
+[System.IO.File]::WriteAllText($env:MT5_CHILD_REPORT, (ConvertTo-Json -InputObject $report -Depth 4 -Compress), (New-Object System.Text.UTF8Encoding($false)))
+"""))
+    assert report["otherClassUntouched"] is True, report
+    assert report["want"] == report["gotPositional"] == report["gotNamed"], report
+    seen = report["gotPositional"].split(",")
+    assert str(report["session"]) in seen and not {"0", "4"} & set(seen), report
+    assert report["onlyMine"] == 1, report                      # -Filter 也原样带到真查询
+    assert report["rowType"].endswith("CimInstance"), report    # 真行原对象
+    assert "CimException" in report["failedQuery"], report      # 不存在的命名空间：真查询的异常原样上抛
+
+
+def test_t245_the_creation_time_read_through_a_handle_is_the_stamp_the_script_registers(tmp_path, process_table):
+    """归属核对靠的是"句柄读出的创建时刻"与"被测脚本登记的 started_utc"是同一个时刻。被测脚本
+    登记（Start-DemoProcess）写的是 $p.StartTime.ToUniversalTime().ToString('o')；夹具读的是
+    GetProcessTimes（_created_utc）。对一个测试自己起的短命 PowerShell 进程两样各读一次：同一
+    秒、_same_moment 认它们是同一时刻；差 5 秒、读不出、不带时区的都不认。own() 登记进输入表
+    的就是这个时刻。启动之前就手写进登记的活进程，after_launch 不背书（不进真实清理名单）；
+    启动之后才出现在登记里的、身份对得上的才收——那是被测脚本登记的启动器的形状。
+
+    只起一个自己会退出的 PowerShell（等放行文件），不结束任何进程。"""
+    stamp_file, release = tmp_path / "stamp.txt", tmp_path / "release"
+    quoted_stamp = str(stamp_file).replace("'", "''")
+    quoted_release = str(release).replace("'", "''")
+    proc = subprocess.Popen(
+        ["powershell", "-NoProfile", "-Command",
+         "[IO.File]::WriteAllText('" + quoted_stamp + "', "
+         "((Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o'))); "
+         "$until = (Get-Date).AddSeconds(40); "
+         "while (-not (Test-Path -LiteralPath '" + quoted_release + "') -and (Get-Date) -lt $until) "
+         "{ Start-Sleep -Milliseconds 50 }; exit 0"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    data = _data_dir(tmp_path)
+
+    def entry() -> dict:
+        return registry_entry(proc.pid, "runner", "PaperSoak", MAGIC, stamp)   # 下面要写两次的同一条登记
+
+    try:
+        stamp = ""
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if stamp_file.exists():
+                stamp = stamp_file.read_text(encoding="utf-8").strip()   # 被测脚本登记启动器时写的那一种串
+                if stamp:
+                    break
+            time.sleep(0.05)
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{7}Z", stamp), stamp
+        opened = _open_process_handle(proc.pid)
+        assert opened is not None, "打不开自己刚起的进程的句柄"
+        kernel, handle = opened
+        try:
+            created = _created_utc(kernel, handle)
+        finally:
+            kernel.CloseHandle(handle)
+        assert created[:19] == stamp[:19], (created, stamp)
+        assert _same_moment(created, stamp), (created, stamp)
+        assert not _same_moment(created, "not a time")
+        assert _same_moment(created, stamp[:-1] + "5Z")         # 小数位变了、还是同一秒内：算
+        later = (utc(stamp) + timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%S.%f") + "0Z"
+        assert not _same_moment(created, later), later            # 差 5 秒：不是同一个进程
+        assert not _same_moment(created, stamp.replace("Z", ""))  # 不带时区：判不了，不认
+        assert process_table.own(proc) == proc.pid and process_table.roots[proc.pid] == created
+        # 启动之前就手写进登记的活进程：不算被测脚本这次登记的，不背书
+        process_table.watch(data)
+        write_instances(data, [entry()])
+        process_table.before_launch()
+        process_table.after_launch()
+        assert process_table.held == {} and process_table.cleanup_list(data) == []
+        assert _owned_trees_to_end(data) == []
+        # 启动之后才出现在登记里、身份对得上：收进真实清理名单和输入表的 roots
+        write_instances(data, [])
+        process_table.before_launch()
+        write_instances(data, [entry()])
+        process_table.after_launch()
+        assert list(process_table.held) == [proc.pid] and process_table.roots[proc.pid] == created
+        assert process_table.cleanup_list(data) == [proc.pid] and _owned_trees_to_end(data) == [proc.pid]
+        assert _registry_identities(data) == {proc.pid: stamp}
+    finally:
+        release.write_text("go", encoding="utf-8")               # 放行：它自己退出
+        with contextlib.suppress(Exception):
+            proc.wait(timeout=50)
+    assert proc.returncode == 0
+
+
+def test_t245_synthetic_pids_are_never_live_processes_and_stay_out_of_the_cleanup_list(tmp_path, process_table):
+    """合成 PID 的编号：从 2 000 000 001 起每次加 4（Windows 的进程号都是 4 的倍数，这些不是），
+    彼此不同，都在 Int32 之内；本机上确实没有这些 PID 的进程。登记里只有合成 PID 的条目时，
+    真实清理名单是空的——合成行只在输入表里。"""
+    pids = [process_table.add_synthetic(cmd="x", parent=0) for _ in range(3)]
+    assert pids == [_synthetic_pid(n) for n in (1, 2, 3)] and len(set(pids)) == 3
+    assert all(pid % 4 == 1 and 0 < pid < 2 ** 31 for pid in pids)
+    assert not any(_process_alive(pid) for pid in pids), "合成 PID 上有进程"
+    assert process_table.synthetic_pids == set(pids)
+    data = _data_dir(tmp_path)
+    write_instances(data, [registry_entry(pid, "runner", "PaperSoak", MAGIC) for pid in pids])
+    assert process_table.cleanup_list(data) == []
+    process_table.write()
+    ledger = json.loads(process_table.ledger.read_text(encoding="utf-8"))
+    assert [row["pid"] for row in ledger["synthetic"]] == pids and ledger["roots"] == []
+    assert "held" not in ledger and "watched" not in ledger      # 真实清理名单不写进输入表的台账
+
+
 # ------------------------------------------------ T245：PaperSoak 的受支持恢复路径
 # （角色已死、原目录仍有旧登记——2026-12-01 生产事故的 D118 路径，裁决
 # docs/reviews/2026-12-01-papersoak-restart-codex-ruling.md 第 2 步）
@@ -2836,9 +3556,13 @@ def test_t245_adopt_retires_a_dead_legacy_registry_and_starts_verified(tmp_path)
     assert "deploy_completed_utc=" in out
 
 
-def test_t245_adopt_refuses_a_registered_pid_that_is_still_alive(tmp_path):
+def test_t245_adopt_refuses_a_registered_pid_that_is_still_alive(tmp_path, process_table):
     """【父提交上红】登记里任一 pid 仍活着（别的登记项都是死的）：收编拒绝——不归档、
-    零角色、现场原样，输出点名那个 PID 和角色。"""
+    零角色、现场原样，输出点名那个 PID 和角色。
+
+    T245 8.1：输入表只给被测脚本看本用例可证明归属的进程——睡觉进程是测试自己起的，经
+    Popen 对象登记进 roots（PID + 句柄读出的创建时刻）；它不在真实清理名单里（没经被测脚本
+    登记），收尾由这条用例自己结束。核对是只读的：被测脚本没有结束它。"""
     data = _data_dir(tmp_path)
     cfg_dir = strategy_dir(tmp_path)
     live = data / "live"
@@ -2846,6 +3570,7 @@ def test_t245_adopt_refuses_a_registered_pid_that_is_still_alive(tmp_path):
     entries = legacy_paper_entries(data, cfg_dir)
     sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process_table.own(sleeper)                # 输入表：被测脚本看得到这一行真实的命令行和创建时刻
     try:
         entries[1]["pid"] = sleeper.pid          # risk 的登记 pid 还活着
         write_instances(data, entries)
@@ -2854,6 +3579,7 @@ def test_t245_adopt_refuses_a_registered_pid_that_is_still_alive(tmp_path):
             proc = launch(tmp_path, roles, "-AdoptDeadRegistry", "should refuse a live pid",
                           cfg_dir=cfg_dir)
             out = out_text(proc)
+            assert sleeper.poll() is None, "收编核对结束了登记里活着的进程"
         said = assert_refused_in_place(data, tmp_path / "demo", instances=before,
                                        manifest=None, out=out)
         assert proc.returncode != 0, "登记里有活着的 pid，收编却成功了\n" + out
@@ -2865,10 +3591,12 @@ def test_t245_adopt_refuses_a_registered_pid_that_is_still_alive(tmp_path):
             sleeper.wait(timeout=15)
 
 
-def test_t245_adopt_refuses_a_live_process_matching_the_data_dir_and_role_script(tmp_path):
+def test_t245_adopt_refuses_a_live_process_matching_the_data_dir_and_role_script(tmp_path, process_table):
     """【父提交上红】登记的 pid 都已不在，但进程表里有命令行同时含登记的 data_dir 与
     该角色脚本（live_runner.py）的存活进程——登记 pid 被复用、或 launcher 死后 worker
-    幸存的情形：整棵树没有确证不在，收编拒绝——不归档、零角色、现场原样。"""
+    幸存的情形：整棵树没有确证不在，收编拒绝——不归档、零角色、现场原样。
+
+    T245 8.1：诱饵是测试自己起的，经 Popen 对象登记进输入表的 roots。"""
     data = _data_dir(tmp_path)
     cfg_dir = strategy_dir(tmp_path)
     live = data / "live"
@@ -2878,6 +3606,7 @@ def test_t245_adopt_refuses_a_live_process_matching_the_data_dir_and_role_script
     decoy = subprocess.Popen(
         [sys.executable, "-c", "import time; time.sleep(600)", str(data), "live_runner.py"],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process_table.own(decoy)
     try:
         with fake_roles(tmp_path, data) as roles:
             proc = launch(tmp_path, roles, "-AdoptDeadRegistry", "should refuse a survivor",
@@ -3341,15 +4070,18 @@ def test_t245b_explicit_adopt_refuses_a_nested_directory_contradiction(tmp_path)
     assert not (tmp_path / "demo" / "pids.txt").exists(), "起了角色\n" + out
 
 
-def test_t245b_tree_absence_checks_every_role_kind(tmp_path):
+def test_t245b_tree_absence_checks_every_role_kind(tmp_path, process_table):
     """【父版上红】缺席核验查全部三个角色种类，不限于登记里出现的：登记只写了 runner，
     同目录却有 risk 的幸存进程（命令行带 risk_process.py、--data-dir 与本次一致）——收编
-    必须拒绝（父版上只扫登记里出现的种类，risk 幸存被漏过、照常归档并全新启动）。"""
+    必须拒绝（父版上只扫登记里出现的种类，risk 幸存被漏过、照常归档并全新启动）。
+
+    T245 8.1：诱饵经 Popen 对象登记进输入表的 roots——被测脚本看得到它真实的命令行。"""
     data = _data_dir(tmp_path)
     cfg_dir = strategy_dir(tmp_path)
     write_instances(data, verified_paper_entries(data, cfg_dir, kinds=("runner",)))
     before = (data / "live" / "instances.json").read_bytes()
     decoy = script_decoy("risk_process.py", "--data-dir", str(data), "--loop")
+    process_table.own(decoy)
     try:
         with fake_roles(tmp_path, data) as roles:
             proc = launch(tmp_path, roles, "-AdoptDeadRegistry",
@@ -3360,16 +4092,22 @@ def test_t245b_tree_absence_checks_every_role_kind(tmp_path):
     assert proc.returncode != 0, "同目录有 risk 幸存进程，收编却放行了\n" + _diag(proc)
     said = flat(out)
     assert "risk_process.py" in said and "没有确证不在" in said, out
+    assert f"PID {decoy.pid}" in said, out            # 点名的就是输入表里这一行
     assert (data / "live" / "instances.json").read_bytes() == before, "登记被改动了\n" + out
     assert not (data / "live" / "evidence" / "instances").exists(), "发生了归档\n" + out
     assert not (tmp_path / "demo" / "pids.txt").exists(), "起了角色\n" + out
 
 
-def test_t245b_tree_absence_refuses_an_unreadable_related_process(tmp_path):
+def test_t245b_tree_absence_refuses_an_unreadable_related_process(tmp_path, process_table):
     """【父版上红】命令行不可读的相关进程不得跳过：登记的 runner 是已退出的父进程，它
     起的常驻子进程还在（父 PID 指向登记 pid、创建时刻晚于登记启动——口径同 supervisor 的
-    _require_launcher_gone），预检把这条命令行置盲（Get-CimInstance 故障注入，被测脚本
-    一字不改）——子进程身份不可判，收编必须拒绝（父版上空命令行被静默跳过、照常放行）。"""
+    _require_launcher_gone），被测脚本读不到这个子进程的命令行——子进程身份不可判，收编必须
+    拒绝（父版上空命令行被静默跳过、照常放行）。
+
+    T245 8.1：进程表经 prelude 接管——子进程是测试自己的子进程交回 PID 的那个孤儿，own_pid
+    打开它的句柄、读创建时刻、登记进输入表的 roots（"相关子进程"的原语义：父 PID、创建时刻都是
+    真实行原样），再对它的命令行置盲（"命令行不可读"的原语义）。句柄一直握着：收尾经它核对后
+    结束——它在真实清理名单里。"""
     data = _data_dir(tmp_path)
     cfg_dir = strategy_dir(tmp_path)
     child_pid_file = tmp_path / "childpid.txt"
@@ -3416,26 +4154,16 @@ def test_t245b_tree_absence_refuses_an_unreadable_related_process(tmp_path):
                 e["started_utc"] = started
         write_instances(data, entries)
         before = (data / "live" / "instances.json").read_bytes()
-        blind = tmp_path / "blind-cmdline.ps1"
-        blind.write_text(
-            "$global:T245BlindPid = " + str(child) + "\n"
-            "function global:Get-CimInstance {\n"
-            "    CimCmdlets\\Get-CimInstance @args | ForEach-Object {\n"
-            "        if ($_.PSObject.Properties['ProcessId'] -and $_.ProcessId -eq $global:T245BlindPid) {\n"
-            "            [pscustomobject]@{ ProcessId = $_.ProcessId; ParentProcessId = $_.ParentProcessId;\n"
-            "                CreationDate = $_.CreationDate; CommandLine = $null;\n"
-            "                ExecutablePath = $_.ExecutablePath }\n"
-            "        } else { $_ }\n"
-            "    }\n"
-            "}\n", encoding="utf-8")
+        process_table.own_pid(child)                       # 输入表：子进程的真实行
+        process_table.unreadable_command_line(child)       # ……但命令行读不出来
         with fake_roles(tmp_path, data) as roles:
             proc = launch(tmp_path, roles, "-AdoptDeadRegistry",
-                          "unreadable related child must refuse", cfg_dir=cfg_dir,
-                          prelude=blind)
+                          "unreadable related child must refuse", cfg_dir=cfg_dir)
             out = out_text(proc)
     finally:
-        if child is not None and _process_alive(child):
-            subprocess.run(["taskkill", "/PID", str(child), "/T", "/F"], capture_output=True)
+        # 真实清理名单里的孤儿：句柄是 own_pid 打开并握着的，经它核对后结束
+        if child is not None and child in process_table.held:
+            process_table.end([child])
         kill_decoy(parent)
     assert proc.returncode != 0, "命令行不可读的相关子进程被跳过，收编却放行了\n" + _diag(proc)
     said = flat(out)
@@ -3445,10 +4173,12 @@ def test_t245b_tree_absence_refuses_an_unreadable_related_process(tmp_path):
     assert not (data / "live" / "evidence" / "instances").exists(), "发生了归档\n" + out
 
 
-def test_t245b_tree_absence_survivor_through_an_equivalent_path_spelling(tmp_path):
+def test_t245b_tree_absence_survivor_through_an_equivalent_path_spelling(tmp_path, process_table):
     """【父版上红】幸存 worker 用另一种路径拼写（8.3 短名或盘符别名）指向同一数据目录时，
     按登记字段原拼写的子串匹配会漏——缺席核验必须解析 argv、把 --data-dir 规范成最终路径
-    再比（两者是同一目录即幸存）。造不出等价拼写的卷上跳过并说明。"""
+    再比（两者是同一目录即幸存）。造不出等价拼写的卷上跳过并说明。
+
+    T245 8.1：诱饵经 Popen 对象登记进输入表的 roots。"""
     data = _data_dir(tmp_path)
     cfg_dir = strategy_dir(tmp_path)
     write_instances(data, verified_paper_entries(data, cfg_dir, kinds=("runner",)))
@@ -3457,6 +4187,7 @@ def test_t245b_tree_absence_survivor_through_an_equivalent_path_spelling(tmp_pat
     if alias is None:
         pytest.skip("本卷没有 8.3 短名且 subst 不可用：等价路径拼写的反例造不出来")
     decoy = script_decoy("live_runner.py", "--data-dir", alias, "--loop")
+    process_table.own(decoy)
     try:
         with fake_roles(tmp_path, data) as roles:
             proc = launch(tmp_path, roles, "-AdoptDeadRegistry",
@@ -3471,3 +4202,80 @@ def test_t245b_tree_absence_survivor_through_an_equivalent_path_spelling(tmp_pat
     assert (data / "live" / "instances.json").read_bytes() == before, "登记被改动了\n" + out
     assert not (data / "live" / "evidence" / "instances").exists(), "发生了归档\n" + out
     assert not (tmp_path / "demo" / "pids.txt").exists(), "起了角色\n" + out
+
+
+# ------------------------------------------------ T245 8.1：用例级的两条核对
+# （输入表里显式的一条异目录角色；输入表与真实清理名单的区分）
+
+
+def test_t245_an_explicit_foreign_directory_role_refuses_both_recovery_entries(tmp_path, process_table):
+    """【钉住原候选的行为；8.3 的新版本改这里的预期，保留本条的拒绝证据】输入表里显式加一行
+    "明确的异目录角色"——命令行带 live_runner.py、--data-dir 指向另一个真实存在的数据目录
+    （不在本次数据目录之下）。原候选（c6ce181 的缺席核验，现行 scripts/demo_run.ps1 同此）此时
+    确实拒绝，两条恢复入口都一样：显式收编（旧登记 + -AdoptDeadRegistry）和 verified_identity
+    的免开关恢复——一条都没归档、零角色、登记与运行窗字节不变，拒因点名输入表里这一行的 PID 和
+    角色脚本。合成 PID 没有进程，从头到尾不在真实清理名单里。
+
+    这一行是合成的：本条不起任何进程，结果与宿主上跑着什么无关（宿主噪声的对照是独立宿主上的
+    两组全文件读数）。"""
+    data = _data_dir(tmp_path)
+    cfg_dir = strategy_dir(tmp_path)
+    elsewhere = tmp_path / "elsewhere" / "data-paper"       # 明确的异目录：真实存在，不在本次数据目录之下
+    elsewhere.mkdir(parents=True)
+    image = "C:\\elsewhere\\venv\\Scripts\\python.exe"       # 合成占位（同夹具里 C:\\synthetic.log 的口径）
+    pid = process_table.add_synthetic(
+        cmd=f'"{image}" -u "C:\\elsewhere\\repo\\scripts\\live_runner.py" --data-dir "{elsewhere}" '
+            "--loop --paper",
+        exe=image, parent=_synthetic_pid(1_000))
+    # 入口一：显式收编（事故现场形状的旧登记）
+    instances_before, manifest_before = incident_live_dir(data, cfg_dir)
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, "-AdoptDeadRegistry",
+                      "an explicit foreign-directory role is in the table", cfg_dir=cfg_dir)
+        out = out_text(proc)
+    said = assert_refused_in_place(data, tmp_path / "demo", instances=instances_before,
+                                   manifest=manifest_before, out=out)
+    assert proc.returncode != 0, "输入表里有一条异目录角色，原候选却收编了\n" + out
+    assert f"候选进程（PID {pid}）命令行带角色脚本 live_runner.py 但 --data-dir 核不出来" in said, out
+    assert "没有确证不在" in said and "收编被拒绝" in said, out
+    # 入口二：verified_identity 的免开关恢复（本代登记，身份与本次一致）
+    write_instances(data, verified_paper_entries(data, cfg_dir))
+    before = (data / "live" / "instances.json").read_bytes()
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles, cfg_dir=cfg_dir)
+        out = out_text(proc)
+    said = assert_refused_in_place(data, tmp_path / "demo", instances=before,
+                                   manifest=manifest_before, out=out)
+    assert proc.returncode != 0, "输入表里有一条异目录角色，原候选却自动恢复了\n" + out
+    assert f"候选进程（PID {pid}）命令行带角色脚本 live_runner.py" in said, out
+    assert "verified-identity mismatch" in said, out
+    # 合成行只在输入表里：没有进程，进不了真实清理名单
+    assert pid in process_table.synthetic_pids and pid not in process_table.held, process_table.held
+    assert process_table.cleanup_list(data) == []
+
+
+def test_t245_the_real_cleanup_list_holds_only_launchers_the_fixture_can_vouch_for(tmp_path, process_table):
+    """输入表与真实清理名单是两本账。一次真实启动（四个假角色）之后：真实清理名单恰好是这次
+    启动登记的启动器——它们同时是输入表的根（下次启动时被测脚本还看得到它们）；往登记里混进
+    一条合成 PID 的条目，名单不变；测试自己手写进登记的活进程（诱饵）也不进名单——它由持有
+    Popen 对象的这条用例自己结束。夹具退出时结束的正是名单上这四个。"""
+    data = _data_dir(tmp_path)
+    synthetic = process_table.add_synthetic(cmd=None)
+    with fake_roles(tmp_path, data) as roles:
+        proc = launch(tmp_path, roles)
+        assert proc.returncode == 0, _diag(proc)
+        entries = read_instances(data)["instances"]
+        launchers = sorted(e["pid"] for e in entries)
+        assert len(launchers) == 4, entries
+        assert process_table.cleanup_list(data) == launchers, "名单不是这次启动登记的启动器"
+        assert launchers == sorted(pid for pid in process_table.roots if pid in process_table.held)
+        assert synthetic not in process_table.cleanup_list(data)
+        write_instances(data, entries + [dict(entries[0], pid=synthetic)])
+        assert process_table.cleanup_list(data) == launchers, "登记里的合成 PID 进了真实清理名单"
+        decoy = script_decoy("risk_process.py", "--data-dir", str(data), "--loop")
+        try:
+            write_instances(data, entries + [dict(entries[0], pid=decoy.pid)])
+            assert process_table.cleanup_list(data) == launchers, "手写进登记的诱饵进了真实清理名单"
+        finally:
+            kill_decoy(decoy)
+    assert not any(_process_alive(pid) for pid in launchers), "夹具退出了，名单上的启动器还在"
