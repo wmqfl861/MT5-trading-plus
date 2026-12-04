@@ -5614,7 +5614,10 @@ def test_bind14_d2_only_subset_readback_verified_and_claim_not_exposed(
         rc, out, res = _run_main()
     except RuntimeError as exc:
         assert state["fired"] == 1, "交错未在恢复核验之后触发——拒绝另有来源"
-        assert "片头" in str(exc) or "不一致" in str(exc), str(exc)
+        # 第六批 Q1·R1：同一缺陷在更早处受控拒——恢复出口的写前核对（核后、
+        # 交回批次之前盘面已变）；读端自身的链核拒点不再到达
+        assert ("已变化" in str(exc) or "片头" in str(exc)
+                or "不一致" in str(exc)), str(exc)
         assert all("claim=True" not in ln
                    for ln in _bind14_claim_lines(capsys.readouterr().out))
         return
@@ -6219,10 +6222,13 @@ def test_rr8_no_manifest_scan_threads_verified_view(tmp_path, monkeypatch):
     拒「孤立 release」）；②扫描后插伪造 attest（指向不存在的片）→为未经
     核验的认领行补写发布凭据（2→4，下一次链核拒「检查点登记的分片丢失」）；
     ③空目录态扫描后出现一条伪造 attest→父版为它补写 release（1→2 行）。
-    修后：扫描的已核行贯穿补发布——待发布集合只含已核 attest，追加前核对
-    盘上检查点与已核视图逐行相等，变化即受控退出、本进程净追加零；空目录
-    的已核视图为空、无待发布即不写。对照：首批中断·诚实待发布首次 +1、
-    重试 +0；空目录·诚实不产生检查点文件。"""
+    修后（第十五次 Q2 ⑧）：扫描的已核行贯穿补发布——待发布集合只含已核
+    attest，追加前核对盘上检查点与已核视图逐行规范字节相等，变化即受控
+    退出、本进程净追加零。**第六批 Q1·R1**：空目录态的已核视图为空、无待
+    发布，同样在交回批次之前核对盘面——预期由「接受、0」改为**受控拒、0**
+    （此前恢复接受之后，批次随即为伪造认领补写 release，见
+    `test_rr8_r1_recovery_exit_checks_view_before_batch`）。对照：首批中断·
+    诚实待发布首次 +1、重试 +0；空目录·诚实不产生检查点文件。"""
     from t234 import run_fixed
     monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
     sig = _bind14_signature()
@@ -6277,7 +6283,7 @@ def test_rr8_no_manifest_scan_threads_verified_view(tmp_path, monkeypatch):
               chain="accept")),
         ("N-空目录·扫描后出现伪造 attest（不存在的片）", True,
          _ghost_attest, "inventory",
-         dict(expect="accept", pattern=None, foreign=(), net=0, gain=(),
+         dict(expect="reject", pattern=_RR8_STALE, foreign=(), net=0, gain=(),
               chain="丢失")),
     ]
     readings, bad = [], []
@@ -6360,3 +6366,753 @@ def test_rr8_multi_pending_consecutive_prev_and_retry_idempotent(
                                                                  pb.name}
         run_fixed._resume_checkpoint(d, ["S-3"], "rid", sig)  # 重试 +0
         assert cp.read_bytes() == raw1
+
+
+# ===========================================================================
+# codex 2026-12-04 第六批裁决 Q1（D129）——⑧独审残留 R1／R2 合办（基线驱动
+# 5cc4e1d5）：恢复出口的写前核对（R1）与写前核对的逐行规范字节比较（R2）；
+# rr8 测试缺口（K6／K3／K4）入永久回归；旧快照正对照；初次验链遇坏行的既有
+# 异常契约。手法同上：包装真实的核验步骤，真实核验通过之后改盘面。f1／f4 走
+# **正常批次控制流**（`run_batch`，`only=["S-3"]`，只把 S-3 的首段 rep 范围换
+# 成 0–4——补片与核账都按 `rep_range` 取范围）。读数随输出打印（`-rP`／`-s`），
+# 不符合时整表进失败消息。
+# ===========================================================================
+
+_RR8_GHOST = "shard-S-3-stage1-fill-00002-00003-001.json"  # 盘上不存在的幽灵片
+
+
+def _rr8_ghost(d):
+    """外部写者的一条伪造认领行：指向盘上不存在的幽灵片（prev 取盘上末行）。"""
+    return lambda: _rr8_forge_line(d, {
+        "kind": "attest", "scenario": "S-3", "stage": 1, "shard": _RR8_GHOST,
+        "sha256": "a" * 64, "keys": [2], "failed_keys": [], "attempt_keys": [2]})
+
+
+def _rr8_released(d, env0):
+    """「无待发布」底账：S-3 / stage 1 真片（成功键 {0}）已认领、已发布——
+    intent、attest、release 三行。返回片路径。"""
+    from t234 import run_fixed
+    p = _bind13_pending_true_shard(d, env0)
+    run_fixed._append_checkpoint(
+        d, run_fixed._release_entries_for_intent(d, "S-3", 1, [0]))
+    return p
+
+
+def _rr8_ledger(d, env0, pending, manifest, rid="rid"):
+    """一条恢复路径的底账：`pending`＝待发布真片（intent＋attest 两行），否则
+    已发布真片（三行）；`manifest`＝另落原生清单（run_id＝`rid`）。返回
+    （真片路径, 原生清单登记的片名元组——无清单为空）。"""
+    p = _bind13_pending_true_shard(d, env0) if pending \
+        else _rr8_released(d, env0)
+    registered = ()
+    if manifest:
+        man = runner.build_manifest(d, commit=_BIND14_COMMIT, run_id=rid,
+                                    signature_sha256=_bind14_signature())
+        runner.write_manifest(d, man)
+        registered = tuple(man["shards"])
+    return p, registered
+
+
+def _rr8_rewrite(d, idx, field, value):
+    """外部写者**就地改写**第 `idx` 行（0 起）的一个字段、按规范行体写回——
+    行数不变。类型改写（`1`→`1.0`／`true`、`[0]`→`[0.0]`／`[false]`）解析后与
+    原值 Python 相等，规范字节不同。"""
+    from t234 import run_fixed
+    cp = d / run_fixed.CHECKPOINT_FILE
+    lines = cp.read_bytes().split(b"\n")
+    obj = json.loads(lines[idx])
+    obj[field] = value
+    lines[idx] = run_fixed._canonical_line(obj)
+    cp.write_bytes(b"\n".join(lines))
+
+
+def _rr8_unsort_line(d, idx):
+    """外部写者只把第 `idx` 行（0 起）改写成键序反转的字节——解析体与规范
+    字节都不变（非规范行体）。"""
+    from t234 import run_fixed
+    cp = d / run_fixed.CHECKPOINT_FILE
+    lines = cp.read_bytes().split(b"\n")
+    obj = dict(reversed(list(json.loads(lines[idx]).items())))
+    lines[idx] = json.dumps(obj, ensure_ascii=False, sort_keys=False,
+                            separators=(",", ":")).encode("utf-8")
+    assert lines[idx] != run_fixed._canonical_line(obj)  # 自证：字节确有变化
+    cp.write_bytes(b"\n".join(lines))
+
+
+def _rr8_append_raw(d, raw):
+    """外部写者直接追加原始字节（撕裂的半行、非 UTF-8 字节）。"""
+    from t234 import run_fixed
+    with open(Path(d) / run_fixed.CHECKPOINT_FILE, "ab") as fh:
+        fh.write(raw)
+
+
+def _rr8_restyle(d, style):
+    """把盘上检查点**整体**改写成旧写者的非规范字节（解析体不变；原地重写，
+    返回新字节）：`keys`＝键序反转、`space`＝分隔符带空格、`blank`＝首尾与行间
+    各加空行、`crlf`＝CRLF 行尾、`all`＝四者俱全。"""
+    from t234 import run_fixed
+    cp = d / run_fixed.CHECKPOINT_FILE
+    sep = (", ", ": ") if style in ("space", "all") else (",", ":")
+    out = []
+    for obj in run_fixed._read_lines(d, run_fixed.CHECKPOINT_FILE):
+        if style in ("keys", "all"):
+            obj = dict(reversed(list(obj.items())))
+        out.append(json.dumps(obj, ensure_ascii=False, sort_keys=False,
+                              separators=sep))
+    body = "\n".join(out)
+    if style in ("blank", "all"):
+        body = "\n\n" + body.replace("\n", "\n\n") + "\n\n"
+    raw = (body + "\n").encode("utf-8")
+    if style in ("crlf", "all"):
+        raw = raw.replace(b"\n", b"\r\n")
+    cp.write_bytes(raw)
+    return raw
+
+
+def _rr8_lines(raw):
+    """检查点原始字节逐行解析（跳过空行；不可解析的行照录为
+    ("<不可解析>", 原始行)，不抛）。"""
+    out = []
+    for x in raw.splitlines():
+        if not x.strip():
+            continue
+        try:
+            out.append(json.loads(x))
+        except Exception:  # noqa: BLE001 —— 外部字节照录
+            out.append(("<不可解析>", x))
+    return out
+
+
+def _rr8_kind(ln):
+    return ln.get("kind") if isinstance(ln, dict) else ln[0]
+
+
+def _rr8_release_shards(raw):
+    """检查点原始字节里各 release 行的片名（按链序）。"""
+    return [ln["shard"] for ln in _rr8_lines(raw)
+            if isinstance(ln, dict) and ln.get("kind") == "release"]
+
+
+def _rr8_added(raw, base):
+    """`base` 之后新增部分的（行数, 字节数, 各行 kind）；不是原样续接记
+    `None`。"""
+    if not raw.startswith(base):
+        return None
+    net = raw[len(base):]
+    return (net.count(b"\n"), len(net), [_rr8_kind(ln) for ln in _rr8_lines(net)])
+
+
+def _rr8_short(out, n=70):
+    """一次调用结果三分的短记：接受／受控拒／不受控异常（消息压成单行）。"""
+    import re
+    if out[0] == "accept":
+        return "接受"
+    return "%s %s「%s」" % (
+        "受控拒" if out[0] == "reject" else "不受控异常", out[1],
+        re.sub(r"\s+", " ", out[2])[:n])
+
+
+def _rr8_row_fmt(label, r, names, n=96):
+    """一行读数（`_rr8_run` 的返回）：恢复结果（消息取前 `n` 字）｜检查点行数
+    （外部变化前→外部变化后→本进程之后）与本进程净追加、新增 release｜下一次
+    链核。"""
+    net = "?" if r["net"] is None else \
+        "%d 行/%d B" % (r["net"].count(b"\n"), len(r["net"]))
+    added = [names.get(s, s) for s in sorted(
+        set(_rr8_release_shards(r["after"]))
+        - set(_rr8_release_shards(r["external"])))]
+    return ("%s：恢复 %s｜检查点 %d→%d→%d 行、本进程净追加 %s｜新增 release %s"
+            "｜下一次链核 %s"
+            % (label, _rr8_short(r["out"], n),
+               r["before"].count(b"\n"), r["external"].count(b"\n"),
+               r["after"].count(b"\n"), net, added or "无",
+               _rr8_short(r["chain"], 44)))
+
+
+def _rr8_paths():
+    """两条恢复路径的（标签, 是否有清单, 交错点）。"""
+    return (("有清单", True, "reconcile"), ("无清单", False, "inventory"))
+
+
+def _rr8_batch_env(monkeypatch, out_root):
+    """走**正常批次控制流**的环境：运行身份取常量；只把 S-3 的首段 rep 范围
+    换成 0–4（其余条件、阶段不变——批内补片与核账都按 `rep_range` 取范围）；
+    固定输出根换到 `out_root`。返回（commit, 输出根）。"""
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    real_range = runner.rep_range
+    monkeypatch.setattr(runner, "rep_range", lambda sid, st: (
+        list(range(5)) if (sid, st) == ("S-3", 1) else real_range(sid, st)))
+    monkeypatch.setattr(run_fixed, "fixed_out_root", lambda: out_root)
+    return _BIND14_COMMIT, out_root
+
+
+def _rr8_batch(d, rid, out_root, monkeypatch, registered, forge, at):
+    """在运行目录 `d` 上走一次**正常批次控制流**
+    `run_batch(1, rid, sig, only=["S-3"], out_root=…)`；交错按 `forge`／`at`
+    （同 `_rr8_hooks`），恢复段与批中段分开记。返回读数：`before`／`external`／
+    `resume_at`／`after`＝检查点字节（运行前／外部写者落盘后／恢复交回批次
+    时／批走完之后；无外部变化时 `external` 取恢复交回时的字节），`net`＝外部
+    变化之后本进程追加的部分，`resume_net`＝恢复段净追加（有外部变化时自
+    外部写者落盘后起算），`resume_at is None`＝恢复没有交回批次，
+    `resume_file`＝恢复交回时检查点
+    文件是否已在盘，`batch`＝`run_batch` 的结果三分（恢复段的异常原样穿出
+    批次），`fills`＝`runner.fill_missing` 的（条件, 阶段, 键）列表，
+    `resume_log`＝恢复段日志里的「对账通过」行，`plan`＝恢复段对账记录，
+    `chain`＝下一次链核（未经包装），`completed_before`／`completed`＝运行
+    前／后的盘上 S-3 / stage 1 完成键，`shards`／`added_rels`＝批走完之后
+    盘上的分片／相对 `external` 新增的 release 片名。"""
+    from t234 import run_fixed
+    real_resume, real_fill = run_fixed._resume_checkpoint, runner.fill_missing
+    cp = d / run_fixed.CHECKPOINT_FILE
+    state = {"resume_at": None, "resume_file": None, "fills": []}
+    logs = []
+
+    def _read():
+        return cp.read_bytes() if cp.is_file() else b""
+
+    def _resume(*args, **kwargs):
+        out = real_resume(*args, **kwargs)
+        state["resume_at"], state["resume_file"] = _read(), cp.is_file()
+        return out
+
+    def _fill(*args, **kwargs):
+        keys = args[3] if len(args) > 3 else kwargs.get("missing")
+        state["fills"].append((args[1], args[2], list(keys)))
+        return real_fill(*args, **kwargs)
+
+    monkeypatch.setattr(run_fixed, "_log", lambda msg: logs.append(msg))
+    monkeypatch.setattr(run_fixed, "_resume_checkpoint", _resume)
+    monkeypatch.setattr(runner, "fill_missing", _fill)
+    hooks = _rr8_hooks(monkeypatch, registered, forge, at)
+    before = _read()
+    completed_before = runner.stage_inventory(d, "S-3", 1)["completed_keys"]
+    batch = _rr8_outcome(lambda: run_fixed.run_batch(
+        1, rid, _bind14_signature(), only=["S-3"], out_root=out_root))
+    external = hooks["cp_after"] if hooks["fired"] else \
+        (state["resume_at"] if state["resume_at"] is not None else b"")
+    after = _read()
+    passed = [m for m in logs if "对账通过" in m or "扫描通过" in m]
+    return {
+        "before": before, "external": external, "after": after,
+        "net": _rr8_added(after, external),
+        "resume_at": state["resume_at"], "resume_file": state["resume_file"],
+        "resume_net": (_rr8_added(state["resume_at"],
+                                  hooks["cp_after"] if hooks["fired"] else before)
+                       if state["resume_at"] is not None else None),
+        "batch": batch, "fills": state["fills"],
+        "resume_log": passed[0] if passed else None,
+        "plan": hooks["plans"][0] if hooks["plans"] else None,
+        "chain": _rr8_outcome(lambda: hooks["real_verify"](d)),
+        "completed_before": completed_before,
+        "completed": runner.stage_inventory(d, "S-3", 1)["completed_keys"],
+        "shards": sorted(p.name for p in d.glob("shard-*.json")),
+        "added_rels": sorted(set(_rr8_release_shards(after))
+                             - set(_rr8_release_shards(external))),
+    }
+
+
+def _rr8_batch_fmt(label, r, names):
+    """一行读数（`_rr8_batch` 的返回）：恢复（接受＝恢复段净追加与恢复日志；
+    受控退出＝批次抛出的消息）｜批中补片｜检查点行数（运行前→外部变化后→
+    恢复交回时→批走完之后；恢复没有交回批次时该位记「—」）与本进程净追加｜
+    新增 release｜盘上完成键｜批次结果｜下一次链核。"""
+    if r["resume_at"] is None:
+        resume = "受控退出（%s）" % _rr8_short(r["batch"], 64)
+    else:
+        resume = "接受（恢复段 %s；日志「%s」）" % (
+            "%d 行" % r["resume_net"][0] if r["resume_net"] else "不可分辨",
+            r["resume_log"])
+    net = "?" if r["net"] is None else "%d 行/%d B（%s）" % (
+        r["net"][0], r["net"][1], "、".join(r["net"][2]))
+    at_resume = (r["resume_at"].count(b"\n")
+                 if r["resume_at"] is not None else "—")
+    return ("%s：恢复 %s｜批中补片 %s｜检查点 %d→%d→%s→%d 行、本进程净追加 %s"
+            "｜新增 release %s｜盘上完成键 %s｜批次 %s｜下一次链核 %s"
+            % (label, resume, r["fills"] or "无",
+               r["before"].count(b"\n"), r["external"].count(b"\n"), at_resume,
+               r["after"].count(b"\n"), net,
+               [names.get(s, s) for s in r["added_rels"]] or "无",
+               r["completed"], _rr8_short(r["batch"], 40),
+               _rr8_short(r["chain"], 40)))
+
+
+def test_rr8_r1_recovery_exit_checks_view_before_batch(tmp_path, monkeypatch):
+    """codex 第六批裁决 Q1·R1（⑧独审 §三(f) 的 f1、f4；直接父红）：恢复路径
+    **没有待发布可写**时写前核对不到达——空目录扫描之后、有清单但无待发布的
+    对账通过之后出现一条指向不存在片的伪造 attest，`_resume_checkpoint` 返回
+    「接受」且净追加零，批次随即进入 `_complete_stage`：以盘上末行取 `prev`、
+    把在盘未发布的认领全列为发布对象，追加 **4 行**（intent、attest、新片的
+    release、**幽灵片的 release**）。本例走**正常批次控制流**（`run_batch`）。
+    修后：两条恢复出口在成功交回批次之前核对盘上检查点＝已核视图，变化即受
+    控退出——不进入补片，以外部注入完成后的原始字节为基准本进程追加 0 字节、
+    无新 release、无新增完成键。对照（两版一致，走完整批）：诚实首批中断待
+    发布（恢复 +1、批中 +3）、诚实无待发布（恢复 +0、批中 +3）、诚实空目录
+    （恢复不建检查点、批中 +3），下一次链核都通过。"""
+    import re
+    from t234 import run_fixed
+    commit, out_root = _rr8_batch_env(monkeypatch, tmp_path / "runs")
+    assert "S-3" in run_fixed.fixed_batches()[1]  # 前提自证：S-3 属批 1
+    env0 = runner.run_scenario_rep("S-3", 0)
+    true = "shard-S-3-stage1-00000-00001.json"
+    new14 = "shard-S-3-stage1-00001-00005.json"  # 批中补 1–4 的片
+    new04 = "shard-S-3-stage1-00000-00005.json"  # 批中补 0–4 的片
+    names = {true: "真片", new14: "新片(1–4)", new04: "新片(0–4)",
+             _RR8_GHOST: "幽灵片"}
+
+    def _dir(setup, rid):
+        d = out_root / f"{commit}-{rid}"
+        d.mkdir(parents=True)
+        if setup == "empty":
+            return d, ()
+        # pending＝首批中断（无清单）；released＝有清单、真片已发布（无待发布）
+        return (d,) + _rr8_ledger(d, env0, setup == "pending",
+                                  setup == "released", rid)[1:]
+
+    # （标签, 盘面, 外部写者, 交错点, 预期, 批中应补的键, 应新增的片）
+    rows = [
+        ("f1 空目录·扫描后出现伪造 attest", "empty", _rr8_ghost, "inventory",
+         "reject", None, ()),
+        ("f4 有清单·无待发布·对账通过后出现伪造 attest", "released",
+         _rr8_ghost, "reconcile", "reject", None, ()),
+        ("对照·首批中断诚实待发布", "pending", None, None,
+         "accept", [1, 2, 3, 4], (new14,)),
+        ("对照·有清单诚实无待发布", "released", None, None,
+         "accept", [1, 2, 3, 4], (new14,)),
+        ("对照·诚实空目录", "empty", None, None,
+         "accept", [0, 1, 2, 3, 4], (new04,)),
+    ]
+    readings, bad = [], []
+    for i, (label, setup, make_forge, at, want, fill_keys, gain) in enumerate(rows):
+        rid = "R1-%d" % i
+        d, registered = _dir(setup, rid)
+        forge = make_forge(d) if make_forge else None
+        r = _rr8_batch(d, rid, out_root, monkeypatch, registered, forge, at)
+        readings.append(_rr8_batch_fmt(label, r, names))
+        problems = []
+        plan = r["plan"]
+        if want == "reject":
+            if r["resume_at"] is not None:
+                problems.append(
+                    "恢复须在交回批次之前受控退出，实际接受并交回批次（恢复段"
+                    "日志「%s」）" % r["resume_log"])
+            elif r["batch"][0] != "reject" or not re.search(
+                    _RR8_STALE, r["batch"][2]):
+                problems.append("批次须以受控拒（/%s/）退出，实际 %s"
+                                % (_RR8_STALE, _rr8_short(r["batch"])))
+            if r["fills"]:
+                problems.append("不得进入补片，实际 fill_missing 调用 %s"
+                                % (r["fills"],))
+            if r["after"] != r["external"]:
+                added = _rr8_added(r["after"], r["external"])
+                problems.append(
+                    "检查点须等于外部注入完成后的原始字节（本进程追加 0 字节），"
+                    "实际本进程追加 %s"
+                    % ("%d 行/%d B（%s）" % added if added else "不可分辨",))
+            if r["added_rels"]:
+                problems.append("不得新增 release，实际新增 %s"
+                                % ([names.get(x, x) for x in r["added_rels"]],))
+            if r["completed"] != r["completed_before"]:
+                problems.append("完成键不得增加：%s → %s"
+                                % (r["completed_before"], r["completed"]))
+            if r["shards"] != ([] if setup == "empty" else [true]):
+                problems.append("不得新增分片，盘上 %s" % (r["shards"],))
+            if plan is not None and plan["completed"] != [0]:
+                problems.append("对账完成键须保持 [0]，实际 %s" % (plan["completed"],))
+            if r["chain"][0] != "reject" or not re.search("丢失", r["chain"][2]):
+                problems.append("下一次链核须拒「分片丢失」，实际 %s"
+                                % _rr8_short(r["chain"]))
+        else:
+            want_resume = 1 if setup == "pending" else 0
+            net = (_rr8_added(r["after"], r["resume_at"] or b"")
+                   if r["resume_at"] is not None else None)
+            if r["resume_at"] is None:
+                problems.append("诚实盘面恢复须接受，实际 %s"
+                                % _rr8_short(r["batch"]))
+            elif r["resume_net"] is None or r["resume_net"][0] != want_resume:
+                problems.append("恢复段净追加须 %d 行，实际 %s"
+                                % (want_resume, r["resume_net"]))
+            if setup == "empty" and r["resume_file"]:
+                problems.append("诚实空目录的恢复不得建检查点文件")
+            want_fill = [("S-3", 1, fill_keys)] if fill_keys else []
+            if r["fills"] != want_fill:
+                problems.append("批中补片须恰为 %s，实际 %s"
+                                % (want_fill, r["fills"]))
+            if r["batch"][0] != "accept":
+                problems.append("诚实盘面须走完整批，实际 %s"
+                                % _rr8_short(r["batch"]))
+            elif r["batch"][1]["checkpoint_had_manifest"] is not (
+                    setup == "released"):
+                problems.append("checkpoint_had_manifest 应为 %s，实际 %s"
+                                % (setup == "released",
+                                   r["batch"][1]["checkpoint_had_manifest"]))
+            if net is None or net[0] != 3 or \
+                    net[2] != ["intent", "attest", "release"]:
+                problems.append(
+                    "批中须追加 3 行（intent、attest、release），实际 %s" % (net,))
+            if sorted(r["added_rels"]) != sorted(gain):
+                problems.append("新增 release 须恰为 %s，实际 %s"
+                                % (sorted(gain), sorted(r["added_rels"])))
+            if r["chain"][0] != "accept":
+                problems.append("下一次链核应通过，实际 %s" % _rr8_short(r["chain"]))
+            if r["completed"] != [0, 1, 2, 3, 4]:
+                problems.append("盘上完成键应为 0–4，实际 %s" % (r["completed"],))
+        if problems:
+            bad.append("  %s" % "；".join(problems))
+    table = "\n".join(readings)
+    print(table)
+    if bad:
+        pytest.fail(
+            "父版红判别点（第六批 Q1·R1·正常批次控制流）：%d/%d 行不符合——\n%s\n"
+            "逐行读数：\n%s" % (len(bad), len(rows), "\n".join(bad), table))
+
+
+def test_rr8_r1_exit_view_keeps_own_release_rejects_later_change(
+        tmp_path, monkeypatch):
+    """codex 第六批 Q1·R1（「合法补写后不得拿旧视图误拒本进程刚写的
+    release」；直接父红）：有待发布、恢复已为已核认领补写 1 条 release
+    **之后**、交回批次之前盘面又出现一条伪造 attest——父版没有出口核对，照常
+    返回「接受」。修后：出口核对期望的盘面＝已核视图＋刚补写的 release（不拿
+    旧视图误拒自己的行），只拒其后出现的外部行——受控退出，消息写明「已核视图
+    3 行、盘上现有 4 行，盘上多出 1 行」与「此前已为已核认领补写 1 条
+    release」；本进程写的仍只有真片的 release，无幽灵片的 release。两条恢复
+    路径各一行。交错点＝补发布之后的那条驱动日志（`_log`「幂等补写」）。"""
+    import re
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    sig = _bind14_signature()
+    env0 = runner.run_scenario_rep("S-3", 0)
+    readings, bad = [], []
+    for i, (tag, manifest, _at) in enumerate(_rr8_paths()):
+        d = tmp_path / ("own%d" % i)
+        d.mkdir()
+        p, _ = _rr8_ledger(d, env0, True, manifest)
+        cp = d / run_fixed.CHECKPOINT_FILE
+        before = cp.read_bytes()
+        real_verify = run_fixed._verify_checkpoint_chain
+        fired, logs = [], []
+
+        def _log(msg):
+            logs.append(msg)
+            if "幂等补写" in msg and not fired:
+                fired.append(1)
+                _rr8_ghost(d)()
+
+        monkeypatch.setattr(run_fixed, "_log", _log)
+        out = _rr8_outcome(
+            lambda: run_fixed._resume_checkpoint(d, ["S-3"], "rid", sig))
+        after = cp.read_bytes()
+        chain = _rr8_outcome(lambda: real_verify(d))
+        added = _rr8_added(after, before)
+        tail = [_rr8_kind(ln) for ln in _rr8_lines(after[len(before):])] \
+            if added else None
+        added_rels = sorted(set(_rr8_release_shards(after))
+                            - set(_rr8_release_shards(before)))
+        readings.append(
+            "%s：恢复 %s｜检查点 %d→%d 行、本进程净追加 %s（%s）｜新增 release "
+            "%s｜下一次链核 %s"
+            % (tag, _rr8_short(out, 150), before.count(b"\n"),
+               after.count(b"\n"), "%d 行/%d B" % added[:2] if added else "不可分辨",
+               tail, added_rels or "无", _rr8_short(chain, 40)))
+        problems = []
+        if len(fired) != 1:
+            problems.append("交错须在补发布之后触发恰一次，实际 %d 次" % len(fired))
+        if out[0] != "reject" or not re.search(
+                r"已核视图 3 行、盘上现有 4 行，盘上多出 1 行", out[2]) \
+                or "已为已核认领补写 1 条 release" not in out[2]:
+            problems.append("恢复须受控拒且消息写明「4 行／多出 1 行／已补写 "
+                            "1 条」，实际 %s" % _rr8_short(out, 150))
+        if tail != ["release", "attest"] or added_rels != [p.name]:
+            problems.append("本进程写的须恰为真片的 1 条 release（另一行是外部"
+                            "的伪造 attest），实际新增行 %s、新增 release %s"
+                            % (tail, added_rels))
+        if chain[0] != "reject" or "丢失" not in chain[2]:
+            problems.append("下一次链核须拒「分片丢失」，实际 %s" % _rr8_short(chain))
+        if problems:
+            bad.append("  %s" % "；".join(problems))
+    table = "\n".join(readings)
+    print(table)
+    if bad:
+        pytest.fail(
+            "父版红判别点（第六批 Q1·R1·出口视图含本进程刚补写的 release）："
+            "%d/%d 行不符合——\n%s\n逐行读数：\n%s"
+            % (len(bad), len(_rr8_paths()), "\n".join(bad), table))
+
+
+def test_rr8_r2_prefix_check_compares_canonical_line_bytes(tmp_path, monkeypatch):
+    """codex 第六批裁决 Q1·R2（⑧独审 §三(c) C4–C8；直接父红）：验链通过之后、
+    写前核对之前，盘上某行被外部写者就地改写成**数值同值的类型**——末行
+    attest 的 `stage` `1→1.0`／`1→true`、`keys` `[0]→[0.0]`／`[0]→[false]`，
+    或首行 intent 的同四种改写——解析后 Python `==` 相等：父版写前核对放行
+    并追加 1 行（接在下一次链核即拒的前缀之后）。修后
+    `_require_checkpoint_prefix` 按行数与每行 `_canonical_line` 比较：报前缀
+    失效、给出首个差异行（行号与两侧规范行）、本进程净追加零。有清单、无清单
+    各验；无待发布时在恢复出口同样核对。另两行钉「放行判断与首个差异行定位
+    同一口径」：首行类型改写＋末行只改键序→首差异行＝第 1 行；首行只改键序＋
+    末行类型改写→第 2 行（只改键序的行字节不同、规范字节相同，不算差异）。"""
+    import re
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    sig = _bind14_signature()
+    env0 = runner.run_scenario_rep("S-3", 0)
+    rewrites = [
+        ("attest 末行 stage 1→1.0", 1, "stage", 1.0),
+        ("attest 末行 stage 1→true", 1, "stage", True),
+        ("attest 末行 keys [0]→[0.0]", 1, "keys", [0.0]),
+        ("attest 末行 keys [0]→[false]", 1, "keys", [False]),
+        ("intent 首行 stage 1→1.0", 0, "stage", 1.0),
+        ("intent 首行 stage 1→true", 0, "stage", True),
+        ("intent 首行 keys [0]→[0.0]", 0, "keys", [0.0]),
+        ("intent 首行 keys [0]→[false]", 0, "keys", [False])]
+    # （标签, 是否有待发布, 是否有清单, 交错点, 外部写者, 首个差异行下标）
+    rows = []
+    for tag, manifest, at in _rr8_paths():
+        for label, idx, field, value in rewrites:
+            rows.append(("%s·待发布·%s" % (tag, label), True, manifest, at,
+                         ("rewrite", idx, field, value), idx))
+        for label, idx, field, value in (rewrites[0], rewrites[3]):
+            rows.append(("%s·无待发布·%s" % (tag, label), False, manifest, at,
+                         ("rewrite", idx, field, value), idx))
+        rows.append(("%s·待发布·首行 stage 1→1.0＋末行只改键序" % tag,
+                     True, manifest, at, ("mixed", 0), 0))
+        rows.append(("%s·待发布·首行只改键序＋末行 stage 1→1.0" % tag,
+                     True, manifest, at, ("mixed", 1), 1))
+
+    def _forge(d, action):
+        if action[0] == "rewrite":
+            _, idx, field, value = action
+            return lambda: _rr8_rewrite(d, idx, field, value)
+        idx = action[1]  # 类型改写落在第 idx 行；另一行只改键序（规范字节不变）
+
+        def _mixed():
+            _rr8_unsort_line(d, 1 - idx)
+            _rr8_rewrite(d, idx, "stage", 1.0)
+
+        return _mixed
+
+    names = {_RR8_GHOST: "幽灵片"}
+    readings, bad = [], []
+    for i, (label, pending, manifest, at, action, idx) in enumerate(rows):
+        d = tmp_path / ("r2-%d" % i)
+        d.mkdir()
+        p, registered = _rr8_ledger(d, env0, pending, manifest)
+        names[p.name] = "真片"
+        r = _rr8_run(d, monkeypatch, sig, registered=registered,
+                     forge=_forge(d, action), at=at)
+        readings.append(_rr8_row_fmt(label, r, names))
+        problems = []
+        line = "第 %d 行" % (idx + 1)
+        if r["out"][0] != "reject" or not re.search("已变化.*" + line,
+                                                    r["out"][2]):
+            problems.append("恢复须受控拒且给出首个差异行「%s」，实际 %s"
+                            % (line, _rr8_short(r["out"], 150)))
+        else:
+            for side, text in (
+                    ("盘上", r["external"].split(b"\n")[idx]),
+                    ("已核视图", r["before"].split(b"\n")[idx])):
+                if text.decode("utf-8") not in r["out"][2]:
+                    problems.append("消息须给出%s一侧的规范行 %s"
+                                    % (side, text.decode("utf-8")))
+        if r["net"] != b"":
+            problems.append("本进程净追加须 0 字节，实际 %r" % (r["net"],))
+        if set(_rr8_release_shards(r["after"])) != set(
+                _rr8_release_shards(r["external"])):
+            problems.append("不得新增 release，实际 %s"
+                            % (_rr8_release_shards(r["after"]),))
+        if r["plan"] is not None and r["plan"]["completed"] != [0]:
+            problems.append("对账完成键须保持 [0]，实际 %s"
+                            % (r["plan"]["completed"],))
+        if r["chain"][0] != "reject":
+            problems.append("改写后的前缀下一次链核须拒，实际 %s"
+                            % _rr8_short(r["chain"]))
+        if problems:
+            bad.append("  %s" % "；".join(problems))
+    table = "\n".join(readings)
+    print(table)
+    if bad:
+        pytest.fail(
+            "父版红判别点（第六批 Q1·R2·逐行规范字节）：%d/%d 行不符合——\n%s\n"
+            "逐行读数：\n%s" % (len(bad), len(rows), "\n".join(bad), table))
+
+
+def test_rr8_prefix_same_count_rewrite_and_unparseable_lines(tmp_path,
+                                                             monkeypatch):
+    """rr8 测试缺口（第六批 Q1；⑧独审 §三(a) K6／K3／K4 入永久回归）：外部
+    变化不再只是「多出一行」——
+    - K6 **同行数改写**：首行 intent 的 keys `[0]→[0,5]`、末行 attest 的
+      sha256 改写（行数不变）→写前核对受控拒、消息给出首个不同的行（第 1 行／
+      第 2 行）、零追加；
+    - K3 **撕裂行**（半行、无换行）、K4 **非 UTF-8 字节**→写前核对给**受控**
+      异常（RuntimeError——解析错误已包装）、零追加。
+    这两条分支在基线 5cc4e1d5 已正确（父版即绿），由变异 M11「只比行数」、
+    M13「撤去解析错误包装」分别打红。有清单、无清单各一行。"""
+    import re
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    sig = _bind14_signature()
+    env0 = runner.run_scenario_rep("S-3", 0)
+    torn = b'{"kind": "release", "shard": "shard-S-3'  # 撕裂的半行：无换行
+    bad_utf8 = b"\xff\xfe\x00\n"                      # 非 UTF-8 字节（独占一行）
+
+    def _rw(idx, field, value):
+        return lambda d: (lambda: _rr8_rewrite(d, idx, field, value))
+
+    def _raw(raw):
+        return lambda d: (lambda: _rr8_append_raw(d, raw))
+
+    # （标签, 外部写者工厂, 拒点消息须命中, 下一次链核须命中）
+    kinds = [
+        ("K6 同行数改写·首行 intent keys [0]→[0,5]",
+         _rw(0, "keys", [0, 5]), r"已变化.*第 1 行", "链断裂"),
+        ("K6 同行数改写·末行 attest sha256",
+         _rw(1, "sha256", "b" * 64), r"已变化.*第 2 行", "摘要不符"),
+        ("K3 撕裂行（半行、无换行）", _raw(torn), "不可解析", None),
+        ("K4 非 UTF-8 字节", _raw(bad_utf8), "不可解析", None)]
+    names = {_RR8_GHOST: "幽灵片"}
+    readings, bad = [], []
+    n = 0
+    for tag, manifest, at in _rr8_paths():
+        for label, forge_of, pattern, chain_want in kinds:
+            n += 1
+            d = tmp_path / ("k-%d" % n)
+            d.mkdir()
+            p, registered = _rr8_ledger(d, env0, True, manifest)
+            names[p.name] = "真片"
+            r = _rr8_run(d, monkeypatch, sig, registered=registered,
+                         forge=forge_of(d), at=at)
+            readings.append(_rr8_row_fmt("%s·%s" % (tag, label), r, names, 120))
+            problems = []
+            if r["out"][0] != "reject" or not re.search(pattern, r["out"][2]):
+                problems.append("写前核对须受控拒且消息命中 /%s/，实际 %s"
+                                % (pattern, _rr8_short(r["out"], 120)))
+            if r["after"] != r["external"]:
+                problems.append("须零追加（检查点等于外部变化后的字节），实际"
+                                "新增 %s" % (_rr8_added(r["after"], r["external"]),))
+            if chain_want and (r["chain"][0] != "reject"
+                               or chain_want not in r["chain"][2]):
+                problems.append("下一次链核须拒「%s」，实际 %s"
+                                % (chain_want, _rr8_short(r["chain"])))
+            if problems:
+                bad.append("  %s" % "；".join(problems))
+    table = "\n".join(readings)
+    print(table)
+    if bad:
+        pytest.fail(
+            "写前核对（同行数改写／撕裂行／非 UTF-8）：%d/%d 行不符合——\n%s\n"
+            "逐行读数：\n%s" % (len(bad), len(readings), "\n".join(bad), table))
+
+
+def test_rr8_old_snapshot_noncanonical_bytes_recoverable(tmp_path, monkeypatch):
+    """codex 第六批 Q1·R2 正对照（两版一致，钉住不回退）：旧写者留下的非规范
+    检查点快照——键序反转、分隔空白、空行、LF／CRLF 行尾、四者俱全——解析体
+    不变，恢复照常可补发布：首次 +1 条规范字节的 release（`prev` 接在视图末行
+    解析体的规范字节哈希上）、**原前缀字节原样保留**、下一次链核通过、同身份
+    重试 +0。两种形态各验：静态旧快照（恢复之前已在盘）与核后只改格式的重写
+    （写前核对放行——比较的是规范字节，不是原始字节）。有清单、无清单各一行。"""
+    from t234 import run_fixed
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    sig = _bind14_signature()
+    env0 = runner.run_scenario_rep("S-3", 0)
+    readings, bad = [], []
+    n = 0
+    for tag, manifest, at in _rr8_paths():
+        for style in ("keys", "space", "blank", "crlf", "all", "核后只改格式"):
+            n += 1
+            d = tmp_path / ("old-%d" % n)
+            d.mkdir()
+            p, registered = _rr8_ledger(d, env0, True, manifest)
+            cp = d / run_fixed.CHECKPOINT_FILE
+            if style == "核后只改格式":
+                forge, point = (lambda: _rr8_restyle(d, "all")), at
+                label = "%s·%s（四者俱全）" % (tag, style)
+            else:
+                was, objs = cp.read_bytes(), run_fixed._read_lines(
+                    d, run_fixed.CHECKPOINT_FILE)
+                raw = _rr8_restyle(d, style)
+                # 前提自证：字节确有变化、解析体不变
+                assert raw != was and run_fixed._read_lines(
+                    d, run_fixed.CHECKPOINT_FILE) == objs
+                forge, point = None, None
+                label = "%s·静态旧快照·%s" % (tag, style)
+            r = _rr8_run(d, monkeypatch, sig, registered=registered,
+                         forge=forge, at=point)
+            base = r["external"]
+            readings.append(_rr8_row_fmt(label, r, {p.name: "真片"}, 60))
+            problems = []
+            if r["out"][0] != "accept":
+                problems.append("旧快照须可恢复（接受），实际 %s"
+                                % _rr8_short(r["out"]))
+            added = _rr8_added(r["after"], base)
+            if added is None or added[0] != 1 or added[2] != ["release"]:
+                problems.append("须恰追加 1 条 release，实际 %s" % (added,))
+            elif not r["after"].startswith(base):
+                problems.append("原前缀字节须原样保留")
+            else:
+                line = r["after"][len(base):]
+                obj = json.loads(line)
+                last = [ln for ln in _rr8_lines(base) if isinstance(ln, dict)][-1]
+                if line != run_fixed._canonical_line(obj) + b"\n":
+                    problems.append("追加行须为规范字节＋显式 LF，实际 %r" % line)
+                if obj["shard"] != p.name or obj["prev"] != hashlib.sha256(
+                        run_fixed._canonical_line(last)).hexdigest():
+                    problems.append("追加的 release 须为真片、prev 接在视图末行"
+                                    "解析体的规范字节哈希上，实际 %s" % (obj,))
+            if r["chain"][0] != "accept":
+                problems.append("下一次链核应通过，实际 %s" % _rr8_short(r["chain"]))
+            run_fixed._resume_checkpoint(d, ["S-3"], "rid", sig)  # 重试
+            if cp.read_bytes() != r["after"]:
+                problems.append("重试不是 +0")
+            if problems:
+                bad.append("  %s" % "；".join(problems))
+    table = "\n".join(readings)
+    print(table)
+    if bad:
+        pytest.fail(
+            "正对照（旧快照的非规范字节仍可恢复、原前缀字节保留）：%d/%d 行"
+            "不符合——\n%s\n逐行读数：\n%s"
+            % (len(bad), len(readings), "\n".join(bad), table))
+
+
+def test_rr8_first_chain_verify_bad_line_contract_zero_write(tmp_path,
+                                                             monkeypatch):
+    """codex 第六批 Q1「初次验链遇坏行」的既有异常契约（单列、只钉不裁）：
+    盘面在首次 `_verify_checkpoint_chain` **之前**已撕裂（半行、无换行）或含
+    非法 UTF-8 字节——两个真实恢复入口分别抛 `JSONDecodeError`、
+    `UnicodeDecodeError`（`ValueError` 子类，不是受控的 RuntimeError），检查点
+    逐字节不变（零写入）。与「验链通过之后盘面才变」的写前受控拒绝
+    （`test_rr8_prefix_same_count_rewrite_and_unparseable_lines` 的 K3／K4）
+    是两回事；日后统一首次验链的异常类型时，以两个入口各自的错误与零写入
+    作验收。"""
+    monkeypatch.setattr(runner, "run_identity", lambda: _BIND14_COMMIT)
+    sig = _bind14_signature()
+    env0 = runner.run_scenario_rep("S-3", 0)
+    bads = [
+        ("撕裂行（半行、无换行）",
+         b'{"kind": "release", "shard": "shard-S-3', "JSONDecodeError"),
+        ("非 UTF-8 字节", b"\xff\xfe\x00\n", "UnicodeDecodeError")]
+    readings, bad = [], []
+    n = 0
+    for tag, manifest, _at in _rr8_paths():
+        for label, raw, exc_name in bads:
+            n += 1
+            d = tmp_path / ("first-%d" % n)
+            d.mkdir()
+            _rr8_ledger(d, env0, True, manifest)
+            _rr8_append_raw(d, raw)  # 恢复之前盘面已坏：首次验链即遇
+            r = _rr8_run(d, monkeypatch, sig)
+            readings.append(
+                "%s·初次验链·%s：恢复 %s｜检查点 %d 行逐字节不变（本进程净追加 "
+                "%d 字节）" % (tag, label, _rr8_short(r["out"], 90),
+                                r["before"].count(b"\n"), len(r["net"] or b"")))
+            problems = []
+            if r["out"][:2] != ("uncontrolled", exc_name):
+                problems.append("既有契约：须抛 %s（不受控的异常类型），实际 %s"
+                                % (exc_name, _rr8_short(r["out"], 90)))
+            if r["after"] != r["before"]:
+                problems.append("须零写入，实际检查点被改写")
+            if problems:
+                bad.append("  %s" % "；".join(problems))
+    table = "\n".join(readings)
+    print(table)
+    if bad:
+        pytest.fail(
+            "初次验链遇坏行的既有异常契约：%d/%d 行不符合——\n%s\n逐行读数：\n%s"
+            % (len(bad), len(readings), "\n".join(bad), table))
