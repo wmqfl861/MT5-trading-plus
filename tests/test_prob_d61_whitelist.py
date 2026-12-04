@@ -670,12 +670,16 @@ def test_int_subclass_reaches_the_validator_from_production_entries():
     validate_model_v2(model)
 
 
+INT_BOUNDS = {"win": (-2, 4), "loss": (-2, 4), "time": (-2, 1)}     # 与 DEFAULT_LIKE 同值、整数写法
+
+
 def test_integer_rules_from_json_files_are_unchanged(tmp_path):
     """兼容回归：普通 JSON 的整数端点与整数 lower_gross（无损、在范围内）照常从文件装载，三种形态都收。"""
-    res = _kernel(_mixed_rows(400), DEFAULT_LIKE)
-    for record in (_d61(res), _d61(res, lower_gross=None, frozen=_frozen(res)),
-                   _d61(res, lower_gross=0)):
-        data = json.dumps(_model(res, record, bounds=DEFAULT_LIKE)).encode("utf-8")
+    res = _kernel(_mixed_rows(400), INT_BOUNDS)
+    for record in (_d61(res, lower_gross=0),                              # 直存：整数 lower_gross
+                   _d61(res, lower_gross=None, frozen=_frozen(res)),      # 仅四键
+                   _d61(res, frozen=_frozen(res))):                       # 双写
+        data = json.dumps(_model(res, record, bounds=INT_BOUNDS)).encode("utf-8")
         path = tmp_path / "model.json"
         path.write_bytes(data)
         load_model_v2(path, expected_sha256=hashlib.sha256(data).hexdigest())
@@ -699,3 +703,57 @@ def test_g_only_overflow_via_normal_json_file_names_guard_and_exact_excess(tmp_p
     assert msg.startswith(WHERE + "：frozen.guard 与按四键复得的保护下界 G ")
     assert f"（超出 {exact.numerator}/{exact.denominator}（精确值，超出 binary64））" in msg
     assert "lower_gross 与" not in msg
+
+
+# ---- D62 独审（`docs/reviews/2026-12-04-d127-n4-int-subclass-review-glm54.md`）的非阻断 N-1、N-2 的订正 ----
+# N-1：N-4 的修复把 float 路径移出了 try——float 子类重写 __float__ 并抛 OverflowError／ValueError 时，
+# 修复前的版本收为 ModelSchemaError、修复后逸出。这里恢复原行为并钉住。N-2：重写转换或比较的 int 子类
+# 不得让有损本值改道（文档串「子类不得借自身的转换或比较改道」此前没有回归钉）。
+
+
+@pytest.mark.parametrize("exc", [OverflowError, ValueError])
+def test_float_subclass_conversion_errors_stay_a_schema_error(exc):
+    """float 子类的转换抛 OverflowError／ValueError：照修复前的版本收为 ModelSchemaError（N-1）。"""
+    class BadFloat(float):
+        def __float__(self, _exc=exc):
+            raise _exc("float subclass refusing to convert")
+
+    pr = pytest.importorskip("mt5quant.prob.plan_rows")
+    for given in (BadFloat(1.5), BadFloat(-0.0)):
+        with pytest.raises(ModelSchemaError):
+            mv._require_binary64(given, "frozen['guard']")
+    with pytest.raises(ModelSchemaError):
+        pr.PlanBook(support={"win": (BadFloat(-2.0), 4.0), "loss": (-2.0, 0.0), "time": (-1.0, 1.0)})
+    assert mv._require_binary64(1.5, "x") == 1.5 and type(mv._require_binary64(1.5, "x")) is float
+
+
+def _overriding_int_subclasses():
+    class ByFloat(int):          # 试图用 __float__ 把 2**53+1 报成 2**53
+        def __float__(self):
+            return float(2**53)
+
+    class ByInt(int):            # 试图用 __int__ 报成别的数
+        def __int__(self):
+            return 2**53
+
+    class ByIndex(int):          # 试图用 __index__ 报成别的数
+        def __index__(self):
+            return 2**53
+
+    class ByEq(int):             # 试图用 __eq__ 谎称相等
+        def __eq__(self, other):
+            return True
+
+        __hash__ = int.__hash__
+
+    return ByFloat, ByInt, ByIndex, ByEq
+
+
+@pytest.mark.parametrize("maker", _overriding_int_subclasses())
+def test_int_subclass_overrides_cannot_bypass_the_builtin_value_check(maker):
+    """重写 __float__／__int__／__index__／__eq__ 的 int 子类：有损本值照拒、可精确本值按位串收（N-2）。"""
+    with pytest.raises(ModelSchemaError, match="无损"):
+        mv._require_binary64(maker(2**53 + 1), "frozen['guard']")
+    out = mv._require_binary64(maker(2**53 + 2), "x")
+    assert type(out) is float
+    assert struct.pack(">d", out) == struct.pack(">d", float(2**53 + 2))
